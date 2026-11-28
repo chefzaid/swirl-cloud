@@ -34,6 +34,7 @@ trails inside each tool.
 
 Keycloak and PostgreSQL availability gate administrative access; local recovery
 credentials remain in Vault for outages. `platform-admins` membership grants broad
-administration without a second factor. Odoo's bundled module requires the
-implicit flow. Password-reset emails need the platform mail relay
+administration without a second factor. Odoo's bundled module offers only the
+implicit flow, so the platform's `odoo_keycloak_sso` add-on signs Odoo in with an
+authorization code, PKCE and the client secret instead (2026-11-28). Password-reset emails need the platform mail relay
 ([ADR 0029](0029-platform-transactional-mail.md)).

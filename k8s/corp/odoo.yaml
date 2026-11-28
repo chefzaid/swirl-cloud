@@ -28,6 +28,11 @@ spec:
       remoteRef:
         key: infra/odoo
         property: database_master_password
+    # The Keycloak odoo client's secret, for the authorization code exchange.
+    - secretKey: ODOO_SSO_CLIENT_SECRET
+      remoteRef:
+        key: infra/keycloak
+        property: odoo_client_secret
     - secretKey: POSTGRES_ADMIN_USER
       remoteRef:
         key: infra/postgres
@@ -489,6 +494,11 @@ spec:
                 secretKeyRef:
                   name: odoo-secret
                   key: SSO_PRIMARY_EMAIL
+            - name: ODOO_SSO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: odoo-secret
+                  key: ODOO_SSO_CLIENT_SECRET
           ports:
             - name: http
               containerPort: 8069

@@ -27,11 +27,12 @@ components:
     jurisdiction: Netherlands
     end_of_life: no-date
     support_source: https://www.elastic.co/support/eol
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: No hosted or managed service to third parties that exposes a substantial set of its features;
       do not bypass licence keys; keep notices.
     notes: Elastic's default (non-oss) binaries are under the Elastic License; the Apache-2.0 alternative
       is the filebeat-oss image.
+      Decided by the owner on 2026-11-28, kept; never offered to third parties as a hosted or managed service.
   - name: docker.elastic.co/elasticsearch/elasticsearch-wolfi
     licence: Elastic-2.0
     source: https://github.com/elastic/elasticsearch
@@ -39,11 +40,12 @@ components:
     jurisdiction: Netherlands
     end_of_life: no-date
     support_source: https://endoflife.date/elasticsearch
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: No hosted or managed service to third parties that exposes a substantial set of its features;
       do not bypass licence keys; keep notices.
     notes: Source is AGPL-3.0-only OR SSPL-1.0 OR Elastic-2.0 (x-pack Elastic-2.0 only); whether the pinned
       binary image is also offered under AGPL-3.0 is unverified, so the most restrictive licence is recorded.
+      Decided by the owner on 2026-11-28, kept; never offered to third parties as a hosted or managed service.
   - name: docker.elastic.co/kibana/kibana-wolfi
     licence: Elastic-2.0
     source: https://github.com/elastic/kibana
@@ -51,11 +53,12 @@ components:
     jurisdiction: Netherlands
     end_of_life: no-date
     support_source: https://endoflife.date/kibana
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: No hosted or managed service to third parties that exposes a substantial set of its features;
       do not bypass licence keys; keep notices.
     notes: Source is AGPL-3.0-only OR SSPL-1.0 OR Elastic-2.0 (x-pack Elastic-2.0 only); whether the pinned
       binary image is also offered under AGPL-3.0 is unverified, so the most restrictive licence is recorded.
+      Decided by the owner on 2026-11-28, kept; never offered to third parties as a hosted or managed service.
   - name: docker.elastic.co/logstash/logstash-wolfi
     licence: Elastic-2.0
     source: https://github.com/elastic/logstash
@@ -63,11 +66,12 @@ components:
     jurisdiction: Netherlands
     end_of_life: no-date
     support_source: https://endoflife.date/logstash
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: No hosted or managed service to third parties that exposes a substantial set of its features;
       do not bypass licence keys; keep notices.
     notes: Elastic's default (non-oss) binaries are under the Elastic License; the Apache-2.0 alternative
       is the logstash-oss image.
+      Decided by the owner on 2026-11-28, kept; never offered to third parties as a hosted or managed service.
   - name: docker.io/aquasec/trivy
     licence: Apache-2.0
     source: https://github.com/aquasecurity/trivy
@@ -112,10 +116,11 @@ components:
     jurisdiction: United States
     end_of_life: unverified
     support_source: https://docs.confluent.io/platform/current/installation/versions-interoperability.html
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Confluent's packaging of Apache Kafka; the terms of its base layer were not reviewed. The alternative
       is the ASF's apache/kafka image (Apache-2.0).
+      Decided by the owner on 2026-11-28, replace it with the ASF image apache/kafka (TODO §32).
   - name: docker.io/axllent/mailpit
     licence: MIT
     source: https://github.com/axllent/mailpit
@@ -207,6 +212,7 @@ components:
       or embedded basis in a paid product that significantly overlaps IBM's paid Vault versions; each
       version turns into MPL-2.0 four years after its release.
     notes: Vault 1.15 and later. OpenBao is the MPL-2.0 fork.
+      Decided by the owner on 2026-11-28, move to OpenBao (TODO §32); until then not cleared for customer installations.
   - name: docker.io/vaultwarden/server
     licence: AGPL-3.0-only
     source: https://github.com/dani-garcia/vaultwarden
@@ -244,10 +250,11 @@ components:
     jurisdiction: United States
     end_of_life: "2031-10-31"
     support_source: https://endoflife.date/mongodb
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: Offering MongoDB's functionality to third parties as a service obliges releasing the
       source of the whole service stack under SSPL (section 13).
-    notes: 'MongoDB Community Server; licensing FAQ: https://mongodb.com/legal/licensing/server-side-public-license/faq'
+    notes: 'MongoDB Community Server; licensing FAQ: https://mongodb.com/legal/licensing/server-side-public-license/faq.
+      Decided by the owner on 2026-11-28, kept; MongoDB is never offered to customers as a service.'
   - name: docker.io/library/nginx
     licence: BSD-2-Clause
     source: https://github.com/nginx/nginx
@@ -274,11 +281,12 @@ components:
     jurisdiction: Belgium
     end_of_life: "2028-09-30"
     support_source: https://www.odoo.com/documentation/19.0/administration/supported_versions.html
-    customer_use: allowed
+    customer_use: decision-needed
     obligations: Copies must come with the licence and the library's source; programs may link to it under
       any terms.
     notes: Odoo Community; Enterprise modules are not included. Repository add-ons keep their own licences.
       Each major version has three years of standard support; 19.0's is planned to end in September 2028.
+      Decided by the owner on 2026-11-28, a legal review before the first customer installation; it keeps running meanwhile.
   - name: docker.io/library/postgres
     licence: PostgreSQL
     source: https://git.postgresql.org/gitweb/?p=postgresql.git
@@ -298,17 +306,18 @@ components:
     customer_use: allowed
     obligations: Keep the copyright and permission notice in copies.
   - name: docker.io/library/redis
-    licence: LicenseRef-RSALv2 OR SSPL-1.0 OR AGPL-3.0-only
+    licence: AGPL-3.0-only
     source: https://github.com/redis/redis
     maintainer: Redis Ltd.
     jurisdiction: United States
     end_of_life: no-date
     support_source: https://endoflife.date/redis
-    customer_use: decision-needed
+    customer_use: allowed
     obligations: Copies must come with the licence and an offer of the corresponding source. A modified
       version offered to network users must offer them its source.
     notes: Redis 8 is offered under a choice of three licences; electing AGPL-3.0-only would make it open
       source for this platform. Redis 7.2 and older are BSD-3-Clause.
+      Decided by the owner on 2026-11-28, AGPL-3.0-only elected among the three offered licences.
   - name: docker.io/library/ruby
     licence: Ruby OR BSD-2-Clause
     source: https://github.com/ruby/ruby
@@ -325,10 +334,11 @@ components:
     jurisdiction: Switzerland
     end_of_life: latest-only
     support_source: https://docs.sonarsource.com/sonarqube-community-build/
-    customer_use: allowed
+    customer_use: decision-needed
     obligations: Copies must come with the licence and the library's source; programs may link to it under
       any terms.
     notes: Community Build; the commercial editions are not used. Plugins keep their own licences.
+      Decided by the owner on 2026-11-28, a legal review before the first customer installation; it keeps running meanwhile.
   - name: docker.io/library/traefik
     licence: MIT
     source: https://github.com/traefik/traefik
@@ -354,11 +364,12 @@ components:
     jurisdiction: New Zealand
     end_of_life: "2027-05-31"
     support_source: https://docs.portainer.io/start/lifecycle
-    customer_use: allowed
+    customer_use: decision-needed
     obligations: Do not misrepresent the origin; mark altered versions as such; keep the notice in source
       copies.
     notes: Community Edition; the Business Edition is not used. CE stays on the 2.45 LTS line, maintained until
       May 2027.
+      Decided by the owner on 2026-11-28, a legal review before the first customer installation; it keeps running meanwhile.
   - name: docker.io/prom/prometheus
     licence: Apache-2.0
     source: https://github.com/prometheus/prometheus

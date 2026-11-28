@@ -496,10 +496,11 @@ data:
     ensure_client portainer false "$PORTAINER_CLIENT_SECRET" \
       '["https://portainer.__PUBLIC_DOMAIN__"]' \
       '["https://portainer.__PUBLIC_DOMAIN__"]' 'https://portainer.__PUBLIC_DOMAIN__'
-    # Odoo 19's auth_oauth uses the implicit flow, so it cannot hold a secret.
-    ensure_client odoo true '' \
-      '["https://odoo.__PUBLIC_DOMAIN__/auth_oauth/signin"]' \
-      '["https://odoo.__PUBLIC_DOMAIN__"]' 'https://odoo.__PUBLIC_DOMAIN__' true
+    # Odoo signs in with an authorization code (the platform's odoo_keycloak_sso
+    # add-on), exchanged with this secret and PKCE; no implicit flow.
+    ensure_client odoo false "$ODOO_CLIENT_SECRET" \
+      '["https://odoo.__PUBLIC_DOMAIN__/auth_oauth/keycloak/callback"]' \
+      '["https://odoo.__PUBLIC_DOMAIN__"]' 'https://odoo.__PUBLIC_DOMAIN__' false
     # kubectl signs in through kubelogin (kubectl oidc-login) on an administrator's
     # device, which listens on localhost for the code (scripts/configure-k3s-oidc.sh).
     ensure_client kubernetes true '' \

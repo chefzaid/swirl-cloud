@@ -1,0 +1,3 @@
+# Python bytecode that tests leave beside the files they import; never part of the chart.
+__pycache__/
+*.pyc
