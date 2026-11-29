@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Guards for application-owned alerts: the platform's Indezy rules pass the
+check as an application's own file; a rule reading another namespace, an
+unscoped series, a recording rule or a rule without its owner label, severity
+or runbook is refused; every published rule is labelled with its application;
+onboarding publishes the checked file as a labelled ConfigMap after the
+running Prometheus's promtool accepts it, removes it when the contract drops
+it, and Prometheus loads such ConfigMaps from infra only."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import application_alerts as alerts  # noqa: E402
+import environment_onboarding  # noqa: E402
+from repository_onboarding import OnboardingError  # noqa: E402
+
+
+def indezy_rules():
+    rules = yaml.safe_load((ROOT / "k8s/files/prometheus/rules.yaml").read_text())
+    group = next(g for g in rules["groups"] if g["name"] == "applications.indezy")
+    return {"groups": [{"name": "indezy", "rules": group["rules"]}]}
+
+
+def rule(expr, **changes):
+    base = {"alert": "ShopDown", "expr": expr, "for": "5m", "labels": {"severity": "warning", "owner": "application"},
+            "annotations": {"summary": "s", "description": "d", "runbook_url": "https://gitlab.example.com/shop/-/blob/main/RUNBOOK.md"}}
+    base.update(changes)
+    return yaml.safe_dump({"groups": [{"name": "shop", "rules": [base]}]})
+
+
+class Check(unittest.TestCase):
+    def test_the_indezy_rules_pass_as_an_applications_own(self):
+        published = yaml.safe_load(alerts.validate(yaml.safe_dump(indezy_rules()), "indezy", {"apps"}))
+        self.assertEqual(["applications.indezy.indezy"], [g["name"] for g in published["groups"]])
+        self.assertEqual({"indezy"}, {r["labels"]["application"] for g in published["groups"] for r in g["rules"]})
+        self.assertEqual(5, len(published["groups"][0]["rules"]))
+
+    def test_scoped_expressions_pass(self):
+        for expr in ('up{namespace="apps",app="shop"} == 0',
+                     'sum by (namespace) (rate(http_requests_total{namespace=~"apps|apps-shop-int"}[5m])) > 1',
+                     'histogram_quantile(0.95, sum by (le) (rate(x_bucket{namespace="apps"}[10m]))) > 1',
+                     'x{namespace="apps"} offset 1h > 0 and on (pod) y{namespace="apps",path=~"/a{1}"}',
+                     'absent(up{namespace="apps",job="shop"})', 'time() - shop_last_run{namespace="apps"} > 3600'):
+            with self.subTest(expr):
+                alerts.validate(rule(expr), "shop", {"apps", "apps-shop-int"})
+
+    def test_reads_outside_the_application_are_refused(self):
+        cases = {'up == 0': "not limited", 'up{namespace="infra"} == 0': "outside the application's",
+                 'up{namespace=~".*"} == 0': "not limited", 'up{namespace=~"apps|infra"} == 0': "outside",
+                 'up{namespace!="infra"} == 0': "not limited", 'x{namespace="apps"} / y': "y is not limited",
+                 'x{namespace="apps"} and on(job) kube_pod_info': "kube_pod_info",
+                 '{__name__=~"vault.*",namespace="apps"} > 0': "__name__", 'vector(1)': "reads no series",
+                 'rate(x{namespace="apps"}[5m] > 1': "unbalanced"}
+        for expr, reason in cases.items():
+            with self.subTest(expr), self.assertRaisesRegex(alerts.AlertRulesError, reason):
+                alerts.validate(rule(expr), "shop", {"apps"})
+
+    def test_rule_shape_is_enforced(self):
+        scoped = 'up{namespace="apps"} == 0'
+        cases = [
+            (rule(scoped, labels={"severity": "warning", "owner": "platform"}), "owner: application"),
+            (rule(scoped, labels={"severity": "page", "owner": "application"}), "severity"),
+            (rule(scoped, labels={"severity": "warning", "owner": "application", "application": "billing"}), "belongs to the platform"),
+            (rule(scoped, annotations={"summary": "s", "description": "d", "runbook_url": "http://insecure"}), "https runbook_url"),
+            (rule(scoped, alert="shop_down"), "CamelCase"),
+            (yaml.safe_dump({"groups": [{"name": "r", "rules": [{"record": "shop:up", "expr": scoped}]}]}), "only alerting rules"),
+            (yaml.safe_dump({"groups": [], "extra": 1}), "groups list and nothing else"),
+            ("groups: [", "not YAML")]
+        for text, reason in cases:
+            with self.subTest(reason), self.assertRaisesRegex(alerts.AlertRulesError, reason):
+                alerts.validate(text, "shop", {"apps"})
+        twice = {"groups": [{"name": "a", "rules": [yaml.safe_load(rule(scoped))["groups"][0]["rules"][0]] * 2}]}
+        with self.assertRaisesRegex(alerts.AlertRulesError, "unique"):
+            alerts.validate(yaml.safe_dump(twice), "shop", {"apps"})
+
+
+class Contract(unittest.TestCase):
+    BASE = {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
+            "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}
+
+    def test_alerts_names_a_yaml_file_under_infra(self):
+        environment_onboarding.validate_declaration({"deployment": {**self.BASE, "alerts": "infra/alerts.yaml"}})
+        environment_onboarding.validate_declaration({"deployment": {**self.BASE, "alerts": "infra/prometheus/rules.yml"}})
+        for bad in ("alerts.yaml", "infra/../secrets.yaml", "/etc/passwd", "infra/alerts.json", 3):
+            with self.subTest(bad), self.assertRaises(OnboardingError):
+                environment_onboarding.validate_declaration({"deployment": {**self.BASE, "alerts": bad}})
+
+
+class Publication(unittest.TestCase):
+    def onboarding(self, root, targets):
+        environments = environment_onboarding.EnvironmentOnboarding.__new__(environment_onboarding.EnvironmentOnboarding)
+        environments.name = "shop"
+        environments.targets = targets
+        environments.checkout = mock.Mock(root=root)
+        environments.onboarding = mock.Mock()
+        return environments
+
+    def test_checked_rules_are_published_and_dropped_rules_removed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "infra").mkdir()
+            (root / "infra/alerts.yaml").write_text(rule('up{namespace="apps"} == 0'))
+            environments = self.onboarding(root, {"prod": {"mode": "local", "namespace": "apps"},
+                                                  "int": {"mode": "remote", "namespace": "shop-int"}})
+            with mock.patch.object(environment_onboarding.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0, stdout="SUCCESS", stderr="")) as promtool:
+                environments.publish_alerts({"deployment": {"alerts": "infra/alerts.yaml"}})
+            self.assertIn("promtool check rules", promtool.call_args.args[0][-1])
+            self.assertIn("application: shop", promtool.call_args.kwargs["input"])
+            call = environments.onboarding.kubectl.call_args
+            config = call.kwargs["resource"]
+            self.assertEqual(("application-alerts-shop", "infra"), (config["metadata"]["name"], config["metadata"]["namespace"]))
+            self.assertEqual("true", config["metadata"]["labels"]["swirl-cloud.io/prometheus-rules"])
+            self.assertIn("applications.shop.shop", config["data"]["shop.yaml"])
+
+            with mock.patch.object(environment_onboarding.subprocess, "run",
+                                   return_value=mock.Mock(returncode=1, stdout="", stderr='bad_data: unknown function "ratee"')):
+                with self.assertRaisesRegex(OnboardingError, "Prometheus refuses the rules"):
+                    environments.publish_alerts({"deployment": {"alerts": "infra/alerts.yaml"}})
+
+            (root / "infra/alerts.yaml").write_text(rule('up{namespace="shop-int"} == 0'))
+            with self.assertRaisesRegex(OnboardingError, "outside the application's"):
+                environments.publish_alerts({"deployment": {"alerts": "infra/alerts.yaml"}})
+
+            environments.onboarding.kubectl.reset_mock()
+            environments.publish_alerts({"deployment": {}})
+            self.assertEqual(("delete", "configmap", "application-alerts-shop", "-n", "infra", "--ignore-not-found"),
+                             environments.onboarding.kubectl.call_args.args)
+
+    def test_remote_only_applications_cannot_publish(self):
+        environments = self.onboarding(Path("/nonexistent"), {"prod": {"mode": "remote", "namespace": "shop"}})
+        with self.assertRaisesRegex(OnboardingError, "shared platform cluster"):
+            environments.publish_alerts({"deployment": {"alerts": "infra/alerts.yaml"}})
+
+
+class Prometheus(unittest.TestCase):
+    def test_it_loads_application_rules_from_infra_only(self):
+        documents = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/monitoring.yaml").read_text()) if d]
+        role = next(d for d in documents if d["kind"] == "Role" and d["metadata"]["name"] == "prometheus-application-rules")
+        self.assertEqual("infra", role["metadata"]["namespace"])
+        self.assertEqual([{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get", "list", "watch"]}], role["rules"])
+        pod = next(d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "prometheus")["spec"]["template"]["spec"]
+        sidecar = next(c for c in pod["containers"] if c["name"] == "rules-sidecar")
+        env = {e["name"]: e["value"] for e in sidecar["env"]}
+        self.assertEqual(("swirl-cloud.io/prometheus-rules", "true", "infra"), (env["LABEL"], env["LABEL_VALUE"], env["NAMESPACE"]))
+        self.assertEqual("http://127.0.0.1:9090/-/reload", env["REQ_URL"])
+        config = yaml.safe_load((ROOT / "k8s/files/prometheus/prometheus.yml").read_text())
+        self.assertIn("/etc/prometheus/rules.d/*.yaml", config["rule_files"])
+        self.assertIn("--web.enable-lifecycle", pod["containers"][0]["args"])
+        json.dumps(config)
+
+
+if __name__ == "__main__":
+    unittest.main()

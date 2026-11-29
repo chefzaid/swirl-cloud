@@ -4,6 +4,8 @@ global:
 
 rule_files:
   - /etc/prometheus/rules.yaml
+  # Application-owned alerts, published by onboarding and checked there.
+  - /etc/prometheus/rules.d/*.yaml
 
 alerting:
   alertmanagers:

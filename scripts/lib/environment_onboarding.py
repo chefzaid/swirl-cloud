@@ -60,6 +60,11 @@ def validate_declaration(contract):
     mail = declaration.pop("mail", False)
     if not isinstance(mail, bool):
         raise OnboardingError('"mail" must be true or false')
+    # Alert rules the application owns (TODO §46), checked before publication.
+    alerts = declaration.pop("alerts", None)
+    if alerts is not None and (not isinstance(alerts, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.ya?ml", alerts)
+                               or ".." in alerts.split("/")):
+        raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
     if declaration != {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
                        "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}:
         raise OnboardingError("Version 2 requires the shared environment inventory, int default and scoped Postgres/Redis/Kafka services")
@@ -273,6 +278,39 @@ class EnvironmentOnboarding:
             self.invoke("configure-application-data.py", "--config", str(self.checkout.root / contract["deployment"]["inventory"]),
                         "--environment", env, "--application", self.name, *adopt, *mail, *timeouts)
             client.provision(contract, checkout)
+        self.publish_alerts(contract)
+
+    def publish_alerts(self, contract):
+        """The application's own alert rules, checked and handed to the platform's
+        Prometheus as a labelled ConfigMap in infra (its rules sidecar loads them)."""
+        from application_alerts import AlertRulesError, validate
+        from repository_onboarding import OnboardingError, local_path
+        name = "application-alerts-" + self.name
+        path = contract["deployment"].get("alerts")
+        if not path:
+            self.onboarding.kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
+            return
+        # Central Prometheus sees only the shared cluster; remote targets keep their own.
+        namespaces = {target["namespace"] for target in self.targets.values() if target.get("mode") == "local"}
+        if not namespaces:
+            raise OnboardingError("Application alerts need an environment on the shared platform cluster")
+        try:
+            rules = validate(local_path(self.checkout.root, path).read_text(), self.name, namespaces)
+        except (AlertRulesError, OSError) as error:
+            raise OnboardingError(f"{path}: {error}") from None
+        # A rule Prometheus cannot load would stop it at its next start: check with
+        # the promtool of the running server first.
+        check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
+                                "--", "sh", "-c", "cat > /tmp/application-rules.yaml && promtool check rules /tmp/application-rules.yaml"],
+                               input=rules, capture_output=True, text=True, timeout=120)
+        if check.returncode:
+            reason = (check.stdout + check.stderr).strip().splitlines()[-1:] or ["promtool failed"]
+            raise OnboardingError(f"{path}: Prometheus refuses the rules ({reason[0][:200]})")
+        self.onboarding.kubectl("apply", "--server-side", "--field-manager=application-alerts", "-f", "-", resource={
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": name, "namespace": "infra",
+                         "labels": {"swirl-cloud.io/prometheus-rules": "true", "swirl-cloud.io/application": self.name}},
+            "data": {self.name + ".yaml": rules}})
 
     def publish_dns(self, contract):
         for env in self.targets:

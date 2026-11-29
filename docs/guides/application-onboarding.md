@@ -80,6 +80,31 @@ cannot read other environments or admin paths. Browser clients use `<app>-<env>-
 in the shared realm, with exact callbacks and matching JWT audiences. Operator flow:
 [environment deployment](repository-onboarding.md#environment-deployment).
 
+### Application alerts
+
+An application keeps its alert rules in its own repository and names the file in
+the contract: `"alerts": "infra/alerts.yaml"` under `deployment`. The file is a
+Prometheus rules file (`groups:` of alerting rules). Onboarding checks it and
+publishes it to the platform's Prometheus:
+
+- only alerting rules, with unique CamelCase names, the labels
+  `owner: application` and `severity: warning` or `critical`, and a `summary`,
+  a `description` and an `https` `runbook_url` (the runbook lives with the
+  application);
+- every series an expression reads must be limited to the application's own
+  namespaces on the shared cluster, with `namespace="apps"` or an alternation of
+  exact names (`namespace=~"apps|apps-shop-int"`); an unscoped series, another
+  namespace, `.*` or a selector by `__name__` is refused, so an application
+  cannot watch another one or the platform;
+- the running Prometheus's own `promtool` must accept the file, so a broken rule
+  never stops Prometheus at its next start.
+
+Each rule gets the label `application: <name>`, for routing to the application's
+owner. The rules land in the ConfigMap `infra/application-alerts-<name>`, which a
+sidecar of Prometheus loads within a minute; removing `alerts` from the contract
+removes them at the next onboarding run. Applications on a remote cluster are not
+watched by the central Prometheus and cannot publish alerts this way.
+
 ## Shared application data
 
 | Service | Sharing model |
