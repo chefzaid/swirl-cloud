@@ -181,6 +181,8 @@ spec:
                 printf 'without_demo = True\n'
                 printf 'http_interface = 0.0.0.0\n'
                 printf 'workers = 2\n'
+                # Per process (two workers, cron and the main one); the default is 64.
+                printf 'db_maxconn = 8\n'
                 printf 'max_cron_threads = 1\n'
                 printf 'limit_memory_soft = 536870912\n'
                 printf 'limit_memory_hard = 671088640\n'

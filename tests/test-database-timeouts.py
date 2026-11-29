@@ -57,5 +57,23 @@ class Role(unittest.TestCase):
                 self.sql(statementTimeout=bad)
 
 
+
+class PlatformPools(unittest.TestCase):
+    """The platform's own services stay well inside the shared server's 100 connections."""
+    def env(self, path, container):
+        import yaml
+        for document in yaml.safe_load_all((ROOT / path).read_text()):
+            if document and document["kind"] in ("Deployment", "StatefulSet"):
+                for item in document["spec"]["template"]["spec"]["containers"]:
+                    if item["name"] == container:
+                        return {e["name"]: e.get("value") for e in item.get("env", [])}
+        raise AssertionError(f"{container} not found in {path}")
+
+    def test_pool_caps(self):
+        self.assertEqual("20", self.env("k8s/platform/keycloak.yaml", "keycloak")["KC_DB_POOL_MAX_SIZE"])
+        self.assertEqual("15", self.env("k8s/platform/sonarqube.yaml", "sonarqube")["SONAR_JDBC_MAXACTIVE"])
+        self.assertIn("printf 'db_maxconn = 8\\n'", (ROOT / "k8s/corp/odoo.yaml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

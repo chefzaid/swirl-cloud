@@ -117,6 +117,10 @@ spec:
           value: "postgres"
         - name: KC_DB_URL
           value: "jdbc:postgresql://postgres:5432/keycloak"
+        # The shared server allows 100 connections; Keycloak's default pool alone
+        # could take them all (two replicas in HA: 40).
+        - name: KC_DB_POOL_MAX_SIZE
+          value: "20"
         - name: KC_DB_USERNAME
           valueFrom:
             secretKeyRef:

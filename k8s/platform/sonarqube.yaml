@@ -364,6 +364,9 @@ spec:
           value: "false"
         - name: SONAR_JDBC_URL
           value: "jdbc:postgresql://postgres.__INTERNAL_DNS_ZONE__:5432/sonarqube"
+        # SonarQube's default pool is 60 connections on a 100-connection server.
+        - name: SONAR_JDBC_MAXACTIVE
+          value: "15"
         - name: SONAR_JDBC_USERNAME
           value: "sonar"
         - name: SONAR_JDBC_PASSWORD

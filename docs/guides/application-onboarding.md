@@ -30,7 +30,8 @@ It rejects `bootstrap`, `vault` and a `DEPLOYMENT_ENVIRONMENT` pipeline variable
 Each environment's PostgreSQL role may hold at most 30 connections, and a
 transaction left idle for 10 minutes is ended; size connection pools within that
 (for example 10 per replica with up to three replicas). The shared server allows
-100 connections in all. An environment's `settings.json` may also set
+100 connections in all; the platform's own services are capped too (Keycloak 20 per
+replica, SonarQube 15, Odoo 8 per process, Zammad 40, Vaultwarden 10). An environment's `settings.json` may also set
 `"databaseTimeouts": {"statementSeconds": 30, "lockSeconds": 5}` (up to 3600 and
 600): its role then ends statements and lock waits that run longer. Without the
 setting there is no limit; removing it removes the limit at the next onboarding
