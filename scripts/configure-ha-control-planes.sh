@@ -17,7 +17,13 @@ prepare_local() {
         /etc/systemd/system/k3s.service /etc/systemd/system/k3s.service.env /etc/default/k3s /etc/sysconfig/k3s 2>/dev/null; then
         error "Custom K3s controller/config arguments require review before managed storage safety"
     fi
-    for file in "$CONFIG_ROOT/config.yaml" "$CONFIG_ROOT"/config.yaml.d/*.yaml; do
+    local -a files=("$CONFIG_ROOT/config.yaml")
+    # List the drop-ins as root: a glob run as the invoking user matches nothing
+    # when it cannot read the directory, which would skip every check below.
+    while IFS= read -r file; do
+        files+=("$CONFIG_ROOT/config.yaml.d/$file")
+    done < <(sudo find "$CONFIG_ROOT/config.yaml.d" -maxdepth 1 -type f -name '*.yaml' -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    for file in "${files[@]}"; do
         [[ "$file" != "$CONFIG_PATH" ]] || continue
         sudo test -f "$file" || continue
         if sudo grep -Eq -- 'disable-force-detach-on-timeout|disable-controller-manager' "$file"; then
