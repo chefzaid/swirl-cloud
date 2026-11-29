@@ -40,6 +40,35 @@ class Sql(unittest.TestCase):
                 refresh.main(["--config", "x", "--application", "shop", "--anonymize", empty.name])
 
 
+    def test_the_contract_names_the_masking_file(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "infra").mkdir()
+            (root / "infra/onboarding.json").write_text(json.dumps({"deployment": {}}))
+            with self.assertRaisesRegex(SystemExit, "declares no deployment.anonymize"):
+                refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
+            (root / "infra/onboarding.json").write_text(json.dumps({"deployment": {"anonymize": "infra/../../etc/passwd"}}))
+            with self.assertRaisesRegex(SystemExit, "under infra/"):
+                refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
+            (root / "infra/onboarding.json").write_text(json.dumps({"deployment": {"anonymize": "infra/anonymize.sql"}}))
+            (root / "infra/anonymize.sql").write_text("")
+            with self.assertRaisesRegex(SystemExit, "without masking is refused"):
+                refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
+
+    def test_the_contract_entry_is_validated(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        from environment_onboarding import validate_declaration
+        from repository_onboarding import OnboardingError
+        base = {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
+                "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}
+        validate_declaration({"deployment": {**base, "anonymize": "infra/anonymize.sql"}})
+        for bad in ("anonymize.sql", "infra/../x.sql", "infra/anonymize.sh", 1):
+            with self.subTest(bad), self.assertRaises(OnboardingError):
+                validate_declaration({"deployment": {**base, "anonymize": bad}})
+
+
 def as_postgres(*command, **kwargs):
     prefix = [] if os.geteuid() != 0 else ["runuser", "-u", "postgres", "--"]
     return subprocess.run([*prefix, *command], capture_output=True, text=True, **kwargs)

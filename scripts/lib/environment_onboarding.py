@@ -65,6 +65,11 @@ def validate_declaration(contract):
     if alerts is not None and (not isinstance(alerts, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.ya?ml", alerts)
                                or ".." in alerts.split("/")):
         raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
+    # The masking scripts/refresh-test-data.py runs on a copy of production.
+    anonymize = declaration.pop("anonymize", None)
+    if anonymize is not None and (not isinstance(anonymize, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.sql", anonymize)
+                                  or ".." in anonymize.split("/")):
+        raise OnboardingError('"anonymize" names a SQL file under infra/, such as infra/anonymize.sql')
     if declaration != {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
                        "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}:
         raise OnboardingError("Version 2 requires the shared environment inventory, int default and scoped Postgres/Redis/Kafka services")

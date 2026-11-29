@@ -177,11 +177,13 @@ writable, and each directory with `tar`. A copy that fails fails the backup run
 `uat` or `int` can get a copy of the production database with its personal data
 masked. The application keeps the masking in its repository, as SQL that
 replaces or deletes names, e-mail addresses, phone numbers and free text (for
-example `infra/anonymize.sql`), and an administrator runs:
+example `infra/anonymize.sql`, declared as `"anonymize": "infra/anonymize.sql"`
+under `deployment` in its contract), and an administrator runs, from a checkout
+of the application:
 
 ```bash
 python3 scripts/refresh-test-data.py --config /secure/deployment-environments.yaml \
-  --application shop --anonymize ../shop/infra/anonymize.sql --to uat
+  --application shop --repository ../shop --to uat     # or --anonymize FILE
 ```
 
 It asks to type `shop-uat`, then runs one transaction on the shared PostgreSQL:

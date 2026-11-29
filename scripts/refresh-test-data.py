@@ -111,7 +111,10 @@ def main(argv=None, run=subprocess.run):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", "--inventory", dest="config", required=True)
     parser.add_argument("--application", required=True)
-    parser.add_argument("--anonymize", type=Path, required=True, help="the application's anonymisation SQL")
+    source_file = parser.add_mutually_exclusive_group(required=True)
+    source_file.add_argument("--anonymize", type=Path, help="the application's anonymisation SQL")
+    source_file.add_argument("--repository", type=Path,
+                             help="the application's checkout: the file its contract names (deployment.anonymize)")
     parser.add_argument("--from", dest="source", default="prod", choices=("prod",))
     parser.add_argument("--to", dest="target", default="uat", choices=("int", "uat"))
     parser.add_argument("--from-database", help="the production database, when it is not <app>_prod (an adopted one)")
@@ -120,6 +123,15 @@ def main(argv=None, run=subprocess.run):
     spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
     data = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(data)
+    if args.repository:
+        try:
+            contract = json.loads((args.repository / "infra/onboarding.json").read_text())
+            declared = contract["deployment"]["anonymize"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise SystemExit("The repository's infra/onboarding.json declares no deployment.anonymize file") from None
+        if not isinstance(declared, str) or ".." in declared.split("/") or not declared.startswith("infra/"):
+            raise SystemExit("deployment.anonymize must name a file under infra/")
+        args.anonymize = args.repository / declared
     try:
         anonymize = args.anonymize.read_text()
     except OSError as error:
