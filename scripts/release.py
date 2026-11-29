@@ -8,6 +8,7 @@
   release.py notices                        THIRD_PARTY_NOTICES; fails when the licence register misses an SBOM entry
   release.py vex                            OpenVEX statements for the recorded vulnerability exceptions
   release.py support                        each component's maintainer and end of support; fails past end of life
+  release.py versions                       each release's channel and end of support
   release.py bundle [--ref REF] [--output-dir DIR] [--sign-key KEY]
   release.py verify BUNDLE [--allowed-signers FILE --signer ID]
 
@@ -17,9 +18,14 @@ the release, the SBOM, the image list, third-party notices from
 config/third-party-licences.yaml, OpenVEX statements from
 k8s/files/vulnerability-exceptions.yaml, release notes and a SHA256SUMS manifest,
 optionally signed with an SSH key (ssh-keygen -Y sign), like evidence packs.
+
+Releases have one channel, stable (owner's decision, 2026-11-29): a release is
+supported until three months after the next release; the latest one until its
+successor plus three months.
 """
 import argparse
-from datetime import datetime, timezone
+from calendar import monthrange
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
@@ -43,6 +49,8 @@ LICENCE_FIELDS = {"name", "licence", "source", "customer_use", "obligations", "m
                   "end_of_life", "support_source"}
 # A date, or: supported with no end announced, only the latest release fixed, or not yet checked.
 END_OF_LIFE = re.compile(r"\d{4}-\d{2}-\d{2}\Z|no-date\Z|latest-only\Z|unverified\Z")
+CHANNEL = "stable"
+SUPPORT_MONTHS_AFTER_NEXT = 3
 SPDX_EXPRESSION = re.compile(r"(?:LicenseRef-)?[A-Za-z0-9.+-]+(?: (?:AND|OR|WITH) (?:LicenseRef-)?[A-Za-z0-9.+-]+)*\Z")
 
 
@@ -244,6 +252,35 @@ def vex(items, text, timestamp):
             "author": "Swirl Cloud platform team", "timestamp": timestamp, "version": 1, "statements": statements}
 
 
+def add_months(day, months):
+    """The same day `months` later, or the month's last day when it has fewer."""
+    month = day.month - 1 + months
+    year, month = day.year + month // 12, month % 12 + 1
+    return day.replace(year=year, month=month, day=min(day.day, monthrange(year, month)[1]))
+
+
+def support_periods(releases):
+    """releases: [(version, release date)] in any order. Each release with its
+    end of support: three months after the next release, None while it is the latest."""
+    ordered = sorted(releases, key=lambda r: (r[1], [int(p) if p.isdigit() else p for p in re.split(r"[.-]", r[0])]))
+    return [{"version": version, "released": released.isoformat(), "channel": CHANNEL,
+             "end_of_support": add_months(ordered[i + 1][1], SUPPORT_MONTHS_AFTER_NEXT).isoformat()
+             if i + 1 < len(ordered) else None}
+            for i, (version, released) in enumerate(ordered)]
+
+
+def tagged_releases():
+    rows = git("for-each-ref", "refs/tags/v*", "--format=%(refname:short) %(creatordate:short)").split("\n")
+    return [(tag[1:], date.fromisoformat(day)) for tag, _, day in (row.partition(" ") for row in rows if row.strip())
+            if SEMVER.match(tag[1:])]
+
+
+def support_text(period):
+    if period["end_of_support"]:
+        return f"supported until {period['end_of_support']}"
+    return f"supported until {SUPPORT_MONTHS_AFTER_NEXT} months after the next release"
+
+
 def latest_tag(before=None):
     tags = git("tag", "--list", "v*", "--sort=-v:refname", *(["--merged", before] if before else [])).split()
     return tags[0] if tags else None
@@ -262,7 +299,8 @@ def write_file(path, content):
 
 
 def bundle(ref, output_dir, sign_key):
-    commit = git("rev-parse", ref).strip()
+    # An annotated tag names a tag object; the bundle is of the commit it points to.
+    commit = git("rev-parse", f"{ref}^{{commit}}").strip()
     items = inventory(ref)
     try:
         register = git("show", f"{commit}:{LICENCES}")
@@ -300,6 +338,16 @@ def bundle(ref, output_dir, sign_key):
              f"## Changes since {previous or 'the first commit'}", ""] + [f"- {s}" for s in changelog(previous, commit)]
     notes += ["", "## Components", "", f"{len(items['images'])} pinned images, {len(items['charts'])} Helm charts, "
               + ", ".join(f"{t['name']} {t['version']}" for t in items["tools"]) + "; see `sbom.cdx.json` and `images.txt`."]
+    released = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc).date()
+    periods = support_periods([r for r in tagged_releases() if r[0] != version] + [(version, released)])
+    support_policy = {"channel": CHANNEL, "policy": f"each release is supported until {SUPPORT_MONTHS_AFTER_NEXT} months "
+                      "after the next release", "releases": periods}
+    write_file(target / "support.json", json.dumps(support_policy, indent=2) + "\n")
+    this = next(p for p in periods if p["version"] == version)
+    notes += ["", "## Support", "", f"Channel `{CHANNEL}`, {support_text(this)}."]
+    if previous and any(p["version"] == previous[1:] for p in periods):
+        earlier = next(p for p in periods if p["version"] == previous[1:])
+        notes.append(f"{previous[1:]} is {support_text(earlier)}.")
     write_file(target / "RELEASE-NOTES.md", "\n".join(notes) + "\n")
     files = sorted(p.name for p in target.iterdir())
     manifest = "".join(f"{hashlib.sha256((target / f).read_bytes()).hexdigest()}  {f}\n" for f in files)
@@ -364,6 +412,7 @@ def main():
     commands.add_parser("notices")
     commands.add_parser("vex")
     commands.add_parser("support")
+    commands.add_parser("versions")
     sbom_parser = commands.add_parser("sbom")
     sbom_parser.add_argument("--output", type=Path)
     log_parser = commands.add_parser("changelog")
@@ -403,6 +452,12 @@ def main():
         report, current = support(inventory(), (ROOT / LICENCES).read_text(), datetime.now(timezone.utc).date().isoformat())
         print(report, end="")
         return 0 if current else 1
+    elif args.command == "versions":
+        periods = support_periods(tagged_releases())
+        if not periods:
+            print("No release tagged yet.")
+        for period in reversed(periods):
+            print(f"{period['version']:<12} {period['released']}  {period['channel']}  {support_text(period)}")
     elif args.command == "changelog":
         print("\n".join(f"- {s}" for s in changelog(args.since or latest_tag())))
     elif args.command == "prepare":

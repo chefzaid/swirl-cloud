@@ -32,7 +32,8 @@ Edit it into upgrade notes before committing when a release needs manual steps.
 | `images.txt` | One pinned image reference per line, for mirroring into an internal registry. |
 | `THIRD_PARTY_NOTICES` | Licence, source and obligations of every SBOM component, from the [licence register](#third-party-licences). |
 | `vex.openvex.json` | OpenVEX 0.2.0 statements for the [vulnerability exceptions](../security.md#vulnerability-triage) valid at the release, each naming the shipped image by digest; an exception for an image the release does not ship stops the bundle. |
-| `RELEASE-NOTES.md` | Commit, date, changes since the previous tag and a component summary. |
+| `RELEASE-NOTES.md` | Commit, date, changes since the previous tag, a component summary and the [support period](#support-periods). |
+| `support.json` | The channel and each release's end of support at the time of the bundle. |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and, with `--sign-key`, an SSH signature (namespace `swirl-cloud-release`). |
 
 `scripts/release.py inventory`, `sbom` and `vex` print the same for the working
@@ -71,6 +72,19 @@ update to another release line. Maintainer and jurisdiction (the maintainer's
 country, or the Linux Foundation for CNCF projects) were recorded from public
 knowledge on 2026-10-27; confirm them against each maintainer's legal notice
 before relying on them in a contract.
+
+## Support periods
+
+Releases have one channel, `stable` (owner's decision, 2026-11-29). A release is
+supported until three months after the next release: it gets security fixes until
+then, and installations should move to the newer release within those three
+months. The latest release has no end date until its successor is tagged.
+
+```bash
+scripts/release.py versions     # each tagged release, its date and end of support
+```
+
+[`SECURITY.md`](../../SECURITY.md) states the same policy.
 
 ## Verify a bundle
 
