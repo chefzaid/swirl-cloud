@@ -84,6 +84,7 @@ bash tests/test-installer-prompts.sh
 bash tests/test-transport-guide.sh
 bash tests/test-installer-settings.sh
 bash tests/test-platform-release.sh
+bash tests/test-control-plane-network.sh
 bash tests/test-host-metrics.sh
 bash tests/test-postgres-dump.sh
 for suite in test-postgres-ha.py test-kafka-ha.py test-vault-unseal.py test-vault-ha.py test-node-fencing.py \
