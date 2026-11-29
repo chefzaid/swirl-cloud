@@ -6,12 +6,13 @@
 Read-only. It lists, for the application as onboarding named it: its Argo CD
 Applications and their namespaces, the hostnames of their Ingresses (the DNS
 records to remove), their volume claims, the Vault paths its External Secrets
-read, its PostgreSQL roles and databases, its Kafka users and topics, and the
-Keycloak clients named after it. It then prints the export to take first and the
+read, its PostgreSQL roles and databases, its Kafka users and topics, its login
+on the application mail relay, and the Keycloak clients named after it. It then prints the export to take first and the
 removal steps in order. Nothing is changed; a source it cannot read is listed as
 not checked. Docs: docs/guides/application-onboarding.md#offboarding.
 """
 import argparse
+import base64
 import json
 from pathlib import Path
 import re
@@ -86,6 +87,14 @@ def kafka(app):
     return found + sorted(f"topic {topic}" for topic in topics.split() if topic.startswith(app + "."))
 
 
+def mail_logins(app):
+    """The application's login on the mail relay (configure-application-data.py --mail)."""
+    found = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "get", "secret", "mail-relay-users",
+                           "--ignore-not-found", "-o", "json") or "{}")
+    users = base64.b64decode(found.get("data", {}).get("SMTPD_SASL_USERS", "")).decode()
+    return sorted(f"login {entry.split(':', 1)[0]}" for entry in users.split(",") if entry.startswith(app + "@"))
+
+
 def keycloak_clients(app):
     script = r'''
 set -eu
@@ -105,9 +114,9 @@ done
 
 def plan(app, sources=None):
     sources = sources or {"applications": applications, "namespaced": namespaced, "postgres": postgres, "kafka": kafka,
-                          "keycloak": keycloak_clients}
+                          "mail": mail_logins, "keycloak": keycloak_clients}
     result = {"application": app, "argocd": [], "hosts": [], "volumes": [], "vault": [], "postgres": [], "kafka": [],
-              "keycloak": [], "not_checked": []}
+              "mail": [], "keycloak": [], "not_checked": []}
 
     def attempt(label, function, *args):
         try:
@@ -119,7 +128,7 @@ def plan(app, sources=None):
     found = attempt("namespaces", sources["namespaced"], {a["namespace"] for a in result["argocd"] if a["namespace"]}, app)
     if found:
         result["hosts"], result["volumes"], result["vault"] = found
-    for key, label in (("postgres", "PostgreSQL"), ("kafka", "Kafka"), ("keycloak", "Keycloak")):
+    for key, label in (("postgres", "PostgreSQL"), ("kafka", "Kafka"), ("mail", "Mail relay"), ("keycloak", "Keycloak")):
         result[key] = attempt(label, sources[key], app) or []
     return result
 
@@ -134,6 +143,7 @@ def render(result):
     lines += section("Vault paths", result["vault"])
     lines += section("PostgreSQL roles and databases", result["postgres"])
     lines += section("Kafka users and topics", result["kafka"])
+    lines += section("Mail relay login", result["mail"])
     lines += section("Keycloak clients", result["keycloak"])
     if result["not_checked"]:
         lines += section("Not checked", result["not_checked"])
@@ -142,7 +152,8 @@ def render(result):
               " project export with its Registry images. Keep them as long as the processing records say.",
               "2. Delete the Argo CD Applications (their resources and namespaces go with them) and the runners.",
               "3. Remove the DNS records above, the Keycloak clients, the Vault paths, the database roles and databases, and the"
-              " Kafka users and topics.",
+              " Kafka users and topics, and the mail relay login (`scripts/configure-application-data.py --config INVENTORY"
+              f" --application {app} --remove-mail`).",
               "4. Archive the GitLab project, then remove its dashboards, probes and alert rules from this repository.",
               "5. Check: `./install.sh --status`, `./install.sh --access-review` and the DNS zone show nothing of it, and"
               " rerun this plan, which should find nothing.", ""]

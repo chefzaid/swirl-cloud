@@ -122,7 +122,7 @@ spec:
               cpu: 300m
               memory: 768Mi
         - name: mongodb-exporter
-          image: docker.io/percona/mongodb_exporter:0.54.0@sha256:934e9db87e85e0fa63654e73c3504845993a254e898783ca905e65a68848b5a4
+          image: docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

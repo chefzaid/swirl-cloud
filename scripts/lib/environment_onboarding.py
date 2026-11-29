@@ -32,7 +32,11 @@ def repository_permitted(patterns, repository):
 
 def validate_declaration(contract):
     from repository_onboarding import OnboardingError
-    declaration = contract.get("deployment")
+    declaration = dict(contract.get("deployment") or {})
+    # Mail is opt-in (TODO §28): "mail": true asks for the application relay in prod.
+    mail = declaration.pop("mail", False)
+    if not isinstance(mail, bool):
+        raise OnboardingError('"mail" must be true or false')
     if declaration != {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
                        "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}:
         raise OnboardingError("Version 2 requires the shared environment inventory, int default and scoped Postgres/Redis/Kafka services")
@@ -240,8 +244,9 @@ class EnvironmentOnboarding:
             settings = json.loads((self.checkout.root / f"infra/environments/{env}/settings.json").read_text())
             database = settings.get("databaseName", self.name.replace("-", "_") + "_" + env)
             adopt = [] if database == self.name.replace("-", "_") + "_" + env else ["--adopt-existing-database", database]
+            mail = ["--mail"] if contract["deployment"].get("mail") is True else []
             self.invoke("configure-application-data.py", "--config", str(self.checkout.root / contract["deployment"]["inventory"]),
-                        "--environment", env, "--application", self.name, *adopt)
+                        "--environment", env, "--application", self.name, *adopt, *mail)
             client.provision(contract, checkout)
 
     def publish_dns(self, contract):

@@ -120,6 +120,8 @@ def resource_wiring(resources):
         # configure-application-data.py owns this persistent Secret; its guarded
         # preparation must complete before the opt-in Redis auth profile runs.
         ("Secret", "infra", "application-redis-auth"): {"data": {"auth": "fixture", "users.acl": "fixture"}},
+        # configure-application-data.py --mail owns the relay's logins (optional until then).
+        ("Secret", "infra", "mail-relay-users"): {"data": {"SMTPD_SASL_USERS": "fixture", "sender_login_maps": "fixture"}},
         # The separately installed Traefik chart owns this entrypoint middleware.
         ("Middleware", "infra", "forwarded-headers"): {},
         ("ConfigMap", "infra", "ingress-proxy-trust"): {"data": {"trustedIPs": "fixture-edge-cidrs"}},

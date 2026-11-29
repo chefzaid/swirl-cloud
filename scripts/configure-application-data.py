@@ -210,6 +210,81 @@ def provision_database(api, spec):
         raise ServiceError("The scoped PostgreSQL credential could not authenticate to its database")
 
 
+MAIL_SECRET = "mail-relay-users"
+MAIL_LOGIN = re.compile(r"[a-z][a-z0-9-]{0,30}@[a-z0-9.-]+\Z")
+MAIL_PASSWORD = re.compile(r"[A-Za-z0-9_-]{32,}\Z")
+
+
+def mail_settings(spec, domain, zone):
+    """What the application's Vault mail path holds: the relay in prod, with a
+    login that may send only as <application>@<domain>; the mail catcher in int
+    and uat, which forwards nothing."""
+    sender = f"{spec['application']}@{domain}"
+    if spec["environment"] == "prod":
+        return {"host": f"mail-relay.{zone}", "port": "587", "tls": "none", "username": sender, "from_address": sender}
+    return {"host": f"mailpit.{zone}", "port": "1025", "tls": "none", "username": spec["environment"],
+            "from_address": sender, "password": ""}
+
+
+def mail_users(current):
+    """{login: password} from the relay's Secret, refusing anything malformed."""
+    if not current:
+        return {}
+    try:
+        text = base64.b64decode(current["data"].get("SMTPD_SASL_USERS", ""), validate=True).decode()
+        users = {}
+        for entry in filter(None, text.split(",")):
+            login, _, password = entry.partition(":")
+            if not MAIL_LOGIN.fullmatch(login) or not MAIL_PASSWORD.fullmatch(password) or login in users:
+                raise ValueError()
+            users[login] = password
+        return users
+    except (KeyError, ValueError, UnicodeError):
+        raise ServiceError("The mail relay's login Secret is malformed; preserve it and recover explicitly") from None
+
+
+def mail_secret(users, current=None):
+    """The relay's logins and, for Postfix, each login's only allowed sender (itself)."""
+    metadata = {"name": MAIL_SECRET, "namespace": "infra"}
+    if current and current.get("metadata", {}).get("resourceVersion"):
+        metadata["resourceVersion"] = current["metadata"]["resourceVersion"]
+    ordered = sorted(users)
+    return {"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "type": "Opaque",
+            "stringData": {"SMTPD_SASL_USERS": ",".join(f"{login}:{users[login]}" for login in ordered),
+                           "sender_login_maps": "".join(f"{login} {login}\n" for login in ordered)}}
+
+
+def provision_mail(api, spec, domain, zone):
+    expected = mail_settings(spec, domain, zone)
+    path = f"apps/{spec['application']}/{spec['environment']}/mail"
+    if spec["environment"] != "prod":
+        stored, version = Services._kv_get(api, path)
+        if stored != expected:
+            Services._kv_write(api, path, expected, version)
+        return expected
+    value = credentials(api, path, expected)
+    current = kubectl("-n", "infra", "get", "secret", MAIL_SECRET, "--ignore-not-found", "-o", "json")
+    users = mail_users(current or None)
+    if users.get(value["username"]) != value["password"]:
+        users[value["username"]] = value["password"]
+        apply(mail_secret(users, current or None))
+        # Postfix reads its logins at start.
+        run(["kubectl", "-n", "infra", "rollout", "restart", "deployment/mail-relay"])
+    return value
+
+
+def remove_mail(application):
+    """Drop the application's relay login, for offboarding; its Vault paths go with the others."""
+    current = kubectl("-n", "infra", "get", "secret", MAIL_SECRET, "--ignore-not-found", "-o", "json")
+    users = mail_users(current or None)
+    remaining = {login: password for login, password in users.items() if not login.startswith(application + "@")}
+    if remaining == users:
+        return False
+    apply(mail_secret(remaining, current))
+    run(["kubectl", "-n", "infra", "rollout", "restart", "deployment/mail-relay"])
+    return True
+
+
 def resp(*parts):
     return f"*{len(parts)}\r\n" + "".join(f"${len(part.encode())}\r\n{part}\r\n" for part in parts)
 
@@ -354,6 +429,9 @@ def main():
     parser.add_argument("--output-values", type=Path, help="Write the public auth profile with broker endpoints from this inventory")
     parser.add_argument("--legacy-clients-migrated", action="store_true")
     parser.add_argument("--check", "--check-ready", action="store_true", dest="check")
+    parser.add_argument("--mail", action="store_true",
+                        help="Also provision mail settings (the application relay in prod, Mailpit in int and uat)")
+    parser.add_argument("--remove-mail", action="store_true", help="Remove the application's mail relay login (offboarding)")
     args = parser.parse_args()
     inventory = load_inventory(args.config, allow_partial=True)
     if args.output_values and not args.prepare_auth:
@@ -366,6 +444,12 @@ def main():
         raise ServiceError("The selected kubeconfig is not the inventory's shared platform")
     if inventory["platform"]["services"]["kafka"].get("securityProtocol") != "SASL_PLAINTEXT":
         raise ServiceError("The managed Kafka listener requires SASL_PLAINTEXT inside the shared cluster or registered encrypted transport")
+    if args.remove_mail:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", args.application):
+            raise ServiceError("Use the application's DNS label")
+        print(f"Removed {args.application}'s mail relay login." if remove_mail(args.application)
+              else f"{args.application} has no mail relay login.")
+        return
     services = Services(None, kubectl, {"APPLICATION_NAME": args.application,
                         "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:
@@ -406,7 +490,10 @@ def main():
         provision_database(api, spec)
         provision_redis(api, spec, admin["password"])
         provision_kafka(api, spec)
-        print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}.")
+        if args.mail:
+            provision_mail(api, spec, inventory["platform"]["domain"], inventory["platform"]["internalDomain"])
+        print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
+              f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}.")
 
 
 if __name__ == "__main__":

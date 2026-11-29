@@ -378,6 +378,18 @@ administrator passwords with
 [the rotation helper](#rotate-local-administrator-passwords); application and
 registry credentials rotate through their onboarding flows.
 
+The same ages are in Grafana (**Compliance Evidence**, *Credential ages*), from
+the `credential-age` exporter in `infra`. It signs in to Vault with its own
+service account (a Vault-only token, no Kubernetes API access) through the
+`credential-age` role, whose policy allows `list` and `read` on
+`secret/metadata/*` and nothing else, so it can see when a secret was written
+but never its value. It refreshes hourly and publishes
+`swirl_cloud_vault_secret_last_written_timestamp_seconds` and
+`swirl_cloud_vault_secret_version` per path. No age limit is set (owner's
+decision, 2026-11-29), so nothing alerts. `scripts/configure-vault.sh` creates
+the role and policy; on an existing installation run it once
+(`./scripts/configure-vault.sh infra`) for the exporter to sign in.
+
 ## Vulnerability triage
 
 `TrivyNewCriticalVulnerability` fires when a running image gains critical

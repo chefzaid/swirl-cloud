@@ -289,6 +289,22 @@ vault_cmd_auth "$root_token" write auth/kubernetes/role/external-secrets-role \
   policies=external-secrets-policy \
   ttl=24h >/dev/null
 
+# Credential ages for Prometheus (k8s/platform/credential-age.yaml): KV metadata
+# only, never a value (owner's decision, 2026-11-29).
+cat <<'EOF' | vault_stdin_auth "$root_token" policy write credential-age-policy >/dev/null
+path "secret/metadata/*" {
+  capabilities = ["list", "read"]
+}
+EOF
+
+vault_cmd_auth "$root_token" write auth/kubernetes/role/credential-age \
+  bound_service_account_names=credential-age \
+  bound_service_account_namespaces="$NAMESPACE" \
+  audience=vault \
+  policies=credential-age-policy \
+  token_ttl=5m \
+  token_max_ttl=15m >/dev/null
+
 postgres_default_username="${POSTGRES_DEFAULT_USERNAME:-admin}"
 postgres_default_password="${POSTGRES_DEFAULT_PASSWORD:-}"
 postgres_secret="$(kubectl get secret postgres-secret -n "$NAMESPACE" --ignore-not-found -o json)"

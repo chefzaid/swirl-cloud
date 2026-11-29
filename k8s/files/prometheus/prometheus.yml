@@ -183,6 +183,11 @@ scrape_configs:
     static_configs:
       - targets: [signin-probe.__INTERNAL_DNS_ZONE__:9464]
 
+  - job_name: credential-age
+    scrape_interval: 5m
+    static_configs:
+      - targets: [credential-age.__INTERNAL_DNS_ZONE__:9465]
+
   - job_name: argocd
     kubernetes_sd_configs:
       - role: pod

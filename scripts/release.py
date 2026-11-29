@@ -59,9 +59,13 @@ def git(*args, **kwargs):
 
 
 def files_at(ref):
-    """Text of tracked files at a ref, or of the working tree when ref is None."""
-    paths = [p for p in git("ls-tree", "-r", "--name-only", ref or "HEAD").splitlines()
-             if p.endswith((".yaml", ".yml", ".env")) and not p.startswith("k8s/charts/")]
+    """Text of tracked files at a ref, or of the working tree when ref is None (new files
+    not yet committed included, so validation sees an image before its first commit)."""
+    listing = (git("ls-tree", "-r", "--name-only", ref) if ref else
+               git("ls-files", "--cached", "--others", "--exclude-standard"))
+    paths = [p for p in sorted(set(listing.splitlines()))
+             if p.endswith((".yaml", ".yml", ".env")) and not p.startswith("k8s/charts/")
+             and (ref or (ROOT / p).is_file())]
     for path in paths:
         yield path, (git("show", f"{ref}:{path}") if ref else (ROOT / path).read_text())
 

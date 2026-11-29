@@ -1,0 +1,201 @@
+# Application mail relay (TODO §28, owner's decision 2026-11-29): Postfix accepts
+# submissions from production applications, each with its own login whose only
+# allowed sender is its own address, and forwards them to the platform relay in
+# Vault infra/smtp. scripts/configure-application-data.py owns the logins
+# (Secret mail-relay-users, from Vault apps/<app>/prod/mail) and restarts the
+# relay when they change. int and uat use the mail catcher instead. See
+# docs/guides/platform-mail.md#application-mail.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mail-relay
+  namespace: infra
+  labels:
+    app: mail-relay
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mail-relay
+  template:
+    metadata:
+      labels:
+        app: mail-relay
+    spec:
+      priorityClassName: platform-background
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postfix
+          image: docker.io/boky/postfix:5.2.1-alpine@sha256:f88cc3667ca4f48e0f96edc63fb1689b8f47430724b383938908449d17aa060b
+          # The upstream login comes from the platform mail Secret; Postfix wants
+          # it as RELAYHOST_*, and implicit TLS (port 465) as wrapper mode.
+          command:
+            - /tini
+            - --
+            - /bin/sh
+            - -ceu
+            - |
+              if [ "${PLATFORM_MAIL_ENABLED:-false}" != true ] || [ -z "${PLATFORM_MAIL_HOST:-}" ]; then
+                echo 'Platform mail is off (Vault infra/smtp); the application relay waits for it.' >&2
+                exec sleep 2147483647
+              fi
+              [ "${PLATFORM_MAIL_TLS:-ssl}" != ssl ] || export POSTFIX_smtp_tls_wrappermode=yes
+              export RELAYHOST="[$PLATFORM_MAIL_HOST]:$PLATFORM_MAIL_PORT"
+              export RELAYHOST_USERNAME="$PLATFORM_MAIL_USERNAME" RELAYHOST_PASSWORD="$PLATFORM_MAIL_PASSWORD"
+              unset PLATFORM_MAIL_PASSWORD
+              exec /scripts/run.sh
+          env:
+            - name: ALLOWED_SENDER_DOMAINS
+              value: __PUBLIC_DOMAIN__
+            - name: POSTFIX_myhostname
+              value: mail-relay.__INTERNAL_DNS_ZONE__
+            # Nothing is trusted by address: every client signs in.
+            - name: POSTFIX_mynetworks
+              value: 127.0.0.0/8
+            - name: POSTFIX_smtpd_relay_restrictions
+              value: permit_sasl_authenticated,reject
+            # A login may send only as the address mapped to it.
+            - name: POSTFIX_smtpd_sender_login_maps
+              value: texthash:/etc/swirl-cloud/mail-relay/sender_login_maps
+            - name: POSTFIX_smtpd_sender_restrictions
+              value: reject_sender_login_mismatch,reject_unauthenticated_sender_login_mismatch,permit_sasl_authenticated,reject
+            # Inside the cluster, like Kafka's SASL_PLAINTEXT listener; the
+            # NetworkPolicy admits only the production applications namespace.
+            - name: POSTFIX_smtpd_tls_auth_only
+              value: "no"
+            - name: POSTFIX_smtp_tls_security_level
+              value: encrypt
+            - name: POSTFIX_message_size_limit
+              value: "26214400"
+            - name: POSTFIX_smtpd_client_message_rate_limit
+              value: "120"
+            - name: PLATFORM_MAIL_ENABLED
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_ENABLED
+            - name: PLATFORM_MAIL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_HOST
+            - name: PLATFORM_MAIL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_PORT
+            - name: PLATFORM_MAIL_TLS
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_TLS
+            - name: PLATFORM_MAIL_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_USERNAME
+            - name: PLATFORM_MAIL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: platform-mail
+                  key: PLATFORM_MAIL_PASSWORD
+            - name: SMTPD_SASL_USERS
+              valueFrom:
+                secretKeyRef:
+                  name: mail-relay-users
+                  key: SMTPD_SASL_USERS
+                  optional: true
+          ports:
+            - name: submission
+              containerPort: 587
+          readinessProbe:
+            tcpSocket: {port: submission}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            # Postfix's master runs as root and drops to the postfix user.
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID", "NET_BIND_SERVICE", "KILL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          volumeMounts:
+            - name: users
+              mountPath: /etc/swirl-cloud/mail-relay
+              readOnly: true
+      volumes:
+        - name: users
+          secret:
+            secretName: mail-relay-users
+            optional: true
+            items:
+              - {key: sender_login_maps, path: sender_login_maps}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mail-relay
+  namespace: infra
+  labels:
+    app: mail-relay
+spec:
+  selector:
+    app: mail-relay
+  ports:
+    - name: submission
+      port: 587
+      targetPort: submission
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mail-relay
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app: mail-relay
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Production applications only; int and uat use the mail catcher.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: apps
+      ports:
+        - {protocol: TCP, port: 587}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The provider's submission ports (implicit TLS or STARTTLS), outside the cluster.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 465}
+        - {protocol: TCP, port: 587}

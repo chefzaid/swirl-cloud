@@ -152,7 +152,35 @@ Mailpit accepts every message for any recipient and forwards nothing. Read them 
 Production keeps the relay. It makes no outside calls: its version check is off
 and it blocks remote styles and fonts in messages.
 
-## Where the password lives
+## Application mail
+
+Production applications send through the platform's own relay, `mail-relay` in
+`infra` (Postfix), never with the platform's provider login (owner's decision,
+2026-11-29). Each application that declares `"mail": true` in its
+[onboarding contract](application-onboarding.md#shared-platform-contract-version-2)
+gets one login, and that login may send only as `<application>@<your domain>`:
+Postfix refuses any other sender address, and any client that has not signed in.
+The relay forwards to the provider configured above, over TLS.
+
+Onboarding writes the settings to Vault `apps/<app>/<env>/mail`:
+
+| Field | `prod` | `int`, `uat` |
+| --- | --- | --- |
+| `host` | `mail-relay.<internal zone>` | `mailpit.<internal zone>` |
+| `port` | `587` | `1025` |
+| `tls` | `none` (inside the cluster, like Kafka's listener) | `none` |
+| `username`, `password` | the application's own login | the environment's name, no password |
+| `from_address` | `<application>@<your domain>` | the same, so messages look alike |
+
+So the application reads the same keys in every environment and never needs to
+know which is real. Only the production `apps` namespace reaches the relay
+(NetworkPolicy), and the relay reaches only the provider's ports 465 and 587.
+The logins live in Vault and in the Secret `infra/mail-relay-users`, which
+`scripts/configure-application-data.py` maintains; adding a login restarts the
+relay. A message refused by the provider stays in the relay's queue until it is
+delivered or expires, and the queue is lost if the pod restarts. The relay waits,
+doing nothing, while platform mail is off.
+
 
 Vault `infra/smtp` is the source. External Secrets copies it into the
 `platform-mail` Secrets in `infra` and `corp` and the rendered `alertmanager-config`

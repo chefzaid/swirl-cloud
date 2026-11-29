@@ -29,13 +29,23 @@ class OffboardingPlan(unittest.TestCase):
         sources = {"applications": lambda app: [{"name": "shop-prod", "namespace": "apps-shop-prod", "repository": "r"}],
                    "namespaced": lambda namespaces, app: (["shop.example.com"], ["apps-shop-prod/data (5Gi)"], ["apps/shop/prod/database"]),
                    "postgres": lambda app: ["database shop_prod", "role shop_prod"], "kafka": broken,
-                   "keycloak": lambda app: ["staff: shop-prod"]}
+                   "mail": lambda app: ["login shop@example.com"], "keycloak": lambda app: ["staff: shop-prod"]}
         result = plan.plan("shop", sources)
         self.assertEqual(["Kafka: Kafka is not running"], result["not_checked"])
         text = plan.render(result)
-        for expected in ("- shop.example.com", "- apps/shop/prod/database", "- role shop_prod", "- staff: shop-prod", "## Not checked"):
+        for expected in ("- shop.example.com", "- apps/shop/prod/database", "- role shop_prod", "- staff: shop-prod", "## Not checked",
+                         "- login shop@example.com", "--remove-mail"):
             self.assertIn(expected, text)
         self.assertIn("Read-only inventory; nothing was changed.", text)
+
+    def test_mail_logins_match_only_the_application(self):
+        import base64
+        users = "shop@example.com:" + "a" * 40 + ",shopping@example.com:" + "b" * 40
+        secret = '{"data": {"SMTPD_SASL_USERS": "%s"}}' % base64.b64encode(users.encode()).decode()
+        with mock.patch.object(plan, "run", return_value=secret):
+            self.assertEqual(["login shop@example.com"], plan.mail_logins("shop"))
+        with mock.patch.object(plan, "run", return_value=""):
+            self.assertEqual([], plan.mail_logins("shop"), "no relay Secret yet")
 
     def test_postgres_prefix_matches_underscores_literally(self):
         captured = {}

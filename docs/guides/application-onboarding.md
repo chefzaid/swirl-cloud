@@ -37,8 +37,12 @@ partitions a second. A throttled client slows down rather than fails; size bulk
 loads within these rates. Existing environments get the quotas when onboarding
 next runs for them.
 
-In `int` and `uat`, an application that sends email points its SMTP settings at
-the [mail catcher](platform-mail.md#non-production-mail), never at a real relay.
+An application that sends email adds `"mail": true` to `deployment`. Onboarding
+then writes its SMTP settings to Vault `apps/<app>/<env>/mail` for every
+environment: in `prod` a login on the platform's application relay that may send
+only as `<app>@<domain>`, in `int` and `uat` the
+[mail catcher](platform-mail.md#non-production-mail), never a real relay
+([application mail](platform-mail.md#application-mail)).
 An application sets `priorityClassName` on its pods per environment: `production`
 in `prod`, `preproduction` in `uat` and `integration` in `int`
 ([workload priorities](../operations.md#node-memory-and-eviction)). Without one,
@@ -193,10 +197,12 @@ Before removing an application, list everything the platform holds for it:
 It is read-only. It lists the application's Argo CD Applications and namespaces,
 the public hostnames of their Ingresses (the DNS records to remove), their
 volumes, the Vault paths its External Secrets read, its PostgreSQL roles and
-databases, its Kafka users and topics, and the Keycloak clients named after it,
+databases, its Kafka users and topics, its [mail relay](platform-mail.md#application-mail)
+login, and the Keycloak clients named after it,
 then the order to follow: export the data first, delete the Argo CD
 Applications, remove the DNS records, clients, paths, roles, databases, users and
-topics, archive the GitLab project, and check that `--status`, the access review
+topics, the mail relay login (`scripts/configure-application-data.py --config
+INVENTORY --application shop --remove-mail`), archive the GitLab project, and check that `--status`, the access review
 and the DNS zone show nothing left. A source it cannot read is listed as not
 checked and the command exits 1. Rerun it at the end: it should find nothing.
 The removal itself is not automated yet.

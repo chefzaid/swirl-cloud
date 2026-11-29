@@ -130,6 +130,15 @@ components:
     support_source: https://github.com/axllent/mailpit/releases
     customer_use: allowed
     obligations: Keep the copyright and permission notice in copies.
+  - name: docker.io/boky/postfix
+    licence: MIT AND IPL-1.0 AND EPL-2.0
+    source: https://github.com/bokysan/docker-postfix
+    maintainer: Bojan Čekrlić (bokysan) and the Postfix project
+    jurisdiction: Unknown (individual maintainer)
+    end_of_life: latest-only
+    support_source: https://github.com/bokysan/docker-postfix/releases
+    customer_use: allowed
+    obligations: Keep the image's MIT notice and Postfix's IPL-1.0/EPL-2.0 notices; the image is used unmodified.
   - name: docker.io/clamav/clamav
     licence: GPL-2.0-only
     source: https://github.com/Cisco-Talos/clamav
