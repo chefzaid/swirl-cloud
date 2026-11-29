@@ -121,6 +121,28 @@ data:
           + "Confirm who used it and why, then change its password." }];
     }
 
+    // Vault's root token (the installer's bootstrap token) bypasses single sign-on
+    // and just-in-time grants too. Automation uses it only from inside the Vault
+    // pod (kubectl exec or port-forward, both arriving over loopback), so a root
+    // request from any other address, through the ingress for instance, is a person.
+    const LOOPBACK = /^(127\.|::1$|localhost$)/;
+    async function vaultRootTokenUsed() {
+      const result = await search("kubernetes-logs-v2-*", { size: 50, sort: [{ "@timestamp": "asc" }],
+        query: { bool: { filter: [{ term: { "kubernetes.container_name": "vault" } },
+                                  { range: { "@timestamp": { gte: minutes(15) } } },
+                                  { match_phrase: { log: "display_name root" } }] } } });
+      const uses = (result.hits?.hits || []).map((hit) => hit._source).filter((line) => line.type === "request"
+        && line.auth?.display_name === "root" && !LOOPBACK.test(String(line.request?.remote_address ?? "127.0.0.1")));
+      if (!uses.length) return [];
+      const sources = [...new Set(uses.map((line) => line.request.remote_address))];
+      const paths = [...new Set(uses.map((line) => line.request?.path).filter(Boolean))].slice(0, 5);
+      return [{ alertname: "EmergencyAccountUsed", severity: "critical", user: "vault-root-token",
+        summary: "Someone used Vault's root token",
+        description: `The root token made ${uses.length} request(s) from ${sources.join(", ")} `
+          + `(${paths.join(", ") || "unknown paths"}); automation uses it only inside the Vault pod. `
+          + "Confirm who used it and why, then rotate it (docs/security.md, recovery credentials)." }];
+    }
+
     async function rbacChangedOutsideGitOps() {
       const result = await search("kubernetes-audit-*", { size: 0,
         query: { bool: {
@@ -399,7 +421,7 @@ data:
 
     const findings = [];
     const failures = [];
-    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
+    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
                         endTimedAccess, sshBruteForceThenSuccess, sudoByNewUser, malwareDetected]) {
       try {
         findings.push(...await rule());

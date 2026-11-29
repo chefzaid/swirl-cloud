@@ -546,6 +546,15 @@ grants. Find who used it and why (Keycloak's master realm events show the
 address); if nobody can explain it, treat it as an incident, rotate the password
 (`scripts/rotate-local-admin-passwords.sh`) and review the admin events since.
 
+With `user=vault-root-token`, Vault's root token was used from outside the Vault
+pod (the description names the address and paths; the Traefik pod's address
+means through the public Vault host). Vault's audit log
+(`kubectl -n infra logs vault-0 | grep '"display_name":"root"'`, or Kibana on
+`kubernetes-logs-v2-*`) shows every request. If nobody can explain it, treat it as
+an incident: generate a new root token, revoke the old one, replace
+`/var/lib/swirl-cloud/vault-bootstrap-token` on every control plane
+(`scripts/sync-vault-recovery.sh`) and export a new recovery kit.
+
 ### NewPlatformAdministrator
 
 A user joined `platform-admins` in the platform realm or got `admin` in the master

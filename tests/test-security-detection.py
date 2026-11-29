@@ -68,6 +68,12 @@ MOCK = textwrap.dedent("""\
           }
           return reply(200, { hits: { hits: [] }, aggregations: { found: { buckets: [...groups.values()] } } });
         }
+        if (index === "kubernetes-logs-v2-*" && body.size) {
+          // Vault's audit lines, from its container only.
+          const container = body.query.bool.filter[0].term["kubernetes.container_name"];
+          const hits = (fixture.vault || []).filter((line) => line.kubernetes.container_name === container);
+          return reply(200, { hits: { hits: hits.map((line) => ({ _source: line })) } });
+        }
         if (index === "identity-audit-*" && body.size) {
           // Term filters and must_not terms on the fixture's identity events.
           const value = (event, path) => path.split(".").reduce((node, key) => node?.[key], event);
@@ -123,7 +129,7 @@ def sudo(timestamp, user, host="node-1"):
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required")
 class SecurityDetectionTest(unittest.TestCase):
-    def run_detection(self, journal, state=None, stored=(), identity=(), grants=None, scans=(), pods=None, extra_env=None):
+    def run_detection(self, journal, state=None, stored=(), identity=(), grants=None, scans=(), pods=None, extra_env=None, vault=()):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         documents = yaml.safe_load_all((ROOT / "k8s/platform/security-detection.yaml").read_text())
         script = next(d for d in documents if d and d["kind"] == "ConfigMap")["data"]["detect.mjs"]
@@ -131,7 +137,7 @@ class SecurityDetectionTest(unittest.TestCase):
         (directory / "smtp.mjs").write_text((ROOT / "k8s/files/smtp.mjs").read_text())
         (directory / "mock.mjs").write_text(MOCK)
         fixture = {"now": NOW, "journal": journal, "state": state or {}, "stored": list(stored), "identity": list(identity),
-                   "scans": list(scans), "pods": pods or {}}
+                   "scans": list(scans), "pods": pods or {}, "vault": list(vault)}
         if grants is not None:
             fixture["grants"] = grants
         (directory / "fixture.json").write_text(json.dumps(fixture))
@@ -184,6 +190,20 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertFalse([alert for alert in alerts if alert[0] == "EmergencyAccountUsed"])
         alerts, _ = self.run_detection([], identity=quiet + [login("security-admin-console")])
         self.assertEqual({("EmergencyAccountUsed", "admin")}, {alert for alert in alerts if alert[0] == "EmergencyAccountUsed"})
+
+    def test_vault_root_token_used_from_outside_the_pod(self):
+        def audit(address, name="root", kind="request", path="secret/data/infra/keycloak"):
+            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"container_name": "vault"}, "type": kind,
+                    "auth": {"display_name": name, "policies": [name]}, "request": {"remote_address": address, "path": path}}
+        automation = [audit("127.0.0.1"), audit("::1"), audit("10.42.0.9", name="kubernetes-infra-external-secrets"),
+                      audit("10.42.0.9", kind="response")]
+        alerts, _ = self.run_detection([], vault=automation)
+        self.assertFalse([alert for alert in alerts if alert[1] == "vault-root-token"], "automation raises nothing")
+        alerts, _ = self.run_detection([], vault=automation + [audit("10.42.0.17", path="sys/policies/acl")])
+        self.assertIn(("EmergencyAccountUsed", "vault-root-token"), alerts)
+        finding = next(f for f in self.findings if f.get("user") == "vault-root-token")
+        self.assertIn("10.42.0.17", finding["description"])
+        self.assertIn("sys/policies/acl", finding["description"])
 
     def test_malware_found_names_the_sending_pod(self):
         def scan(minute, result, signature=None, address="10.42.0.31", category="malware"):
