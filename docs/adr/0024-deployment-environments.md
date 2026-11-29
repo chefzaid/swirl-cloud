@@ -41,6 +41,7 @@ isolation without duplicating platform services.
 Local environments share the cluster's outages and capacity. Local `prod` has no
 environment quota and shares its namespace, and so its ingress boundary, with the
 single-environment applications. Redis key names are
-visible across environments through `KEYS`/`SCAN`. Remote clusters lack central
+visible across environments through `KEYS`/`SCAN`; the owner accepted this on
+2026-11-29, so key names must not hold secrets or personal data. Remote clusters lack central
 telemetry and support one control plane per target. Legacy `apps` workloads keep
 anonymous access until migrated.

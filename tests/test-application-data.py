@@ -131,6 +131,22 @@ class DataContract(unittest.TestCase):
             with self.assertRaisesRegex(data.ServiceError, "malformed"):
                 data.redis_secret("a" * 40, current)
 
+    def test_redis_users_see_other_key_names_only_under_the_documented_rule(self):
+        # Owner's decision (2026-11-29): environments share one Redis, and KEYS/SCAN
+        # may list other environments' key names, which must hold no secrets or
+        # personal data. Values stay behind the key prefix.
+        rules = data.redis_acl_user("swirl_demo_app_int", "p" * 40, "swirl_demo_app:int:").split()
+        self.assertIn("~swirl_demo_app:int:*", rules)
+        self.assertEqual(["~swirl_demo_app:int:*"], [r for r in rules if r.startswith("~")], "one key prefix only")
+        self.assertIn("-@all", rules)
+        self.assertTrue({"+keys", "+scan"} <= set(rules))
+        for command in ("+@all", "+flushall", "+flushdb", "+config", "+acl", "+debug", "+eval", "+@admin", "+@dangerous"):
+            self.assertNotIn(command, rules)
+        self.assertNotIn("allkeys", rules)
+        self.assertNotIn("&*", rules)
+        guide = (ROOT / "docs/guides/application-onboarding.md").read_text()
+        self.assertIn("key names must not hold secrets or personal data", " ".join(guide.split()))
+
     def test_kafka_acl_includes_dlt_and_groups_without_wildcard_cluster_access(self):
         commands = data.kafka_acls(data.identity("swirl-demo-app", "uat"))
         self.assertIn("--resource-pattern-type", commands[0])
