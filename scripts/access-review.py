@@ -5,28 +5,37 @@ Collects, read-only, every Keycloak user with groups, effective roles and last
 recorded login (all realms); every GitLab user with administrator flag, 2FA,
 last activity and group/project memberships; Kubernetes subjects bound to
 cluster-admin, admin or edit; Argo CD role mappings and local accounts; and the
-local break-glass administrator accounts; and Vault's sign-in roles with the
-groups or service accounts they admit and the policies they grant. Findings flag administrators, disabled
-or blocked accounts that keep access, accounts without recent activity, missing
-two-factor authentication and non-system cluster-admin bindings.
+local break-glass administrator accounts; Vault's sign-in roles with the
+groups or service accounts they admit and the policies they grant; and every
+Grafana account with its organization role, server-administrator flag and last
+visit. Findings flag administrators, disabled or blocked accounts that keep
+access, accounts without recent activity, missing two-factor authentication,
+non-system cluster-admin bindings and local Grafana accounts outside SSO.
 
 Owners mark each identity Keep or Revoke in the Markdown or CSV sheet and sign
 it; the signed sheet is the review evidence (docs/guides/compliance-evidence.md).
 With --output-dir it also writes one sheet per access group of the platform
 realm for the group's owner (config/access-owners.yaml), with each member's
 time-limited grant (approver, end) or permanent membership.
-Keycloak and GitLab are queried with their own in-pod administrator tools, so
-this command never reads Kubernetes Secrets.
+Keycloak and GitLab are queried with their own in-pod administrator tools.
+The one Kubernetes Secret read is grafana-admin-secret: Grafana's image has no
+shell, so its admin API is called through a short kubectl port-forward with
+that login, which is never printed or stored.
 """
 import argparse
+import base64
+from contextlib import contextmanager
 import csv
 from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
 from pathlib import Path
+import re
+import select
 import subprocess
 import sys
+import urllib.request
 
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 INACTIVE_DAYS = 90
@@ -219,6 +228,60 @@ def argocd():
     return identities, settings.get("admin.enabled", "true") != "false", default
 
 
+@contextmanager
+def port_forward(target, port, namespace="infra", timeout=30):
+    """A local URL to a Service for the duration of the block (Grafana's image has no shell to exec into)."""
+    process = subprocess.Popen(["kubectl", "-n", namespace, "port-forward", "--address", "127.0.0.1", target, f":{port}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        ready, _, _ = select.select([process.stdout], [], [], timeout)
+        match = re.search(r"Forwarding from 127\.0\.0\.1:(\d+) ", process.stdout.readline() if ready else "")
+        if not match:
+            raise RuntimeError(f"kubectl port-forward {target} did not start")
+        yield f"http://127.0.0.1:{match.group(1)}"
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+def grafana_get(base, path, password):
+    request = urllib.request.Request(base + path, headers={
+        "Authorization": "Basic " + base64.b64encode(f"admin:{password}".encode()).decode(), "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def grafana(now, get=grafana_get, forward=port_forward):
+    """Grafana's accounts with their organization role and server-administrator flag, from its admin API."""
+    secret = kubectl_json("-n", "infra", "get", "secret", "grafana-admin-secret")
+    password = base64.b64decode(secret["data"]["GF_SECURITY_ADMIN_PASSWORD"]).decode()
+    with forward("svc/grafana", 3000) as base:
+        users = get(base, "/api/users/search?perpage=1000&page=1", password)["users"]
+        roles = {u["userId"]: u["role"] for u in get(base, "/api/org/users", password)}
+    identities = []
+    for user in users:
+        seen = (user.get("lastSeenAt") or "")[:10]
+        # Grafana reports an account never seen as seen in 2013 or later than its age; keep real dates only.
+        try:
+            seen_on = datetime.fromisoformat(seen).replace(tzinfo=timezone.utc) if seen else None
+        except ValueError:
+            seen_on = None
+        if seen_on and seen_on.year < 2020:
+            seen, seen_on = "", None
+        role = roles.get(user["id"], "none")
+        labels = user.get("authLabels") or []
+        server_admin = bool(user.get("isAdmin"))
+        local = not labels
+        identities.append({
+            "system": "Grafana", "scope": "organization", "identity": user["login"], "email": user.get("email", ""),
+            "active": not user.get("isDisabled"), "created": "", "admin": server_admin or role == "Admin", "groups": [],
+            "roles": [role] + (["server administrator"] if server_admin else []),
+            "access": role + (", server administrator" if server_admin else "") + (", local account" if local else ""),
+            "last_activity": seen, "grafana_local": local and user["login"] != "admin",
+            "inactive": bool(seen_on) and seen_on < now - timedelta(days=INACTIVE_DAYS)})
+    return identities
+
+
 def findings(review):
     found = []
     for item in review["identities"]:
@@ -230,6 +293,8 @@ def findings(review):
         if item["system"] == "GitLab" and item["active"] and not item.get("two_factor") and not review["gitlab_requires_2fa"]:
             found.append(f"{label} has no two-factor authentication and GitLab does not require it"
                          f"{' (administrator)' if item['admin'] else ''}.")
+        if item["system"] == "Grafana" and item.get("grafana_local") and item["active"]:
+            found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
         if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
             found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
     if review["argocd_admin_enabled"]:
@@ -341,7 +406,8 @@ def main():
     print("Collecting identities (GitLab takes about a minute)...", file=sys.stderr)
     review["keycloak_realms"] = {}
     for name, collect in (("Keycloak", lambda: keycloak(now)), ("GitLab", lambda: gitlab(now)),
-                          ("Kubernetes", lambda: (None, kubernetes())), ("Argo CD", argocd)):
+                          ("Kubernetes", lambda: (None, kubernetes())), ("Argo CD", argocd),
+                          ("Grafana", lambda: (None, grafana(now)))):
         try:
             result = collect()
         except (RuntimeError, OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:

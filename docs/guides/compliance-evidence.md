@@ -124,12 +124,18 @@ The review lists every identity and what it can do:
   Kubernetes role with the service accounts it admits, with the policies they
   grant (read with the bootstrap token through passwordless sudo, on a control
   plane).
+- Grafana accounts: organization role (Viewer, Editor, Admin), server
+  administrator flag, last visit, and whether the account is local or signs in
+  through Keycloak.
 
 It flags administrators, disabled or blocked accounts that keep memberships,
 accounts idle for 90 days, missing GitLab two-factor where GitLab does not
-require it, non-system ServiceAccounts with `cluster-admin`, and a Vault OIDC role
-that grants policies to any account of the realm. Keycloak and
-GitLab are read with their in-pod admin tools, so no Kubernetes Secret is read.
+require it, non-system ServiceAccounts with `cluster-admin`, a Vault OIDC role
+that grants policies to any account of the realm, and local Grafana accounts
+outside single sign-on (other than the break-glass `admin`). Keycloak and GitLab
+are read with their in-pod admin tools. The only Kubernetes Secret read is
+`grafana-admin-secret`: Grafana's image has no shell, so its admin API is called
+through a short `kubectl port-forward` with that login, never printed or stored.
 
 Owners mark each identity **Keep** or **Revoke**, the revocations are applied,
 and the signed sheet is the `access-review` control's evidence. Run it at least
