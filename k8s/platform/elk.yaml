@@ -200,7 +200,8 @@ spec:
   storageClassName: longhorn
   resources:
     requests:
-      storage: 10Gi
+      # Seven days of container logs; `large` keeps 14 days on 50Gi.
+      storage: 25Gi
 
 ---
 apiVersion: v1

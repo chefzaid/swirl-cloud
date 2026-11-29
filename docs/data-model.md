@@ -56,7 +56,7 @@ GitLab Omnibus keeps its own bundled PostgreSQL inside `gitlab-data`.
 | `infra/gitlab-data` | 40 Gi | Repositories, Registry, packages, artifacts, bundled database |
 | `infra/gitlab-config`, `infra/gitlab-logs` | 2 Gi each | Omnibus configuration and secrets, logs |
 | `infra/sonarqube-data`, `-extensions`, `-logs` | 10 / 5 / 5 Gi | SonarQube data, plugins, logs |
-| `infra/elasticsearch-data` | 10 Gi | Container logs and Lynis audits |
+| `infra/elasticsearch-data` | 25 Gi | Container logs and Lynis audits |
 | `infra/prometheus-data` | 4 Gi | Metrics (15 d, 1 500 MB) |
 | `infra/grafana-data` | 5 Gi | Grafana database |
 | `infra/portainer-data` | 10 Gi | Portainer settings |
@@ -109,7 +109,7 @@ Sizes are requests, not usage.
 
 ## Privacy And Retention
 
-Container logs are deleted one day after their daily index starts, Kubernetes
+Container logs are deleted seven days after their daily index starts (14 in the `large` profile), Kubernetes
 API audit records and Kubernetes events after 30 days, Lynis audits after 365 days, Prometheus metrics
 after 15 days and GitLab's embedded metrics after one day. Registry images and
 packages expire after the configured retention (default 1 095 days).

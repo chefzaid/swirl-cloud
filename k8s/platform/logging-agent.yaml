@@ -747,7 +747,7 @@ data:
             }
           },
           "delete": {
-            "min_age": "1d",
+            "min_age": "7d",
             "actions": {
               "delete": {}
             }

@@ -213,6 +213,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0031: One Access Group Per Service, Refused Without It](./adr/0031-access-groups-per-service.md)
 - [ADR 0032: Vaultwarden for Staff Passwords, Signed In Through Keycloak](./adr/0032-vaultwarden-for-staff-passwords.md)
 - [ADR 0033: Realms, a Staff Realm and a Customer Realm (proposed)](./adr/0033-realms.md)
+- [ADR 0034: Application Analytics, Monitoring and Profiling (proposed)](./adr/0034-application-analytics-monitoring-and-profiling.md)
 
 ## Superseded ADRs
 

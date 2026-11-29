@@ -100,8 +100,8 @@ manifests:
   platform/logging-agent.yaml:
     ConfigMap/fluent-bit-config:
       replace:
-        # Container logs (swirl-cloud-logs) for 14 days instead of one.
-        - {from: '"min_age": "1d"', to: '"min_age": "14d"'}
+        # Container logs (swirl-cloud-logs) for 14 days instead of seven.
+        - {from: '"min_age": "7d"', to: '"min_age": "14d"'}
   platform/monitoring.yaml:
     Deployment/prometheus:
       replace:
