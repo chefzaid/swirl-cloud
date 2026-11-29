@@ -243,6 +243,7 @@ Write these decisions before implementing:
 - package proxy for builds: Pulp versus Nexus Repository Community Edition
 - remote assistance on staff computers: MeshCentral versus RustDesk
 - staff computer backup: UrBackup versus Kopia
+- existing Kubernetes clusters as application targets: an outbound agent versus the Tailscale path of remote clusters
 
 ## ADR Template
 

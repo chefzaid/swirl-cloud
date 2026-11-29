@@ -44,7 +44,7 @@ peak CPU use was 3 cores):
 | --- | --- | --- | --- |
 | Minimum (preflight passes) | 8 cores | 24 GiB | 100 GiB free |
 | Recommended | 16 cores | 64 GiB | 500 GB NVMe |
-| Reference installation | 8 cores (requests at about 90 %) | 31 GiB | 145 GiB (67 % used) |
+| Reference installation when measured (upgraded to a larger server since) | 8 cores (requests at about 90 %) | 31 GiB | 145 GiB (67 % used) |
 
 At the minimum, CPU requests leave little room for applications or rollouts; follow
 [capacity planning](guides/capacity-planning.md) before adding workloads. Keep

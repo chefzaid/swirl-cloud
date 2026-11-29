@@ -27,7 +27,9 @@ RAM, 145 GiB disk at 66 % used), K3s `v1.36.4+k3s1`, SQLite datastore, Tailscale
 private address, internet exposure, `appsEnabled=true`, `applicationData.enabled=true`,
 `highAvailabilityEnabled=false`, `nodeFencing.enabled=false`. Root Argo CD
 Application `swirl-cloud` was **Synced at `3926910` but Degraded**; it was
-Synced/Healthy again on 2026-10-04 (§13).
+Synced/Healthy again on 2026-10-04 (§13). The server has been upgraded to a larger
+one since (owner, 2026-11-29); the CPU, memory and disk figures above are history,
+not a capacity limit for the roadmap.
 
 Work in dependency order: **recovery and current health → access controls and
 useful alerts → capacity and HA → installer/delivery UX → additional services**.
@@ -735,6 +737,8 @@ company expects. §47 covers people who are not administrators: realms, access
 roles, the portal each person sees, and tickets for IT support and access.
 §48 lists services still missing for the platform, developers and employees.
 §49 lists technical capabilities: network, storage, builds and shared data.
+§52 lists what a developer still cannot do alone, from a comparison with a
+developer control plane, and comes first among the P2 work (Part V).
 
 Recovery and operating gaps (Part V P0/P1) stay ahead of this roadmap: a product
 cannot be sold before its own backups, MFA and alerting are proven.
@@ -798,11 +802,11 @@ cannot be sold before its own backups, MFA and alerting are proven.
 ### 35. Developer portal and golden paths
 
 - [ ] **ADR — portal:** extend Homepage, adopt Backstage, or build a small portal on the platform API. The portal is the product's front door: catalog with owner, repository, environments, deployed revision, health, SLO (§38), vulnerabilities, Sonar quality gate and documentation, fed by the onboarding contract, Argo CD, GitLab, Trivy and Sonar.
-- [ ] Versioned platform API behind Keycloak for the portal, CLI, deployment UI (§24) and fleet agent (§39), so front ends never run scripts directly.
+- [ ] Versioned platform API behind Keycloak for the portal, CLI, deployment UI (§24) and fleet agent (§39), so front ends never run scripts directly. It runs what `onboard-repositories.py`, `deploy-application.py`, `configure-deployment-environments.py` and `configure-application-data.py` do today, as jobs under a scoped service account in place of the one-day GitLab administrator token that `deploy-application.py` issues. People sign in through Keycloak; CI, the CLI and agents (§52) use tokens bound to a role, a project and optionally a list of allowed actions and environments, shown once, with their last use recorded and listed in the expiry calendar (§46). Every call is checked against the caller's role in the project and environment (§34) and written to the change records (§46) with the person or token and the front end it came through; a project owner sees their project's entries. It publishes an OpenAPI description, which the CLI, the MCP server (§52) and the product documentation (§32) are generated from. Done when a non-administrator onboards and deploys an application with no shell access to a server, and a token limited to `int` is refused on `prod`.
 - [ ] Golden-path templates (Spring Boot, NestJS/Node, Python, static site): one action creates the GitLab project with CI, Dockerfile, manifests, onboarding contract version 2, Sonar project and Keycloak client, then deploys to `int`. Measure and publish template-to-URL time.
-- [ ] Preview environments per merge request: temporary namespace and hostname, seeded test data, quota-limited, removed on merge or close.
+- [ ] Preview environments per merge request: temporary namespace and hostname, seeded test data, quota-limited, removed on merge or close. The platform API registers each preview as a temporary environment built like a local `int` (the namespace, restricted Argo project, Vault store, network rules and quota that `configure-deployment-environments.py` creates), with its sign-in client, a hostname under the wildcard certificate and its own data credentials; an Argo CD ApplicationSet with the GitLab merge-request generator, or the shared CI template (§52), deploys it. An application opts in through the onboarding contract and chooses automatic previews or previews on request (a merge-request label). The URL appears on the merge request as a GitLab environment. Each data service is either a fresh database, cache prefix and topic prefix on the shared servers, within their connection limits and quotas (§46, §49), or shared with `int`; seeding runs as a job (§52). A preview with no new commit for seven days is removed, and a project's previews share one quota. Contract version 2 applications first. Done when opening a merge request on the demo application gives a working URL with sign-in, and closing it leaves nothing for `./add-repos.sh --remove --plan` to list.
 - [ ] Progressive delivery: canary or blue-green releases with automated analysis on Prometheus metrics and automatic rollback (Argo Rollouts or equivalent), plus release-freeze windows recorded as change records (§36).
-- [ ] `swirl` CLI on the platform API: Keycloak device-flow login, applications and environments, deploy and promote (packaging `scripts/deploy-application.py`), logs, dashboards and time-limited database access for authorized roles.
+- [ ] `swirl` CLI on the platform API: Keycloak device-flow login, applications and environments, deploy and promote (packaging `scripts/deploy-application.py`), logs, dashboards and time-limited database access for authorized roles. It also carries the developer actions of §52 (history, rollback, restart, stop and start, shell, port-forward, settings and secrets), reads a token from the environment for CI with a `--watch` flag that follows a deployment to its result, and ships as one static binary per platform from the release pipeline (§32).
 - [ ] Import from Docker Compose: `add-repos.sh --compose <file>` generates onboarding contract version 2 and the manifests from a Compose file. Databases and Redis in the file become claims (§34), and secrets go to Vault. Done when a sample Compose application reaches `int` with its data service claimed. Heroku stopped new features and stopped signing new Enterprise customers in February 2026 ([DeployHQ, 2026-03-23](https://www.deployhq.com/blog/heroku-sustaining-engineering-alternatives), secondary source). Depends on self-service data claims (§34).
 - [ ] Custom domains for applications: the onboarding contract accepts hosts outside the platform's public zone (for example a customer-facing `shop.example.fr`), checks DNS ownership with a TXT record, issues the certificate (ACME or Cloudflare for SaaS) and adds the host to the SLO probes. Today every host must sit in the selected zone and wildcards are rejected ([application contract](docs/guides/application-onboarding.md)). Done when a test application serves a second domain with a valid certificate and a probe.
 - [ ] Error tracking per project: a self-hosted Sentry-compatible service (GlitchTip or Sentry self-hosted, chosen in an ADR) behind Keycloak, a project and DSN created at onboarding into the project's Vault path, source maps uploaded by the golden-path CI, and alerts routed to the application owner. Retention and personal data in stack traces are recorded in the processing records.
@@ -1152,6 +1156,79 @@ Vaultwarden gives a personal vault plus one shared demo collection.
 - [x] `./install.sh --verify-profile readonly-test`: checks, against the live platform, what the account can and cannot do in every service of the table (Kubernetes by impersonation, Argo CD by its RBAC check, Grafana, GitLab and SonarQube by their APIs, Elasticsearch by `_has_privileges`, Vault by its OIDC roles, Vaultwarden by its database), and prints a can/cannot table; a test runs it against recorded answers. *(source, 2026-11-28: `scripts/verify-profile.py`, `tests/test-verify-profile.py`)*
 - [ ] Run it on `swirl-node-01` after the sync, sign in once as the test account to confirm by hand, and record the result here.
 
+### 52. Developer self-service: closing the gap with a developer control plane (added 2026-11-29)
+
+From a comparison with Qovery ([product](https://www.qovery.com/),
+[documentation index](https://www.qovery.com/docs/llms.txt), read 2026-11-29): a
+hosted control plane that gives developers self-service on Kubernetes clusters
+in the customer's own cloud account. Swirl Cloud ships more underneath (source
+hosting, identity, secrets, data services, observability, an ERP, compliance
+evidence); the gap is what a developer can do alone, without an operator and
+without Kubernetes knowledge.
+
+Items that already existed stay in their sections, and three were sharpened
+there on this date: the platform API, preview environments and the `swirl` CLI
+(§35). Also part of the gap: golden paths, progressive delivery, custom domains
+and the Compose import (§35), tenancy, roles and data claims (§34), the
+deployment UI (§24), the image builder, KEDA, private applications and TCP/UDP
+services (§49), office-hours scheduling (§45), application-owned alerts and
+offboarding (§46), OpenTelemetry (§38) and the operations assistant (§41). The
+items below are what the comparison adds.
+
+Every item must behave the same whatever the number of servers. Not taken from
+the comparison: creating clusters at hyperscalers, spot instances and node
+autoscalers, which contradict fixed-cost servers; the capacity-planning view
+already says when to add one.
+
+| A developer wants to | Qovery | Swirl Cloud today | Item |
+| --- | --- | --- | --- |
+| Use one interface for everything | Console, CLI, REST API, Terraform provider, MCP server | Terminal hub and scripts on the control-plane host | Platform API, CLI (§35), deployment UI (§24) |
+| Own a project without being an administrator | Custom roles per project and environment type | `platform-admins` or one access group per service | Tenancy and roles (§34) |
+| Deploy on every commit | Automatic, with path filters for monorepos | A pipeline started by hand with a target | Shared CI template |
+| Get an environment per merge request | Automatic or on request, URL on the pull request, removed on merge or after 7 days | All branches share the `int` hostname | Preview environments (§35) |
+| Copy an environment | One-click clone across projects | None | Environment clone |
+| See what was deployed, cancel, roll back, restart, stop | History with trigger and user, cancel, one-click rollback, stop and restart | GitLab pipelines and Argo CD history, for administrators | Developer actions |
+| Open a shell, forward a port, follow logs | `qovery shell`, `port-forward`, `log` | `kubectl` for administrators; read-only API access for one group | Shell, port-forward and live logs |
+| Change a setting or a secret | Variables at project, environment and service level, secrets, files, `.env` import | `settings.json` in Git; Vault paths written by onboarding only | Settings and secrets |
+| Run a scheduled or a deployment-time job | Cron jobs and lifecycle jobs with outputs | Possible in the application's own manifests; the platform does not know them | Jobs |
+| Deploy several services in order | Pipeline stages | Each application deploys alone | Deployment order |
+| Get a database | Container or managed database per environment | Shared servers, credentials created at onboarding | Data claims (§34) |
+| Deploy third-party software | Helm chart or container image as a service | Contract version 1 rejects external charts | Helm charts and prebuilt images |
+| Use an own domain, restrict or rate-limit a route | Custom domains, allow lists, rate limits, basic auth | Hosts in the platform zone only; middlewares written by hand | Custom domains (§35), edge rules |
+| Scale on load and to zero | HPA, KEDA | HPA on CPU and memory | KEDA (§49) |
+| Be told when a deployment fails | Webhooks, Slack, alert presets, deploy events on graphs | Alerts to GitLab, paused | Deployment events, default alerts |
+| Let an AI assistant operate the platform | MCP server, skill pack, failure copilot, agent tasks | None | Agent interface, agent tasks |
+| Provision resources outside the cluster | Terraform service, managed-service blueprints | Cloudflare DNS through onboarding only | Infrastructure through OpenTofu |
+| Use a cluster that already exists | Attaches to any Kubernetes | Installs its own K3s; remote targets need Tailscale | Existing clusters as targets |
+
+Delivery:
+
+- [ ] Shared CI template with automatic deployment to `int`. Each application carries its own `.gitlab-ci.yml`, and a deployment starts by hand: a new pipeline with `PIPELINE_MODE=full` and a target, or `deploy-application.py` ([application delivery](docs/deployment.md#application-delivery)). Publish one versioned CI include that the platform maintains (build with the maintained builder of §49, tests, the security checks of §46, publish by digest, deploy and verify), used by golden-path projects (§35) in place of a copied pipeline. A merge to the default branch deploys to `int` by itself; `uat` and `prod` keep their release gates. Path rules let a repository holding several applications deploy only those whose directories changed, and a change to documentation alone deploys nothing. Each deployment is recorded as a GitLab environment deployment, so a merge request shows where it runs. Done when a merge on the demo application reaches `int` with no manual start, a documentation-only commit deploys nothing, and updating the include changes every project that uses it.
+- [ ] Developer actions on a running application, through the platform API, the CLI and the deployment UI (§24, §35): the deployment history of each environment (revision, who or which token, how it was started, result and duration, read from GitLab pipelines and Argo CD history); cancel a deployment in progress; roll back to the previous pinned revision in one action, where today someone starts a pipeline with an older `RELEASE_VERSION`; deploy any finalized release; restart; stop and start an application or a whole environment; and set the replica count within the quota. Rollback triggered by failed health checks stays with progressive delivery (§35). Each action is checked against the role in that environment (§34) and written to the change records (§46). Done when a developer rolls back `int` in one command, is refused on `prod`, and both attempts appear in the change records.
+- [ ] Deployment order inside a project. Every application is deployed by its own pipeline, so a project with a database migration, an API and a front end has no declared order. The project declares stages (data, jobs, back ends, front ends); deploying, stopping or restarting the environment walks them in order and waits for health before the next. Previews (§35) and clones (below) use the same order. Done when a preview of a two-application project starts the API only after its migration job succeeds.
+- [ ] Jobs in the contract and the golden paths. Applications can already ship `CronJob` and `Job` objects in their manifests (the environment's Argo project allows them), but the contract, the templates, the portal and the alerts do not know them. Add scheduled jobs (schedule, time zone, maximum duration, concurrency rule, run now from the CLI) and jobs tied to an environment's life: before a deployment (schema migrations), when a preview is created (seeding) and when it is removed (cleanup). A failed deployment-time job stops the deployment; a failed or missed scheduled run alerts the application's owner (§46). A job may hand values to the application (written to its Vault path). Done when a failing migration job stops a deployment to `int` with the job's log in the deployment history, and a missed scheduled run raises an alert.
+- [ ] Applications from a Helm chart or a prebuilt image. Contract version 1 rejects external charts and multi-source Applications, and version 2 assumes the image is built in the project, so third-party software is installed by an administrator as a platform module or not at all. Add two sources to the contract: a chart from a Helm repository on an administrator's allowlist, with its values in the project's repository; and an image from an allowlisted registry. Images are copied into the platform Registry and pinned by digest, since the application policy pack requires both, and Trivy scans them like any other. Such an application gets the same sign-in, DNS, data claims (§34), backups and alerts as one built in-house. Done when a public chart serves in `int` through the contract, pulling only from the platform Registry.
+
+Running applications:
+
+- [ ] Shell, port-forward and live logs without `kubectl`. Members of `access-kubernetes-read` read everything but Secrets and cannot exec or forward a port ([access groups](docs/security.md#access-groups)); only administrators can, with the server's kubeconfig. `swirl logs --follow`, `swirl shell` and `swirl port-forward` reach the pods of the caller's own projects: by role in `int`, `uat` and previews, and in `prod` only under a time-limited grant (the just-in-time grants of §37), with each session's start, end and target in the audit trail and recorded once §37's session recording exists. A database is reached through a port-forward and a personal short-lived login (§36), never the application's credentials. Done when a developer opens a shell in `int`, is refused in `prod` without a grant, and the audit trail names them for both.
+- [ ] Settings and secrets managed by the team. Non-secret settings live in each target's `settings.json` in Git, and secrets in Vault paths (`apps/<app>/<env>/…`) that only onboarding and administrators write, so changing a value needs an operator. Give project owners and developers write access to their own project's paths for each environment (the Vault policy of §34), through `swirl config set|unset|list`, the deployment UI and the API: values at project, environment and application level, the narrowest winning; secret values that cannot be read back once set; a value delivered as a file; build-time values passed only to builds that declare them; import from a `.env` file and export with secrets masked. A change restarts the workloads that use the value (the reloader of §49) and is written to the change records without the value. Done when a developer changes a `uat` setting with no administrator, the application restarts with it, and the same developer cannot read a `prod` secret.
+- [ ] Environment clone. Copy an environment into a new temporary one with an end date: its applications at their deployed revisions, its settings, and its data through volume snapshots (§49) and a database copy. Custom domains and production secrets are not copied, and a clone of `prod` runs the masking step of §46 first. It reuses preview registration (§35), the deployment order above and application-level backup (§38). Done when a clone of `uat` answers at its own hostname with `uat`'s data and is removed on its end date.
+- [ ] Edge rules declared per application. An application may ship its own Traefik middlewares (admission refuses only those that call other services), but each team writes them by hand and the contract knows nothing of them. Add declared options that the platform renders: source address allow and deny lists, a request rate limit per route, body size and timeouts, CORS, sticky sessions, gRPC back ends, and a staff sign-in gate in front of the whole application. They cover previews by default (a preview is reachable by staff only). Private applications and TCP/UDP services are in §49. Done when a test application answers `429` past its declared rate and refuses an address outside its allowlist, with no hand-written middleware.
+- [ ] Deployment events sent outside. Alertmanager posts to GitLab and is paused (§14), and the chat wiring of §29 waits on Mattermost. The platform API emits events (deployment started, succeeded, failed, cancelled; preview created and removed) to webhooks that a project owner declares, filtered by project and environment and signed with a shared secret, and as chat messages to Mattermost (§29) or any incoming-webhook URL, with repeated failures grouped and a recovery message. The same events become Grafana annotations on the per-application dashboards, so a latency change sits next to the deployment that caused it. Done when a failed deployment to `int` reaches a test webhook and a chat channel once, and its marker shows on the application's dashboard.
+- [ ] Default alerts for every onboarded application, generated from its namespace labels like its dashboards: error rate and latency at the ingress, restarts, missing replicas, memory near its limit, autoscaling at its ceiling, a certificate close to expiry and a failed job. They go to the application's owner, who adjusts thresholds through application-owned alerts (§46). Done when a newly onboarded application has these alerts with no change to this repository, and a crash loop in `int` reaches its owner.
+
+AI agents:
+
+- [ ] Agent interface: an MCP server on the platform API, running in the installation with no vendor service. It is read-only by default; write tools need a switch per installation and a token whose role allows the action (§35), so an agent can never do more than its token's role. Calls are written to the change records with the token's name, which tells an agent's action from a person's. Publish a skill pack for coding assistants with the documentation (onboard a repository, deploy, open a preview, troubleshoot). A deployment-failure explainer reads the pipeline log, the Argo CD and Kubernetes events and the pod logs and answers with the likely cause and the runbook section; it goes through the AI gateway (§41), so logs reach only the models the installation allows, and it carries the AI Act notices of §41. The read-only operations assistant of §41 uses the same server. Done when an assistant connected through MCP explains a failed `int` deployment, redeploys it under a developer token, and is refused the same action on `prod`.
+- [ ] Agent tasks: automation agents run as platform jobs under a project role and an AI gateway budget (§41), started by an event (an alert, a failed pipeline, a ticket of §47) and answering with a merge request or a ticket comment, never a direct change to `prod`. First uses: a first analysis attached to an incident record (§36) and dependency-update merge requests. Waits on the agent interface and the AI gateway.
+
+Later, each on a named need:
+
+- [ ] Infrastructure outside the cluster, declared in the project. Onboarding creates Cloudflare DNS records and nothing else outside the cluster. Run OpenTofu from platform jobs for what an application needs beyond it (a DNS zone, an object storage bucket at the provider, a managed service): plan on the merge request, apply on merge, state encrypted and stored on the platform, outputs written to the project's Vault path. It shares its runner with the provider modules of §33. Once the platform API is stable, publish an OpenTofu provider for it (projects, environments, applications, claims) for teams that keep their platform configuration in code.
+- [ ] **ADR — existing Kubernetes clusters as application targets:** the installer installs its own K3s and adopts no existing cluster ([support matrix](docs/deployment.md#support-matrix)), and a remote application cluster is one that `install-application-cluster.sh` built, reached over Tailscale. Decide whether an environment may run on a cluster the customer already has (a managed Kubernetes at an EU provider, or their own), attached through an outbound agent, with the platform services staying on the platform cluster. Depends on remote-cluster telemetry (§14). Done when `uat` of the demo application runs on a managed cluster at one named EU provider, with its logs, metrics and policy reports on the platform.
+- [ ] Elastic workers: hourly-billed instances from an EU provider join as workers when Capacity Planning shows no headroom for CI or previews and leave when idle, ordered through the provider modules of §33. Fixed-cost servers stay the default, and cost showback shows what the burst cost.
+
 ---
 
 ## Part V — Priority index of open items
@@ -1160,6 +1237,12 @@ P0 protects recovery before disruptive changes. P1 closes operating gaps and
 prepares expansion. P2 improves delivery and company services once prerequisites
 are met. P3 requires a demonstrated need/capacity or a separate product decision.
 These rows group the checklists above; priority does not bypass dependencies.
+
+Reprioritized 2026-11-29 (owner's request, after the comparison in §52): developer
+self-service comes first among the P2 work, ahead of the workplace and business
+modules, in the order of its rows: the platform API and projects, preview
+environments, the CLI and developer actions, golden paths, self-service data and
+settings, events and alerts, the agent interface, then autoscaling.
 
 | Priority | Deliverable | Dependency / completion evidence | Section |
 |---|---|---|---|
@@ -1177,14 +1260,20 @@ These rows group the checklists above; priority does not bypass dependencies.
 | P1 | Company e-invoice reception through an approved platform | Legal for every French company since 2026-09-01, so overdue; module present in the pinned Odoo image, registration by the legal representative ([Needs Input](#needs-input)), a test invoice received; issuing by 2027-09-01 | §40 |
 | P1 | Notifications that can stay on, a dead man's switch and alerts for unwatched failures | The owner's notification choice ([Needs Input](#needs-input)); the outage watch re-enabled as the outside receiver; an outside email when Alertmanager stops | §46 |
 | P1 | Workload priorities, expiry calendar and sign-in probe | Failures with no alert on the single server today: a preemption drill on a disposable node, a token expiring in a week and a broken client secret each raise their alert | §46 |
+| P2 | Platform API with role-bound tokens, the tenancy ADR, projects and roles | `infra` isolation (§6) so tests can deny cross-project access; a non-administrator onboards and deploys with no shell access; every call in the change records (§46) | §34–35 |
+| P2 | Preview environments per merge request | Platform API; contract version 2; a merge request gets a URL with sign-in, and closing it leaves nothing | §35 |
+| P2 | `swirl` CLI, deployment UI, developer actions (history, cancel, rollback, restart, stop), shell, port-forward and live logs | Platform API; existing pipeline contracts and protected promotion kept, with exact revision and rollout verification; a developer rolls back `int` and is refused on `prod` | §24, §35, §52 |
+| P2 | Golden-path templates, shared CI template with automatic `int` deployment, jobs and deployment order | The maintained image builder (§49); measured template-to-URL time | §35, §52 |
+| P2 | Self-service data claims, team-managed settings and secrets, environment clone and declared edge rules | Projects and roles above; claims include backups and alerts; masked data (§46) before a clone of `prod` | §34, §52 |
+| P2 | Deployment webhooks and chat messages, deploy markers and default application alerts | Platform API events; notifications that can stay on (§46) | §52 |
+| P2 | Agent interface: MCP server and skill pack | Platform API; read-only by default and bounded by the token's role; the failure explainer waits on the AI gateway and the AI Act notices (§41) | §41, §52 |
+| P2 | Autoscaling on application metrics and scale to zero | KEDA within the environment's quota; a test consumer scales with lag and back to zero | §49 |
 | P2 | Installer secret resolution, rehearsals and report email | Bootstrap without Vault; fresh install, rerun, resume and recovery rehearsed on disposable hosts; hub checked in a real terminal (schema, engine, TUI, plan and verification done) | §23 |
 | P2 | Host/HTTP detection coverage and remote-cluster telemetry | Scoped collection/retention; remote telemetry required before remote production use (API audit logging done) | §4, §14, §19 |
 | P2 | Mailbox/directory migration and SSO roles | Provider ADR, verified DNS/account linking, deprovisioning and local recovery access | §27 |
 | P2 | Mattermost, Nexterm and human password manager | Capacity and service ADRs; offsite restore and independent emergency access | §29 |
-| P2 | Deployment UI | Existing app pipeline contracts and protected promotion; exact revision/rollout verification | §24 |
 | P2 | Licensing ADR and release pipeline | Per-component licence review; bundles built and signed in CI, offline install and a green N-1 → N upgrade qualification (bundle, SBOM and signature tooling done) | §32 |
 | P2 | Sovereignty mode | Edge without Cloudflare, self-hosted mesh; strict profile installs with no external call reported (GitHub optional, telemetry off and external-service inventory done) | §33 |
-| P2 | Tenancy, roles and self-service data | `infra` isolation (§6) first; cross-project access denied in tests; claims include backups and alerts | §34 |
 | P2 | Policy enforcement and periodic evidence | Application pack moved from audit to `Deny` per clean environment; signed evidence packs archived monthly | §36 |
 | P2 | Status page and on-call | External status page fed by the outage watch; paging with acknowledgement (SLOs, burn-rate alerts, runbooks, alert email and the outage watch done) | §38 |
 | P2 | CRA vendor readiness: role ADR, ENISA reporting runbook, disclosure policy | Art. 14 reporting applies since 2026-09-11 to products on the market, so it is needed before the first paid support, edition or managed contract; dated tabletop exercise; `SECURITY.md` published | §37, §43 |
@@ -1196,7 +1285,7 @@ These rows group the checklists above; priority does not bypass dependencies.
 | P2 | CRA product requirements: secure defaults, update feed, security patch releases, support period, VEX, wipe and conformity file | Required for products placed on the market from 2027-12-11; CI-signed bundles, `--upgrade` and the CRA ADR first | §32, §42–43 |
 | P2 | Sovereignty self-assessment and strict-mode coverage of the remaining non-EU paths | The Commission's sovereign cloud tender (2026-04-17) required SEAL-2; report generated per profile from the external-services inventory | §33 |
 | P2 | Custom application domains, passkeys, staff device coverage and asset inventory | Buyers ask for their own domains and phishing-resistant MFA; device and asset evidence fill NIS2 Art. 21(2)(i) and the questionnaire pack (§36) | §35–37 |
-| P2 | Joiner/mover/leaver automation, staff VPN and office-hours scheduling | Useful to every customer from the first installation; §27 directory decision for the HR source; scale-to-zero measured in Capacity Planning | §45 |
+| P2 | Joiner/mover/leaver automation and staff VPN | Useful to every customer from the first installation; §27 directory decision for the HR source | §45 |
 | P2 | Personal `kubectl` and SSH certificates, emergency-account alerts, cluster key rotation and breached-password screening | Private API endpoint (§25) for administrator devices; SSH policy choice ([Needs Input](#needs-input)); an emergency key kept in the recovery kit | §46 |
 | P2 | PostgreSQL guard rails and audit trail, encrypted platform volumes, masked test data and the legal retention tier | Vault database engine (§36) for personal logins; a maintenance window for volume migration; locked off-site storage (§37) for the yearly tier | §46 |
 | P2 | Outbound allowlists, security checks in CI, server package scans, application-owned alerts and offboarding | Report mode before enforcement, `prod` first; contract changes adopted by the application repositories | §46 |
@@ -1212,11 +1301,13 @@ These rows group the checklists above; priority does not bypass dependencies.
 | P2 | Read-only profile: SonarQube once `sonar-users` holds no global permission, and the live validation | `./install.sh --verify-profile` passes for `readonly-test` | §51 |
 | P3 | Customer accounts realm and notices to the people affected | Realm ADR; maintenance windows as data (§4); a test customer is refused by every internal tool | §47 |
 | P3 | MariaDB, malware scanning, remote assistance, staff computer backup, equipment sign-in and cost per team | A first application or module that needs each; object storage (§31) for device backups; the directory ADR (§27) for equipment sign-in; job profiles (§47) for cost per team | §48 |
-| P3 | Volume snapshots, clean shutdown on reboot, restart on secret change, Redis and Kafka guard rails, `prod` availability rules, autoscaling on application metrics and field encryption | Workload priorities (§46) for the shutdown order; rotation (§36) for the reloader; several servers for the availability rules | §49 |
+| P3 | Volume snapshots, clean shutdown on reboot, restart on secret change, Redis and Kafka guard rails, `prod` availability rules and field encryption | Workload priorities (§46) for the shutdown order; rotation (§36) for the reloader; several servers for the availability rules | §49 |
 | P3 | ILM/task naming and new-install Kafka identity cleanup | Preserve existing indices and Kafka cluster identity | §1, §10 |
 | P3 | Optional installer web UI, n8n and Open WebUI/RAG | Proven engine/capacity, source permissions, regional routing and usage budgets | §23, §28 |
 | P3 | Additional backup products, virtualization, NAS and GPU server | Named need, compatibility/restore proof and measured sizing/cost | §30–31 |
-| P3 | Developer portal, platform API, golden paths and preview environments | Platform API first; measured template-to-URL time | §35 |
+| P3 | Developer portal catalog and progressive delivery | Platform API (P2) first; portal ADR; a canary rolled back automatically on a failing metric | §35 |
+| P3 | Office-hours scheduling for non-production | On fixed-cost servers it frees capacity, not money: when Capacity Planning shows a shortage; scale to zero (§49) first | §45 |
+| P3 | Helm charts and prebuilt images as application sources, agent tasks, infrastructure through OpenTofu, existing clusters as targets and elastic workers | A named need for each; the agent interface and AI gateway for agent tasks; the existing-cluster ADR and remote telemetry (§14); fixed-cost servers stay the default | §52 |
 | P3 | Fleet console and customer-approved support access | Licensing ADR; outbound-only agent; approved, recorded and expiring session tested | §39 |
 | P3 | Runtime detection, session recording and penetration test | Runtime rules fire on simulated attacks; pentest findings closed (audit-based detection, JIT administration and encrypted volumes done) | §37 |
 | P3 | Module catalog, workplace and business modules, AI gateway | Module install/uninstall with restore test; capacity and GPU sizing | §40–41 |
