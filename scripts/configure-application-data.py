@@ -295,6 +295,47 @@ def remove_mail(application):
     return True
 
 
+SERVICE_ACCOUNT = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z")
+
+
+def transit_names(spec):
+    key = f"{spec['application']}-{spec['environment']}"
+    return key, f"application-transit-{key}", f"{spec['application']}-transit"
+
+
+def transit_policy(key):
+    """Encrypt, decrypt and rewrap with one key; the key itself is never readable."""
+    return "".join(f'path "transit/{operation}/{key}" {{ capabilities = ["update"] }}\n'
+                   for operation in ("encrypt", "decrypt", "rewrap"))
+
+
+def provision_transit(api, spec, service_account, namespace, rotate=False):
+    """Field encryption (TODO §46): a transit key per application and environment
+    that the application uses through Vault and never holds, and a role on the
+    environment's Kubernetes auth mount for the application's service account."""
+    if not SERVICE_ACCOUNT.fullmatch(service_account or "") or not SERVICE_ACCOUNT.fullmatch(namespace or ""):
+        raise ServiceError("Field encryption needs a valid service account and namespace")
+    key, policy, role = transit_names(spec)
+    mounts = api.request("GET", "/v1/sys/mounts") or {}
+    mounts = mounts.get("data", mounts)
+    if "transit/" not in mounts:
+        api.request("POST", "/v1/sys/mounts/transit", {"type": "transit", "description": "Application field encryption"})
+    elif mounts["transit/"].get("type") != "transit":
+        raise ServiceError("Vault's transit/ path is not a transit engine")
+    if api.request("GET", f"/v1/transit/keys/{key}", missing=True) is None:
+        api.request("POST", f"/v1/transit/keys/{key}", {"type": "aes256-gcm96", "exportable": False,
+                                                        "allow_plaintext_backup": False})
+    # Old ciphertexts keep decrypting after a rotation; rewrap moves them to the newest version.
+    api.request("POST", f"/v1/transit/keys/{key}/config", {"deletion_allowed": False, "min_decryption_version": 1})
+    if rotate:
+        api.request("POST", f"/v1/transit/keys/{key}/rotate")
+    api.request("PUT", f"/v1/sys/policies/acl/{policy}", {"policy": transit_policy(key)})
+    api.request("POST", f"/v1/auth/kubernetes-{spec['environment']}/role/{role}", {
+        "bound_service_account_names": [service_account], "bound_service_account_namespaces": [namespace],
+        "audience": "vault", "token_policies": [policy], "token_ttl": "1h", "token_max_ttl": "4h"})
+    return key, role
+
+
 def resp(*parts):
     return f"*{len(parts)}\r\n" + "".join(f"${len(part.encode())}\r\n{part}\r\n" for part in parts)
 
@@ -442,6 +483,9 @@ def main():
     parser.add_argument("--mail", action="store_true",
                         help="Also provision mail settings (the application relay in prod, Mailpit in int and uat)")
     parser.add_argument("--remove-mail", action="store_true", help="Remove the application's mail relay login (offboarding)")
+    parser.add_argument("--field-encryption", metavar="SERVICE_ACCOUNT",
+                        help="Give this service account a Vault transit key for the environment (field encryption)")
+    parser.add_argument("--rotate-transit-key", action="store_true", help="With --field-encryption: rotate the key")
     parser.add_argument("--statement-timeout", type=int, metavar="SECONDS", help="End statements of this environment's role after this long")
     parser.add_argument("--lock-timeout", type=int, metavar="SECONDS", help="End lock waits of this environment's role after this long")
     args = parser.parse_args()
@@ -505,6 +549,11 @@ def main():
         provision_kafka(api, spec)
         if args.mail:
             provision_mail(api, spec, inventory["platform"]["domain"], inventory["platform"]["internalDomain"])
+        if args.field_encryption:
+            namespace = inventory["environments"][args.environment].get("namespace") or (
+                "apps" if args.environment == "prod" else "apps-" + args.environment)
+            key, role = provision_transit(api, spec, args.field_encryption, namespace, args.rotate_transit_key)
+            print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
         print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
               f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}.")
 

@@ -172,6 +172,25 @@ The nightly backup copies each SQLite database with `VACUUM INTO` (the image's
 writable, and each directory with `tar`. A copy that fails fails the backup run
 ([coverage](../operations.md#coverage-and-recovery-points)).
 
+### Field encryption
+
+An application that stores sensitive fields (bank details, identity numbers)
+can have Vault encrypt them: `"fieldEncryption": {"serviceAccount": "shop-server"}`
+under `deployment`. Onboarding enables Vault's transit engine and creates, per
+environment, a key `transit/keys/<app>-<env>` that cannot be exported or read,
+and a role `<app>-transit` on the environment's Vault auth mount
+(`auth/kubernetes-<env>`) for that service account in the environment's
+namespace. Its policy allows only `transit/encrypt/<app>-<env>`,
+`transit/decrypt/<app>-<env>` and `transit/rewrap/<app>-<env>`.
+
+The application signs in to Vault with its service account token (audience
+`vault`), sends `{"plaintext": base64(value)}` to the encrypt path and stores the
+`vault:v1:...` ciphertext it gets back; decrypting reverses it. The key never
+leaves Vault. `configure-application-data.py --environment prod --application
+shop --field-encryption shop-server --rotate-transit-key` rotates it: new values
+use the new version, old ciphertexts still decrypt, and `rewrap` moves them to
+the newest version without exposing them.
+
 ### Production-like test data
 
 `uat` or `int` can get a copy of the production database with its personal data

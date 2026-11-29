@@ -65,6 +65,12 @@ def validate_declaration(contract):
     if alerts is not None and (not isinstance(alerts, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.ya?ml", alerts)
                                or ".." in alerts.split("/")):
         raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
+    # Field encryption through Vault's transit engine, for one service account.
+    encryption = declaration.pop("fieldEncryption", None)
+    if encryption is not None and (not isinstance(encryption, dict) or set(encryption) != {"serviceAccount"}
+                                   or not isinstance(encryption["serviceAccount"], str)
+                                   or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", encryption["serviceAccount"])):
+        raise OnboardingError('"fieldEncryption" takes {"serviceAccount": "<name>"}')
     # The masking scripts/refresh-test-data.py runs on a copy of production.
     anonymize = declaration.pop("anonymize", None)
     if anonymize is not None and (not isinstance(anonymize, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.sql", anonymize)
@@ -280,6 +286,8 @@ class EnvironmentOnboarding:
             adopt = [] if database == self.name.replace("-", "_") + "_" + env else ["--adopt-existing-database", database]
             mail = ["--mail"] if contract["deployment"].get("mail") is True else []
             timeouts = database_timeouts(settings.get("databaseTimeouts"))
+            encryption = contract["deployment"].get("fieldEncryption")
+            timeouts += ["--field-encryption", encryption["serviceAccount"]] if encryption else []
             self.invoke("configure-application-data.py", "--config", str(self.checkout.root / contract["deployment"]["inventory"]),
                         "--environment", env, "--application", self.name, *adopt, *mail, *timeouts)
             client.provision(contract, checkout)
