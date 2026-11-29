@@ -78,6 +78,7 @@ bash tests/test-evidence-schedule.sh
 bash tests/test-wipe-node.sh
 bash tests/test-configure-local-tls.sh
 bash tests/test-system-hardening.sh
+bash tests/test-k3s-ha-prepare.sh
 bash tests/test-host-metrics.sh
 bash tests/test-postgres-dump.sh
 for suite in test-postgres-ha.py test-kafka-ha.py test-vault-unseal.py test-vault-ha.py test-node-fencing.py \
