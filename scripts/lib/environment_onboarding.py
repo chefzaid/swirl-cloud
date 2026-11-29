@@ -30,6 +30,29 @@ def repository_permitted(patterns, repository):
             and not any(pattern.startswith("!") and matches(pattern[1:]) for pattern in patterns))
 
 
+# Upper bounds keep a typo from disabling the guard rail it sets.
+DATABASE_TIMEOUTS = {"statementSeconds": 3600, "lockSeconds": 600}
+
+
+def database_timeouts(value):
+    """configure-application-data.py arguments for an environment's optional
+    databaseTimeouts setting: {"statementSeconds": N, "lockSeconds": N}."""
+    if value is None:
+        return []
+    from repository_onboarding import OnboardingError
+    if not isinstance(value, dict) or set(value) - set(DATABASE_TIMEOUTS) or not value:
+        raise OnboardingError('databaseTimeouts takes "statementSeconds" and "lockSeconds"')
+    arguments = []
+    for key, limit in DATABASE_TIMEOUTS.items():
+        if key not in value:
+            continue
+        seconds = value[key]
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= limit:
+            raise OnboardingError(f"databaseTimeouts.{key} must be a whole number of seconds from 1 to {limit}")
+        arguments += ["--statement-timeout" if key == "statementSeconds" else "--lock-timeout", str(seconds)]
+    return arguments
+
+
 def validate_declaration(contract):
     from repository_onboarding import OnboardingError
     declaration = dict(contract.get("deployment") or {})
@@ -116,8 +139,9 @@ class EnvironmentOnboarding:
             settings_path = f"{contract['deployment']['settingsDirectory']}/{env}/settings.json"
             settings_file = local_path(checkout.root, settings_path, existing=False)
             settings = load_json(settings_file) if settings_file.exists() else {}
-            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName"}:
+            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName", "databaseTimeouts"}:
                 raise OnboardingError("Unknown application environment setting")
+            database_timeouts(settings.get("databaseTimeouts"))
             if "appSubdomain" in settings and settings["appSubdomain"] != context["APP_SUBDOMAIN"]:
                 raise OnboardingError(f"Changing {env}'s saved application label requires an explicit hostname migration; "
                                       "pinned deployments still need their existing DNS and identity callbacks")
@@ -245,8 +269,9 @@ class EnvironmentOnboarding:
             database = settings.get("databaseName", self.name.replace("-", "_") + "_" + env)
             adopt = [] if database == self.name.replace("-", "_") + "_" + env else ["--adopt-existing-database", database]
             mail = ["--mail"] if contract["deployment"].get("mail") is True else []
+            timeouts = database_timeouts(settings.get("databaseTimeouts"))
             self.invoke("configure-application-data.py", "--config", str(self.checkout.root / contract["deployment"]["inventory"]),
-                        "--environment", env, "--application", self.name, *adopt, *mail)
+                        "--environment", env, "--application", self.name, *adopt, *mail, *timeouts)
             client.provision(contract, checkout)
 
     def publish_dns(self, contract):

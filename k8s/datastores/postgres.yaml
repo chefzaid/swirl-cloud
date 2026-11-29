@@ -268,9 +268,12 @@ spec:
           ALTER SYSTEM SET log_disconnections = on;
           ALTER SYSTEM SET log_statement = 'ddl';
           ALTER SYSTEM SET log_line_prefix = '%m [%p] %q[user=%u db=%d client=%h app=%a] ';
+          -- Slow statements (TODO §46), without bind values; the prefix names the role.
+          ALTER SYSTEM SET log_min_duration_statement = '5s';
+          ALTER SYSTEM SET log_parameter_max_length = 0;
           SELECT pg_reload_conf();
           SQL
-          psql -X -qAt -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('log_connections', 'log_disconnections', 'log_statement') ORDER BY name"
+          psql -X -qAt -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('log_connections', 'log_disconnections', 'log_statement', 'log_min_duration_statement', 'log_parameter_max_length') ORDER BY name"
         resources:
           requests:
             cpu: 10m

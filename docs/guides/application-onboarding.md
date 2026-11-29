@@ -30,7 +30,12 @@ It rejects `bootstrap`, `vault` and a `DEPLOYMENT_ENVIRONMENT` pipeline variable
 Each environment's PostgreSQL role may hold at most 30 connections, and a
 transaction left idle for 10 minutes is ended; size connection pools within that
 (for example 10 per replica with up to three replicas). The shared server allows
-100 connections in all. Kafka throttles each environment's user per broker: in
+100 connections in all. An environment's `settings.json` may also set
+`"databaseTimeouts": {"statementSeconds": 30, "lockSeconds": 5}` (up to 3600 and
+600): its role then ends statements and lock waits that run longer. Without the
+setting there is no limit; removing it removes the limit at the next onboarding
+run. Long migrations need a longer statement limit, or none, in that environment.
+Kafka throttles each environment's user per broker: in
 `int` and `uat` to 4 MiB/s produced and 8 MiB/s fetched, in `prod` to 16 and
 32 MiB/s, with topic and partition creation limited to 5 (10 in `prod`)
 partitions a second. A throttled client slows down rather than fails; size bulk
@@ -52,7 +57,8 @@ Other apps stay on version 1 until migrated; onboarding changes no source code.
 
 Onboarding commits a public copy of the central `infra/deployment-environments`
 ConfigMap inventory. Per-target `settings.json` holds the shared `appSubdomain` plus
-`trustedProxyCIDRs`, `highAvailability` and optional `databaseName`; credentials and
+`trustedProxyCIDRs`, `highAvailability` and optional `databaseName` and
+`databaseTimeouts`; credentials and
 kubeconfigs never enter Git. Platform domain, realm and existing target bindings
 must match (cluster migration is deliberate). Reruns reject a changed saved
 `appSubdomain`, since pinned environments still need their DNS and login callbacks.

@@ -55,6 +55,8 @@ spec:
       log_connections: authorization
       log_disconnections: "on"
       log_statement: ddl
+      log_min_duration_statement: "5s"
+      log_parameter_max_length: "0"
     # Operator replication and certificate rules come first. Staging rejects
     # application TCP access; replicas and local exec restores still work.
     pg_hba:

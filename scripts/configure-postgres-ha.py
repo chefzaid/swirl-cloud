@@ -409,7 +409,7 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         bootstrap = self.state["bootstrapDatabase"]
         self.sql(target, "postgres", "DROP DATABASE " + ident(bootstrap) + " WITH (FORCE);\nDROP ROLE " + ident(self.state["bootstrapOwner"]) + ";")
         # The roles carry their password hashes; keep them out of the database audit log.
-        self.sql(target, "postgres", "SET log_statement = 'none';\n" + restore_grantors(globals_sql.decode(), source_bootstrap))
+        self.sql(target, "postgres", "SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;\n" + restore_grantors(globals_sql.decode(), source_bootstrap))
         for entry in dumps:
             # FORCE keeps a reconnecting operator session from blocking the drop.
             database = entry["database"]

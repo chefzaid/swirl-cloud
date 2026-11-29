@@ -101,6 +101,9 @@ class DatabaseAudit(unittest.TestCase):
         self.assertIn("database-audit", (ROOT / "k8s/platform/elk.yaml").read_text())
         ha = (ROOT / "k8s/templates/postgres-ha.yaml").read_text()
         self.assertIn("log_statement: ddl", ha)
+        self.assertIn("log_min_duration_statement = '5s'", text)
+        self.assertIn("log_parameter_max_length = 0", text)
+        self.assertIn('log_min_duration_statement: "5s"', ha)
 
     def test_password_writers_turn_statement_logging_off(self):
         writers = ["k8s/platform/sonarqube.yaml", "k8s/corp/odoo.yaml", "k8s/files/zammad/database.sh",
@@ -115,6 +118,9 @@ class DatabaseAudit(unittest.TestCase):
         for writer in writers:
             text = (ROOT / writer).read_text()
             self.assertRegex(text, r"SET log_statement = (\\'|'\\''|')none", writer)
+            # Slow-statement logging and the failed-statement log are separate switches.
+            self.assertIn("SET log_min_duration_statement = -1;", text, writer)
+            self.assertIn("SET log_min_error_statement = panic;", text, writer)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,32 @@
+# promtool unit test for PostgresConnectionsNearLimit, run by validate-manifests.py
+# against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # 100 connections allowed; "busy" holds 85 (Keycloak idle plus a leaking
+  # application) for 15 minutes, "calm" 60, "spike" 90 for 5 minutes only.
+  - interval: 1m
+    input_series:
+      - series: 'pg_settings_max_connections{instance="busy"}'
+        values: '100x30'
+      - series: 'pg_stat_activity_count{instance="busy",datname="keycloak",state="idle"}'
+        values: '25x30'
+      - series: 'pg_stat_activity_count{instance="busy",datname="shop_prod",state="active"}'
+        values: '60x30'
+      - series: 'pg_settings_max_connections{instance="calm"}'
+        values: '100x30'
+      - series: 'pg_stat_activity_count{instance="calm",datname="keycloak",state="idle"}'
+        values: '60x30'
+      - series: 'pg_settings_max_connections{instance="spike"}'
+        values: '100x30'
+      - series: 'pg_stat_activity_count{instance="spike",datname="shop_prod",state="active"}'
+        values: '10x10 90x5 10x15'
+    promql_expr_test:
+      - expr: ALERTS{alertname="PostgresConnectionsNearLimit", alertstate="firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresConnectionsNearLimit", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresConnectionsNearLimit",alertstate="firing",severity="warning",owner="platform",instance="busy"}'
+            value: 1

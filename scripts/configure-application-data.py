@@ -177,8 +177,9 @@ def database_sql(spec, password, *, existing_role=False, existing_database=False
     role, database = spec["username"], spec["database"]
     if not IDENTIFIER.fullmatch(role) or not IDENTIFIER.fullmatch(database) or not re.fullmatch(r"[A-Za-z0-9_-]{32,}", password):
         raise ServiceError("Invalid database identity or credential")
-    # Keep the password out of the database audit log (log_statement = ddl).
-    statements = ["SET log_statement = 'none';"]
+    # Keep the password out of the database audit log (log_statement = ddl), the
+    # slow-statement log and the log of a statement that fails.
+    statements = ["SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;"]
     if not existing_role:
         statements.append(f"CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{password}';")
     if not existing_database:
@@ -187,6 +188,15 @@ def database_sql(spec, password, *, existing_role=False, existing_database=False
     # every connection, and a transaction left open cannot hold locks for long.
     statements += [f"ALTER ROLE {role} CONNECTION LIMIT {CONNECTION_LIMIT};",
                    f"ALTER ROLE {role} SET idle_in_transaction_session_timeout = '{IDLE_IN_TRANSACTION}';"]
+    # Optional per environment (settings.json databaseTimeouts); unset means none,
+    # so removing the setting removes the limit at the next run.
+    for setting, seconds in (("statement_timeout", spec.get("statementTimeout")), ("lock_timeout", spec.get("lockTimeout"))):
+        if seconds is None:
+            statements.append(f"ALTER ROLE {role} RESET {setting};")
+        elif isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0:
+            statements.append(f"ALTER ROLE {role} SET {setting} = '{seconds}s';")
+        else:
+            raise ServiceError(f"Invalid {setting}")
     statements += [f"REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;", f"GRANT CONNECT ON DATABASE {database} TO {role};", f"\\connect {database}",
                    "REVOKE CREATE ON SCHEMA public FROM PUBLIC;", f"GRANT USAGE, CREATE ON SCHEMA public TO {role};"]
     return "\n".join(statements) + "\n"
@@ -432,6 +442,8 @@ def main():
     parser.add_argument("--mail", action="store_true",
                         help="Also provision mail settings (the application relay in prod, Mailpit in int and uat)")
     parser.add_argument("--remove-mail", action="store_true", help="Remove the application's mail relay login (offboarding)")
+    parser.add_argument("--statement-timeout", type=int, metavar="SECONDS", help="End statements of this environment's role after this long")
+    parser.add_argument("--lock-timeout", type=int, metavar="SECONDS", help="End lock waits of this environment's role after this long")
     args = parser.parse_args()
     inventory = load_inventory(args.config, allow_partial=True)
     if args.output_values and not args.prepare_auth:
@@ -487,6 +499,7 @@ def main():
         if args.adopt_existing_database and args.environment != "prod":
             raise ServiceError("Existing database adoption is limited to an explicit production migration")
         spec = identity(args.application, args.environment, args.adopt_existing_database)
+        spec.update(statementTimeout=args.statement_timeout, lockTimeout=args.lock_timeout)
         provision_database(api, spec)
         provision_redis(api, spec, admin["password"])
         provision_kafka(api, spec)
