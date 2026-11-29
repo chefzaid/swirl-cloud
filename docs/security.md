@@ -13,7 +13,7 @@ revoke setup tokens after use. Container updates are in
 | Edge | Cloudflare proxied DNS, Full (strict) Origin CA TLS, DNSSEC, WAF and login rate limits, Access in front of administration hosts. HSTS (subdomains, no preload) and `nosniff`, repeated by Traefik at the origin; apps own framing and Content Security Policy. See [DNS and ingress](dns.md#cloudflare). |
 | Host | UFW default deny, origin HTTP/HTTPS limited to Cloudflare, SSH hardening, Fail2ban, CrowdSec, Lynis and AppArmor for containerd. |
 | Cluster | Secrets encryption at rest, Pod Security Admission, admission policies denying hostPath and gitRepo volumes, hardened system controllers, default-deny ingress in application namespaces, and in `host-agents` and `gitlab-runners` with only Prometheus admitted. |
-| Identity | Keycloak realm with brute-force protection and password policy; native OIDC or OAuth2 Proxy for every administrative UI. |
+| Identity | Keycloak realm with brute-force protection and a [password policy](#password-policy) that refuses predictable passwords; native OIDC or OAuth2 Proxy for every administrative UI. |
 | Secrets | Vault KV-v2 with Kubernetes and OIDC auth, two audit devices, External Secrets projection, host-only recovery material. |
 | Supply chain | Every platform image pinned by digest, pinned GitHub Actions, in-cluster Trivy Operator reports. |
 
@@ -348,6 +348,21 @@ tested on a platform node yet (TODO §37), and a rebuild follows the
 [restore after losing the host](operations.md#restore-after-losing-the-host)
 path. Applications holding personal data should request `longhorn-encrypted`
 claims either way.
+
+## Password policy
+
+Both realms ask for at least 12 characters; the staff realm also needs a digit, a
+symbol, both cases and a password other than the login. Rules like these are met
+by "Password2026!" or "Bienvenue@2025", so both realms also refuse a list of
+36 000 such predictable passwords (Keycloak's `passwordBlacklist`, compared
+without case): common words, seasons, months and days in English and French,
+city and company names and keyboard walks, followed by a year or a count and a
+symbol. [`scripts/generate-password-blacklist.py`](../scripts/generate-password-blacklist.py)
+generates [the list](../k8s/files/password-blacklist.txt) from those patterns, so
+it needs no breach corpus and no outside service; edit the generator, not the
+file. Keycloak checks it when a password is set or changed (existing passwords
+are not re-checked), and the installer refuses an administrator password on it
+before creating the account.
 
 ## Administrator second factor
 

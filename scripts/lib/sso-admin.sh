@@ -5,6 +5,8 @@
 # read SSO_ADMIN_VALIDATION_ERROR and decide whether a failure warns or aborts.
 
 SSO_ADMIN_VALIDATION_ERROR=""
+# The predictable passwords both realms refuse (scripts/generate-password-blacklist.py).
+SSO_ADMIN_PASSWORD_BLACKLIST="${SSO_ADMIN_PASSWORD_BLACKLIST:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/k8s/files/password-blacklist.txt}"
 
 sso_admin_validate_username() {
     local username="$1"
@@ -54,6 +56,11 @@ sso_admin_validate_password() {
     fi
     if [[ "${password,,}" == "${username,,}" ]]; then
         SSO_ADMIN_VALIDATION_ERROR="The administrator password cannot equal the login."
+        return 1
+    fi
+    # Keycloak would refuse it when creating the account, mid-installation.
+    if [[ -r "$SSO_ADMIN_PASSWORD_BLACKLIST" ]] && grep -Fxq -- "${password,,}" "$SSO_ADMIN_PASSWORD_BLACKLIST"; then
+        SSO_ADMIN_VALIDATION_ERROR="The administrator password is too predictable (a word, a year or count, and a symbol); choose another."
         return 1
     fi
 }

@@ -42,6 +42,9 @@ check_password 'NoDigitsHere!x' admin "lowercase, uppercase, numeric, and specia
 check_password 'NoSpecial1234x' admin "lowercase, uppercase, numeric, and special"
 check_password $'Tab\tInside1!xx' admin "control characters"
 check_password 'Admin.User-1x' 'admin.user-1X' "cannot equal the login"
+check_password 'Password2026!' admin "too predictable"
+check_password 'Bienvenue@2025' admin "too predictable"
+check_password 'Azerty123456!' admin "too predictable"
 
 [[ "$(sso_admin_primary_email admin@example.org example.com)" == admin@example.org ]] || fail 'An email login is not its own email'
 [[ "$(sso_admin_primary_email admin example.com)" == admin@example.com ]] || fail 'A username does not get the platform domain'

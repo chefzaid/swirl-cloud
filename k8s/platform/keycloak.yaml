@@ -37,6 +37,22 @@ data:
     # swirl-cloud:file keycloak-theme/messages_fr.properties
 
 ---
+# Predictable passwords that still pass the realm's policy ("Password2026!"),
+# refused by both realms' passwordBlacklist policy (keycloak-sso.yaml). Generated
+# by scripts/generate-password-blacklist.py; Keycloak looks for it in
+# data/password-blacklists.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-password-blacklist
+  namespace: infra
+  labels:
+    app: keycloak
+data:
+  predictable-passwords.txt: |
+    # swirl-cloud:file password-blacklist.txt
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,6 +74,7 @@ spec:
         prometheus.io/path: /auth/metrics
         prometheus.io/port: "9000"
         swirl-cloud.io/keycloak-theme: pending
+        swirl-cloud.io/password-blacklist: pending
     spec:
       priorityClassName: platform-critical
       automountServiceAccountToken: false
@@ -161,6 +178,9 @@ spec:
         - name: theme
           mountPath: /opt/keycloak/themes/swirl
           readOnly: true
+        - name: password-blacklist
+          mountPath: /opt/keycloak/data/password-blacklists
+          readOnly: true
       volumes:
       - name: runtime-data
         emptyDir:
@@ -171,6 +191,9 @@ spec:
       - name: realm-config
         secret:
           secretName: keycloak-realm-config
+      - name: password-blacklist
+        configMap:
+          name: keycloak-password-blacklist
       - name: theme
         configMap:
           name: keycloak-theme
