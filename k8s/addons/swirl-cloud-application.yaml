@@ -72,6 +72,18 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: infra
+  # Reloader restarts a workload through this pod-template annotation
+  # (k8s/platform/reloader.yaml); self-heal would revert it and restart again.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions: ['.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"']
+    - group: apps
+      kind: StatefulSet
+      jqPathExpressions: ['.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"']
+    - group: apps
+      kind: DaemonSet
+      jqPathExpressions: ['.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"']
   syncPolicy:
     automated:
       enabled: true

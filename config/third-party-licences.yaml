@@ -222,6 +222,15 @@ components:
       version turns into MPL-2.0 four years after its release.
     notes: Vault 1.15 and later. OpenBao is the MPL-2.0 fork.
       Decided by the owner on 2026-11-28, move to OpenBao (TODO §32); until then not cleared for customer installations.
+  - name: docker.io/stakater/reloader
+    licence: Apache-2.0
+    source: https://github.com/stakater/Reloader
+    maintainer: Stakater AB
+    jurisdiction: Sweden
+    end_of_life: latest-only
+    support_source: https://github.com/stakater/Reloader/releases
+    customer_use: allowed
+    obligations: Keep the licence and NOTICE text; state changes if the image is modified (it is used unmodified).
   - name: docker.io/vaultwarden/server
     licence: AGPL-3.0-only
     source: https://github.com/dani-garcia/vaultwarden
