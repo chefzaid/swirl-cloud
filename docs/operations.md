@@ -894,6 +894,40 @@ every start, and seeds Leads, the chat channel and its out-of-hours chatbot once
 (see [Odoo website integration](guides/odoo-website.md)). Dump the database
 before changing the add-on: uninstalling CRM does not restore the old schema.
 
+## Erasing an installation
+
+`./install.sh --wipe` permanently removes the installation: on every node, K3s
+and every platform volume, database, key, credential and setting (Longhorn
+replicas, the K3s datastore, Vault's unseal key and token, installer settings,
+on-node backups, evidence packs and the platform timers). The full list is in
+[`scripts/lib/wipe-node.sh`](../scripts/lib/wipe-node.sh). It keeps the host
+baseline (UFW, Fail2ban, CrowdSec, auditd, AIDE, Lynis, Tailscale, SSH), so the
+servers stay reachable and protected, and it does not touch off-node backups,
+Cloudflare or provider accounts.
+
+```bash
+sudo ./install.sh --wipe --plan     # nodes and what goes; changes nothing
+sudo ./install.sh --wipe            # asks for the public domain, then erases
+```
+
+Run it on a control plane. Before removing anything it checks that every node
+answers over SSH with passwordless sudo (`--ssh-user`, `--ssh-port`,
+`--identity-file`, or each node's recorded account) and, when off-node backups are
+configured, that a [recovery kit](security.md#recovery-kit) was exported: the
+backups' password goes with the wipe, so without the kit they become unreadable
+(`--without-recovery-kit` accepts that). The operator then types the
+installation's public domain (`--confirm-domain DOMAIN` without a terminal).
+Workers are wiped first, then the other control planes, then this host.
+
+The erasure record (`/root/swirl-cloud-erasure/erasure-<time>.md` and `.json`,
+kept by the wipe) lists, per node, each item removed and its size, what the
+cluster held before (volumes, Secrets, namespaces), and what was not removed.
+A node that fails is named in the record; finish it on that node with
+`sudo bash scripts/lib/wipe-node.sh --role worker` (or `control-plane`), which is
+safe to rerun. Files are deleted, not overwritten: for media sanitisation, have the
+provider wipe or reinstall the disks. To erase the off-node backups as well,
+delete the bucket at the storage provider after the wipe.
+
 ## Common Incidents
 
 Record incidents with the [incident response](guides/incident-response.md)

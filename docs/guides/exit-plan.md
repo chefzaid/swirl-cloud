@@ -58,9 +58,10 @@ exit has been rehearsed, so no duration is promised.
 | Metrics, logs, audit events | Not exported | | Short retention by design; export what audits need before the move. |
 | Kafka topics, Redis | Not exported | | Applications replay or rebuild them from their own state. |
 
-After the copy is verified on the new platform, erase the old installation's
-volumes, backups and off-node bucket, and record what was erased and when. A
-`--wipe` command with an erasure record is planned (TODO §42).
+After the copy is verified on the new platform, erase the old installation with
+`./install.sh --wipe` ([erasing an installation](../operations.md#erasing-an-installation)),
+which writes the erasure record, then delete the off-node bucket at the storage
+provider and add that date to the record.
 
 ## Related Guides
 
