@@ -82,11 +82,12 @@ set up the relay with scripts/configure-platform-mail.py; see docs/guides/platfo
 First steps	Premières étapes
 $pending of $total safety steps still to do	$pending étape(s) de sécurité sur $total encore à faire
 could not check every safety step	certaines étapes de sécurité n'ont pas pu être vérifiées
-recovery kit exported, off-site backups and alert notifications on	kit de reprise exporté, sauvegardes hors site et notifications d'alerte actives
+recovery kit exported, off-site backups, alert notifications on and two administrators	kit de reprise exporté, sauvegardes hors site, notifications d'alerte actives et deux administrateurs
 Export the recovery kit and store it off this host - $command	Exporter le kit de reprise et le conserver hors de ce serveur - $command
 Copy the nightly archives off site - $command	Copier les archives nocturnes hors site - $command
 Turn alert notifications on - $command	Activer les notifications d'alerte - $command
-$step - unknown (needs passwordless sudo or the Alertmanager API)	$step - inconnu (sudo sans mot de passe ou API Alertmanager requis)
+Add a second platform administrator - $command	Ajouter un deuxième administrateur de la plateforme - $command
+$step - unknown (needs passwordless sudo, the Alertmanager API or Keycloak)	$step - inconnu (sudo sans mot de passe, API Alertmanager ou Keycloak requis)
 K3s certificates	Certificats K3s
 unknown (needs passwordless sudo to read them)	inconnu (sudo sans mot de passe requis pour les lire)
 no certificate found in $path	aucun certificat trouvé dans $path

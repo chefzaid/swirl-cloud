@@ -403,6 +403,35 @@ def check_backup(report, max_age_hours):
                    (values.get("LastTriggerUSec") or "never") + ". Check again after the next scheduled run.")
 
 
+# Members of platform-admins in the platform realm, as "username,enabled" lines,
+# read with Keycloak's own admin tool (the realm arrives on standard input).
+ADMINISTRATORS = r'''
+set -eu
+kc=/opt/keycloak/bin/kcadm.sh
+cfg="/tmp/swirl-cloud-status.$$.cfg"
+trap 'rm -f "$cfg"' EXIT
+IFS= read -r realm
+$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+group="$($kc get groups -r "$realm" --config "$cfg" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)"
+[ -n "$group" ] || { echo NO_GROUP; exit 0; }
+$kc get "groups/$group/members" -r "$realm" --config "$cfg" --fields username,enabled --format csv --noquotes
+'''
+
+
+def enabled_administrators():
+    """Enabled members of platform-admins, or None when Keycloak cannot be asked."""
+    try:
+        realm = kubectl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")["data"]["KEYCLOAK_REALM"]
+        result = subprocess.run(["kubectl", "--request-timeout=30s", "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-c",
+                                 ADMINISTRATORS], input=realm + "\n", capture_output=True, text=True, timeout=120)
+    except (RuntimeError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode or result.stdout.strip() == "NO_GROUP":
+        return None
+    return [line.split(",")[0] for line in result.stdout.splitlines() if line.strip().endswith(",true")]
+
+
 def first_steps():
     """Safety steps a new installation still owes, as (done, step, command); done is None when unknown."""
     def root_test(*command):
@@ -421,6 +450,11 @@ def first_steps():
     except (RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
         notifying = None
     steps.append((notifying, "Turn alert notifications on", "docs/guides/platform-mail.md#alert-email"))
+    # One administrator is a single point of failure for every recovery step.
+    administrators = enabled_administrators()
+    steps.append((None if administrators is None else len(administrators) >= 2,
+                  "Add a second platform administrator",
+                  "add a person to platform-admins in Keycloak (docs/security.md#access-groups)"))
     return steps
 
 
@@ -428,13 +462,13 @@ def check_first_steps(report):
     steps = first_steps()
     pending = [f"{step} - {command}" for done, step, command in steps if done is False]
     unknown = [step for done, step, _ in steps if done is None]
-    details = pending + [f"{step} - unknown (needs passwordless sudo or the Alertmanager API)" for step in unknown]
+    details = pending + [f"{step} - unknown (needs passwordless sudo, the Alertmanager API or Keycloak)" for step in unknown]
     if pending:
         report.add(WARN, "First steps", f"{len(pending)} of {len(steps)} safety steps still to do", details)
     elif unknown:
         report.add(WARN, "First steps", "could not check every safety step", details)
     else:
-        report.add(PASS, "First steps", "recovery kit exported, off-site backups and alert notifications on")
+        report.add(PASS, "First steps", "recovery kit exported, off-site backups, alert notifications on and two administrators")
 
 
 def check_duties(report):
