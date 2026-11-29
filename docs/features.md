@@ -12,9 +12,11 @@ pieces fit together.
 - scopes: `infra` (shared platform) or `apps` (adds Odoo in `corp`)
 - local administrator password alignment across infrastructure services
 - rerunnable steps that keep installed identity, exposure, topology and HA state
-- operator commands on `./install.sh`: `--status`, `--plan`, `--support-bundle`, `--access-review`, `--credential-age`, `--vulnerability-report`, `--policy-report`, `--processing-records`, `--asset-inventory`, `--questionnaire`, `--contract-annex`, `--isms-kit`, `--admin-access`, `--admin-mfa`, `--game-day`, `--duty`, `--change-log`, `--checkpoint`, `--keycloak-keys`, `--notice`, `--data-subject`, `--acceptance`, `--service-report`
+- operator commands on `./install.sh`: `--status`, `--plan`, `--support-bundle`, `--access-review`, `--credential-age`, `--vulnerability-report`, `--policy-report`, `--processing-records`, `--asset-inventory`, `--questionnaire`, `--contract-annex`, `--isms-kit`, `--admin-access`, `--admin-mfa`, `--game-day`, `--duty`, `--change-log`, `--checkpoint`, `--keycloak-keys`, `--notice`, `--data-subject`, `--acceptance`, `--service-report`, `--verify-profile`, `--wipe`
 - semantic [releases](guides/releases.md) with a changelog, a CycloneDX SBOM, OpenVEX statements, third-party notices and SSH-signed bundles; a bundle refuses a component past its end of life
 - a record of every installer and Ansible run shown by `--status`, and the installation report emailed when platform mail is configured
+- `./install.sh --wipe` erases the installation (platform data and K3s on every node, the host baseline kept) after the public domain is typed, and writes an [erasure record](operations.md#erasing-an-installation)
+- one release channel, `stable`, each release supported until three months after the next ([support periods](guides/releases.md#support-periods)), and a [security policy](../SECURITY.md) with its contact and disclosure timeline
 
 ## Cluster Topology
 
@@ -35,6 +37,8 @@ pieces fit together.
 - daily root-only recovery archive: datastore snapshot, K3s credentials, Vault Raft snapshot, PostgreSQL and MongoDB dumps, GitLab configuration and secrets, restore instructions
 - optional restic encryption and upload with daily/weekly/monthly retention
 - the backup stops before writing when it would leave less than 15 % of the disk free
+- monthly compliance evidence packs signed with a key held in Vault, never written to disk ([monthly signed packs](guides/compliance-evidence.md#monthly-signed-packs))
+- production-like test data: `uat` or `int` refreshed from `prod` in one transaction that runs the application's masking and refuses to commit real e-mail addresses or phone numbers ([guide](guides/application-onboarding.md#production-like-test-data))
 
 ## Edge, Ingress And DNS
 
@@ -50,10 +54,14 @@ pieces fit together.
 - External Secrets into platform, corporate and environment namespaces
 - automatic host unsealing; verified distribution of recovery material to control planes
 - dark-themed Vault UI served by an isolated helper
+- field encryption for applications through Vault's transit engine: a key per application and environment that never leaves Vault ([guide](guides/application-onboarding.md#field-encryption))
+- the age of every Vault secret on the Compliance Evidence dashboard, read with a metadata-only policy ([credential age](security.md#credential-age))
+- workloads restarted when a Secret they use changes, opt-in per namespace and workload ([Reloader](operations.md#restart-on-secret-change))
 
 ## Identity
 
 - declarative Keycloak realm with password and brute-force policy
+- 36 000 predictable passwords that pass the policy ("Password2026!") refused in both realms, from a generated list ([password policy](security.md#password-policy))
 - sign-in and account pages in English and French, following the browser
 - Swirl-branded sign-in pages in both realms: Keycloak's own theme in swirlit.dev's plum colours, light or dark following the system, headed by the Swirl mark and name, which is also the tab icon ([`k8s/files/keycloak-theme`](../k8s/files/keycloak-theme/))
 - just-in-time administration: approved, recorded grants of 1-24 hours that end automatically
@@ -69,6 +77,7 @@ pieces fit together.
 
 - PostgreSQL 18, MongoDB 9, Redis 8 and Kafka KRaft in `infra`
 - per-environment access: PostgreSQL logins, Redis ACL prefixes, Kafka SCRAM users
+- PostgreSQL guard rails: 30 connections per environment role, optional statement and lock timeouts, capped platform pools, slow statements logged without their values, and an alert before the server runs out
 - opt-in PostgreSQL HA (CloudNativePG), Kafka HA (three controllers and brokers) and Redis Sentinel HA, with journaled migrations
 - malware scanning for applications: ClamAV 1.5 (`clamd` on `clamav.<internal zone>:3310`, [guide](guides/application-onboarding.md#malware-scanning)), two replicas that take files only with a complete signature set, checked every hour and loaded without pausing scans; files up to 50 MB; macros, password-protected files and files past the scan limits refused too; every result in Grafana's ClamAV Malware Scanning dashboard, `MalwareDetected` naming the sending pod, and alerts on its availability, test scan and signature age; reachable from the application namespaces only
 
@@ -83,6 +92,8 @@ pieces fit together.
 - declarative application onboarding with a verified first deployment
 - `int`, `uat` and `prod` targets on the platform cluster or separate clusters
 - a [mail catcher](guides/platform-mail.md#non-production-mail) for `int` and `uat`: test email is read on the portal and never reaches a real person
+- an [application mail relay](guides/platform-mail.md#application-mail) for `prod`: one login per application that may send only as its own address
+- [application-owned alerts](guides/application-onboarding.md#application-alerts): rules from the application's repository, checked to read only its own namespaces
 
 ## Observability And Quality
 
