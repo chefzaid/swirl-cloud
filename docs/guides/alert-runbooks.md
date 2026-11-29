@@ -380,6 +380,23 @@ No successful monthly audit for 35 days. Check
 `systemctl list-timers swirl-cloud-lynis.timer`, reinstall it with
 `scripts/configure-lynis-schedule.sh` and run an audit.
 
+### EvidencePackFailed
+
+The monthly evidence pack was not built or not signed. Read
+`sudo journalctl -u swirl-cloud-evidence-pack.service -n 50`: "Vault is not
+reachable or is sealed" needs Vault unsealed, "no signing key" needs
+`scripts/configure-evidence-schedule.sh` rerun, and "does not verify" means the
+key in Vault is not in `/var/lib/swirl-cloud/evidence/allowed_signers` (rerun the
+same script, which adds it). Then run it again with
+`sudo systemctl start swirl-cloud-evidence-pack.service`.
+
+### EvidencePackMissing
+
+No signed evidence pack for 35 days, so the month has no signed compliance
+record. Check `systemctl list-timers swirl-cloud-evidence-pack.timer`, reinstall
+it with `scripts/configure-evidence-schedule.sh --run-now`, and see
+[monthly evidence packs](compliance-evidence.md#monthly-signed-packs).
+
 ### TrivyNewCriticalVulnerability
 
 An image's critical vulnerabilities rose above its recent maximum, or a new image

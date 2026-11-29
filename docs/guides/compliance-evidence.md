@@ -79,6 +79,31 @@ with mode `0600`:
 No Kubernetes Secret is read. Prometheus keeps only recent history, so generate a
 pack at least monthly and archive it with the period's manual evidence.
 
+### Monthly signed packs
+
+On the control plane, run once (and again after an upgrade, to refresh the copy
+of the scripts the timer uses):
+
+```bash
+scripts/configure-evidence-schedule.sh --run-now
+```
+
+`swirl-cloud-evidence-pack.timer` then builds and signs a pack on the first of
+every month (catching up after downtime), with the last 30 days of control status
+that Prometheus still holds, into `/var/lib/swirl-cloud/evidence/` (root only).
+The host backup copies that directory off the node.
+
+The signing key is an ed25519 key kept in Vault at
+`secret/platform/evidence-signing`, outside the `infra/` and `apps/` paths that
+External Secrets may read, so only the Vault bootstrap token reaches it. The
+setup generates it in memory, stores it and erases it; each run reads it straight
+into a temporary `ssh-agent`, so no private key file is ever written. The run
+checks its own pack against `/var/lib/swirl-cloud/evidence/allowed_signers`,
+which is the file to give auditors with the packs (see [Verify a
+pack](#verify-a-pack)). `--rotate-key` replaces the key and keeps the old public
+key in that file, so earlier packs still verify. `EvidencePackFailed` and
+`EvidencePackMissing` alert when a run fails or no pack was signed for 35 days.
+
 ## Access reviews
 
 ```bash
@@ -278,7 +303,7 @@ request.
 An auditor needs the archive, the signer's public key and Python 3.12 or later:
 
 ```bash
-echo "evidence $(cat signer.pub)" > allowed_signers
+echo "evidence $(cat signer.pub)" > allowed_signers   # or the installation's allowed_signers file
 scripts/compliance-report.py --verify swirl-cloud-evidence-<time>.tar.gz \
   --allowed-signers allowed_signers --signer evidence
 ```

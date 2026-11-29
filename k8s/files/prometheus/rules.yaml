@@ -579,6 +579,26 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#lynisauditmissing
           summary: Monthly Lynis audit is overdue
           description: 'No successful Lynis audit on {{ $labels.node }} for more than 35 days; check swirl-cloud-lynis.timer.'
+      # scripts/evidence-pack-monthly.sh writes these on the control plane once
+      # configure-evidence-schedule.sh has run; a node without it never alerts.
+      - alert: EvidencePackFailed
+        expr: swirl_cloud_evidence_pack_last_run_exit_code != 0
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#evidencepackfailed
+          summary: The monthly evidence pack was not signed
+          description: 'The last evidence pack run on {{ $labels.node }} exited with code {{ $value }}; inspect journalctl -u swirl-cloud-evidence-pack.service.'
+      - alert: EvidencePackMissing
+        expr: time() - swirl_cloud_evidence_pack_last_success_timestamp_seconds > 35 * 86400
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#evidencepackmissing
+          summary: No signed evidence pack this month
+          description: 'No signed evidence pack on {{ $labels.node }} for more than 35 days, so the month has no signed compliance record; check swirl-cloud-evidence-pack.timer.'
       # Alert only when an image exceeds its own 6 h critical maximum or arrives
       # with critical findings; findings under an unexpired exception
       # (k8s/files/vulnerability-exceptions.yaml) do not count.

@@ -1,0 +1,34 @@
+# promtool unit test for EvidencePackFailed and EvidencePackMissing, run by
+# validate-manifests.py against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+tests:
+  # Daily samples: "stale" signed once at time 0; "monthly" signs every 30 days
+  # and its last run failed; "fresh" signed on day 30 and every run succeeded.
+  - interval: 1d
+    input_series:
+      - series: 'swirl_cloud_evidence_pack_last_success_timestamp_seconds{node="stale"}'
+        values: '0x40'
+      - series: 'swirl_cloud_evidence_pack_last_success_timestamp_seconds{node="monthly"}'
+        values: '0x29 2592000x11'
+      - series: 'swirl_cloud_evidence_pack_last_run_exit_code{node="monthly"}'
+        values: '0x38 1x2'
+      - series: 'swirl_cloud_evidence_pack_last_run_exit_code{node="stale"}'
+        values: '0x40'
+    promql_expr_test:
+      - expr: ALERTS{alertname="EvidencePackMissing", alertstate="firing"}
+        eval_time: 34d
+        exp_samples: []
+      - expr: ALERTS{alertname="EvidencePackMissing", alertstate="firing"}
+        eval_time: 36d
+        exp_samples:
+          - labels: 'ALERTS{alertname="EvidencePackMissing",alertstate="firing",severity="warning",owner="security",node="stale"}'
+            value: 1
+      - expr: ALERTS{alertname="EvidencePackFailed", alertstate="firing"}
+        eval_time: 38d
+        exp_samples: []
+      - expr: ALERTS{alertname="EvidencePackFailed", alertstate="firing"}
+        eval_time: 40d
+        exp_samples:
+          - labels: 'ALERTS{alertname="EvidencePackFailed",alertstate="firing",severity="warning",owner="security",node="monthly"}'
+            value: 1

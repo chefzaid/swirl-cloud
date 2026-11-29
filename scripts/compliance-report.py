@@ -182,7 +182,13 @@ def command_output(*command, timeout=300):
 
 
 def platform_context():
-    revision = command_output("git", "-C", str(ROOT), "describe", "--always", "--dirty").strip()
+    # The monthly timer runs from a source snapshot without .git; its REVISION
+    # file names the commit it was taken from.
+    snapshot = ROOT / "REVISION"
+    if snapshot.is_file() and not (ROOT / ".git").exists():
+        revision = snapshot.read_text().strip()
+    else:
+        revision = command_output("git", "-C", str(ROOT), "describe", "--always", "--dirty").strip()
     nodes = command_output("kubectl", "--request-timeout=20s", "get", "nodes", "-o",
                            "jsonpath={range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} "
                            "{.status.nodeInfo.osImage}{'\\n'}{end}")

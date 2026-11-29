@@ -1,0 +1,11 @@
+[Unit]
+Description=Sign a compliance evidence pack every month
+
+[Timer]
+OnCalendar=*-*-01 04:30:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+Unit=swirl-cloud-evidence-pack.service
+
+[Install]
+WantedBy=timers.target
