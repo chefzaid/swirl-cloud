@@ -268,7 +268,7 @@ passes (owner's decision, 2026-11-25).
 - [x] Longhorn UI behind Keycloak SSO and Cloudflare Access.
 - [x] HA storage policy (no soft anti-affinity, no force detach) via `configure-ha-control-planes.sh`.
 - [x] Optional recurring off-node Longhorn backups to the restic S3 bucket; host backup enrolls new volumes.
-- [ ] Activate and restore-test off-node Longhorn backups (§16). The 2026-09-27 audit found no daily backup job or configured `default` BackupTarget; repeat that check before declaring coverage.
+- [ ] Activate and restore-test off-node Longhorn backups (§16). The 2026-09-27 audit found no daily backup job or configured `default` BackupTarget; repeat that check before declaring coverage. *Progress (from §16's drill, 2026-11-16):* the off-site target is live and PostgreSQL's Longhorn backup was restored from it into a scratch volume. Remaining: confirm on the cluster that the daily recurring job covers every volume except the excluded ones (`kubectl -n longhorn-system get recurringjobs.longhorn.io,backupvolumes.longhorn.io`), and restore one more volume type (GitLab's).
 - [x] `configure-k3s-backups.sh` configures and checks Longhorn's `default` BackupTarget; activation waits for the §16 target. *(2026-10-04)*
 - [x] Longhorn metrics scraped; `LonghornVolumeDegraded` and `LonghornVolumeFaulted` alerts. *(live)*
 - [x] Snapshot deletion cleanup (`9e736db`, 2026-09-28).
