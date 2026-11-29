@@ -1,0 +1,4 @@
+{
+  "about": "Things that stop working on a date and that no API in the platform can read: the domain registration, provider API tokens with an end date (Cloudflare, GitHub, Tailscale), support contracts. The token-expiry job alerts 30 and 7 days ahead (PlatformDateExpiring) and ./install.sh --status lists them. Each entry: name, expires (YYYY-MM-DD), renew (what to do). Update the date after renewing.",
+  "dates": []
+}

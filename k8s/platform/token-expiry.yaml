@@ -1,4 +1,5 @@
-# Expiry of the platform's own GitLab tokens (TODO §46, expiry calendar). Runbook:
+# Expiry of the platform's own GitLab tokens and of the dates recorded in
+# files/expiry-dates.json (TODO §46, expiry calendar). Runbook:
 # docs/guides/alert-runbooks.md#platformtokenexpiring.
 apiVersion: v1
 kind: ConfigMap
@@ -8,6 +9,8 @@ metadata:
 data:
   check.mjs: |
     # swirl-cloud:file token-expiry.mjs
+  dates.json: |
+    # swirl-cloud:file expiry-dates.json
 
 ---
 apiVersion: batch/v1
@@ -51,6 +54,8 @@ spec:
                   value: http://gitlab.__INTERNAL_DNS_ZONE__/api/v4
                 - name: ALERTMANAGER_URL
                   value: http://alertmanager.__INTERNAL_DNS_ZONE__:9093
+                - name: DATES_FILE
+                  value: /opt/token-expiry/dates.json
                 - name: RUNBOOK_BASE_URL
                   value: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md
                 - name: TOKEN_REGISTRY_RETENTION

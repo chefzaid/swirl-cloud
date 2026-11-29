@@ -1,7 +1,10 @@
 // Platform GitLab tokens expire (at most a year) and the jobs that use them then
 // fail. Once a day, ask GitLab when each token expires and raise
 // PlatformTokenExpiring in Alertmanager 30 days ahead (critical within 7 days,
-// or when GitLab no longer accepts it). Token values never leave this process.
+// or when GitLab no longer accepts it). It also raises PlatformDateExpiring for the
+// dates recorded in k8s/files/expiry-dates.json. Token values never leave this process.
+import { existsSync, readFileSync } from "node:fs";
+
 const gitlab = process.env.GITLAB_API_URL;
 const alertmanager = process.env.ALERTMANAGER_URL;
 const runbooks = process.env.RUNBOOK_BASE_URL;
@@ -24,6 +27,18 @@ async function check({ name, value }) {
   return { name, days, state: `expires ${token.expires_at}` };
 }
 
+// Recorded dates (k8s/files/expiry-dates.json) for what no API here can read:
+// the domain registration, provider tokens, contracts.
+function recordedDates() {
+  if (!process.env.DATES_FILE || !existsSync(process.env.DATES_FILE)) return [];
+  const { dates = [] } = JSON.parse(readFileSync(process.env.DATES_FILE, "utf8"));
+  return dates.map((entry) => {
+    const expires = Date.parse(`${entry.expires}T00:00:00Z`);
+    if (!entry.name || Number.isNaN(expires)) throw new Error(`expiry-dates.json: unreadable entry ${JSON.stringify(entry)}`);
+    return { ...entry, days: Math.floor((expires - now) / DAY) };
+  });
+}
+
 const results = [];
 const failures = [];
 for (const token of tokens) {
@@ -43,12 +58,30 @@ const alerts = results.filter((result) => result.days === null || result.days <=
     runbook_url: `${runbooks}#platformtokenexpiring` },
   // Until the next daily run, with an hour to spare.
   startsAt: new Date(now).toISOString(), endsAt: new Date(now + 25 * 3600000).toISOString() }));
+let dates = [];
+try {
+  dates = recordedDates();
+} catch (error) {
+  failures.push(error.message);
+}
+for (const entry of dates.filter((item) => item.days <= 30)) {
+  alerts.push({
+    labels: { alertname: "PlatformDateExpiring", severity: entry.days <= 7 ? "critical" : "warning", item: entry.name,
+              owner: "platform", source: "token-expiry" },
+    annotations: {
+      summary: "Something the platform needs expires soon",
+      description: entry.days < 0 ? `${entry.name} expired on ${entry.expires}. ${entry.renew || ""}`.trim()
+        : `${entry.name} expires on ${entry.expires} (${entry.days} days). ${entry.renew || ""}`.trim(),
+      runbook_url: `${runbooks}#platformdateexpiring` },
+    startsAt: new Date(now).toISOString(), endsAt: new Date(now + 25 * 3600000).toISOString() });
+}
 if (alerts.length) {
   const response = await fetch(`${alertmanager}/api/v2/alerts`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(alerts) });
   if (!response.ok) failures.push(`Alertmanager: HTTP ${response.status}`);
 }
 for (const result of results) console.log(`${result.name}: ${result.state}`);
+for (const entry of dates) console.log(`${entry.name}: expires ${entry.expires} (${entry.days} days)`);
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);

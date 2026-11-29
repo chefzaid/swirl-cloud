@@ -129,6 +129,13 @@ Argo CD sync or schedule. Delete the failed Job once a run succeeds.
 
 ## Platform services
 
+### PlatformDateExpiring
+
+A date recorded in `k8s/files/expiry-dates.json` (the domain registration, a
+provider token, a contract) is 30 days away, or 7 for a critical one, or past.
+Renew it as its description says, then update its date in that file and push;
+the alert clears at the next daily run of the `token-expiry` job.
+
 ### PlatformTokenExpiring
 
 A GitLab token the platform's jobs use (registry retention, Sonar discovery)

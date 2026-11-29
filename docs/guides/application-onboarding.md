@@ -172,6 +172,30 @@ The nightly backup copies each SQLite database with `VACUUM INTO` (the image's
 writable, and each directory with `tar`. A copy that fails fails the backup run
 ([coverage](../operations.md#coverage-and-recovery-points)).
 
+### Production-like test data
+
+`uat` or `int` can get a copy of the production database with its personal data
+masked. The application keeps the masking in its repository, as SQL that
+replaces or deletes names, e-mail addresses, phone numbers and free text (for
+example `infra/anonymize.sql`), and an administrator runs:
+
+```bash
+python3 scripts/refresh-test-data.py --config /secure/deployment-environments.yaml \
+  --application shop --anonymize ../shop/infra/anonymize.sql --to uat
+```
+
+It asks to type `shop-uat`, then runs one transaction on the shared PostgreSQL:
+it drops everything `uat`'s role owns in its database, restores the production
+dump as that role, runs the masking as that role, and checks every text column
+for e-mail addresses outside reserved test domains (`example.com`, `.test`,
+`.invalid`) and every column named like a phone number for numbers other than
+zeros. Any failure, the check included, rolls the whole refresh back: `uat` keeps
+its previous contents and no unmasked row is committed there. Statement logging
+is off for the session. Each run writes a record (who, when, from where, the
+masking file's SHA-256, the result) under `~/.local/state/swirl-cloud/test-data-refresh/`.
+The check is a safety net, not a proof: mask every personal column, including
+free text, in the SQL itself.
+
 ## Malware scanning
 
 ClamAV runs in `infra` for every application (`k8s/platform/clamav.yaml`).

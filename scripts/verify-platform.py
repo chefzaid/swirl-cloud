@@ -64,6 +64,7 @@ HINTS = {
     "Platform mail": lambda d: "set up the relay with scripts/configure-platform-mail.py; see docs/guides/platform-mail.md",
     "K3s certificates": lambda d: "restart K3s in a maintenance window to renew them: sudo systemctl restart k3s (the API pauses about 15 seconds)",
     "Periodic duties": lambda d: "./install.sh --duty list; record a duty done with ./install.sh --duty done <id>",
+    "Expiry calendar": lambda d: "renew it, then update its date in k8s/files/expiry-dates.json (see docs/operations.md#expiry-calendar)",
     "Last installation": lambda d: "./install.sh > Maintenance > Earlier run logs, then rerun ./install.sh (reruns converge)",
 }
 
@@ -259,6 +260,25 @@ def check_k3s_certificates(report):
     soon = [f"{name}: {left} days left" for left, name in sorted(remaining) if left < 90]
     status = FAIL if days < 0 else WARN if days < 90 else PASS
     report.add(status, "K3s certificates", f"{len(remaining)} certificates, the first ends in {days} days ({first})", soon)
+
+
+def check_expiry_dates(report, path=None, today=None):
+    """Recorded dates (k8s/files/expiry-dates.json): the domain, provider tokens, contracts."""
+    path = path or Path(__file__).resolve().parents[1] / "k8s/files/expiry-dates.json"
+    today = today or datetime.now(timezone.utc).date()
+    try:
+        entries = json.loads(Path(path).read_text()).get("dates", [])
+        left = sorted(((datetime.strptime(e["expires"], "%Y-%m-%d").date() - today).days, e["name"], e["expires"]) for e in entries)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        report.add(WARN, "Expiry calendar", f"unreadable: {error}")
+        return
+    if not left:
+        report.add(WARN, "Expiry calendar", "no date recorded (domain registration, provider tokens)")
+        return
+    days, name, expires = left[0]
+    soon = [f"{n}: {d} days left ({e})" for d, n, e in left if d <= 30]
+    status = FAIL if days < 0 else WARN if days <= 30 else PASS
+    report.add(status, "Expiry calendar", f"{len(left)} dates; the next is {name} in {days} days ({expires})", soon)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -492,6 +512,7 @@ def main():
     check_audit(report)
     check_kubelet_memory(report)
     check_k3s_certificates(report)
+    check_expiry_dates(report)
     check_backup(report, args.backup_max_age_hours)
     check_install_record(report)
     check_first_steps(report)

@@ -630,6 +630,24 @@ it against its `.sha256` file and follow its `RESTORE.txt` with the
 
 This path has not been rehearsed end to end yet (TODO §16).
 
+## Expiry calendar
+
+Some things stop working on a date that no API inside the platform can read:
+the domain registration, provider API tokens with an end date (Cloudflare,
+GitHub, Tailscale) and support contracts. Record them in
+[`k8s/files/expiry-dates.json`](../k8s/files/expiry-dates.json):
+
+```json
+{"dates": [{"name": "Domain registration (swirlit.dev)", "expires": "2027-09-14",
+            "renew": "Renew at the registrar; auto-renew is off."}]}
+```
+
+The daily `token-expiry` job raises `PlatformDateExpiring` 30 days before each
+date (critical from 7 days, and after it), next to its checks of the platform's
+own GitLab tokens, and `./install.sh --status` lists the next one under
+**Expiry calendar**. After renewing, update the date and push. K3s's own
+certificates and the TLS certificates have their own checks.
+
 ## Restart on secret change
 
 External Secrets copies a rotated credential from Vault into its Secret within
