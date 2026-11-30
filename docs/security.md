@@ -298,6 +298,16 @@ cluster with more than one node, and a server whose configuration passes a
 token. Archives taken before keep the old token beside their datastore, which is
 what restoring them needs.
 
+K3s's client and server certificates last a year and are renewed only when K3s
+starts within 120 days of their end. A DaemonSet in `host-agents`
+([k3s-certificates.yaml](../k8s/platform/k3s-certificates.yaml)) reads every
+server's certificates each hour (never their keys) and
+[`K3sCertificateExpiring`](guides/alert-runbooks.md#k3scertificateexpiring)
+warns 60 days before one ends, so K3s is restarted in time. Kubernetes cannot
+revoke a client certificate: a departed administrator's kubeconfig stays valid
+until the cluster CA is rotated, which is not automated; personal
+[kubectl through Keycloak](#kubectl-as-yourself) avoids handing them out.
+
 ## Identity events
 
 `keycloak-sso-reconcile` enables event storage in every realm: login events

@@ -1,0 +1,88 @@
+# End dates of every server's K3s certificates (TODO §46, rotation of the
+# cluster's own keys). K3s issues its client and server certificates for a year
+# and renews them only when it starts within 120 days of their end; a server
+# whose K3s is not restarted for a year loses its API certificates.
+# K3sCertificateExpiring warns 60 days ahead. Runbook:
+# docs/guides/alert-runbooks.md#k3scertificateexpiring.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k3s-certificates
+  namespace: host-agents
+data:
+  check.mjs: |
+    # swirl-cloud:file k3s-certificates.mjs
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: k3s-certificates
+  namespace: host-agents
+  labels:
+    app: k3s-certificates
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    matchLabels:
+      app: k3s-certificates
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: k3s-certificates
+    spec:
+      priorityClassName: platform-background
+      automountServiceAccountToken: false
+      # K3s keeps its certificates root-only; root reads them (read-only) with
+      # every capability dropped, and writes the node-exporter textfile.
+      securityContext:
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: check
+          image: docker.io/library/node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+          command: ["node", "/opt/k3s-certificates/check.mjs"]
+          env:
+            - name: CHECK_INTERVAL_SECONDS
+              value: "3600"
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /opt/k3s-certificates
+              readOnly: true
+            - name: k3s
+              mountPath: /k3s
+              readOnly: true
+            - name: textfile
+              mountPath: /textfile
+      volumes:
+        - name: script
+          configMap:
+            name: k3s-certificates
+        - name: k3s
+          hostPath:
+            path: /var/lib/rancher/k3s
+            type: Directory
+        - name: textfile
+          hostPath:
+            path: /var/lib/node_exporter/textfile_collector
+            type: DirectoryOrCreate

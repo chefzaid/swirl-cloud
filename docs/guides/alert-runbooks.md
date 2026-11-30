@@ -194,6 +194,25 @@ or failed datastore calls. A controller or job listing large resources in a loop
 shows as one `verb` and `resource` in
 `topk(5, sum by (verb, resource) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[10m])))`.
 
+### K3sCertificateExpiring
+
+A K3s certificate on that server ends within 60 days. K3s issues its client and
+server certificates for a year and renews them only when it starts within 120
+days of their end, so this means K3s has run there for most of a year without a
+restart. Restart K3s on that server (`sudo systemctl restart k3s`, or
+`k3s-agent` on a worker; with several control planes one at a time, each back to
+Ready before the next), then check `sudo k3s certificate check --output table`.
+A certificate authority (`ca="true"`, ten years) is not renewed by a restart:
+that needs the CA rotation in K3s's documentation, rehearsed on a disposable
+cluster first.
+
+### K3sCertificateCheckFailing
+
+The hourly certificate check on that server cannot read a certificate, or has
+not written its metrics for three hours. Read its log:
+`kubectl -n host-agents logs -l app=k3s-certificates --field-selector spec.nodeName=<node>`
+and compare with `sudo ls -l /var/lib/rancher/k3s/server/tls /var/lib/rancher/k3s/agent`.
+
 ### VaultSealed
 
 ExternalSecrets cannot refresh and new pods needing secrets fail. Run

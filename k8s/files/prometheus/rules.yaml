@@ -260,6 +260,30 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kubernetesapislow
           summary: The Kubernetes API is slow
           description: '{{ $value | humanizePercentage }} of Kubernetes API requests take longer than a second.'
+      # K3s renews its certificates only when it starts within 120 days of
+      # their end (k8s/platform/k3s-certificates.yaml reads them every hour).
+      - alert: K3sCertificateExpiring
+        expr: min by (node, scope, file) (swirl_cloud_k3s_certificate_expiry_timestamp_seconds) - time() < 60 * 86400
+        for: 1h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#k3scertificateexpiring
+          summary: A K3s certificate ends soon
+          description: '{{ $labels.file }} ({{ $labels.scope }}) on {{ $labels.node }} ends in {{ $value | humanizeDuration }}; restarting K3s there renews it.'
+      - alert: K3sCertificateCheckFailing
+        expr: |
+          max by (node) (swirl_cloud_k3s_certificate_read_errors > 0)
+          or max by (node) (time() - swirl_cloud_k3s_certificate_check_timestamp_seconds > 3 * 3600)
+        for: 1h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#k3scertificatecheckfailing
+          summary: A server's K3s certificates are not being checked
+          description: 'The certificate check on {{ $labels.node }} cannot read a certificate or has not run for three hours, so an ending certificate would go unseen.'
       - alert: VaultSealed
         expr: vault_core_unsealed == 0
         for: 2m

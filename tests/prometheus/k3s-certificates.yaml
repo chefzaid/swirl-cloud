@@ -1,0 +1,54 @@
+# promtool unit test for K3sCertificateExpiring and K3sCertificateCheckFailing,
+# run by validate-manifests.py against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # n1's API server certificate ends in 59 days; its CA in ten years; n2 is renewed.
+      - series: 'swirl_cloud_k3s_certificate_expiry_timestamp_seconds{job="node-exporter",node="n1",scope="server",file="serving-kube-apiserver.crt",ca="false"}'
+        values: '5097600x120'
+      - series: 'swirl_cloud_k3s_certificate_expiry_timestamp_seconds{job="node-exporter",node="n1",scope="server",file="server-ca.crt",ca="true"}'
+        values: '315360000x120'
+      - series: 'swirl_cloud_k3s_certificate_expiry_timestamp_seconds{job="node-exporter",node="n2",scope="agent",file="client-kubelet.crt",ca="false"}'
+        values: '31536000x120'
+      - series: 'swirl_cloud_k3s_certificate_read_errors{job="node-exporter",node="n1"}'
+        values: '0x120'
+      - series: 'swirl_cloud_k3s_certificate_check_timestamp_seconds{job="node-exporter",node="n1"}'
+        values: '0+60x120'
+    promql_expr_test:
+      - expr: ALERTS{alertname="K3sCertificateExpiring", alertstate="firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="K3sCertificateExpiring", alertstate="firing"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'ALERTS{alertname="K3sCertificateExpiring",alertstate="firing",severity="warning",owner="platform",node="n1",scope="server",file="serving-kube-apiserver.crt"}'
+            value: 1
+      - expr: ALERTS{alertname="K3sCertificateCheckFailing", alertstate="firing"}
+        eval_time: 90m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      # n1 cannot read a certificate; n2 stopped checking at 0.
+      - series: 'swirl_cloud_k3s_certificate_read_errors{job="node-exporter",node="n1"}'
+        values: '1x400'
+      - series: 'swirl_cloud_k3s_certificate_check_timestamp_seconds{job="node-exporter",node="n1"}'
+        values: '0+60x400'
+      - series: 'swirl_cloud_k3s_certificate_read_errors{job="node-exporter",node="n2"}'
+        values: '0x400'
+      - series: 'swirl_cloud_k3s_certificate_check_timestamp_seconds{job="node-exporter",node="n2"}'
+        values: '0x400'
+    promql_expr_test:
+      - expr: ALERTS{alertname="K3sCertificateCheckFailing", alertstate="firing"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'ALERTS{alertname="K3sCertificateCheckFailing",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1
+      - expr: ALERTS{alertname="K3sCertificateCheckFailing", alertstate="firing"}
+        eval_time: 5h
+        exp_samples:
+          - labels: 'ALERTS{alertname="K3sCertificateCheckFailing",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="K3sCertificateCheckFailing",alertstate="firing",severity="warning",owner="platform",node="n2"}'
+            value: 1
