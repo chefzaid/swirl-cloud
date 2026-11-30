@@ -1,4 +1,4 @@
-# promtool unit test for the inode, clock, DNS and API server alerts, run by
+# promtool unit test for the inode, clock, DNS and API server alerts (errors and latency), run by
 # validate-manifests.py against each rendered profile's rules (it replaces rule_files).
 rule_files: [rules.yaml]
 evaluation_interval: 1m
@@ -59,3 +59,42 @@ tests:
             value: 1
           - labels: 'ALERTS{alertname="KubernetesApiErrorsHigh",alertstate="firing",severity="warning",owner="platform"}'
             value: 1
+  - interval: 1m
+    input_series:
+      # 10 requests a second, one in ten slower than a second (Prometheus 3's le="1.0").
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="1.0"}'
+        values: '0+540x60'
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="+Inf"}'
+        values: '0+600x60'
+    promql_expr_test:
+      # Pending: slow from the second minute, firing after 15 minutes.
+      - expr: ALERTS{alertname="KubernetesApiSlow", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="KubernetesApiSlow", alertstate="firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KubernetesApiSlow",alertstate="firing",severity="warning",owner="platform"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # One request in a hundred is slow (le="1", as older scrapes wrote it): fine.
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="1"}'
+        values: '0+594x60'
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="+Inf"}'
+        values: '0+600x60'
+    promql_expr_test:
+      - expr: ALERTS{alertname="KubernetesApiSlow", alertstate="firing"}
+        eval_time: 40m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      # Every request is slow, but there are three a minute: too few to judge.
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="1.0"}'
+        values: '0x60'
+      - series: 'apiserver_request_sli_duration_seconds_bucket{node="n1",verb="GET",resource="pods",le="+Inf"}'
+        values: '0+3x60'
+    promql_expr_test:
+      - expr: ALERTS{alertname="KubernetesApiSlow", alertstate="firing"}
+        eval_time: 40m
+        exp_samples: []

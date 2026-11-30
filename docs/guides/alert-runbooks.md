@@ -182,6 +182,18 @@ the control plane, read `sudo journalctl -u k3s -n 200`, check the datastore
 (`sudo k3s etcd-snapshot ls` on embedded etcd, disk latency and free space on
 SQLite) and the node's memory ([node memory](../operations.md#node-memory-and-eviction)).
 
+### KubernetesApiSlow
+
+More than one Kubernetes API request in twenty takes longer than a second for
+15 minutes (requests that are not watches, as the API server's own latency SLI
+counts them). Deployments, Argo CD syncs and `kubectl` slow down first, then
+controllers miss their deadlines. The datastore is the usual cause: on the
+control plane check disk latency (`iostat -x 5` or **Node Exporter** in Grafana),
+free space and the node's memory, then `sudo journalctl -u k3s -n 200` for slow
+or failed datastore calls. A controller or job listing large resources in a loop
+shows as one `verb` and `resource` in
+`topk(5, sum by (verb, resource) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[10m])))`.
+
 ### VaultSealed
 
 ExternalSecrets cannot refresh and new pods needing secrets fail. Run

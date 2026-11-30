@@ -243,6 +243,23 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kubernetesapierrorshigh
           summary: The Kubernetes API is failing requests
           description: 'The API server answers {{ $value | humanize }} requests per second with a server error.'
+      # Requests that are not long-running (no watches), as the API server's own
+      # latency SLI counts them; ignored below one request every ten seconds.
+      - alert: KubernetesApiSlow
+        expr: |
+          (
+            1 - sum(rate(apiserver_request_sli_duration_seconds_bucket{le=~"1(\\.0)?"}[10m]))
+              / sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[10m]))
+          ) > 0.05
+          and on () sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[10m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kubernetesapislow
+          summary: The Kubernetes API is slow
+          description: '{{ $value | humanizePercentage }} of Kubernetes API requests take longer than a second.'
       - alert: VaultSealed
         expr: vault_core_unsealed == 0
         for: 2m

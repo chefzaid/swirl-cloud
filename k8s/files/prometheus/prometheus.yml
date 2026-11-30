@@ -49,10 +49,16 @@ scrape_configs:
         target_label: node
     # K3s serves its embedded API server, etcd/kine and controllers here too:
     # about 57,000 series that no dashboard or rule reads. Only the API server's
-    # failed requests are kept, for KubernetesApiErrorsHigh.
+    # failed requests (KubernetesApiErrorsHigh) and two buckets of its latency
+    # SLI, requests within a second and all requests (KubernetesApiSlow), are
+    # kept. Prometheus 3 writes the bucket bound 1 as "1.0".
     metric_relabel_configs:
       - source_labels: [__name__, code]
         regex: apiserver_request_total;5..
+        target_label: __tmp_keep
+        replacement: "1"
+      - source_labels: [__name__, le]
+        regex: apiserver_request_sli_duration_seconds_bucket;(1|1\.0|\+Inf)
         target_label: __tmp_keep
         replacement: "1"
       - source_labels: [__tmp_keep, __name__]
