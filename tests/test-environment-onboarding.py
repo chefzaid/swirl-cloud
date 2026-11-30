@@ -387,6 +387,66 @@ class DeliveryBoundaryTests(unittest.TestCase):
         self.assertNotIn("apps-prod", expression)
         self.assertEqual(policy["spec"]["failurePolicy"], "Fail")
 
+    def test_delivery_accounts_are_held_to_their_own_applications(self):
+        """The generated policies, run against Applications (tests/cel_subset.py)."""
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cel_subset import Parser, admit, evaluate
+        targets = {env: environment_context(INVENTORY, env) for env in ("int", "uat", "prod")}
+        policies = {item["metadata"]["name"]: item for item in self.manager(targets).permissions()
+                    if item["kind"] == "ValidatingAdmissionPolicy"}
+        integration = next(policy for name, policy in policies.items() if name.endswith("-int"))
+        release = next(policy for name, policy in policies.items() if name.endswith("-release"))
+
+        def application(env, **changes):
+            target = targets[env]
+            spec = {"project": target["project"], "destination": {"name": target["clusterName"], "namespace": target["namespace"]},
+                    "source": {"repoURL": CONTEXT["GITLAB_REPOSITORY_URL"], "path": "infra/environments/" + env,
+                               "targetRevision": "0123456789abcdef0123456789abcdef01234567"}}
+            result = {"metadata": {"name": "swirl-demo-app-" + env, "namespace": "infra"}, "spec": spec}
+            for path, value in changes.items():
+                node, keys = result, path.split("__")
+                for key in keys[:-1]:
+                    node = node.setdefault(key, {})
+                if value is None:
+                    node.pop(keys[-1], None)
+                else:
+                    node[keys[-1]] = value
+            return result
+
+        def allowed(policy, obj, old=None):
+            return admit(policy, obj, old)[0]
+
+        # Each policy matches its own delivery account only.
+        for policy in (integration, release):
+            account = policy["metadata"]["name"]
+            condition = Parser(policy["spec"]["matchConditions"][0]["expression"]).parse()
+            self.assertTrue(evaluate(condition, {"request": {"userInfo": {"username": f"system:serviceaccount:gitlab-runners:{account}"}}}))
+            self.assertFalse(evaluate(condition, {"request": {"userInfo": {"username": "system:serviceaccount:gitlab-runners:gitlab-ci-job"}}}))
+        current = application("int")
+        self.assertTrue(allowed(integration, current, current))
+        for env in ("int", "uat", "prod"):
+            self.assertTrue(allowed(release, application(env), application(env)), env)
+        for name, changed in {
+                "another environment": application("prod"),
+                "another namespace": application("int", spec__destination__namespace="infra"),
+                "another cluster": application("int", spec__destination__name=targets["prod"]["clusterName"] + "-x"),
+                "a server instead of a name": application("int", spec__destination__server="https://kubernetes.default.svc"),
+                "another project": application("int", spec__project="default"),
+                "another path": application("int", spec__source__path="infra/environments/prod"),
+                "another repository": application("int", spec__source__repoURL="http://gitlab.internal.example.com/team/other.git"),
+                "a branch instead of a commit": application("int", spec__source__targetRevision="main"),
+                "a short commit": application("int", spec__source__targetRevision="0123456"),
+                "several sources": application("int", spec__sources=[{"repoURL": CONTEXT["GITLAB_REPOSITORY_URL"]}]),
+                "a new sync operation": application("int", operation={"sync": {"revision": "x"}})}.items():
+            with self.subTest(name):
+                self.assertFalse(allowed(integration, changed, current))
+        # An operation Argo CD already started may stay on the object.
+        running = application("int", operation={"sync": {"revision": "a"}})
+        self.assertTrue(allowed(integration, running, running))
+        self.assertFalse(allowed(integration, application("int", operation={"sync": {"revision": "b"}}), running))
+        # The release account cannot rename one environment's Application to another's target.
+        self.assertFalse(allowed(release, application("prod", metadata__name="swirl-demo-app-int")))
+
     def test_local_delivery_binds_namespace_even_when_cluster_name_is_shared(self):
         inventory = local_inventory()
         manager = self.manager({env: environment_context(inventory, env) for env in ("int", "uat", "prod")})

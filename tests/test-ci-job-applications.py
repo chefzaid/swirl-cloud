@@ -191,7 +191,7 @@ class Evaluator(unittest.TestCase):
         with self.assertRaises(CelError):
             run("a.all(x, x > 1)", a="text")
         with self.assertRaises(CelError):
-            run("a.join(',')", a=[])
+            run("a.reverse()", a=[])
 
 
 if __name__ == "__main__":

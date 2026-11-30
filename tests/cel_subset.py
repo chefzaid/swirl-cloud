@@ -5,7 +5,7 @@ Kubernetes API server.
 Supported: string, integer, boolean and null literals; lists; `object`,
 `oldObject`, `request` and `variables`; field access, indexing and `in`;
 `! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; the list macros
-`all exists filter map`; and the string
+`all exists filter map` and `join`; and the string
 methods `lowerAscii startsWith endsWith contains matches substring`. Anything
 else raises CelError, as does reading a missing field, like CEL itself. The
 policies were also checked once with cel-go (Kubernetes' own CEL library); this
@@ -210,6 +210,8 @@ def evaluate(node, scope):
     if kind == "call":
         target, name = evaluate(node[1], scope), node[2]
         values = [evaluate(item, scope) for item in node[3]]
+        if name == "join" and isinstance(target, list) and all(isinstance(item, str) for item in target):
+            return (values[0] if values else "").join(target)
         if not isinstance(target, str):
             raise CelError(f"{name}() needs a string")
         methods = {"lowerAscii": lambda: target.lower(), "startsWith": lambda: target.startswith(values[0]),
@@ -242,6 +244,8 @@ def admit(policy, obj, old=None, request=None):
     for validation in spec["validations"]:
         try:
             if not truth(evaluate(Parser(validation["expression"]).parse(), scope)):
+                if "messageExpression" in validation:
+                    return False, evaluate(Parser(validation["messageExpression"]).parse(), scope)
                 return False, validation.get("message", "")
         except CelError as error:
             return False, f"error: {error}"
