@@ -59,7 +59,7 @@ class Seal(unittest.TestCase):
         self.assertEqual(3, len(searches))
         self.assertEqual([1], searches[1]["search_after"])
         self.assertEqual({"gte": "2026-11-28T00:00:00+00:00", "lt": "2026-11-29T00:00:00+00:00"},
-                         searches[0]["query"]["range"]["@timestamp"])
+                         searches[0]["query"]["bool"]["filter"][0]["range"]["@timestamp"])
         self.assertEqual(("DELETE", "/_pit"), fake.calls[-1][:2])
 
     def test_the_chain_links_each_day_to_the_previous_one(self):
@@ -67,8 +67,18 @@ class Seal(unittest.TestCase):
         second, manifest2 = self.seal_day("2026-11-28")
         self.assertIsNone(manifest1["previous_manifest_sha256"])
         self.assertEqual(seal.sha256(first / "MANIFEST.json"), manifest2["previous_manifest_sha256"])
-        self.assertEqual({"identity.ndjson.gz", "kubernetes.ndjson.gz", "database.ndjson.gz", "security-findings.ndjson.gz"},
-                         set(manifest2["files"]))
+        self.assertEqual({"identity.ndjson.gz", "kubernetes.ndjson.gz", "database.ndjson.gz", "security-findings.ndjson.gz",
+                          "vault.ndjson.gz", "host.ndjson.gz"}, set(manifest2["files"]))
+
+    def test_vault_records_come_from_its_container_only(self):
+        fake = FakeElasticsearch(1)
+        seal.seal(date(2026, 11, 28), self.output, request=fake)
+        pits = [path for method, path, body in fake.calls if "_pit?" in path]
+        self.assertIn("/kubernetes-logs-v2-*/_pit?keep_alive=5m&ignore_unavailable=true&allow_no_indices=true", pits)
+        filters = [body["query"]["bool"]["filter"] for method, path, body in fake.calls
+                   if path == "/_search" and len(body["query"]["bool"]["filter"]) == 2]
+        self.assertTrue(filters)
+        self.assertEqual({"term": {"kubernetes.container_name": "vault"}}, filters[0][1])
         self.assertEqual([], seal.verify(self.output))
 
     def test_tampering_shows(self):

@@ -5,7 +5,8 @@
   audit-seal.py verify [--output-dir DIR] [--allowed-signers FILE]
 
 `seal` exports one UTC day (yesterday by default) of the identity, Kubernetes
-API, database and security-finding audit indices from Elasticsearch into
+API, database and security-finding audit indices, Vault's audit log and the
+hosts' journal from Elasticsearch into
 gzipped NDJSON files, then writes a manifest with each file's SHA-256 and
 document count and the SHA-256 of the previous day's manifest, and signs it
 (ssh-keygen -Y sign; the timer signs with the evidence key held in Vault, through
@@ -28,8 +29,12 @@ import sys
 
 OUTPUT = Path(os.environ.get("SWIRL_AUDIT_SEALS", "/var/lib/swirl-cloud/audit-seals"))
 NAMESPACE = "swirl-cloud-audit-seal"
-SOURCES = {"identity": "identity-audit-*", "kubernetes": "kubernetes-audit-*", "database": "database-audit-*",
-           "security-findings": "security-findings-*"}
+# name: (index pattern, extra filter). Vault's audit device writes to its pod's
+# log; the host journal holds SSH sign-ins, sudo and the firewall.
+SOURCES = {"identity": ("identity-audit-*", None), "kubernetes": ("kubernetes-audit-*", None),
+           "database": ("database-audit-*", None), "security-findings": ("security-findings-*", None),
+           "vault": ("kubernetes-logs-v2-*", {"term": {"kubernetes.container_name": "vault"}}),
+           "host": ("kubernetes-logs-host-*", None)}
 PAGE = 2000
 
 
@@ -45,10 +50,12 @@ def elasticsearch(method, path, body=None):
     return json.loads(result.stdout)
 
 
-def export(pattern, day, target, request=elasticsearch):
-    """Every document of `pattern` stamped on `day`, oldest first, as gzipped NDJSON; returns the count."""
+def export(pattern, day, target, request=elasticsearch, extra=None):
+    """Every document of `pattern` (and `extra`, a filter) stamped on `day`, oldest
+    first, as gzipped NDJSON; returns the count."""
     start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
-    query = {"range": {"@timestamp": {"gte": start.isoformat(), "lt": (start + timedelta(days=1)).isoformat()}}}
+    window = {"range": {"@timestamp": {"gte": start.isoformat(), "lt": (start + timedelta(days=1)).isoformat()}}}
+    query = {"bool": {"filter": [window] + ([extra] if extra else [])}}
     pit = request("POST", f"/{pattern}/_pit?keep_alive=5m&ignore_unavailable=true&allow_no_indices=true")["id"]
     count, after = 0, None
     try:
@@ -101,9 +108,9 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
     partial = output / f".{day.isoformat()}.partial"
     partial.mkdir(mode=0o700, exist_ok=True)
     files = {}
-    for name, pattern in SOURCES.items():
+    for name, (pattern, extra) in SOURCES.items():
         target = partial / f"{name}.ndjson.gz"
-        files[target.name] = {"documents": export(pattern, day, target, request), "sha256": None}
+        files[target.name] = {"documents": export(pattern, day, target, request, extra), "sha256": None}
         files[target.name]["sha256"] = sha256(target)
     manifest = {"day": day.isoformat(), "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "previous_manifest_sha256": previous, "previous_day": earlier[-1].name if earlier else None, "files": files}
