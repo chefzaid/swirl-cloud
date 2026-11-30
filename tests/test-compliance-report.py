@@ -55,6 +55,34 @@ class ComplianceReport(unittest.TestCase):
         summary = compliance.framework_summary(catalog, list(results.values()))["nis2"]
         self.assertEqual((3, 2, 1, 1, 1), (summary["controls"], summary["automated"], summary["passing"], summary["failing"], summary["manual"]))
 
+    def test_the_pack_carries_the_change_log_when_asked(self):
+        from datetime import datetime, timezone
+        import tarfile
+        from unittest import mock
+        calls = []
+
+        def output(*command, timeout=300):
+            calls.append(command)
+            return '{"changes": []}' if "change-log.py" in command[1] else "{}"
+        generated = datetime(2026, 12, 1, 4, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(compliance, "command_output", side_effect=output), \
+                mock.patch.object(compliance, "trivy_compliance", return_value={}):
+            for since in (None, "2026-11-01"):
+                calls.clear()
+                path, _ = compliance.write_pack(Path(name) / str(since), "controls: []", [], {}, generated, {}, {}, None,
+                                                change_log_since=since)
+                with tarfile.open(path) as archive:
+                    members = {m.name.split("/", 1)[1] for m in archive.getmembers()}
+                    sums = archive.extractfile(next(m for m in archive.getmembers() if m.name.endswith("SHA256SUMS"))).read().decode()
+                logged = [c for c in calls if "change-log.py" in c[1]]
+                if since:
+                    self.assertIn("context/change-log.json", members)
+                    self.assertIn("context/change-log.json", sums)
+                    self.assertEqual(logged[0][2:], ("--since", "2026-11-01", "--format", "json"))
+                else:
+                    self.assertNotIn("context/change-log.json", members)
+                    self.assertEqual(logged, [])
+
     @unittest.skipUnless(shutil.which("promtool"), "promtool is required")
     def test_every_catalog_expression_parses(self):
         rules = [{"record": f"check:{check['id'].replace('-', '_')}:{part}", "expr": check[part]}

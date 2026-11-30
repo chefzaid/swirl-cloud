@@ -130,12 +130,15 @@ class PortalGateTest(unittest.TestCase):
         cls.notices = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump(NOTICES, cls.notices)
         cls.notices.close()
+        cls.first_steps = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        cls.first_steps.close()
         cls.gate = subprocess.Popen(
             ["node", str(ROOT / "k8s/files/portal-gate.mjs")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env={"PATH": __import__("os").environ["PATH"], "GATE_PORT": str(cls.port), "UPSTREAM_PORT": str(cls.upstream.server_port),
                  "GATE_RULES": str(ROOT / "k8s/files/portal-access.json"), "PORTAL_TITLE": "Example Cloud",
                  "ACCESS_CONTACT": "admin@example.com", "ACCOUNT_URL": "https://keycloak.example.com/account",
                  "SIGN_OUT_URL": "https://keycloak.example.com/oauth2/sign_out", "GATE_NOTICES": cls.notices.name,
+                 "GATE_FIRST_STEPS": cls.first_steps.name,
                  "KUBERNETES_API": f"http://127.0.0.1:{cls.kubernetes.server_port}", "SERVICE_ACCOUNT_DIR": cls.account.name})
         for _ in range(50):
             try:
@@ -153,6 +156,7 @@ class PortalGateTest(unittest.TestCase):
         cls.kubernetes.shutdown()
         cls.account.cleanup()
         Path(cls.notices.name).unlink()
+        Path(cls.first_steps.name).unlink()
 
     def get(self, path, groups=None, method="GET", language="en"):
         headers = {"Accept-Language": language, "X-Auth-Request-Email": "ada@example.com"}
@@ -243,6 +247,34 @@ class PortalGateTest(unittest.TestCase):
         self.assertEqual((200, ["n1", "n2", "n3"]), (status, [notice["id"] for notice in json.loads(body)]))
         self.assertEqual(404, self.get("/gate/notices.json")[0])
 
+
+    def test_administrators_see_the_setup_steps_still_owed(self):
+        from datetime import datetime, timedelta, timezone
+        def record(age_days, pending):
+            checked = (datetime.now(timezone.utc) - timedelta(days=age_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            Path(self.first_steps.name).write_text(json.dumps({"checked_at": checked, "pending": pending, "unknown": []}))
+            return checked
+        steps = [{"step": "Export the recovery kit and store it off this host", "command": "scripts/export-recovery-kit.sh --separate-archives"},
+                 {"step": "Add a second platform administrator", "command": "add a person to platform-admins in Keycloak"}]
+        try:
+            checked = record(2, steps)
+            notices = json.loads(self.get("/gate/notices.json", "platform-admins")[1])
+            setup = [n for n in notices if n.get("kind") == "setup"]
+            self.assertEqual([n["en"] for n in setup], [f"{s['step']}: {s['command']}" for s in steps])
+            self.assertTrue(all(n["starts"] == checked and n["service"] == "*" for n in setup))
+            self.assertEqual(["n1", "n2", "n3"], [n["id"] for n in notices if n.get("kind") != "setup"])
+            # Staff never see them.
+            _, page, _ = self.get("/", "access-grafana")
+            self.assertNotIn("recovery kit", page)
+            # An old check may be stale, and a broken file shows nothing.
+            record(40, steps)
+            self.assertEqual([], [n for n in json.loads(self.get("/gate/notices.json", "platform-admins")[1]) if n.get("kind") == "setup"])
+            Path(self.first_steps.name).write_text("{not json")
+            self.assertEqual(200, self.get("/gate/notices.json", "platform-admins")[0])
+            record(-3, steps)  # A date in the future is not trusted either.
+            self.assertEqual([], [n for n in json.loads(self.get("/gate/notices.json", "platform-admins")[1]) if n.get("kind") == "setup"])
+        finally:
+            Path(self.first_steps.name).write_text("")
 
     def test_administrators_get_each_tiles_running_version(self):
         status, body, headers = self.get("/gate/versions.json", "platform-admins")

@@ -91,9 +91,12 @@
         const item = document.createElement("p");
         item.className = "swirl-notice" + (Date.parse(notice.starts) <= Date.now() ? " now" : "");
         const service = document.createElement("strong");
-        service.textContent = notice.service === "*" ? (language === "fr" ? "Plateforme" : "Platform") : notice.service;
+        service.textContent = notice.kind === "setup" ? (language === "fr" ? "Mise en service" : "Setup")
+          : notice.service === "*" ? (language === "fr" ? "Plateforme" : "Platform") : notice.service;
         const time = document.createElement("time");
-        time.textContent = `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
+        time.textContent = notice.kind === "setup"
+          ? `${language === "fr" ? "À faire, vérifié le" : "To do, checked"} ${when.format(new Date(notice.starts))}`
+          : `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
         const text = document.createElement("span");
         text.textContent = (language === "fr" && notice.fr) || notice.en;
         item.append(service, time, text);

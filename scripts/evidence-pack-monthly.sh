@@ -86,8 +86,11 @@ vault_field private_key | ssh-add -q - || fail "the private key at Vault $KEY_PA
 
 mkdir -p "$EVIDENCE_DIR"
 chmod 0700 "$EVIDENCE_DIR"
+# The pack covers the month before the run: its status history and its changes.
+since="$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m-%d)"
 HOME="$work_dir" python3 "$SOURCE_DIR/scripts/compliance-report.py" --format json \
-  --evidence-pack --output-dir "$EVIDENCE_DIR" --sign-key "$work_dir/evidence.pub" --history-hours 720 > /dev/null
+  --evidence-pack --output-dir "$EVIDENCE_DIR" --sign-key "$work_dir/evidence.pub" --history-hours 720 \
+  --change-log-since "$since" > /dev/null
 
 latest="$(find "$EVIDENCE_DIR" -maxdepth 1 -type f -name '*.tar.gz' -newer "$work_dir/evidence.pub" -printf '%f\n' | sort | tail -1)"
 [[ -n "$latest" ]] || fail 'compliance-report.py wrote no evidence pack'

@@ -458,8 +458,31 @@ def first_steps():
     return steps
 
 
+FIRST_STEPS = "swirl-cloud-first-steps"
+
+
+def publish_first_steps(steps, now=None):
+    """Pending and unknown steps in infra/swirl-cloud-first-steps, which the portal
+    shows administrators (k8s/files/portal-gate.mjs); a failure only skips it."""
+    now = now or datetime.now(timezone.utc)
+    record = {"checked_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "pending": [{"step": step, "command": command} for done, step, command in steps if done is False],
+              "unknown": [step for done, step, _ in steps if done is None]}
+    document = {"apiVersion": "v1", "kind": "ConfigMap",
+                "metadata": {"name": FIRST_STEPS, "namespace": "infra", "labels": {"app.kubernetes.io/part-of": "swirl-cloud"}},
+                "data": {"steps.json": json.dumps(record, indent=2)}}
+    try:
+        subprocess.run(["kubectl", "--request-timeout=20s", "apply", "-f", "-"], input=json.dumps(document),
+                       capture_output=True, text=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return record
+
+
 def check_first_steps(report):
     steps = first_steps()
+    if any(done is not None for done, _, _ in steps):
+        publish_first_steps(steps)
     pending = [f"{step} - {command}" for done, step, command in steps if done is False]
     unknown = [step for done, step, _ in steps if done is None]
     details = pending + [f"{step} - unknown (needs passwordless sudo, the Alertmanager API or Keycloak)" for step in unknown]

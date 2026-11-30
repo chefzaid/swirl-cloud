@@ -108,6 +108,10 @@ if "--verify" in args:
 key = Path(args[args.index("--sign-key") + 1])
 out = Path(args[args.index("--output-dir") + 1])
 assert args[args.index("--history-hours") + 1] == "720", args
+import datetime
+first = datetime.date.today().replace(day=1)
+previous = (first - datetime.timedelta(days=1)).replace(day=1)
+assert args[args.index("--change-log-since") + 1] == previous.isoformat(), args
 assert os.environ.get("SSH_AUTH_SOCK"), "no agent"
 leaked = [str(p) for p in key.parent.rglob("*") if p.is_file() and b"PRIVATE KEY" in p.read_bytes()]
 assert not leaked, leaked

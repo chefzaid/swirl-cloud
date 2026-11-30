@@ -212,7 +212,7 @@ def trivy_compliance():
 
 
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
-               isms_documents=None):
+               isms_documents=None, change_log_since=None):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
     name = f"swirl-cloud-evidence-{stamp}"
     files = {
@@ -231,6 +231,12 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         sys.path.insert(0, str(ROOT / "scripts/lib"))
         import isms_kit
         files["context/isms-documents.json"] = json.dumps(isms_kit.approvals(isms_documents), indent=2)
+    if change_log_since:
+        # Every change since then (scripts/change-log.py): commits, Argo CD syncs,
+        # installer runs and administrator grants; a source it could not read is
+        # listed under "errors".
+        files["context/change-log.json"] = command_output(sys.executable, str(ROOT / "scripts/change-log.py"),
+                                                          "--since", change_log_since, "--format", "json")
     if access_review:
         files["context/access-review.json"] = command_output(sys.executable, str(ROOT / "scripts/access-review.py"),
                                                              "--format", "json", timeout=1200)
@@ -308,6 +314,8 @@ def main():
                         help="include the access review (scripts/access-review.py, about two minutes) in the pack")
     parser.add_argument("--isms-documents", type=Path, metavar="DIR",
                         help="directory of the signed ISMS documents (./install.sh --isms-kit) to record in the pack")
+    parser.add_argument("--change-log-since", metavar="DATE",
+                        help="include the change records since this date (scripts/change-log.py) in the pack")
     parser.add_argument("--prometheus-url", help="query Prometheus directly instead of through the Kubernetes API")
     parser.add_argument("--strict", action="store_true", help="exit 1 when a control fails or lacks evidence")
     parser.add_argument("--verify", type=Path, metavar="ARCHIVE", help="check an evidence archive and its signature")
@@ -344,7 +352,7 @@ def main():
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
             history = {"error": str(error)}
         path, digest = write_pack(args.output_dir, catalog_text, results, summary, generated, platform, history,
-                                  args.sign_key, args.access_review, args.isms_documents)
+                                  args.sign_key, args.access_review, args.isms_documents, args.change_log_since)
         print(f"\nEvidence pack: {path}\nManifest SHA-256: {digest}"
               f"{' (signed)' if args.sign_key else ''}. Verify with: {Path(sys.argv[0]).name} --verify {path}",
               file=sys.stderr)

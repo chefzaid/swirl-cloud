@@ -74,6 +74,7 @@ with mode `0600`:
 | `context/asset-inventory.json` | The [asset inventory](#asset-inventory) at the time of the pack. |
 | `context/isms-documents.json` | With `--isms-documents DIR`: each [ISMS document](#isms-document-kit), whether its signed copy is there, who approved it and when, its unfilled fields and its SHA-256. |
 | `context/access-review.json` | With `--access-review`: the [access review](#access-reviews) at the time of the pack. |
+| `context/change-log.json` | With `--change-log-since DATE`: the change records since that date (`./install.sh --change-log`): commits to `k8s/` and `config/`, Argo CD syncs of the platform and production, installer runs and administrator grants, with any source that could not be read under `errors`. |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and, with `--sign-key`, an SSH signature over the manifest. |
 
 No Kubernetes Secret is read. Prometheus keeps only recent history, so generate a
@@ -90,7 +91,12 @@ scripts/configure-evidence-schedule.sh --run-now
 
 `swirl-cloud-evidence-pack.timer` then builds and signs a pack on the first of
 every month (catching up after downtime), with the last 30 days of control status
-that Prometheus still holds, into `/var/lib/swirl-cloud/evidence/` (root only).
+that Prometheus still holds and the change records since the first of the
+previous month, into `/var/lib/swirl-cloud/evidence/` (root only). The timer runs
+from a copy of the scripts without Git history, so its change records hold
+Argo CD's syncs (each with the revision it deployed), installer runs and grants,
+and list the commits as not collected; `./install.sh --change-log` in a checkout
+adds them.
 The host backup copies that directory off the node.
 
 The signing key is an ed25519 key kept in Vault at

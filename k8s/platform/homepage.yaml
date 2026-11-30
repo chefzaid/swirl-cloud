@@ -700,6 +700,9 @@ spec:
         - name: portal-notices
           mountPath: /notices
           readOnly: true
+        - name: first-steps
+          mountPath: /first-steps
+          readOnly: true
       volumes:
       - name: portal-gate
         configMap:
@@ -708,6 +711,11 @@ spec:
       - name: portal-notices
         configMap:
           name: portal-notices
+          optional: true
+      # Written by ./install.sh --status; no step shown until it exists.
+      - name: first-steps
+        configMap:
+          name: swirl-cloud-first-steps
           optional: true
       - name: homepage-config
         configMap:

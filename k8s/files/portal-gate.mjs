@@ -6,7 +6,8 @@
 // Notices (./install.sh --notice, ConfigMap portal-notices) show on the page of
 // everyone who can open the service they name; administrators read them from
 // /gate/notices.json, which Homepage's custom script shows, as it shows each
-// tile's running version from /gate/versions.json.
+// tile's running version from /gate/versions.json. That list also carries the
+// setup steps the installation still owes (./install.sh --status).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -21,6 +22,10 @@ const contact = process.env.ACCESS_CONTACT || "";
 const accountUrl = process.env.ACCOUNT_URL || "";
 const signOutUrl = process.env.SIGN_OUT_URL || "";
 const NOTICES = process.env.GATE_NOTICES || "/notices/notices.json";
+// Setup steps the installation still owes (./install.sh --status writes them to
+// the ConfigMap swirl-cloud-first-steps); administrators only, while fresh.
+const FIRST_STEPS = process.env.GATE_FIRST_STEPS || "/first-steps/steps.json";
+const FIRST_STEPS_DAYS = 35;
 // What a person who is not an administrator may fetch besides the page itself.
 const ASSETS = /^\/(icons\/[\w.-]+|api\/config\/custom\.css)$/;
 
@@ -40,6 +45,22 @@ function activeNotices(now = Date.now()) {
     const notices = JSON.parse(readFileSync(NOTICES, "utf8"));
     return (Array.isArray(notices) ? notices : []).filter((notice) => notice && Date.parse(notice.ends) > now
       && typeof notice.service === "string" && typeof notice.en === "string");
+  } catch {
+    return [];
+  }
+}
+
+// Each pending step as an administrators' notice of kind "setup", dated by the
+// check; a list older than FIRST_STEPS_DAYS is not shown, as it may be stale.
+function setupSteps(now = Date.now()) {
+  try {
+    const record = JSON.parse(readFileSync(FIRST_STEPS, "utf8"));
+    const checked = Date.parse(record.checked_at);
+    if (!(checked <= now && now - checked < FIRST_STEPS_DAYS * 86400000) || !Array.isArray(record.pending)) return [];
+    return record.pending.filter((item) => item && typeof item.step === "string" && typeof item.command === "string")
+      .map((item, index) => ({ id: `setup-${index}`, kind: "setup", service: "*", starts: record.checked_at,
+                               ends: new Date(checked + FIRST_STEPS_DAYS * 86400000).toISOString(),
+                               en: `${item.step}: ${item.command}`, fr: `${item.step} : ${item.command}` }));
   } catch {
     return [];
   }
@@ -312,7 +333,7 @@ http.createServer((req, res) => {
   if (groups.includes(ADMINISTRATORS)) {
     if (req.url === "/gate/notices.json") {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "private, no-store" });
-      return res.end(JSON.stringify(activeNotices()));
+      return res.end(JSON.stringify([...activeNotices(), ...setupSteps()]));
     }
     if (req.url === "/gate/versions.json") {
       return cachedVersions(req.headers.host || "").then((versions) => {

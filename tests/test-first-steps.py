@@ -2,7 +2,8 @@
 """Guards for the First steps of ./install.sh --status: one enabled platform
 administrator leaves "Add a second platform administrator" to do, two clear it,
 a disabled second one does not count, and an unreachable Keycloak marks the
-step unknown rather than done."""
+step unknown rather than done. The result is published for the administrators'
+portal, unless nothing could be checked."""
 import importlib.util
 from pathlib import Path
 import unittest
@@ -41,6 +42,32 @@ class SecondAdministrator(unittest.TestCase):
         self.assertFalse(steps(["zaid"])["Add a second platform administrator"])
         self.assertTrue(steps(["zaid", "bob"])["Add a second platform administrator"])
         self.assertIsNone(steps(None)["Add a second platform administrator"])
+
+
+class Publishing(unittest.TestCase):
+    def test_pending_and_unknown_steps_are_published(self):
+        from datetime import datetime, timezone
+        import json
+        steps = [(False, "Export the recovery kit", "scripts/export-recovery-kit.sh"), (True, "Copy the archives off site", "x"),
+                 (None, "Turn alert notifications on", "y")]
+        with mock.patch.object(verify.subprocess, "run") as run:
+            record = verify.publish_first_steps(steps, now=datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(record, {"checked_at": "2026-11-30T10:00:00Z", "unknown": ["Turn alert notifications on"],
+                                  "pending": [{"step": "Export the recovery kit", "command": "scripts/export-recovery-kit.sh"}]})
+        document = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual((document["metadata"]["namespace"], document["metadata"]["name"]), ("infra", "swirl-cloud-first-steps"))
+        self.assertEqual(json.loads(document["data"]["steps.json"]), record)
+        # A cluster that cannot be written to only skips the publication.
+        with mock.patch.object(verify.subprocess, "run", side_effect=verify.subprocess.CalledProcessError(1, "kubectl")):
+            verify.publish_first_steps(steps)
+
+    def test_nothing_known_publishes_nothing(self):
+        report = mock.Mock()
+        for steps, published in (([(None, "a", "x"), (None, "b", "y")], False), ([(None, "a", "x"), (False, "b", "y")], True)):
+            with mock.patch.object(verify, "first_steps", return_value=steps), \
+                    mock.patch.object(verify, "publish_first_steps") as publish:
+                verify.check_first_steps(report)
+            self.assertEqual(publish.called, published)
 
 
 if __name__ == "__main__":
