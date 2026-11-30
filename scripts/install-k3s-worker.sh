@@ -496,6 +496,51 @@ fi
     error "SSH port must be an integer from 1 to 65535."
 [[ -x "$SECURITY_HARDENER" ]] || error "Security policy script not found or not executable: $SECURITY_HARDENER"
 
+# The K3s arguments, labels and taints are checked before anything on the host changes.
+agent_args=(agent --node-ip "$NODE_IP" --flannel-iface "$NODE_INTERFACE")
+K3S_SERVICE=k3s-agent
+if [[ "$ENROLLMENT_ROLE" == "control-plane" ]]; then
+    K3S_SERVICE=k3s
+    agent_args=(server --server "$SERVER_URL" --node-ip "$NODE_IP"
+        --advertise-address "$NODE_IP" --flannel-iface "$NODE_INTERFACE"
+        --disable traefik --secrets-encryption --write-kubeconfig-mode 600
+        --node-label svccontroller.k3s.cattle.io/enablelb=false)
+    if [[ "$CONTROL_PLANE_SCHEDULABLE" == "false" ]]; then
+        agent_args+=(--node-taint node-role.kubernetes.io/control-plane=true:NoSchedule)
+    fi
+fi
+if [[ -n "$NODE_LABELS" ]]; then
+    IFS=',' read -r -a label_values <<< "$NODE_LABELS"
+    for value in "${label_values[@]}"; do
+        value="$(trim "$value")"
+        [[ -n "$value" ]] || error "Labels cannot contain an empty item."
+        case "${value%%=*}" in
+            svccontroller.k3s.cattle.io/enablelb|node-role.kubernetes.io/control-plane|node-role.kubernetes.io/master|node-role.kubernetes.io/etcd|node.swirl-cloud.io/role|node.swirl-cloud.io/exposure)
+                error "Reserved topology label cannot be set during node enrollment: ${value%%=*}"
+                ;;
+        esac
+        agent_args+=(--node-label "$value")
+    done
+fi
+agent_args+=(
+    --node-label "node.swirl-cloud.io/role=$ENROLLMENT_ROLE"
+    --node-label node.swirl-cloud.io/exposure=local
+)
+if [[ -n "$NODE_TAINTS" ]]; then
+    IFS=',' read -r -a taint_values <<< "$NODE_TAINTS"
+    for value in "${taint_values[@]}"; do
+        value="$(trim "$value")"
+        [[ -n "$value" ]] || error "Taints cannot contain an empty item."
+        case "${value%%[=:]*}" in
+            node-role.kubernetes.io/control-plane|node-role.kubernetes.io/master)
+                [[ "$ENROLLMENT_ROLE" != "control-plane" ]] || \
+                    error "Set control-plane NoSchedule through --control-plane-schedulable, not --taints."
+                ;;
+        esac
+        agent_args+=(--node-taint "$value")
+    done
+fi
+
 if [[ $EUID -eq 0 ]]; then
     SUDO=()
 else
@@ -561,50 +606,6 @@ K3S_NODE_NETWORK_CIDR="$NODE_NETWORK_CIDR" K3S_PRIVATE_ADDRESS="$NODE_IP" \
 info "Checking access to $SERVER_URL..."
 curl -kfsS --connect-timeout 10 --max-time 20 "$SERVER_URL/cacerts" >/dev/null || \
     error "Cannot reach $SERVER_URL. Check routing and TCP port 6443 on the control-plane firewall."
-
-agent_args=(agent --node-ip "$NODE_IP" --flannel-iface "$NODE_INTERFACE")
-K3S_SERVICE=k3s-agent
-if [[ "$ENROLLMENT_ROLE" == "control-plane" ]]; then
-    K3S_SERVICE=k3s
-    agent_args=(server --server "$SERVER_URL" --node-ip "$NODE_IP"
-        --advertise-address "$NODE_IP" --flannel-iface "$NODE_INTERFACE"
-        --disable traefik --secrets-encryption --write-kubeconfig-mode 600
-        --node-label svccontroller.k3s.cattle.io/enablelb=false)
-    if [[ "$CONTROL_PLANE_SCHEDULABLE" == "false" ]]; then
-        agent_args+=(--node-taint node-role.kubernetes.io/control-plane=true:NoSchedule)
-    fi
-fi
-if [[ -n "$NODE_LABELS" ]]; then
-    IFS=',' read -r -a label_values <<< "$NODE_LABELS"
-    for value in "${label_values[@]}"; do
-        value="$(trim "$value")"
-        [[ -n "$value" ]] || error "Labels cannot contain an empty item."
-        case "${value%%=*}" in
-            svccontroller.k3s.cattle.io/enablelb|node-role.kubernetes.io/control-plane|node-role.kubernetes.io/master|node-role.kubernetes.io/etcd|node.swirl-cloud.io/role|node.swirl-cloud.io/exposure)
-                error "Reserved topology label cannot be set during node enrollment: ${value%%=*}"
-                ;;
-        esac
-        agent_args+=(--node-label "$value")
-    done
-fi
-agent_args+=(
-    --node-label "node.swirl-cloud.io/role=$ENROLLMENT_ROLE"
-    --node-label node.swirl-cloud.io/exposure=local
-)
-if [[ -n "$NODE_TAINTS" ]]; then
-    IFS=',' read -r -a taint_values <<< "$NODE_TAINTS"
-    for value in "${taint_values[@]}"; do
-        value="$(trim "$value")"
-        [[ -n "$value" ]] || error "Taints cannot contain an empty item."
-        case "${value%%[=:]*}" in
-            node-role.kubernetes.io/control-plane|node-role.kubernetes.io/master)
-                [[ "$ENROLLMENT_ROLE" != "control-plane" ]] || \
-                    error "Set control-plane NoSchedule through --control-plane-schedulable, not --taints."
-                ;;
-        esac
-        agent_args+=(--node-taint "$value")
-    done
-fi
 
 # The join token travels over stdin/SSH and then in the installer's environment,
 # never as a process argument. K3s itself persists its root-only service token.

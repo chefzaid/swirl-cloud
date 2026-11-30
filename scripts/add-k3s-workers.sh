@@ -545,6 +545,35 @@ else
 fi
 cidr_contains_ip "$NODE_NETWORK_CIDR" "$SERVER_PRIVATE_IP" || \
     error "Control-plane URL address $SERVER_PRIVATE_IP is outside $NODE_NETWORK_CIDR"
+# The whole host list is checked before anything changes, so a mistake in its
+# last entry cannot stop enrollment half-way: after the control plane's network,
+# firewall or datastore changed, or after earlier nodes joined.
+planned_hosts=()
+if [[ "$NON_INTERACTIVE" == "true" ]]; then
+    if [[ "$NODE_TRANSPORT" == "tailscale" ]]; then
+        IFS=',' read -r -a hosts <<< "$WORKER_HOSTS"
+    else
+        IFS=',' read -r -a hosts <<< "$WORKER_IPS"
+    fi
+    [[ ${#hosts[@]} -gt 0 ]] || error "No $ENROLLMENT_ROLE hosts were provided."
+    [[ -z "$REQUESTED_WORKER_COUNT" || ${#hosts[@]} -eq "$REQUESTED_WORKER_COUNT" ]] || \
+        error "The $ENROLLMENT_ROLE host list must contain exactly $REQUESTED_WORKER_COUNT entries."
+    declare -A seen_hosts=()
+    for host in "${hosts[@]}"; do
+        host="${host#"${host%%[![:space:]]*}"}"
+        host="${host%"${host##*[![:space:]]}"}"
+        [[ -n "$host" ]] || error "$ENROLLMENT_ROLE host list contains an empty item."
+        [[ -z "${seen_hosts[$host]:-}" ]] || error "Duplicate enrollment host: $host"
+        seen_hosts["$host"]=1
+        if [[ "$NODE_TRANSPORT" != "tailscale" ]]; then
+            if ! trusted_private_ipv4 "$host" || tailscale_ipv4 "$host"; then
+                error "$NODE_TRANSPORT $ENROLLMENT_ROLE IP must be an RFC1918 IPv4 literal: $host"
+            fi
+            cidr_contains_ip "$NODE_NETWORK_CIDR" "$host" || error "Worker IP $host is outside $NODE_NETWORK_CIDR"
+        fi
+        planned_hosts+=("$host")
+    done
+fi
 [[ -f "$SECURITY_HARDENER" ]] || error "Security policy script not found: $SECURITY_HARDENER"
 [[ -x "$K3S_NETWORK_CONFIGURATOR" ]] || error "K3s network configurator not found or not executable: $K3S_NETWORK_CONFIGURATOR"
 CONTROL_PLANE_SSH_IPS="$(control_plane_private_ips "$(kubectl get nodes -o json)" "$NODE_NETWORK_CIDR")" || \
@@ -636,21 +665,7 @@ prepare_control_plane_datastore
 select_join_url
 
 if [[ "$NON_INTERACTIVE" == "true" ]]; then
-    if [[ "$NODE_TRANSPORT" == "tailscale" ]]; then
-        IFS=',' read -r -a hosts <<< "$WORKER_HOSTS"
-    else
-        IFS=',' read -r -a hosts <<< "$WORKER_IPS"
-    fi
-    [[ ${#hosts[@]} -gt 0 ]] || error "No $ENROLLMENT_ROLE hosts were provided."
-    [[ -z "$REQUESTED_WORKER_COUNT" || ${#hosts[@]} -eq "$REQUESTED_WORKER_COUNT" ]] || \
-        error "The $ENROLLMENT_ROLE host list must contain exactly $REQUESTED_WORKER_COUNT entries."
-    declare -A seen_hosts=()
-    for host in "${hosts[@]}"; do
-        host="${host#"${host%%[![:space:]]*}"}"
-        host="${host%"${host##*[![:space:]]}"}"
-        [[ -n "$host" ]] || error "$ENROLLMENT_ROLE host list contains an empty item."
-        [[ -z "${seen_hosts[$host]:-}" ]] || error "Duplicate enrollment host: $host"
-        seen_hosts["$host"]=1
+    for host in "${planned_hosts[@]}"; do
         if [[ "$NODE_TRANSPORT" == "tailscale" ]]; then
             bootstrap_target="$(build_target "$host")"
             provision_tailscale_target "$bootstrap_target"
@@ -658,10 +673,6 @@ if [[ "$NON_INTERACTIVE" == "true" ]]; then
             host="$TAILSCALE_WORKER_IP"
             node_name="$TAILSCALE_NODE_NAME"
         else
-            if ! trusted_private_ipv4 "$host" || tailscale_ipv4 "$host"; then
-                error "$NODE_TRANSPORT $ENROLLMENT_ROLE IP must be an RFC1918 IPv4 literal: $host"
-            fi
-            cidr_contains_ip "$NODE_NETWORK_CIDR" "$host" || error "Worker IP $host is outside $NODE_NETWORK_CIDR"
             target="$(build_target "$host")"
             node_name=""
         fi
