@@ -70,6 +70,9 @@ finding) and the risk. Agents add entries here instead of widening their change.
 
 ## Needs Input
 
+- [ ] Which PostgreSQL databases may `platform-readers` read in a read-only DBGate? `pg_read_all_data` covers every database its role can connect to, and today `PUBLIC` can connect to all of them, Keycloak's included (client secrets in plain text, so read access there amounts to signing in as any confidential client). Options: (a) the platform's operational databases only (SonarQube, the applications' `int` and `uat` databases), with `CONNECT` revoked from `PUBLIC` on `keycloak`, `vaultwarden`, `odoo` and every `prod` database and granted to their owners (recommended; a one-time privilege change on the live server, rehearsed first); (b) everything except `keycloak` and `vaultwarden`, production data included; (c) no read-only DBGate: readers ask an administrator, as today. *(task: §18 › DBGate read-only access, P2; asked by: Infra Agent)*
+  - Answer:
+
 Parts of tasks that cannot advance without the owner's decision or information:
 target environment, approvals and maintenance windows, credentials and access,
 cost, security exceptions, and destructive or irreversible steps. Only the part
@@ -461,7 +464,7 @@ current totals or three additional remediation projects.
 - [x] SonarQube and Vault dark mode toggles.
 - [x] Descheduler in manual-run mode.
 - [ ] Portainer runs with `cluster-admin`; consider a narrower role or read-only default for non-admin users. *2026-11-29:* upstream requires `cluster-admin`; the choice (accept, remove, or an unsupported narrow role) is in [Needs Input](#needs-input).
-- [ ] DBGate grants full write access to every `platform-admins` member, with no read-only connection. Kafka UI already has one: `platform-readers` can only read there (ADR 0031, [kafka-ui.yaml](k8s/platform/kafka-ui.yaml)). DBGate's community edition admits or refuses the whole app by one group and cannot limit connections per group, so a read-only connection in the same instance would still leave the superuser connection to everyone admitted. For readers: a second DBGate instance for `platform-readers` with only a PostgreSQL role holding `pg_read_all_data` (DBGate's `READONLY_<connection>` flag as well), its own Keycloak client and ingress.
+- [ ] DBGate grants full write access to every `platform-admins` member, with no read-only connection. Kafka UI already has one: `platform-readers` can only read there (ADR 0031, [kafka-ui.yaml](k8s/platform/kafka-ui.yaml)). DBGate's community edition admits or refuses the whole app by one group and cannot limit connections per group, so a read-only connection in the same instance would still leave the superuser connection to everyone admitted. For readers: a second DBGate instance for `platform-readers` with only a PostgreSQL role holding `pg_read_all_data` (DBGate's `READONLY_<connection>` flag as well), its own Keycloak client and ingress. *Blocked 2026-11-30:* `pg_read_all_data` reads every database the role may connect to, and `PUBLIC` may connect to all of them: Keycloak's (its confidential clients' secrets are stored in plain text, so a reader could act as GitLab, Grafana or Vault's sign-in client), Vaultwarden's, SonarQube's, Odoo's and every application's production database. The instance is ready to build on the Vaultwarden pattern (generated client and database passwords, a role Job, an optional Keycloak client, a new `dbgate-read` host with Cloudflare Access); which databases readers see is in [Needs Input](#needs-input).
 
 ### 19. Application platform services (onboarding and environments)
 
