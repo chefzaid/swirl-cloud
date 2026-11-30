@@ -155,11 +155,11 @@ if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]] && \
    kubectl get namespace longhorn-system >/dev/null 2>&1 && \
    kubectl get backuptargets.longhorn.io default -n longhorn-system >/dev/null 2>&1; then
   if [[ "$BACKUP_STORAGE" == s3 ]]; then
-    jq -n \
-      --arg access "$BACKUP_S3_ACCESS_KEY" \
-      --arg secret "$BACKUP_S3_SECRET_KEY" \
-      --arg endpoint "$BACKUP_S3_ENDPOINT" \
-      '{apiVersion:"v1",kind:"Secret",metadata:{name:"swirl-cloud-longhorn-backup",namespace:"longhorn-system"},type:"Opaque",stringData:{AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret,AWS_ENDPOINTS:$endpoint,VIRTUAL_HOSTED_STYLE:"false"}}' \
+    # The keys reach jq through its environment, never its arguments, which
+    # every user of the server can read in the process list.
+    export BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY
+    jq -n --arg endpoint "$BACKUP_S3_ENDPOINT" \
+      '{apiVersion:"v1",kind:"Secret",metadata:{name:"swirl-cloud-longhorn-backup",namespace:"longhorn-system"},type:"Opaque",stringData:{AWS_ACCESS_KEY_ID:$ENV.BACKUP_S3_ACCESS_KEY,AWS_SECRET_ACCESS_KEY:$ENV.BACKUP_S3_SECRET_KEY,AWS_ENDPOINTS:$endpoint,VIRTUAL_HOSTED_STYLE:"false"}}' \
       | kubectl apply -f - >/dev/null
     backup_target="s3://$BACKUP_S3_BUCKET@$BACKUP_S3_REGION/longhorn"
     credential_secret=swirl-cloud-longhorn-backup
