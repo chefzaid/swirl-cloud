@@ -88,6 +88,7 @@ bash tests/test-control-plane-network.sh
 bash tests/test-control-plane-access.sh
 bash tests/test-ha-storage-safety.sh
 bash tests/test-rotate-k3s-secrets-key.sh
+bash tests/test-rotate-k3s-token.sh
 bash tests/test-host-metrics.sh
 bash tests/test-postgres-dump.sh
 for suite in test-postgres-ha.py test-kafka-ha.py test-vault-unseal.py test-vault-ha.py test-node-fencing.py \

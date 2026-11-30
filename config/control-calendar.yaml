@@ -34,9 +34,9 @@ duties:
     done_by: ./install.sh --keycloak-keys rotate (recorded when it runs), then retire after 31 days
     evidence: ISO/IEC 27001 A.8.24
   - id: cluster-key-rotation
-    name: K3s secrets-encryption key rotated
+    name: K3s secrets-encryption key and server token rotated
     every_days: 365
-    done_by: scripts/rotate-k3s-secrets-key.sh --yes on a control plane (recorded when it runs), then a new recovery kit
+    done_by: scripts/rotate-k3s-secrets-key.sh --yes and scripts/rotate-k3s-token.sh --yes on a control plane (recorded when each runs), then a new recovery kit
     evidence: ISO/IEC 27001 A.8.24
   - id: risk-review
     name: Risk register, accepted risks and vulnerability exceptions reviewed

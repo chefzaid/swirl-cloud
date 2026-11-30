@@ -6,7 +6,7 @@ was last written, oldest first, and flags those older than --max-age-days
 (default 365), then the active signing keys of the master and platform Keycloak
 realms, dated by their last rotation (./install.sh --keycloak-keys; a key
 never rotated there has no date), and the cluster's own keys, dated by the
-rotation their script records (the K3s secrets-encryption key). Values are never
+rotation their script records (the K3s secrets-encryption key and server token). Values are never
 read: only KV metadata and key provider names are queried. The Vault
 bootstrap token is read with passwordless sudo and passed to the Vault pod on
 standard input, never in arguments or the environment of this host.
@@ -66,7 +66,8 @@ def keycloak_keys(now, max_age_days, keys=None):
 # The cluster's own keys, dated by the rotation each script records on the
 # control plane (root-only directory, read with passwordless sudo).
 ROTATIONS = "/var/lib/swirl-cloud/key-rotations"
-CLUSTER_KEYS = {"k3s-secrets-encryption": "k3s secrets-encryption key (scripts/rotate-k3s-secrets-key.sh)"}
+CLUSTER_KEYS = {"k3s-secrets-encryption": "k3s secrets-encryption key (scripts/rotate-k3s-secrets-key.sh)",
+                "k3s-server-token": "k3s server token (scripts/rotate-k3s-token.sh)"}
 
 
 def read_rotation(name):

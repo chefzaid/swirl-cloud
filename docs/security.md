@@ -283,6 +283,21 @@ Archives and recovery kits made before keep the previous key, which still reads
 their own datastore only, so export a new [recovery kit](#recovery-kit)
 afterwards.
 
+The server token, which nodes join with, rotates the same way and on the same
+occasions:
+
+```bash
+scripts/rotate-k3s-token.sh [--yes] [--skip-backup]
+```
+
+After a K3s backup it runs `k3s token rotate` (a new random token in
+`/var/lib/rancher/k3s/server/token`), restarts K3s and waits for the node to be
+Ready. Every joined node keeps the token in its own configuration and must be
+restarted with the new one, which is not automated yet: the script refuses a
+cluster with more than one node, and a server whose configuration passes a
+token. Archives taken before keep the old token beside their datastore, which is
+what restoring them needs.
+
 ## Identity events
 
 `keycloak-sso-reconcile` enables event storage in every realm: login events
