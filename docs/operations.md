@@ -804,7 +804,9 @@ enrollment).
 This installation has no fixed maintenance window (owner's decision,
 2026-11-25): disruptive host work (reboots, K3s, Vault or Traefik restarts) runs
 when it is needed. Announce it with a notice when people will notice, and declare
-it with `--maintenance` so the monthly service report leaves those hours out.
+it with `--maintenance` so the monthly service report leaves those hours out and
+the service's availability alerts are silenced for that time
+([service report](guides/service-levels.md#monthly-service-report)).
 
 ### Notices to the people affected
 

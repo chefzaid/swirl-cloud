@@ -39,7 +39,11 @@ data:
             "past_deadline": {"type": "long"},
             "deadline_days": {"type": "long"},
             "indicator": {"type": "keyword"},
-            "value": {"type": "double"}
+            "value": {"type": "double"},
+            "alertname": {"type": "keyword"},
+            "firings": {"type": "long"},
+            "short_firings": {"type": "long"},
+            "firing_minutes": {"type": "double"}
           }
         }
       }
@@ -79,6 +83,8 @@ data:
     // replaces that hour's documents instead of duplicating them.
     import { readFile } from "node:fs/promises";
 
+    const files = process.env.REPORTS_DIR || "/opt/platform-reports";
+
     const prometheus = process.env.PROMETHEUS_URL;
     const elasticsearch = process.env.ELASTICSEARCH_URL;
     const authorization = "Basic " + Buffer.from(
@@ -106,6 +112,14 @@ data:
       const text = await response.text();
       if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status} ${text.slice(0, 300)}`);
       return text ? JSON.parse(text) : {};
+    }
+
+    async function queryRange(expr, start, end, step) {
+      const parameters = new URLSearchParams({ query: expr, start: String(start), end: String(end), step: String(step) });
+      const response = await fetch(`${prometheus}/api/v1/query_range?${parameters}`);
+      const body = await response.json();
+      if (body.status !== "success") throw new Error(`${expr}: ${body.error}`);
+      return body.data.result;
     }
 
     const documents = [];
@@ -160,17 +174,41 @@ data:
       add(`compliance-framework:${metric.framework}`, { kind: "compliance_framework", framework: metric.framework, ratio: value });
     }
 
-    await elastic("/_ilm/policy/swirl-cloud-platform-reports", "PUT", await readFile("/opt/platform-reports/ilm-policy.json"));
-    await elastic("/_index_template/platform-reports", "PUT", await readFile("/opt/platform-reports/index-template.json"));
+    // Alert noise, to retune thresholds: per alert, the minutes it fired in the
+    // hour, the firings that started in it and those among them that resolved
+    // within 15 minutes (flaps). ALERTS at one-minute steps, from one minute
+    // before the hour (to tell a start from a continuation) to its end.
+    const hourStart = hour.getTime() / 1000 - 3600, hourEnd = hour.getTime() / 1000;
+    const noise = new Map();
+    for (const { metric, values } of await queryRange('ALERTS{alertstate="firing"}', hourStart - 60, hourEnd, 60)) {
+      const firing = new Set(values.map(([time]) => Math.round(Number(time))));
+      const entry = noise.get(metric.alertname) || { firing_minutes: 0, firings: 0, short_firings: 0 };
+      for (let time = hourStart; time < hourEnd; time += 60) {
+        if (!firing.has(time)) continue;
+        entry.firing_minutes += 1;
+        if (firing.has(time - 60)) continue;
+        entry.firings += 1;
+        let length = 1;
+        while (length < 15 && firing.has(time + length * 60)) length += 1;
+        if (length < 15 && time + length * 60 <= hourEnd) entry.short_firings += 1;
+      }
+      noise.set(metric.alertname, entry);
+    }
+    for (const [alertname, fields] of noise) {
+      if (fields.firing_minutes) add(`alert:${alertname}`, { kind: "alert", alertname, ...fields });
+    }
+
+    await elastic("/_ilm/policy/swirl-cloud-platform-reports", "PUT", await readFile(`${files}/ilm-policy.json`));
+    await elastic("/_index_template/platform-reports", "PUT", await readFile(`${files}/index-template.json`));
     // Templates apply when an index is created; add new fields to this month's
     // index too (adding fields is allowed, existing ones are unchanged).
-    const template = JSON.parse(await readFile("/opt/platform-reports/index-template.json", "utf8"));
+    const template = JSON.parse(await readFile(`${files}/index-template.json`, "utf8"));
     const mapping = await fetch(`${elasticsearch}/${index}/_mapping`, { method: "PUT",
       headers: { Authorization: authorization, "Content-Type": "application/json" },
       body: JSON.stringify({ properties: template.template.mappings.properties }) });
     if (!mapping.ok && mapping.status !== 404) throw new Error(`mapping: HTTP ${mapping.status} ${(await mapping.text()).slice(0, 200)}`);
     await elastic("/_index_template/platform-reports-vulnerability-tracking", "PUT",
-      await readFile("/opt/platform-reports/vulnerability-template.json"));
+      await readFile(`${files}/vulnerability-template.json`));
 
     // Vulnerability deadlines: remember when each image x vulnerability was
     // first and last seen (kept without lifecycle deletion), and count the open

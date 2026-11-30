@@ -1515,6 +1515,95 @@
           }
         }
       ]
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Alert noise",
+      "description": "Per alert over the period: firings that started, those that resolved within 15 minutes (flaps), and minutes firing. An alert with many flaps or long firings nobody acts on needs a new threshold or duration (TODO §46). From the hourly snapshot of Prometheus's ALERTS series.",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "platform-reports"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 69
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "platform-reports"
+          },
+          "query": "kind:alert",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "sum",
+              "field": "firings"
+            },
+            {
+              "id": "3",
+              "type": "sum",
+              "field": "short_firings"
+            },
+            {
+              "id": "4",
+              "type": "sum",
+              "field": "firing_minutes"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "alertname",
+              "settings": {
+                "min_doc_count": "1",
+                "size": "100",
+                "order": "desc",
+                "orderBy": "1"
+              }
+            }
+          ],
+          "timeField": "@timestamp"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Firings",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "alertname": "Alert",
+              "Sum firings": "Firings",
+              "Sum short_firings": "Flaps (under 15 min)",
+              "Sum firing_minutes": "Minutes firing"
+            }
+          }
+        }
+      ]
     }
   ]
 }

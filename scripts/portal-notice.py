@@ -18,15 +18,20 @@ portal-access.json, everyone in the realm for an open service or *, and the
 platform administrators), in one message with the recipients in Bcc, through
 the platform mail relay. --maintenance also records it as a declared maintenance
 window (infra/swirl-cloud-maintenance-windows, kept 400 days), which the monthly
-service report leaves out of availability.
+service report leaves out of availability, and silences the alerts it would
+raise for that time in Alertmanager: every alert for *, otherwise the alerts on
+the service's address (its availability probes and service levels). Removing
+the notice expires its silence.
 """
 import argparse
 import base64
 from datetime import datetime, timedelta, timezone
+import getpass
 from email.message import EmailMessage
 from email.utils import formataddr
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
@@ -101,6 +106,49 @@ def services():
         return None
     groups = yaml.safe_load(json.loads(result.stdout).get("data", {}).get("services.yaml", "[]")) or []
     return {name for group in groups for entries in group.values() for entry in entries or [] for name in entry}
+
+
+def service_origins():
+    """Each portal service's address (scheme and host of its Homepage link)."""
+    result = kubectl("-n", NAMESPACE, "get", "configmap", "homepage-config", "-o", "json", check=False)
+    if result.returncode:
+        return {}
+    groups = yaml.safe_load(json.loads(result.stdout).get("data", {}).get("services.yaml", "[]")) or []
+    origins = {}
+    for group in groups:
+        for entries in group.values():
+            for entry in entries or []:
+                for name, settings in entry.items():
+                    match = re.match(r"(https?://[a-z0-9.-]+)(?::[0-9]+)?(?:/|$)", str((settings or {}).get("href", "")))
+                    if match:
+                        origins[name] = match[1]
+    return origins
+
+
+def silence_matchers(service, origins):
+    """Alertmanager matchers for a maintenance window on service."""
+    if service == "*":
+        return ['alertname=~".+"']
+    origin = origins.get(service)
+    if not origin:
+        raise SystemExit(f"{service} has no address on the portal to silence its alerts by; "
+                         "use --service * or add the notice without --maintenance.")
+    return [f'instance=~"{origin}(:[0-9]+)?(/.*)?"']
+
+
+def amtool(*args):
+    return kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--",
+                   "amtool", "--alertmanager.url=http://127.0.0.1:9093", *args)
+
+
+def add_silence(notice, matchers):
+    author = f"portal-notice ({getpass.getuser()})"
+    result = amtool("silence", "add", "--quiet", f"--start={notice['starts']}", f"--end={notice['ends']}",
+                    f"--author={author}", f"--comment=Maintenance {notice['id']}: {notice['en']}", *matchers)
+    silence = result.stdout.strip()
+    if not re.fullmatch(r"[0-9a-f-]{36}", silence):
+        raise SystemExit(f"Alertmanager did not return a silence: {silence[:80]!r}; the notice was not saved.")
+    return silence
 
 
 def audience(service):
@@ -201,6 +249,8 @@ def main():
                   "en": check_text("--en", args.en)}
         if args.fr:
             notice["fr"] = check_text("--fr", args.fr)
+        # Checked before anything is sent or saved.
+        matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
         if args.email:
             relay, password = mail_settings()
             to = recipients(audience(args.service))
@@ -211,15 +261,24 @@ def main():
             except platform_mail.MailError as error:
                 raise SystemExit(f"Not emailed: {error}. The notice was not saved; fix the relay or add it without --email.")
             notice["emailed"] = len(to)
+        if matchers:
+            notice["silence"] = add_silence(notice, matchers)
         save([n for n in notices if datetime.fromisoformat(n["ends"]) > now] + [notice])
         if args.maintenance:
             kept = [w for w in load_windows() if datetime.fromisoformat(w["ends"]) > now - KEEP_WINDOWS]
             save_windows(kept + [{key: notice[key] for key in ("id", "service", "starts", "ends", "en")}])
         print(f"Notice {notice['id']} for {args.service} shows until {ends:%Y-%m-%d %H:%M} UTC"
-              + (f"; emailed to {notice['emailed']} people." if args.email else "."))
+              + (f"; emailed to {notice['emailed']} people" if args.email else "")
+              + (f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."))
     elif args.command == "remove":
-        if not any(n["id"] == args.id for n in notices):
+        removed = next((n for n in notices if n["id"] == args.id), None)
+        if not removed:
             raise SystemExit(f"No notice {args.id} (portal-notice list).")
+        if removed.get("silence"):
+            expired = kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--", "amtool",
+                              "--alertmanager.url=http://127.0.0.1:9093", "silence", "expire", removed["silence"], check=False)
+            if expired.returncode:
+                print(f"[WARN] Could not expire silence {removed['silence']}; expire it in Alertmanager.", file=sys.stderr)
         save([n for n in notices if n["id"] != args.id])
         print(f"Removed notice {args.id}.")
     else:

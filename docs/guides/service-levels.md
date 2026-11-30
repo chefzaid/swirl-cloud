@@ -114,7 +114,12 @@ identity events every five minutes under that name.
 ```
 
 A notice added with `--maintenance` is also kept as a declared maintenance window
-(the ConfigMap `infra/swirl-cloud-maintenance-windows`, 400 days). The report
+(the ConfigMap `infra/swirl-cloud-maintenance-windows`, 400 days), and silences
+Alertmanager for that time: the alerts on the service's address (its
+availability probes and service levels, matched by its host on the portal), or
+every alert for `*`. The notice is not saved when the silence cannot be made,
+and `--notice remove` expires it; other alerts about the service (its pods, its
+volumes) still fire. The report
 reads each endpoint's hourly availability from the platform reports, leaves out
 the hours that overlap a window for its service (matched by the service's host
 on the portal; `*` covers every endpoint), and gives each endpoint's monthly

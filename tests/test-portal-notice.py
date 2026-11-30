@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Guards for portal notices, run with a fake kubectl: a notice needs a service
 the portal lists (or *), an end after its start and in the future, at most 31
-days away; times without a zone are UTC; adding one drops ended notices."""
+days away; times without a zone are UTC; adding one drops ended notices; a
+maintenance notice records its window and silences its alerts in Alertmanager
+for that time, and removing it expires the silence."""
 import json
 import os
 from pathlib import Path
@@ -20,7 +22,21 @@ FAKE = textwrap.dedent("""\
     args = [a for a in sys.argv[1:] if not a.startswith("--request-timeout")]
     store = Path(os.environ["STORE"])
     if args[:2] == ["apply", "-f"]:
-        store.write_text(sys.stdin.read())
+        text = sys.stdin.read()
+        name = json.loads(text)["metadata"]["name"]
+        (store if name == "portal-notices" else store.with_name(name + ".json")).write_text(text)
+    elif "amtool" in args:
+        with open(store.with_name("amtool.log"), "a") as log:
+            log.write(json.dumps(args[args.index("amtool") + 1:]) + "\\n")
+        if os.environ.get("AMTOOL_FAIL"):
+            sys.exit(1)
+        if "add" in args:
+            print("8a6d1e2c-0b5e-4f6a-9d1c-2f0e7c3b4a51")
+    elif "swirl-cloud-maintenance-windows" in args:
+        windows = store.with_name("swirl-cloud-maintenance-windows.json")
+        if not windows.exists():
+            sys.exit(1)
+        print(windows.read_text())
     elif "homepage-config" in args:
         print(json.dumps({"data": {"services.yaml": os.environ["SERVICES"]}}))
     elif "portal-notices" in args:
@@ -71,6 +87,57 @@ class PortalNotice(unittest.TestCase):
         self.assertEqual(self.notice("remove", notice["id"]).returncode, 0)
         self.assertEqual(self.stored(), [])
         self.assertNotEqual(self.notice("remove", "nope").returncode, 0)
+
+
+class MaintenanceSilence(PortalNotice):
+    def amtool(self):
+        log = self.directory / "amtool.log"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def window(self, service, *extra):
+        from datetime import datetime, timedelta, timezone
+        soon = datetime.now(timezone.utc) + timedelta(hours=1)
+        return self.notice("add", "--service", service, "--from", soon.strftime("%Y-%m-%dT%H:%M"),
+                           "--until", (soon + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M"), "--en", "Upgrade", *extra)
+
+    def test_a_service_window_silences_its_address_only(self):
+        result = self.window("GitLab", "--maintenance")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("alerts silenced (8a6d1e2c-0b5e-4f6a-9d1c-2f0e7c3b4a51)", result.stdout)
+        [call] = self.amtool()
+        self.assertEqual(call[:3], ["--alertmanager.url=http://127.0.0.1:9093", "silence", "add"])
+        [notice] = self.stored()
+        self.assertIn(f"--start={notice['starts']}", call)
+        self.assertIn(f"--end={notice['ends']}", call)
+        self.assertEqual(call[-1], 'instance=~"https://gitlab.example.com(:[0-9]+)?(/.*)?"')
+        self.assertEqual(notice["silence"], "8a6d1e2c-0b5e-4f6a-9d1c-2f0e7c3b4a51")
+        windows = json.loads(json.loads((self.directory / "swirl-cloud-maintenance-windows.json").read_text())["data"]["windows.json"])
+        self.assertEqual([w["id"] for w in windows], [notice["id"]])
+        # Removing the notice ends the silence.
+        self.assertEqual(self.notice("remove", notice["id"]).returncode, 0)
+        self.assertEqual(self.amtool()[-1][-2:], ["expire", "8a6d1e2c-0b5e-4f6a-9d1c-2f0e7c3b4a51"])
+
+    def test_the_whole_platform_silences_everything(self):
+        self.assertEqual(self.window("*", "--maintenance").returncode, 0)
+        self.assertEqual(self.amtool()[0][-1], 'alertname=~".+"')
+
+    def test_no_silence_without_maintenance_and_nothing_saved_when_it_fails(self):
+        self.assertEqual(self.window("GitLab").returncode, 0)
+        self.assertEqual(self.amtool(), [])
+        self.assertNotIn("silence", self.stored()[0])
+        (self.directory / "store.json").unlink()
+        self.env["AMTOOL_FAIL"] = "1"
+        result = self.window("Grafana", "--maintenance")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.directory / "store.json").exists())
+        self.assertFalse((self.directory / "swirl-cloud-maintenance-windows.json").exists())
+
+    def test_a_service_without_an_address_is_refused_before_anything_is_saved(self):
+        self.env["SERVICES"] = "- Tools:\n    - Notes:\n        description: no link\n"
+        result = self.window("Notes", "--maintenance")
+        self.assertIn("no address on the portal", result.stderr)
+        self.assertFalse((self.directory / "store.json").exists())
+        self.assertEqual(self.amtool(), [])
 
 
 class NoticeEmail(unittest.TestCase):
