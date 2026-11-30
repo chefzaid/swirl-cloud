@@ -27,9 +27,14 @@ Known gaps are open items in [TODO.md](../TODO.md).
 - Node traffic stays on vRack, Tailscale or a trusted LAN; workers accept SSH
   only from control planes.
 - Application namespaces get only their own Vault paths, data credentials and
-  runners, never platform administrator secrets. Not yet true for the shared
-  `apps` namespace, which the platform store `vault-backend` still admits
-  ([Bugs to fix](../TODO.md#bugs-to-fix)).
+  runners, never platform administrator secrets. The shared `apps` namespace is
+  still admitted by the platform store `vault-backend`, so the admission policy
+  `swirl-cloud-apps-platform-secrets` ([vault.yaml](../k8s/platform/vault.yaml),
+  **Deny**) refuses an ExternalSecret there on that store that reads anything
+  but an application path (`apps/<application>/...`): no `infra/*` key, no
+  search across the store, no entry routed to it from another store. Applications
+  in `apps` can still read each other's paths under `apps/` until they move to
+  the `prod` environment store ([Bugs to fix](../TODO.md#bugs-to-fix)).
 - Control-plane root access includes Vault recovery authority.
 
 ## Exposure boundaries

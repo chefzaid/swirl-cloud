@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Production applications in apps cannot read the platform's secrets (TODO ›
+Bugs to fix). The ClusterSecretStore vault-backend reads infra/* and admits the
+namespace apps; the admission policy swirl-cloud-apps-platform-secrets keeps an
+ExternalSecret in apps on that store to application paths. Runs the policy
+against sample ExternalSecrets with tests/cel_subset.py."""
+import copy
+from pathlib import Path
+import sys
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cel_subset import admit  # noqa: E402
+
+DOCUMENTS = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/vault.yaml").read_text()) if isinstance(d, dict)]
+
+
+def find(kind, name, namespace=None):
+    return next(d for d in DOCUMENTS if d["kind"] == kind and d["metadata"]["name"] == name
+                and d["metadata"].get("namespace") == namespace)
+
+
+POLICY = find("ValidatingAdmissionPolicy", "swirl-cloud-apps-platform-secrets")
+BINDING = find("ValidatingAdmissionPolicyBinding", "swirl-cloud-apps-platform-secrets")
+STORE = {"name": "vault-backend", "kind": "ClusterSecretStore"}
+
+
+def external_secret(data=None, data_from=None, store=STORE, name="shop-runtime"):
+    spec = {"refreshInterval": "1h", "target": {"name": name}}
+    if store:
+        spec["secretStoreRef"] = store
+    if data is not None:
+        spec["data"] = data
+    if data_from is not None:
+        spec["dataFrom"] = data_from
+    return {"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+            "metadata": {"name": name, "namespace": "apps"}, "spec": spec}
+
+
+def entry(key, prop="password", **extra):
+    return {"secretKey": "VALUE", "remoteRef": {"key": key, "property": prop}, **extra}
+
+
+class Policy(unittest.TestCase):
+    def assertAdmitted(self, obj):
+        allowed, message = admit(POLICY, obj)
+        self.assertTrue(allowed, message)
+
+    def assertRefused(self, obj, says=""):
+        allowed, message = admit(POLICY, obj)
+        self.assertFalse(allowed, "admitted")
+        self.assertIn(says, message)
+
+    def test_it_is_enforced_in_apps(self):
+        self.assertEqual(BINDING["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(BINDING["spec"]["matchResources"], {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "apps"}}})
+        self.assertEqual(POLICY["spec"]["failurePolicy"], "Fail")
+        rule = POLICY["spec"]["matchConstraints"]["resourceRules"][0]
+        self.assertEqual((rule["apiGroups"], rule["resources"], sorted(rule["operations"])),
+                         (["external-secrets.io"], ["externalsecrets"], ["CREATE", "UPDATE"]))
+        self.assertNotIn("matchConditions", POLICY["spec"])  # whoever writes it, Argo CD included
+        store = find("ClusterSecretStore", "vault-backend")
+        self.assertIn("apps", store["spec"]["conditions"][0]["namespaces"])
+
+    def test_application_paths_still_sync(self):
+        self.assertAdmitted(external_secret([entry("apps/shop/prod/database"), entry("apps/shop/registry", "token")]))
+        self.assertAdmitted(external_secret(data_from=[{"extract": {"key": "apps/shop/runtime"}}]))
+        self.assertAdmitted(external_secret([entry("apps/catalog/runtime", "SIGNING_KEY")],
+                                            [{"extract": {"key": "apps/catalog/odoo"}}]))
+
+    def test_platform_credentials_are_refused(self):
+        for key in ("infra/postgres", "infra/keycloak", "infra/gitlab", "platform/evidence-signing", "secret/infra/postgres",
+                    "/infra/postgres", "apps/../infra/postgres", "apps/shop/../../infra/postgres", "apps", "apps/",
+                    "apps//shop", "Apps/shop", " apps/shop"):
+            with self.subTest(key):
+                self.assertRefused(external_secret([entry(key)]), "application paths")
+                self.assertRefused(external_secret(data_from=[{"extract": {"key": key}}]), "application paths")
+        self.assertRefused(external_secret([entry("apps/shop/runtime"), entry("infra/postgres")]), "application paths")
+
+    def test_searches_and_rerouted_entries_are_refused(self):
+        self.assertRefused(external_secret(data_from=[{"find": {"path": "infra", "name": {"regexp": ".*"}}}]), "application paths")
+        self.assertRefused(external_secret(data_from=[{"find": {"name": {"regexp": ".*"}}, "extract": {"key": "apps/shop/x"}}]),
+                           "application paths")
+        rerouted = {"storeRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}}
+        own = {"name": "apps-prod", "kind": "ClusterSecretStore"}
+        self.assertRefused(external_secret([entry("infra/postgres", sourceRef=rerouted)], store=own), "route an entry")
+        self.assertRefused(external_secret(data_from=[{"extract": {"key": "infra/postgres"}, "sourceRef": rerouted}], store=None),
+                           "route an entry")
+        self.assertRefused(external_secret([{"secretKey": "VALUE"}]), "application paths")
+
+    def test_other_stores_are_left_to_their_own_vault_policies(self):
+        own = {"name": "apps-prod", "kind": "ClusterSecretStore"}
+        self.assertAdmitted(external_secret([entry("apps/shop/prod/database")], store=own))
+        self.assertAdmitted(external_secret(data_from=[{"find": {"name": {"regexp": ".*"}}}], store=own))
+        generated = {"generatorRef": {"apiVersion": "generators.external-secrets.io/v1alpha1", "kind": "Password", "name": "p"}}
+        self.assertAdmitted(external_secret(data_from=[{"sourceRef": generated}]))
+
+    def test_the_platforms_own_external_secret_in_apps_is_admitted_as_declared_only(self):
+        kibana = find("ExternalSecret", "kibana-bootstrap-credentials", "apps")
+        self.assertAdmitted(kibana)
+        widened = copy.deepcopy(kibana)
+        widened["spec"]["data"].append(entry("infra/postgres"))
+        self.assertRefused(widened, "application paths")
+        swapped = copy.deepcopy(kibana)
+        swapped["spec"]["data"][0]["remoteRef"] = {"key": "infra/elasticsearch", "property": "elastic_password"}
+        self.assertRefused(swapped, "application paths")
+        renamed = copy.deepcopy(kibana)
+        renamed["metadata"]["name"] = "shop-kibana"
+        self.assertRefused(renamed, "application paths")
+        extracted = copy.deepcopy(kibana)
+        extracted["spec"]["dataFrom"] = [{"extract": {"key": "infra/elasticsearch"}}]
+        self.assertRefused(extracted, "application paths")
+
+    def test_no_other_platform_external_secret_in_apps_reads_infra(self):
+        for path in sorted((ROOT / "k8s").rglob("*.yaml")):
+            if "templates" in path.parts or "charts" in path.parts:
+                continue
+            for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")):
+                if (isinstance(document, dict) and document.get("kind") == "ExternalSecret"
+                        and document["metadata"].get("namespace") == "apps"):
+                    with self.subTest(f"{path.name}: {document['metadata']['name']}"):
+                        self.assertAdmitted(document)
+
+
+if __name__ == "__main__":
+    unittest.main()

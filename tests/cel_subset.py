@@ -4,7 +4,8 @@ Kubernetes API server.
 
 Supported: string, integer, boolean and null literals; lists; `object`,
 `oldObject`, `request` and `variables`; field access, indexing and `in`;
-`! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; and the string
+`! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; the list macros
+`all exists filter map`; and the string
 methods `lowerAscii startsWith endsWith contains matches substring`. Anything
 else raises CelError, as does reading a missing field, like CEL itself. The
 policies were also checked once with cel-go (Kubernetes' own CEL library); this
@@ -14,6 +15,9 @@ import re
 
 TOKEN = re.compile(r"""\s*(?:(?P<number>\d+)|(?P<string>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|"""
                    r"""(?P<name>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>&&|\|\||==|!=|<=|>=|[!<>+\-?:.,()\[\]]))""")
+
+
+MACROS = ("all", "exists", "filter", "map")
 
 
 class CelError(Exception):
@@ -105,7 +109,15 @@ class Parser:
             if self.peek("."):
                 self.take()
                 _, name = self.take()
-                node = ("call", node, name, self.arguments()) if self.peek("(") else ("field", node, name)
+                if name in MACROS and self.peek("("):
+                    self.take("(")
+                    _, variable = self.take()
+                    self.take(",")
+                    body = self.ternary()
+                    self.take(")")
+                    node = ("macro", node, name, variable, body)
+                else:
+                    node = ("call", node, name, self.arguments()) if self.peek("(") else ("field", node, name)
             elif self.peek("["):
                 self.take()
                 key = self.ternary()
@@ -162,6 +174,18 @@ def evaluate(node, scope):
         if isinstance(target, list):
             return target[key]
         return field(target, key)
+    if kind == "macro":
+        items, name, variable, body = evaluate(node[1], scope), node[2], node[3], node[4]
+        if not isinstance(items, list):
+            raise CelError(f"{name}() needs a list")
+        results = [evaluate(body, {**scope, variable: item}) for item in items]
+        if name == "all":
+            return all(truth(result) for result in results)
+        if name == "exists":
+            return any(truth(result) for result in results)
+        if name == "filter":
+            return [item for item, result in zip(items, results) if truth(result)]
+        return results
     if kind == "?":
         return evaluate(node[2] if truth(evaluate(node[1], scope)) else node[3], scope)
     if kind == "not":

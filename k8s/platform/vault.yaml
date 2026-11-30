@@ -88,6 +88,69 @@ spec:
               - vault
 
 ---
+# The store above reads infra/* (the platform's administrator credentials) and
+# admits the namespace apps, where version-1 applications and local prod
+# deploy. In apps, an ExternalSecret on this store may only read application
+# paths (apps/<application>/...), whoever writes it: no infra/* key, no find
+# across the store, no entry routed to this store from another one. The one
+# platform ExternalSecret in apps, kibana-bootstrap-credentials, is admitted
+# exactly as declared below.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-apps-platform-secrets
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["external-secrets.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["externalsecrets"]
+  variables:
+    - name: data
+      expression: "has(object.spec.data) ? object.spec.data : []"
+    - name: dataFrom
+      expression: "has(object.spec.dataFrom) ? object.spec.dataFrom : []"
+    - name: onPlatformStore
+      expression: "has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == 'vault-backend'"
+    - name: applicationPath
+      expression: "'^apps/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'"
+    - name: kibanaBootstrap
+      expression: >-
+        object.metadata.name == 'kibana-bootstrap-credentials' && size(variables.dataFrom) == 0 && size(variables.data) == 2 &&
+        variables.data.all(d, !has(d.sourceRef) && d.remoteRef.key == 'infra/elasticsearch' &&
+          has(d.remoteRef.property) && d.remoteRef.property in ['kibana_bootstrap_username', 'kibana_bootstrap_password'])
+  validations:
+    - expression: >-
+        variables.data.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend') &&
+        variables.dataFrom.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend')
+      message: "ExternalSecrets in apps may not route an entry to the platform store vault-backend"
+      reason: Forbidden
+    - expression: >-
+        !variables.onPlatformStore || variables.kibanaBootstrap ||
+        (variables.data.all(d, has(d.sourceRef) ||
+           (has(d.remoteRef) && d.remoteRef.key.matches(variables.applicationPath) && !d.remoteRef.key.contains('..'))) &&
+         variables.dataFrom.all(d, has(d.sourceRef) ||
+           (!has(d.find) && has(d.extract) && d.extract.key.matches(variables.applicationPath) && !d.extract.key.contains('..'))))
+      message: >-
+        ExternalSecrets in apps on vault-backend may only read application paths (apps/<application>/...):
+        platform credentials under infra/ and searches across the store are refused
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-apps-platform-secrets
+spec:
+  policyName: swirl-cloud-apps-platform-secrets
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: apps
+
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:

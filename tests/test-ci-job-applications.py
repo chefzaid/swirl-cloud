@@ -186,8 +186,12 @@ class Evaluator(unittest.TestCase):
         self.assertTrue(run("o == null", o=None))
         with self.assertRaises(CelError):
             run("a.missing == 1", a={})
+        self.assertTrue(run("a.all(x, x > 1) && a.exists(x, x == 3) && !a.exists(x, x == 4)", a=[2, 3]))
+        self.assertEqual(run("a.filter(x, x > 2).map(x, x + 1)", a=[2, 3]), [4])
         with self.assertRaises(CelError):
-            run("a.exists(x, x)", a=[])
+            run("a.all(x, x > 1)", a="text")
+        with self.assertRaises(CelError):
+            run("a.join(',')", a=[])
 
 
 if __name__ == "__main__":
