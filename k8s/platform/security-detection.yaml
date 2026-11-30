@@ -143,6 +143,25 @@ data:
           + "Confirm who used it and why, then rotate it (docs/security.md, recovery credentials)." }];
     }
 
+    // GitLab's root account bypasses single sign-on. Automation uses tokens or the
+    // Rails runner, never the sign-in page, so a web sign-in as root is a person
+    // (application_json.log, streamed by the gitlab-audit-log container).
+    async function gitlabRootSignedIn() {
+      const result = await search("kubernetes-logs-v2-*", { size: 20, sort: [{ "@timestamp": "asc" }],
+        query: { bool: { filter: [{ term: { "kubernetes.container_name": "gitlab-audit-log" } },
+                                  { range: { "@timestamp": { gte: minutes(15) } } },
+                                  { match_phrase: { message: "Successful Login" } }] } } });
+      const signins = (result.hits?.hits || []).map((hit) => hit._source)
+        .filter((line) => /^Successful Login: username=root\b/.test(line.message || ""));
+      if (!signins.length) return [];
+      const sources = [...new Set(signins.map((line) => /\bip=(\S+)/.exec(line.message)?.[1]).filter(Boolean))];
+      return [{ alertname: "EmergencyAccountUsed", severity: "critical", user: "gitlab-root",
+        summary: "Someone signed in to GitLab as root",
+        description: `GitLab's root account signed in ${signins.length} time(s) from ${sources.join(", ") || "an unknown address"}; `
+          + "it bypasses single sign-on. Confirm who used it and why, then change its password "
+          + "(scripts/rotate-local-admin-passwords.sh)." }];
+    }
+
     async function rbacChangedOutsideGitOps() {
       const result = await search("kubernetes-audit-*", { size: 0,
         query: { bool: {
@@ -421,7 +440,7 @@ data:
 
     const findings = [];
     const failures = [];
-    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
+    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, gitlabRootSignedIn, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
                         endTimedAccess, sshBruteForceThenSuccess, sudoByNewUser, malwareDetected]) {
       try {
         findings.push(...await rule());

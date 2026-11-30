@@ -109,7 +109,8 @@ key in that file, so earlier packs still verify. `EvidencePackFailed` and
 Every night `swirl-cloud-audit-seal.timer` (installed by the same
 `scripts/configure-evidence-schedule.sh`) exports the previous UTC day of the
 identity, Kubernetes API, database and security-finding audit indices, Vault's
-audit log and the hosts' journal (SSH sign-ins, sudo) to
+audit log, GitLab's sign-in and audit events and the hosts' journal (SSH
+sign-ins, sudo) to
 `/var/lib/swirl-cloud/audit-seals/<day>/` as gzipped JSON lines, and writes a
 manifest with each file's SHA-256 and document count and the SHA-256 of the
 previous day's manifest, signed with the evidence key. Each day vouches for all

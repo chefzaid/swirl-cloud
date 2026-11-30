@@ -113,7 +113,8 @@ class RenderedWorkloads(unittest.TestCase):
         standard = capacity.rendered_workloads(ROOT, sizing.load("standard")["manifests"], q)
         large = capacity.rendered_workloads(ROOT, sizing.load("large")["manifests"], q)
         self.assertEqual(set(standard), set(large))
-        self.assertEqual({"cpu": 1.0, "memory": 8 * GIB}, large[("infra", "Deployment", "gitlab")][1])
+        # The large profile's GitLab container, plus its audit-log sidecar (5m, 8 MiB).
+        self.assertEqual({"cpu": 1.005, "memory": 8 * GIB + 8 * 2 ** 20}, large[("infra", "Deployment", "gitlab")][1])
         total = lambda workloads: sum(r * v["memory"] for r, v in workloads.values())  # noqa: E731
         self.assertGreater(total(large), total(standard))
 

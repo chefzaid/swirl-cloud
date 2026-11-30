@@ -34,6 +34,7 @@ NAMESPACE = "swirl-cloud-audit-seal"
 SOURCES = {"identity": ("identity-audit-*", None), "kubernetes": ("kubernetes-audit-*", None),
            "database": ("database-audit-*", None), "security-findings": ("security-findings-*", None),
            "vault": ("kubernetes-logs-v2-*", {"term": {"kubernetes.container_name": "vault"}}),
+           "gitlab": ("kubernetes-logs-v2-*", {"term": {"kubernetes.container_name": "gitlab-audit-log"}}),
            "host": ("kubernetes-logs-host-*", None)}
 PAGE = 2000
 

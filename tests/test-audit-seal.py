@@ -68,7 +68,7 @@ class Seal(unittest.TestCase):
         self.assertIsNone(manifest1["previous_manifest_sha256"])
         self.assertEqual(seal.sha256(first / "MANIFEST.json"), manifest2["previous_manifest_sha256"])
         self.assertEqual({"identity.ndjson.gz", "kubernetes.ndjson.gz", "database.ndjson.gz", "security-findings.ndjson.gz",
-                          "vault.ndjson.gz", "host.ndjson.gz"}, set(manifest2["files"]))
+                          "vault.ndjson.gz", "gitlab.ndjson.gz", "host.ndjson.gz"}, set(manifest2["files"]))
 
     def test_vault_records_come_from_its_container_only(self):
         fake = FakeElasticsearch(1)

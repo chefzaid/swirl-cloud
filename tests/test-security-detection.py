@@ -205,6 +205,18 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertIn("10.42.0.17", finding["description"])
         self.assertIn("sys/policies/acl", finding["description"])
 
+    def test_gitlab_root_web_sign_in(self):
+        def line(message, container="gitlab-audit-log"):
+            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"container_name": container}, "message": message}
+        quiet = [line("Successful Login: username=zaid ip=192.0.2.4 method=openid_connect admin=true"),
+                 line("Successful Login: username=root ip=192.0.2.9 method=standard admin=true", container="gitlab")]
+        alerts, _ = self.run_detection([], vault=quiet)
+        self.assertFalse([alert for alert in alerts if alert[1] == "gitlab-root"])
+        alerts, _ = self.run_detection([], vault=quiet + [line("Successful Login: username=root ip=203.0.113.5 method=standard admin=true")])
+        self.assertIn(("EmergencyAccountUsed", "gitlab-root"), alerts)
+        finding = next(f for f in self.findings if f.get("user") == "gitlab-root")
+        self.assertIn("203.0.113.5", finding["description"])
+
     def test_malware_found_names_the_sending_pod(self):
         def scan(minute, result, signature=None, address="10.42.0.31", category="malware"):
             fields = {"result": result, "client_address": address}

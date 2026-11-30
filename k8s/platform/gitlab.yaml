@@ -426,6 +426,42 @@ spec:
         - name: platform-readers-members
           mountPath: /opt/platform/readers
           readOnly: true
+      # GitLab writes its sign-in, authentication and audit events to files; this
+      # streams them to stdout, where the logging agent ships every container's
+      # output (kubernetes-logs-v2-*, container gitlab-audit-log), for security
+      # detection and the audit seals. It never exits and has no probes, so a
+      # missing file cannot take GitLab down; it runs as GitLab's git user (998
+      # in the image), which owns the log directories.
+      - name: gitlab-audit-log
+        image: docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
+        command:
+          - /bin/sh
+          - -c
+          - |
+            while :; do
+              tail -q -n 0 -F /var/log/gitlab/gitlab-rails/application_json.log \
+                /var/log/gitlab/gitlab-rails/auth_json.log /var/log/gitlab/gitlab-rails/audit_json.log 2>/dev/null
+              sleep 30
+            done
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 998
+          runAsGroup: 998
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            cpu: 5m
+            memory: 8Mi
+          limits:
+            cpu: 100m
+            memory: 32Mi
+        volumeMounts:
+        - name: gitlab-logs
+          mountPath: /var/log/gitlab
+          readOnly: true
       volumes:
       - name: gitlab-config
         persistentVolumeClaim:

@@ -590,6 +590,12 @@ an incident: generate a new root token, revoke the old one, replace
 `/var/lib/swirl-cloud/vault-bootstrap-token` on every control plane
 (`scripts/sync-vault-recovery.sh`) and export a new recovery kit.
 
+With `user=gitlab-root`, someone signed in to GitLab's web interface as `root`
+(the description names the address). Find who; if nobody can explain it, change
+the password (`scripts/rotate-local-admin-passwords.sh`) and review GitLab's admin
+area and audit log since (Kibana, `kubernetes-logs-v2-*`, container
+`gitlab-audit-log`).
+
 ### NewPlatformAdministrator
 
 A user joined `platform-admins` in the platform realm or got `admin` in the master
