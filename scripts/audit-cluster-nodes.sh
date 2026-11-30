@@ -8,6 +8,8 @@ SSH_USER="${LYNIS_SSH_USER:-${USER:-}}"
 SSH_PORT="${LYNIS_SSH_PORT:-22}"
 IDENTITY_FILE="${LYNIS_IDENTITY_FILE:-}"
 REPORT_ROOT="${LYNIS_REPORT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/swirl-cloud/lynis-reports}"
+# The packaged Lynis data copied to each worker with the binary.
+LYNIS_DATA_DIR="${LYNIS_DATA_DIR:-/usr/share/lynis}"
 NON_INTERACTIVE=false
 SKIP_CONTROL_PLANE=false
 SUDO=()
@@ -101,7 +103,7 @@ command -v scp >/dev/null 2>&1 || error "scp is required."
 command -v tar >/dev/null 2>&1 || error "tar is required."
 [[ "$SSH_PORT" =~ ^[0-9]+$ && "$SSH_PORT" -ge 1 && "$SSH_PORT" -le 65535 ]] || error "Invalid SSH port: $SSH_PORT"
 [[ -z "$IDENTITY_FILE" || -f "$IDENTITY_FILE" ]] || error "SSH identity file does not exist: $IDENTITY_FILE"
-[[ -d /usr/share/lynis ]] || error "The packaged Lynis data directory is missing: /usr/share/lynis"
+[[ -d "$LYNIS_DATA_DIR" ]] || error "The packaged Lynis data directory is missing: $LYNIS_DATA_DIR"
 
 if [[ $EUID -ne 0 ]]; then
     command -v sudo >/dev/null 2>&1 || error "sudo is required when not running as root."
@@ -146,7 +148,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -m 0700 "$work_dir/lynis"
 install -m 0755 "$(command -v lynis)" "$work_dir/lynis/lynis"
-cp -a /usr/share/lynis/. "$work_dir/lynis/"
+cp -a "$LYNIS_DATA_DIR/." "$work_dir/lynis/"
 tar -C "$work_dir" -czf "$work_dir/lynis-remote.tar.gz" lynis
 
 if [[ "$SKIP_CONTROL_PLANE" != "true" ]]; then
