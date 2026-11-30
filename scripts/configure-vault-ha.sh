@@ -212,8 +212,10 @@ main() {
     delete_exact_object "/apis/apps/v1/namespaces/$NAMESPACE/statefulsets/vault" "$state_uid" Orphan
     kubectl wait --for=delete statefulset/vault -n "$NAMESPACE" --timeout=120s >/dev/null
   fi
+  # shellcheck source=lib/helm-compat.sh
+  source "$SCRIPT_DIR/lib/helm-compat.sh"
   helm upgrade --install vault hashicorp/vault --namespace "$NAMESPACE" --version "$CHART_VERSION" \
-    --values "$VALUES" --values "$REPO_ROOT/config/vault-ha-values.yaml"
+    --values "$VALUES" --values "$REPO_ROOT/config/vault-ha-values.yaml" "${HELM_APPLY[@]}"
   if [[ "$existing" == false ]]; then
     echo '[INFO] Vault HA pods created. Run configure-vault.sh to initialize once and join/unseal the peers.'
     return

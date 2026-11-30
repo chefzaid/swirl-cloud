@@ -113,6 +113,8 @@ class VaultFixture(unittest.TestCase):
         self.tool('sleep', '#!/bin/bash\nexit 0\n')
         self.tool('helm', '''#!/usr/bin/env python3
 import json,os,pathlib,sys
+if sys.argv[1:2]==['version']:
+    print('v3.22.1'); sys.exit(0)
 p=pathlib.Path(os.environ['FIXTURE'])
 state=json.loads((p/'state.json').read_text())
 state['statefulset']['metadata']['generation']=2

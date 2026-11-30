@@ -6,6 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/platform-identity.sh
 source "$SCRIPT_DIR/lib/platform-identity.sh"
+# shellcheck source=lib/helm-compat.sh
+source "$SCRIPT_DIR/lib/helm-compat.sh"
 # shellcheck source=../config/platform.env
 source "$ROOT/config/platform.env"
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
@@ -72,10 +74,10 @@ PY
     args+=(--values "$temporary/trust.json")
 fi
 helm repo add traefik https://traefik.github.io/charts --force-update >/dev/null
-helm repo update traefik --fail-on-repo-update-fail >/dev/null
+helm_repo_update traefik >/dev/null
 helm upgrade --install traefik traefik/traefik \
     --namespace "$NAMESPACE" --version "${TRAEFIK_CHART_VERSION:-$DEFAULT_TRAEFIK_CHART_VERSION}" \
-    --reset-values "${args[@]}" --wait --timeout "${INGRESS_HELM_TIMEOUT:-$DEFAULT_INGRESS_HELM_TIMEOUT}"
+    --reset-values "${args[@]}" "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" --timeout "${INGRESS_HELM_TIMEOUT:-$DEFAULT_INGRESS_HELM_TIMEOUT}"
 if [[ "$MODE" == true ]]; then
     printf '[INFO] HA ingress is ready. Run configure-cloudflare.sh to publish the tunnel CNAMEs.\n'
 fi

@@ -12,7 +12,11 @@ fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 STATE="$(mktemp -d)"
 trap 'rm -rf "$STATE"' EXIT
 BIN="$STATE/bin"; mkdir -p "$BIN"
-printf '#!/usr/bin/env bash\necho "helm $*" >> "$CALLS"\n' > "$BIN/helm"
+cat > "$BIN/helm" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" != version ]] || { echo "${HELM_STUB_VERSION:-v3.22.1}"; exit 0; }
+echo "helm $*" >> "$CALLS"
+STUB
 cat > "$BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$CALLS"
@@ -65,5 +69,23 @@ for bad in "argocd --namespace Bad_Name" "argocd --namespace" "argocd --other" "
 done
 if run argocd HIGH_AVAILABILITY_ENABLED=maybe 2>/dev/null; then fail 'An invalid HA mode is accepted'; fi
 [[ ! -e "$STATE/calls" ]] || ! grep -q '^helm upgrade' "$STATE/calls" || fail 'Helm ran after a refusal'
+
+# Helm 3 and Helm 4 (scripts/lib/helm-compat.sh): the same client-side apply,
+# readiness wait and failing repository refresh on either version.
+run argocd || fail 'Argo CD fails on Helm 3'
+grep -q '^helm repo update argo --fail-on-repo-update-fail$' "$STATE/calls" || fail 'Helm 3 does not fail on a broken repository'
+line="$(install_line argocd)"
+[[ "$line" == *" --wait --timeout "* && "$line" != *"--server-side"* ]] || fail "Unexpected Helm 3 flags: $line"
+run argocd HELM_STUB_VERSION=v4.3.2 || fail 'Argo CD fails on Helm 4'
+grep -q '^helm repo update argo$' "$STATE/calls" || fail 'Helm 4 is given a flag it removed'
+line="$(install_line argocd)"
+[[ "$line" == *" --server-side=false --wait=legacy --timeout "* ]] || fail "Helm 4 does not keep Helm 3's apply and wait: $line"
+run longhorn HELM_STUB_VERSION=v4.3.2 LONGHORN_REPLICA_COUNT=1 >/dev/null || fail 'Longhorn fails on Helm 4'
+[[ "$(install_line longhorn)" == *" --server-side=false --wait=legacy --timeout "* ]] || fail 'Longhorn does not keep Helm 3 flags on Helm 4'
+run vault HELM_STUB_VERSION=v4.3.2 || fail 'Vault fails on Helm 4'
+line="$(install_line vault)"
+[[ "$line" == *"--server-side=false"* && "$line" != *"--wait"* ]] || fail "Unexpected Vault flags on Helm 4: $line"
+if run argocd HELM_STUB_VERSION=v5.0.0 2>/dev/null; then fail 'An unsupported Helm major version is accepted'; fi
+[[ ! -e "$STATE/calls" ]] || ! grep -q '^helm upgrade' "$STATE/calls" || fail 'Helm 5 ran an upgrade'
 
 printf '[PASS] Platform release reconcile\n'

@@ -25,7 +25,11 @@ Run from this checkout on the first control-plane host as a non-root user with s
 [resource and volume requests](../k8s) plus builds, snapshots and backups. A missing
 Helm is downloaded at `DEFAULT_HELM_VERSION` from
 [`config/platform.env`](../config/platform.env) and installed only if its SHA-256
-matches; update the version and both architecture checksums together.
+matches; update the version and both architecture checksums together. The scripts
+work with Helm 3 or Helm 4 ([`helm-compat.sh`](../scripts/lib/helm-compat.sh)): on
+Helm 4 they keep Helm 3's client-side apply and readiness wait
+(`--server-side=false --wait=legacy`) until server-side apply has been rehearsed
+on this platform's releases.
 
 ### Support matrix
 

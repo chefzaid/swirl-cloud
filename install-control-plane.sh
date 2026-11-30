@@ -366,7 +366,7 @@ install_pinned_helm() {
         aarch64|arm64) arch=arm64; expected_sha256="${DEFAULT_HELM_LINUX_ARM64_SHA256:-}" ;;
         *) error "No pinned Helm release for architecture $(uname -m); install Helm manually." ;;
     esac
-    [[ "${DEFAULT_HELM_VERSION:-}" =~ ^v3\.[0-9]+\.[0-9]+$ ]] || error "DEFAULT_HELM_VERSION must be a Helm 3 release such as v3.22.0."
+    [[ "${DEFAULT_HELM_VERSION:-}" =~ ^v[34]\.[0-9]+\.[0-9]+$ ]] || error "DEFAULT_HELM_VERSION must be a Helm 3 or Helm 4 release such as v3.22.1."
     [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]] || error "The pinned Helm $arch checksum is missing or invalid."
     download_installer "https://get.helm.sh/helm-${DEFAULT_HELM_VERSION}-linux-${arch}.tar.gz" helm.tar.gz helm_archive
     printf '%s  %s\n' "$expected_sha256" "$helm_archive" | sha256sum --check --status || \

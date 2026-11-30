@@ -273,6 +273,8 @@ fi
 
 if [[ "$longhorn_installed" == "true" && "$UPDATE_LONGHORN_HELM" == "true" ]]; then
     command -v helm >/dev/null 2>&1 || fail "helm is required to persist Longhorn topology values"
+    # shellcheck source=lib/helm-compat.sh
+    source "$SCRIPT_DIR/lib/helm-compat.sh"
     [[ -n "$LONGHORN_CHART_VERSION" ]] || fail "The Longhorn chart version is required"
     info "Persisting Longhorn's $replica_count-replica default in its Helm release."
     longhorn_ha_values=()
@@ -287,8 +289,8 @@ if [[ "$longhorn_installed" == "true" && "$UPDATE_LONGHORN_HELM" == "true" ]]; t
         --reuse-values \
         --set "defaultSettings.defaultReplicaCount=$replica_count" \
         --set "persistence.defaultClassReplicaCount=$replica_count" \
-        "${longhorn_ha_values[@]}" \
-        --wait --timeout "$LONGHORN_HELM_TIMEOUT" >/dev/null
+        "${longhorn_ha_values[@]}" "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" \
+        --timeout "$LONGHORN_HELM_TIMEOUT" >/dev/null
 fi
 
 if [[ "$longhorn_installed" == "true" ]]; then

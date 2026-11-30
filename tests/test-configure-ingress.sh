@@ -26,6 +26,7 @@ EOF
 cat > "$BIN/helm" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
+    version) echo "\${HELM_STUB_VERSION:-v3.22.1}" ;;
     list) cat "$STATE/releases" ;;
     repo) exit 0 ;;
     upgrade)

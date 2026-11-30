@@ -53,6 +53,8 @@ if [[ "$SERVICE" == wait-vault-stack ]]; then
 fi
 
 command -v helm >/dev/null || error "helm is required"
+# shellcheck source=lib/helm-compat.sh
+source "$SCRIPT_DIR/lib/helm-compat.sh"
 values=()
 case "$SERVICE" in
     longhorn)
@@ -87,7 +89,7 @@ case "$SERVICE" in
         ;;
 esac
 helm repo add "$repository" "$repository_url" --force-update >/dev/null
-helm repo update "$repository" --fail-on-repo-update-fail >/dev/null
+helm_repo_update "$repository" >/dev/null
 
 case "$SERVICE" in
     longhorn)
@@ -102,7 +104,7 @@ case "$SERVICE" in
             --set defaultSettings.storageOverProvisioningPercentage=110 \
             --set defaultSettings.upgradeChecker=false \
             --set "longhornGlobalManager.replicas=$LONGHORN_REPLICA_COUNT" \
-            --wait --timeout "${LONGHORN_HELM_TIMEOUT:-$DEFAULT_LONGHORN_HELM_TIMEOUT}"
+            "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" --timeout "${LONGHORN_HELM_TIMEOUT:-$DEFAULT_LONGHORN_HELM_TIMEOUT}"
         kubectl patch storageclass longhorn -p \
             '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
         kubectl patch storageclass local-path -p \
@@ -149,7 +151,7 @@ EOF
         # A sealed Vault cannot pass Helm --wait before its separate bootstrap.
         helm upgrade --install vault hashicorp/vault \
             --namespace "$NAMESPACE" --version "${VAULT_CHART_VERSION:-$DEFAULT_VAULT_CHART_VERSION}" \
-            --values "$VAULT_VALUES_FILE" \
+            --values "$VAULT_VALUES_FILE" "${HELM_APPLY[@]}" \
             --set injector.enabled=false \
             --set server.ha.enabled=true \
             --set server.ha.raft.enabled=true \
@@ -167,12 +169,12 @@ EOF
         helm upgrade --install external-secrets external-secrets/external-secrets \
             --namespace "$NAMESPACE" --version "${EXTERNAL_SECRETS_CHART_VERSION:-$DEFAULT_EXTERNAL_SECRETS_CHART_VERSION}" \
             "${values[@]}" --set installCRDs=true \
-            --wait --timeout "${EXTERNAL_SECRETS_HELM_TIMEOUT:-$DEFAULT_EXTERNAL_SECRETS_HELM_TIMEOUT}"
+            "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" --timeout "${EXTERNAL_SECRETS_HELM_TIMEOUT:-$DEFAULT_EXTERNAL_SECRETS_HELM_TIMEOUT}"
         ;;
     argocd)
         helm upgrade --install argocd argo/argo-cd \
             --namespace "$NAMESPACE" --version "${ARGOCD_CHART_VERSION:-$DEFAULT_ARGOCD_CHART_VERSION}" \
             "${values[@]}" --set-string "global.image.tag=${ARGOCD_IMAGE_TAG:-$DEFAULT_ARGOCD_IMAGE_TAG}" \
-            --wait --timeout "${ARGOCD_HELM_TIMEOUT:-$DEFAULT_ARGOCD_HELM_TIMEOUT}"
+            "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" --timeout "${ARGOCD_HELM_TIMEOUT:-$DEFAULT_ARGOCD_HELM_TIMEOUT}"
         ;;
 esac
