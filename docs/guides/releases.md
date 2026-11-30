@@ -17,8 +17,19 @@ scripts/release.py bundle --ref v2.1.0 --sign-key ~/.ssh/release_ed25519
 git push origin main v2.1.0
 ```
 
-The changelog lists commit subjects since the previous `v*` tag, without merges.
-Edit it into upgrade notes before committing when a release needs manual steps.
+The changelog lists commit subjects since the previous `v*` tag, without merges,
+then the upgrade notes (`scripts/release.py upgrade-notes` prints them):
+
+- a change of the deployment contract (`PLATFORM_CONTRACT_VERSION`), which needs
+  this release's installer;
+- a new K3s version, upgraded node by node, one Kubernetes minor at a time;
+- the charts the installer manages (Traefik, Longhorn, Vault, External Secrets,
+  Argo CD), which only a rerun of `./install.sh` upgrades;
+- every image whose version changes, with a pointer to the
+  [checks](../operations.md#image-updates) PostgreSQL, Vault, GitLab, Keycloak,
+  SonarQube, MongoDB and Kafka need;
+- the release's own manual steps, written before `prepare` in
+  `docs/upgrade-notes/<version>.md`.
 
 ## Release bundle
 
@@ -32,7 +43,7 @@ Edit it into upgrade notes before committing when a release needs manual steps.
 | `images.txt` | One pinned image reference per line, for mirroring into an internal registry. |
 | `THIRD_PARTY_NOTICES` | Licence, source and obligations of every SBOM component, from the [licence register](#third-party-licences). |
 | `vex.openvex.json` | OpenVEX 0.2.0 statements for the [vulnerability exceptions](../security.md#vulnerability-triage) valid at the release, each naming the shipped image by digest; an exception for an image the release does not ship stops the bundle. |
-| `RELEASE-NOTES.md` | Commit, date, changes since the previous tag, a component summary and the [support period](#support-periods). |
+| `RELEASE-NOTES.md` | Commit, date, changes since the previous tag, the upgrade notes, a component summary and the [support period](#support-periods). |
 | `support.json` | The channel and each release's end of support at the time of the bundle. |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and, with `--sign-key`, an SSH signature (namespace `swirl-cloud-release`). |
 

@@ -4,6 +4,7 @@
   release.py inventory                      pinned images, charts and tools
   release.py sbom [--output FILE]           CycloneDX 1.5 JSON software bill of materials
   release.py changelog [--since REF]        commit subjects since a tag (default: the latest v* tag)
+  release.py upgrade-notes [--since REF]    what an upgrade from a tag (default: the latest v* tag) involves
   release.py prepare VERSION                set the chart version and prepend CHANGELOG.md
   release.py notices                        THIRD_PARTY_NOTICES; fails when the licence register misses an SBOM entry
   release.py vex                            OpenVEX statements for the recorded vulnerability exceptions
@@ -296,6 +297,72 @@ def changelog(since, until="HEAD"):
     return [s for s in subjects if not s.startswith(("Record ", "Merge "))] or ["No changes."]
 
 
+# Components whose updates need a check before or after the new version runs
+# (docs/operations.md#image-updates), by image name.
+CHECKED_UPDATES = {"docker.io/library/postgres": "PostgreSQL", "ghcr.io/cloudnative-pg/postgresql": "PostgreSQL",
+                   "docker.io/hashicorp/vault": "Vault", "docker.io/gitlab/gitlab-ce": "GitLab",
+                   "quay.io/keycloak/keycloak": "Keycloak", "docker.io/library/sonarqube": "SonarQube",
+                   "docker.io/library/mongo": "MongoDB", "docker.io/confluentinc/cp-kafka": "Kafka"}
+UPGRADE_NOTES_DIR = "docs/upgrade-notes"
+
+
+def platform_settings(ref):
+    try:
+        text = git("show", f"{ref}:config/platform.env") if ref else (ROOT / "config/platform.env").read_text()
+    except subprocess.CalledProcessError:
+        return {}
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+
+
+def upgrade_notes(since, until=None):
+    """What upgrading from the release `since` to `until` (the working tree when None)
+    involves: the deployment contract, K3s, the installer's charts, changed images
+    and the release's own notes (docs/upgrade-notes/<version>.md)."""
+    new = inventory(until)
+    if not since:
+        return ["First release: install it with `./install.sh` ([deployment](docs/deployment.md))."]
+    old = inventory(since)
+    before, after = platform_settings(since), platform_settings(until)
+    notes = []
+    contract = (before.get("PLATFORM_CONTRACT_VERSION"), after.get("PLATFORM_CONTRACT_VERSION"))
+    if contract[0] != contract[1]:
+        notes.append(f"The deployment contract changes from {contract[0]} to {contract[1]}: run this release's "
+                     "`./install.sh` (or `ansible/deploy.yml`) on the bootstrap control plane; earlier playbooks refuse it.")
+    tools = {t["name"]: t["version"] for t in old["tools"]}
+    for tool in new["tools"]:
+        if tools.get(tool["name"]) != tool["version"] and tool["name"] == "k3s":
+            notes.append(f"K3s {tools.get('k3s') or 'unknown'} → {tool['version']}: upgrade the nodes one at a time, one "
+                         "Kubernetes minor at a time ([image updates](docs/operations.md#image-updates)).")
+        elif tools.get(tool["name"]) != tool["version"]:
+            notes.append(f"{tool['name']} {tools.get(tool['name']) or 'unknown'} → {tool['version']} on the control plane.")
+    charts = {c["name"]: c["version"] for c in old["charts"] if c["source"] == "config/platform.env"}
+    changed = [f"{c['name']} {charts.get(c['name'], 'new')} → {c['version']}" for c in new["charts"]
+               if c["source"] == "config/platform.env" and charts.get(c["name"]) != c["version"]]
+    if changed:
+        notes.append("Charts the installer manages: " + ", ".join(changed) + "; rerun `./install.sh`, which upgrades "
+                     "them (Argo CD does not).")
+    versions = {}
+    for image in old["images"]:
+        versions.setdefault(image["name"], set()).add(image["version"])
+    updated = []
+    for image in new["images"]:
+        previous = versions.get(image["name"], set())
+        if image["version"] and previous and image["version"] not in previous:
+            checked = CHECKED_UPDATES.get(image["name"], "")
+            updated.append(f"{image['name']} {' / '.join(sorted(v for v in previous if v)) or '-'} → {image['version']}"
+                           + (f" (check {checked} first: [image updates](docs/operations.md#image-updates))" if checked else ""))
+    if updated:
+        notes.append("Images, applied by Argo CD on its next sync: " + "; ".join(sorted(set(updated))) + ".")
+    try:
+        manual = (git("show", f"{until}:{UPGRADE_NOTES_DIR}/{new['version']}.md") if until else
+                  (ROOT / UPGRADE_NOTES_DIR / f"{new['version']}.md").read_text())
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        manual = ""
+    if manual.strip():
+        notes.append("Manual steps for this release:\n\n" + manual.strip())
+    return notes or ["No component, contract or K3s change: Argo CD applies the release on its next sync."]
+
+
 def write_file(path, content):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     with os.fdopen(descriptor, "wb" if isinstance(content, bytes) else "w") as handle:
@@ -340,6 +407,8 @@ def bundle(ref, output_dir, sign_key):
                                                  for i in items["images"]))
     notes = [f"# Swirl Cloud {version}", "", f"Commit `{commit}`, {timestamp}.", "",
              f"## Changes since {previous or 'the first commit'}", ""] + [f"- {s}" for s in changelog(previous, commit)]
+    notes += ["", "## Upgrade notes", ""] + [f"- {note}" if not note.startswith("Manual steps") else note
+                                              for note in upgrade_notes(previous, commit)]
     notes += ["", "## Components", "", f"{len(items['images'])} pinned images, {len(items['charts'])} Helm charts, "
               + ", ".join(f"{t['name']} {t['version']}" for t in items["tools"]) + "; see `sbom.cdx.json` and `images.txt`."]
     released = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc).date()
@@ -401,6 +470,8 @@ def prepare(version):
     chart_path.write_text(text)
     previous = latest_tag()
     entry = [f"## {version} ({datetime.now(timezone.utc):%Y-%m-%d})", ""] + [f"- {s}" for s in changelog(previous)] + [""]
+    entry += ["### Upgrade notes", ""] + [f"- {note}" if not note.startswith("Manual steps") else note
+                                          for note in upgrade_notes(previous)] + [""]
     changelog_path = ROOT / "CHANGELOG.md"
     existing = changelog_path.read_text() if changelog_path.exists() else "# Changelog\n\nPlatform releases; see docs/guides/releases.md.\n\n"
     head, _, rest = existing.partition("\n## ")
@@ -421,6 +492,8 @@ def main():
     sbom_parser.add_argument("--output", type=Path)
     log_parser = commands.add_parser("changelog")
     log_parser.add_argument("--since")
+    notes_parser = commands.add_parser("upgrade-notes")
+    notes_parser.add_argument("--since")
     prepare_parser = commands.add_parser("prepare")
     prepare_parser.add_argument("version")
     bundle_parser = commands.add_parser("bundle")
@@ -464,6 +537,9 @@ def main():
             print(f"{period['version']:<12} {period['released']}  {period['channel']}  {support_text(period)}")
     elif args.command == "changelog":
         print("\n".join(f"- {s}" for s in changelog(args.since or latest_tag())))
+    elif args.command == "upgrade-notes":
+        print("\n".join(f"- {note}" if not note.startswith("Manual steps") else note
+                        for note in upgrade_notes(args.since or latest_tag())))
     elif args.command == "prepare":
         prepare(args.version)
     elif args.command == "bundle":
