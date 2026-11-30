@@ -148,6 +148,122 @@ class SecretArguments(unittest.TestCase):
                 offenders += [f"{path.name}:{number} ({name})" for name, pattern in patterns.items() if pattern.search(line)]
         self.assertEqual([], offenders)
 
+    def elk_scripts(self):
+        """The probes' and the security bootstrap Job's shell scripts, as rendered."""
+        text = (ROOT / "k8s/platform/elk.yaml").read_text().replace("__INTERNAL_DNS_ZONE__", "internal.example.com")
+        documents = [d for d in yaml.safe_load_all(text.replace("{{", "").replace("}}", "")) if d]
+        statefulset = next(d for d in documents if d["kind"] in ("StatefulSet", "Deployment") and d["metadata"]["name"] == "elasticsearch")
+        container = next(c for c in statefulset["spec"]["template"]["spec"]["containers"] if c["name"] == "elasticsearch")
+        job = next(d for d in documents if d["kind"] == "Job"
+                   and any(c["name"] == "configure-security" for c in d["spec"]["template"]["spec"]["containers"]))
+        bootstrap = next(c for c in job["spec"]["template"]["spec"]["containers"] if c["name"] == "configure-security")
+        return ([container[probe]["exec"]["command"][2] for probe in ("readinessProbe", "livenessProbe")],
+                bootstrap["command"][2])
+
+    def run_with_recording_curl(self, script, shell, **env):
+        stub(self.bin, "curl", """\
+            args = sys.argv[1:]
+            config = open(args[args.index("-K") + 1]).read() if "-K" in args else ""
+            headers = "".join(open(a[1:]).read() for a in args if a.startswith("@/dev/fd/"))
+            body = sys.stdin.read() if "@-" in args else ""
+            with open(os.environ["RECORD"], "a") as log:
+                log.write(json.dumps({"args": args, "config": config, "headers": headers, "body": body}) + "\\n")
+            if "-w" in args:
+                sys.stdout.write("200")
+            else:
+                sys.stdout.write('{"success":true,"acknowledged":true}')
+            """)
+        stub(self.bin, "sleep", "")
+        self.record.write_text("")
+        result = subprocess.run([*shell, "-c", script], env=self.env(**env), capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [json.loads(line) for line in self.record.read_text().splitlines()]
+
+    def test_elasticsearch_probes_and_bootstrap_keep_passwords_out_of_arguments(self):
+        import shutil
+        sys_path = str(ROOT / "scripts/lib")
+        import sys
+        sys.path.insert(0, sys_path)
+        from elastic_shell import ES_CURL
+        probes, bootstrap = self.elk_scripts()
+        shells = [["busybox", "ash"]] if shutil.which("busybox") else []
+        shells.append(["sh"])
+        users = {"KIBANA_SYSTEM_PASSWORD": "kibana-" + PASSWORD, "LOGSTASH_WRITER_PASSWORD": "logstash-pass",
+                 "ELASTIC_PASSWORD": PASSWORD}
+        for shell in shells:
+            for probe in probes:
+                self.assertIn(ES_CURL.strip(), probe)
+                [call] = self.run_with_recording_curl(probe, shell, ELASTIC_PASSWORD=PASSWORD)
+                self.assertNotIn("w$0rd", " ".join(call["args"]))
+                self.assertIn("_cluster/health", " ".join(call["args"]))
+            self.assertIn(ES_CURL.strip(), bootstrap)
+            environment = {name: f"value-{name.lower()}" for name in re.findall(r"\$\{?([A-Z][A-Z0-9_]+)", bootstrap)}
+            environment.update(users)
+            calls = self.run_with_recording_curl(bootstrap, shell, **environment)
+            self.assertGreater(len(calls), 10)
+            for call in calls:
+                joined = " ".join(call["args"])
+                for secret in users.values():
+                    self.assertNotIn(secret, joined, f"{shell}: a password in {call['args'][:6]}")
+                if "kubernetes.default.svc" in joined:
+                    # The ServiceAccount token as a header file, not an argument.
+                    self.assertNotIn("Bearer", joined)
+                    self.assertTrue(call["headers"].startswith("Authorization: Bearer"))
+                else:
+                    self.assertTrue(call["config"].startswith('user = "elastic:'), call["args"][:6])
+            # curl's config unescapes \\ and \\" back to the password.
+            config = calls[0]["config"].strip()[len('user = "elastic:'):-1]
+            characters, unescaped = iter(config), []
+            for character in characters:
+                unescaped.append(next(characters) if character == "\\" else character)
+            self.assertEqual("".join(unescaped), PASSWORD)
+            kibana = next(c for c in calls if "/_security/user/kibana_system/_password" in " ".join(c["args"]))
+            self.assertEqual(json.loads(kibana["body"])["password"], "kibana-" + PASSWORD)
+
+    def test_the_sonarqube_bootstrap_sends_its_token_as_a_header_file(self):
+        text = (ROOT / "k8s/platform/sonarqube.yaml").read_text().replace("__INTERNAL_DNS_ZONE__", "internal.example.com")
+        documents = [d for d in yaml.safe_load_all(text.replace("{{", "").replace("}}", "")) if d]
+        script = next(c["command"][2] for d in documents if d["kind"] == "Job"
+                      for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "bootstrap" and "sonar_curl" in c["command"][2])
+        calls = self.run_with_recording_curl(script, ["sh"], SONAR_ADMIN_TOKEN="squ_" + PASSWORD)
+        self.assertGreaterEqual(len(calls), 3)
+        for call in calls:
+            self.assertNotIn("squ_", " ".join(call["args"]))
+            self.assertEqual(call["headers"], f"Authorization: Bearer squ_{PASSWORD}\n")
+
+    def test_every_job_signing_in_with_curl_as_keeps_the_password_off_its_arguments(self):
+        import shutil
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        from elastic_shell import CURL_AS
+        shell = ["busybox", "ash"] if shutil.which("busybox") else ["sh"]
+        checked = 0
+        for path in sorted((ROOT / "k8s/platform").glob("*.yaml")):
+            text = path.read_text().replace("__INTERNAL_DNS_ZONE__", "internal.example.com").replace("__PUBLIC_DOMAIN__", "example.com")
+            for document in yaml.safe_load_all(text.replace("{{", "").replace("}}", "")):
+                if not isinstance(document, dict):
+                    continue
+                spec = document.get("spec") or {}
+                spec = (spec.get("jobTemplate") or {}).get("spec", spec)
+                pod = ((spec.get("template") or {}).get("spec")) or {}
+                for container in pod.get("containers", []) + pod.get("initContainers", []):
+                    command = container.get("command") or []
+                    script = command[2] if len(command) == 3 and command[:2] == ["sh", "-c"] else ""
+                    if "curl_as()" not in script:
+                        continue
+                    with self.subTest(f"{path.name}: {document['metadata']['name']}/{container['name']}"):
+                        self.assertIn(CURL_AS.strip(), script)
+                        secrets = {name: f"{name.lower()}-{PASSWORD}" for name in re.findall(r'curl_as "\$\{[A-Z_]+\}" "\$\{([A-Z_]+)\}"', script)}
+                        users = {name: name.lower() for name in re.findall(r'curl_as "\$\{([A-Z_]+)\}"', script)}
+                        calls = self.run_with_recording_curl(script, shell, **secrets, **users)
+                        signed = [call for call in calls if call["config"]]
+                        self.assertTrue(signed)
+                        for call in calls:
+                            for secret in secrets.values():
+                                self.assertNotIn(secret, " ".join(call["args"]))
+                        checked += 1
+        self.assertGreaterEqual(checked, 5)
+
     def test_no_kcadm_sign_in_passes_a_password_argument(self):
         offenders = []
         for path in sorted([*(ROOT / "scripts").rglob("*"), *(ROOT / "k8s").rglob("*.yaml"), *(ROOT / "k8s/files").rglob("*")]):

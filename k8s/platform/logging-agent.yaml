@@ -800,42 +800,56 @@ spec:
             - sh
             - -c
             - |
-              until curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+              # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
+              # never in an argument the process list shows.
+              curl_as() {
+                ca_rest="$1:$2" ca_quoted=""
+                shift 2
+                while [ -n "$ca_rest" ]; do
+                  ca_char="${ca_rest%"${ca_rest#?}"}"
+                  ca_rest="${ca_rest#?}"
+                  case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+                done
+                curl -K /dev/fd/3 "$@" 3<<CURL_AS_CONFIG
+              user = "$ca_quoted"
+              CURL_AS_CONFIG
+              }
+              until curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200 >/dev/null; do sleep 5; done
               # The templates and indices below use this policy; stop if it is missing.
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/ilm-policy.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-logs >/dev/null || exit 1
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/index-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/kubernetes-logs-v2 >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/host-journal-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/kubernetes-logs-host >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/audit-ilm-policy.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-audit-30d >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/audit-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/kubernetes-audit >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/identity-audit-ilm-policy.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-identity-audit >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/identity-audit-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/identity-audit >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/database-audit-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/database-audit >/dev/null
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/malware-scans-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/malware-scans >/dev/null
@@ -995,14 +1009,28 @@ spec:
             - sh
             - -c
             - |
-              until curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+              # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
+              # never in an argument the process list shows.
+              curl_as() {
+                ca_rest="$1:$2" ca_quoted=""
+                shift 2
+                while [ -n "$ca_rest" ]; do
+                  ca_char="${ca_rest%"${ca_rest#?}"}"
+                  ca_rest="${ca_rest#?}"
+                  case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+                done
+                curl -K /dev/fd/3 "$@" 3<<CURL_AS_CONFIG
+              user = "$ca_quoted"
+              CURL_AS_CONFIG
+              }
+              until curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200 >/dev/null; do sleep 5; done
               # The template names this policy; the log agent stores the same file.
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/audit-ilm-policy.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-audit-30d >/dev/null || exit 1
-              curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" -X PUT \
+              curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/events-template.json \
                 http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_template/kubernetes-logs-events >/dev/null

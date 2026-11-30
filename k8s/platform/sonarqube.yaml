@@ -157,23 +157,28 @@ spec:
             - -ec
             - |
               sonar_url=http://sonarqube.__INTERNAL_DNS_ZONE__:9000
-              auth_header="Authorization: Bearer $SONAR_ADMIN_TOKEN"
+              # The token as a header file on a pipe, never in curl's arguments.
+              sonar_curl() {
+                curl -H @/dev/fd/3 "$@" 3<<SONAR_TOKEN
+              Authorization: Bearer $SONAR_ADMIN_TOKEN
+              SONAR_TOKEN
+              }
 
-              until curl --fail --silent --show-error \
-                --header "$auth_header" "$sonar_url/api/system/status" >/dev/null; do
+              until sonar_curl --fail --silent --show-error \
+                "$sonar_url/api/system/status" >/dev/null; do
                 sleep 10
               done
 
-              groups="$(curl --fail --silent --show-error --header "$auth_header" \
+              groups="$(sonar_curl --fail --silent --show-error \
                 "$sonar_url/api/user_groups/search?q=platform-admins")"
               if ! printf '%s' "$groups" | grep -q '"name":"platform-admins"'; then
-                curl --fail --silent --show-error --request POST --header "$auth_header" \
+                sonar_curl --fail --silent --show-error --request POST \
                   --data-urlencode name=platform-admins \
                   --data-urlencode 'description=Keycloak platform administrators' \
                   "$sonar_url/api/user_groups/create" >/dev/null
               fi
 
-              curl --fail --silent --show-error --request POST --header "$auth_header" \
+              sonar_curl --fail --silent --show-error --request POST \
                 --data-urlencode groupName=platform-admins \
                 --data-urlencode permission=admin \
                 "$sonar_url/api/permissions/add_group" >/dev/null

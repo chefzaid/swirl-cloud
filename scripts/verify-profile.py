@@ -33,6 +33,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 GROUP = "platform-readers"
 EXPECTED_GROUPS = {"platform-readers", "access-portal"}
@@ -175,7 +178,7 @@ def grafana(user):
 ELASTIC = r'''
 set -eu
 IFS= read -r user
-api() { curl -sS -u "elastic:$ELASTIC_PASSWORD" -H 'Content-Type: application/json' "$@"; }
+api() { es_curl -sS -H 'Content-Type: application/json' "$@"; }
 echo "USER $(api "localhost:9200/_security/user/$user")"
 echo "PRIVILEGES $(api -H "es-security-runas-user: $user" -X POST localhost:9200/_security/user/_has_privileges --data-binary '{
   "cluster": ["manage", "manage_security"],
@@ -185,7 +188,7 @@ echo "PRIVILEGES $(api -H "es-security-runas-user: $user" -X POST localhost:9200
 
 
 def elasticsearch(user):
-    out = kubectl("-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", ELASTIC, stdin=f"{user}\n")
+    out = kubectl("-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", ES_CURL + ELASTIC, stdin=f"{user}\n")
     lines = dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
     account = json.loads(lines.get("USER", "{}")).get(user)
     if not account:

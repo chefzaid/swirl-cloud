@@ -37,6 +37,9 @@ import subprocess
 import sys
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 INACTIVE_DAYS = 90
 ADMIN_GROUPS = {"platform-admins"}
@@ -381,7 +384,7 @@ def vault_roles():
 
 
 def active_grants():
-    script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- '
+    script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               '"localhost:9200/access-grants/_search?ignore_unavailable=true"')
     body = json.dumps({"size": 1000, "query": {"term": {"state": "active"}}})
     response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",

@@ -18,6 +18,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = Path("/var/lib/swirl-cloud/install-runs")
 
@@ -89,7 +92,7 @@ def installer_changes(since):
 
 
 def grant_changes(since):
-    script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- '
+    script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               '"localhost:9200/access-grants/_search?ignore_unavailable=true"')
     body = {"size": 500, "sort": [{"granted_at": "asc"}], "query": {"range": {"granted_at": {"gte": since.isoformat()}}}}
     response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",

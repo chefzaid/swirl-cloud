@@ -29,6 +29,9 @@ from urllib.parse import urlparse
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 NAMESPACE = "infra"
 SIGNATURE_NAMESPACE = "swirl-cloud-service-report"
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +64,7 @@ def month_bounds(text):
 
 
 def elasticsearch(index, body):
-    script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- '
+    script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               f'"localhost:9200/{index}/_search?ignore_unavailable=true"')
     result = subprocess.run(["kubectl", "--request-timeout=60s", "-n", NAMESPACE, "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
                             input=json.dumps(body), capture_output=True, text=True, timeout=180)

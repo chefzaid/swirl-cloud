@@ -36,6 +36,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = re.compile(r"(?i)password|token|secret|hash|salt|private|credential_?data|(^|_)key($|_)|otp|akey|security_stamp")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -126,7 +129,7 @@ def gitlab(email):
 
 
 def elasticsearch(index, query):
-    script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- '
+    script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               f'"localhost:9200/{index}/_search?ignore_unavailable=true"')
     response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
                               "sh", "-c", script, stdin=json.dumps({"size": LIMIT, "query": query, "sort": [{"@timestamp": "asc"}]})))

@@ -59,9 +59,23 @@ spec:
             - sh
             - -c
             - |
-              until curl -fsS --user "${KIBANA_BOOTSTRAP_USERNAME}:${KIBANA_BOOTSTRAP_PASSWORD}" \
+              # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
+              # never in an argument the process list shows.
+              curl_as() {
+                ca_rest="$1:$2" ca_quoted=""
+                shift 2
+                while [ -n "$ca_rest" ]; do
+                  ca_char="${ca_rest%"${ca_rest#?}"}"
+                  ca_rest="${ca_rest#?}"
+                  case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+                done
+                curl -K /dev/fd/3 "$@" 3<<CURL_AS_CONFIG
+              user = "$ca_quoted"
+              CURL_AS_CONFIG
+              }
+              until curl_as "${KIBANA_BOOTSTRAP_USERNAME}" "${KIBANA_BOOTSTRAP_PASSWORD}" -fsS \
                 http://kibana.__INTERNAL_DNS_ZONE__:5601/api/status >/dev/null; do sleep 5; done
-              response="$(curl -fsS --user "${KIBANA_BOOTSTRAP_USERNAME}:${KIBANA_BOOTSTRAP_PASSWORD}" -X POST \
+              response="$(curl_as "${KIBANA_BOOTSTRAP_USERNAME}" "${KIBANA_BOOTSTRAP_PASSWORD}" -fsS -X POST \
                 -H 'kbn-xsrf: namespace-observability-bootstrap' \
                 -F file=@/saved-objects/applications-namespace.ndjson \
                 'http://kibana.__INTERNAL_DNS_ZONE__:5601/api/saved_objects/_import?overwrite=true')"
@@ -138,9 +152,23 @@ spec:
             - sh
             - -c
             - |
-              until curl -fsS --user "${KIBANA_BOOTSTRAP_USERNAME}:${KIBANA_BOOTSTRAP_PASSWORD}" \
+              # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
+              # never in an argument the process list shows.
+              curl_as() {
+                ca_rest="$1:$2" ca_quoted=""
+                shift 2
+                while [ -n "$ca_rest" ]; do
+                  ca_char="${ca_rest%"${ca_rest#?}"}"
+                  ca_rest="${ca_rest#?}"
+                  case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+                done
+                curl -K /dev/fd/3 "$@" 3<<CURL_AS_CONFIG
+              user = "$ca_quoted"
+              CURL_AS_CONFIG
+              }
+              until curl_as "${KIBANA_BOOTSTRAP_USERNAME}" "${KIBANA_BOOTSTRAP_PASSWORD}" -fsS \
                 http://kibana.__INTERNAL_DNS_ZONE__:5601/api/status >/dev/null; do sleep 5; done
-              response="$(curl -fsS --user "${KIBANA_BOOTSTRAP_USERNAME}:${KIBANA_BOOTSTRAP_PASSWORD}" -X POST \
+              response="$(curl_as "${KIBANA_BOOTSTRAP_USERNAME}" "${KIBANA_BOOTSTRAP_PASSWORD}" -fsS -X POST \
                 -H 'kbn-xsrf: lynis-observability-bootstrap' \
                 -F file=@/saved-objects/lynis.ndjson \
                 'http://kibana.__INTERNAL_DNS_ZONE__:5601/api/saved_objects/_import?overwrite=true')"

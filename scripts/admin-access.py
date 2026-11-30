@@ -27,6 +27,10 @@ import socket
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
 
 MAX_HOURS = 24
 MAX_DAYS = 366
@@ -73,7 +77,7 @@ def keycloak(realm, user, action, group=""):
 
 
 def elasticsearch(method, path, body=None):
-    script = (f'curl -sS -u "elastic:$ELASTIC_PASSWORD" -X {method} -H "Content-Type: application/json" '
+    script = ES_CURL + (f'es_curl -sS -X {method} -H "Content-Type: application/json" '
               f'--data-binary @- "localhost:9200/{path}"')
     response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
                               "sh", "-c", script, stdin=json.dumps(body or {})))

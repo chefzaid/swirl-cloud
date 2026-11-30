@@ -20,6 +20,10 @@ import json
 import subprocess
 import sys
 from urllib.parse import quote, urlencode
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
 
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
 SYSTEM_WRITERS = ("system:serviceaccount:", "system:node:", "system:k3s-supervisor", "system:kube-",
@@ -50,7 +54,7 @@ def prometheus(path, **params):
 
 
 def elasticsearch(index, body):
-    script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- '
+    script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               f'"localhost:9200/{index}/_search?ignore_unavailable=true&allow_no_indices=true"')
     result = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch",
                              "--", "sh", "-c", script], input=json.dumps(body), capture_output=True, text=True, timeout=120)

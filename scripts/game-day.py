@@ -21,6 +21,9 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *_args):
@@ -101,7 +104,7 @@ def main():
         document = {**summary, "ratio": availability, "scope": "pod-loss",
                     "value": max((r.get("recovery_seconds", 0) for r in results), default=0)}
         index = f"platform-reports-{started:%Y.%m}"
-        script = ('curl -sS -u "elastic:$ELASTIC_PASSWORD" -X POST -H "Content-Type: application/json" '
+        script = ES_CURL + ('es_curl -sS -X POST -H "Content-Type: application/json" '
                   f'--data-binary @- "localhost:9200/{index}/_doc"')
         stored = subprocess.run(["kubectl", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
                                 input=json.dumps(document), capture_output=True, text=True)

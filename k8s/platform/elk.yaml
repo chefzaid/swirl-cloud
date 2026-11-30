@@ -293,19 +293,47 @@ spec:
           subPath: snapshots
         readinessProbe:
           exec:
+            # es_curl (scripts/lib/elastic_shell.py): the password in a curl
+            # config on a pipe, not in the process list.
             command:
               - sh
               - -c
-              - curl -fsS --user "elastic:${ELASTIC_PASSWORD}" http://127.0.0.1:9200/_cluster/health >/dev/null
+              - |
+                es_curl() {
+                  es_rest="$ELASTIC_PASSWORD" es_quoted=""
+                  while [ -n "$es_rest" ]; do
+                    es_char="${es_rest%"${es_rest#?}"}"
+                    es_rest="${es_rest#?}"
+                    case "$es_char" in \\|\") es_quoted="$es_quoted\\$es_char" ;; *) es_quoted="$es_quoted$es_char" ;; esac
+                  done
+                  curl -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
+                user = "elastic:$es_quoted"
+                ES_CURL_CONFIG
+                }
+                es_curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null
           initialDelaySeconds: 30
           periodSeconds: 10
           timeoutSeconds: 5
         livenessProbe:
           exec:
+            # es_curl (scripts/lib/elastic_shell.py): the password in a curl
+            # config on a pipe, not in the process list.
             command:
               - sh
               - -c
-              - curl -fsS --user "elastic:${ELASTIC_PASSWORD}" http://127.0.0.1:9200/_cluster/health >/dev/null
+              - |
+                es_curl() {
+                  es_rest="$ELASTIC_PASSWORD" es_quoted=""
+                  while [ -n "$es_rest" ]; do
+                    es_char="${es_rest%"${es_rest#?}"}"
+                    es_rest="${es_rest#?}"
+                    case "$es_char" in \\|\") es_quoted="$es_quoted\\$es_char" ;; *) es_quoted="$es_quoted$es_char" ;; esac
+                  done
+                  curl -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
+                user = "elastic:$es_quoted"
+                ES_CURL_CONFIG
+                }
+                es_curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null
           initialDelaySeconds: 60
           periodSeconds: 30
           timeoutSeconds: 5
@@ -379,6 +407,21 @@ spec:
               set -eu
               endpoint=http://elasticsearch.__INTERNAL_DNS_ZONE__:9200
 
+              # es_curl (scripts/lib/elastic_shell.py): the superuser password in a
+              # curl config on a pipe, and every request body with a password on
+              # stdin, never in an argument the process list shows.
+              es_curl() {
+                es_rest="$ELASTIC_PASSWORD" es_quoted=""
+                while [ -n "$es_rest" ]; do
+                  es_char="${es_rest%"${es_rest#?}"}"
+                  es_rest="${es_rest#?}"
+                  case "$es_char" in \\|\") es_quoted="$es_quoted\\$es_char" ;; *) es_quoted="$es_quoted$es_char" ;; esac
+                done
+                curl -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
+              user = "elastic:$es_quoted"
+              ES_CURL_CONFIG
+              }
+
               json_escape() {
                 printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
               }
@@ -386,9 +429,8 @@ spec:
               set_password() {
                 username="$1"
                 password="$(json_escape "$2")"
-                curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
-                  -X POST -H 'Content-Type: application/json' \
-                  --data-binary "{\"password\":\"${password}\"}" \
+                printf '{"password":"%s"}' "$password" | es_curl -fsS \
+                  -X POST -H 'Content-Type: application/json' --data-binary @- \
                   "${endpoint}/_security/user/${username}/_password" >/dev/null
               }
 
@@ -397,13 +439,12 @@ spec:
                 password="$(json_escape "$2")"
                 roles="$3"
                 full_name="$(json_escape "$4")"
-                curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
-                  -X PUT -H 'Content-Type: application/json' \
-                  --data-binary "{\"password\":\"${password}\",\"roles\":${roles},\"full_name\":\"${full_name}\"}" \
+                printf '{"password":"%s","roles":%s,"full_name":"%s"}' "$password" "$roles" "$full_name" | es_curl -fsS \
+                  -X PUT -H 'Content-Type: application/json' --data-binary @- \
                   "${endpoint}/_security/user/${username}" >/dev/null
               }
 
-              until curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              until es_curl -fsS \
                 "${endpoint}/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null; do
                 sleep 5
               done
@@ -413,27 +454,27 @@ spec:
               set_password elastic "$ELASTIC_PASSWORD"
               set_password kibana_system "$KIBANA_SYSTEM_PASSWORD"
 
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":["monitor","manage_index_templates","manage_ilm"],"indices":[{"names":["kubernetes-logs-*","kubernetes-audit-*","identity-audit-*","database-audit-*","malware-scans-*","app-logs-*","lynis-audits-*","platform-reports-*"],"privileges":["auto_configure","create_index","manage","write"]}]}' \
                 "${endpoint}/_security/role/logs_writer" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":["monitor"],"indices":[{"names":["kubernetes-logs-*","app-logs-*","lynis-audits-*","platform-reports-*","malware-scans-*"],"privileges":["read","view_index_metadata"]}]}' \
                 "${endpoint}/_security/role/logs_reader" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":[],"indices":[],"applications":[],"run_as":[],"metadata":{"managed_by":"swirl-cloud"}}' \
                 "${endpoint}/_security/role/kibana_keycloak_proxy" >/dev/null
               # The read-only profile's Kibana users (TODO §51): read the platform's
               # log, audit and report indices and every Kibana feature; no writes,
               # no security, index or Kibana administration.
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":["monitor"],"indices":[{"names":["kubernetes-logs-*","kubernetes-audit-*","identity-audit-*","database-audit-*","malware-scans-*","app-logs-*","lynis-audits-*","platform-reports-*","security-findings-*"],"privileges":["read","view_index_metadata"]}],"applications":[{"application":"kibana-.kibana","privileges":["read"],"resources":["*"]}],"run_as":[],"metadata":{"managed_by":"swirl-cloud"}}' \
                 "${endpoint}/_security/role/platform_reader" >/dev/null
               # Health and node statistics for Prometheus; no document access.
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":["monitor"],"indices":[],"metadata":{"managed_by":"swirl-cloud"}}' \
                 "${endpoint}/_security/role/metrics_monitor" >/dev/null
@@ -448,35 +489,35 @@ spec:
               put_user metrics_monitor "$METRICS_MONITOR_PASSWORD" '["metrics_monitor"]' 'Prometheus Metrics Monitor'
               # Security detection reads audit, host journal and malware scan indices and keeps its state; its
               # password is generated in the cluster (security-detection.yaml).
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":[],"indices":[{"names":["identity-audit-*","kubernetes-audit-*","kubernetes-logs-host-*","malware-scans-*"],"privileges":["read"]},{"names":["security-detection-state","security-findings-*","access-grants"],"privileges":["read","write","create_index"]}],"metadata":{"managed_by":"swirl-cloud"}}' \
                 "${endpoint}/_security/role/security_detection" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"policy":{"phases":{"hot":{"min_age":"0ms","actions":{}},"delete":{"min_age":"400d","actions":{"delete":{}}}}}}' \
                 "${endpoint}/_ilm/policy/swirl-cloud-security-findings" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"index_patterns":["security-findings-*"],"template":{"settings":{"number_of_shards":1,"number_of_replicas":0,"index.lifecycle.name":"swirl-cloud-security-findings"},"mappings":{"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"type":"keyword","ignore_above":1024}}}],"properties":{"@timestamp":{"type":"date"},"description":{"type":"text"},"summary":{"type":"text"}}}}}' \
                 "${endpoint}/_index_template/security-findings" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"index_patterns":["access-grants"],"template":{"settings":{"number_of_shards":1,"number_of_replicas":0},"mappings":{"dynamic":false,"properties":{"@timestamp":{"type":"date"},"user":{"type":"keyword"},"realm":{"type":"keyword"},"reason":{"type":"text"},"requested_by":{"type":"keyword"},"approved_by":{"type":"keyword"},"granted_at":{"type":"date"},"expires_at":{"type":"date"},"ended_at":{"type":"date"},"ended_by":{"type":"keyword"},"state":{"type":"keyword"},"kind":{"type":"keyword"},"group":{"type":"keyword"},"sponsor":{"type":"keyword"},"warned_at":{"type":"date"}}}}}' \
                 "${endpoint}/_index_template/access-grants" >/dev/null
               # Fields added since the index was created (time-limited roles and guests).
-              mapping_status="$(curl -sS -o /dev/null -w '%{http_code}' --user "elastic:${ELASTIC_PASSWORD}" \
+              mapping_status="$(es_curl -sS -o /dev/null -w '%{http_code}' \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"properties":{"kind":{"type":"keyword"},"group":{"type":"keyword"},"sponsor":{"type":"keyword"},"warned_at":{"type":"date"}}}' \
                 "${endpoint}/access-grants/_mapping")"
               case "$mapping_status" in 200|404) ;; *) echo "access-grants mapping: HTTP $mapping_status" >&2; exit 1 ;; esac
               # Single-document state index; one shard and no replica like every
               # other platform index, so a single node stays green.
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"index_patterns":["security-detection-state"],"template":{"settings":{"number_of_shards":1,"number_of_replicas":0}}}' \
                 "${endpoint}/_index_template/security-detection-state" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' --data-binary '{"index":{"number_of_replicas":0}}' \
                 "${endpoint}/security-detection-state*/_settings?allow_no_indices=true&ignore_unavailable=true" >/dev/null
               if [ -n "${SECURITY_DETECTION_PASSWORD:-}" ]; then
@@ -486,9 +527,14 @@ spec:
               # Its password is generated in corp; wait a minute for External Secrets to write it.
               ZAMMAD_PASSWORD=""
               sa=/var/run/secrets/kubernetes.io/serviceaccount
+              # The token as a header file on a pipe, not in an argument.
+              kubernetes_curl() {
+                curl -H @/dev/fd/4 "$@" 4<<SA_TOKEN
+              Authorization: Bearer $(cat "$sa/token")
+              SA_TOKEN
+              }
               for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-                code="$(curl -sS -o /tmp/zammad-secret.json -w '%{http_code}' --cacert "$sa/ca.crt" \
-                  -H "Authorization: Bearer $(cat "$sa/token")" \
+                code="$(kubernetes_curl -sS -o /tmp/zammad-secret.json -w '%{http_code}' --cacert "$sa/ca.crt" \
                   https://kubernetes.default.svc/api/v1/namespaces/corp/secrets/zammad-elasticsearch-credentials || true)"
                 if [ "$code" = 200 ]; then
                   ZAMMAD_PASSWORD="$(sed -n 's/^ *"ELASTICSEARCH_PASSWORD": *"\([^"]*\)".*/\1/p' /tmp/zammad-secret.json | base64 -d)"
@@ -499,18 +545,18 @@ spec:
                 sleep 5
               done
               rm -f /tmp/zammad-secret.json
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"cluster":["monitor","manage_ingest_pipelines"],"indices":[{"names":["zammad*"],"privileges":["all"]}]}' \
                 "${endpoint}/_security/role/zammad" >/dev/null
               # Zammad creates its indices without a replica count, so Elasticsearch's
               # default of one left a replica of each unassigned on a single node (yellow).
               # No replica, like every other platform index; the index is rebuilt from the database.
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
                 --data-binary '{"index_patterns":["zammad*"],"template":{"settings":{"number_of_replicas":0}}}' \
                 "${endpoint}/_index_template/zammad" >/dev/null
-              curl -fsS --user "elastic:${ELASTIC_PASSWORD}" \
+              es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' --data-binary '{"index":{"number_of_replicas":0}}' \
                 "${endpoint}/zammad*/_settings?allow_no_indices=true&ignore_unavailable=true" >/dev/null
               if [ -n "${ZAMMAD_PASSWORD:-}" ]; then
@@ -1041,17 +1087,31 @@ spec:
         - sh
         - -c
         - |
+          # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
+          # never in an argument the process list shows.
+          curl_as() {
+            ca_rest="$1:$2" ca_quoted=""
+            shift 2
+            while [ -n "$ca_rest" ]; do
+              ca_char="${ca_rest%"${ca_rest#?}"}"
+              ca_rest="${ca_rest#?}"
+              case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+            done
+            curl -K /dev/fd/3 "$@" 3<<CURL_AS_CONFIG
+          user = "$ca_quoted"
+          CURL_AS_CONFIG
+          }
           set -eu
           endpoint=http://elasticsearch.__INTERNAL_DNS_ZONE__:9200
-          until curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+          until curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS \
             "${endpoint}/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null; do
             sleep 5
           done
-          curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+          curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS \
             -X PUT -H 'Content-Type: application/json' \
             --data-binary @/config/lynis-ilm-policy.json \
             "${endpoint}/_ilm/policy/swirl-cloud-lynis-12m" >/dev/null
-          curl -fsS --user "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+          curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS \
             -X PUT -H 'Content-Type: application/json' \
             --data-binary @/config/lynis-index-template.json \
             "${endpoint}/_index_template/lynis-audits" >/dev/null

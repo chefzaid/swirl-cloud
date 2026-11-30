@@ -27,6 +27,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from elastic_shell import ES_CURL  # noqa: E402
+
 OUTPUT = Path(os.environ.get("SWIRL_AUDIT_SEALS", "/var/lib/swirl-cloud/audit-seals"))
 NAMESPACE = "swirl-cloud-audit-seal"
 # name: (index pattern, extra filter). Vault's audit device writes to its pod's
@@ -41,7 +44,7 @@ PAGE = 2000
 
 def elasticsearch(method, path, body=None):
     """One request to Elasticsearch through its pod, with its own credentials."""
-    script = ('curl -sS -f -u "elastic:$ELASTIC_PASSWORD" -X "$1" -H "Content-Type: application/json" '
+    script = ES_CURL + ('es_curl -sS -f -X "$1" -H "Content-Type: application/json" '
               '--data-binary @- "localhost:9200$2"')
     result = subprocess.run(["kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
                              "sh", "-c", script, "sh", method, path], input=json.dumps(body or {}), capture_output=True,
