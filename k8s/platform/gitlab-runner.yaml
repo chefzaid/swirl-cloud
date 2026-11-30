@@ -131,6 +131,76 @@ subjects:
     namespace: gitlab-runners
 
 ---
+# Every project's jobs run on the instance runner as gitlab-ci-job, which may
+# write Argo CD Applications for version-1 release jobs. This keeps those writes
+# to what a version-1 release needs: one Application in the project `default`
+# (narrowed to the apps namespace in argocd-projects.yaml), on this cluster's
+# apps namespace, from a repository on the platform GitLab other than the
+# platform's own. It refuses the root Application, the version-2 environment
+# Applications and every other project, before and after the change.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-ci-job-applications
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications"]
+  matchConditions:
+    - name: instance-runner-jobs
+      expression: "request.userInfo.username == 'system:serviceaccount:gitlab-runners:gitlab-ci-job'"
+  variables:
+    - name: repository
+      expression: >-
+        has(object.spec.source) && has(object.spec.source.repoURL) ? object.spec.source.repoURL.lowerAscii() : ''
+    - name: repositoryTrimmed
+      expression: >-
+        variables.repository.endsWith('/') ? variables.repository.substring(0, size(variables.repository) - 1) : variables.repository
+    - name: repositoryPath
+      expression: >-
+        variables.repositoryTrimmed.endsWith('.git') ? variables.repositoryTrimmed.substring(0, size(variables.repositoryTrimmed) - 4) :
+        variables.repositoryTrimmed
+    - name: platformRepository
+      expression: "'__GITOPS_REPOSITORY_URL__'.lowerAscii()"
+    - name: platformRepositoryPath
+      expression: >-
+        variables.platformRepository.endsWith('.git') ? variables.platformRepository.substring(0, size(variables.platformRepository) - 4) :
+        variables.platformRepository
+  validations:
+    - expression: >-
+        object.metadata.name != 'swirl-cloud' &&
+        (oldObject == null || (oldObject.metadata.name != 'swirl-cloud' && has(oldObject.spec.project) && oldObject.spec.project == 'default'))
+      message: "CI jobs may not change the platform's root Application or an Application outside the project default"
+      reason: Forbidden
+    - expression: "has(object.spec.project) && object.spec.project == 'default'"
+      message: "CI jobs may only write Applications in the project default"
+      reason: Forbidden
+    - expression: >-
+        has(object.spec.destination) && has(object.spec.destination.namespace) && object.spec.destination.namespace == 'apps' &&
+        ((has(object.spec.destination.server) && object.spec.destination.server == 'https://kubernetes.default.svc' && !has(object.spec.destination.name)) ||
+         (!has(object.spec.destination.server) && has(object.spec.destination.name) && object.spec.destination.name == 'in-cluster'))
+      message: "CI jobs may only deploy into the apps namespace of this cluster"
+      reason: Forbidden
+    - expression: >-
+        !has(object.spec.sources) && has(object.spec.source) &&
+        (variables.repository.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') || variables.repository.startsWith('https://gitlab.__PUBLIC_DOMAIN__/')) &&
+        variables.repositoryPath != variables.platformRepositoryPath
+      message: "CI jobs may only deploy one repository on the platform GitLab, other than the platform's own"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-ci-job-applications
+spec:
+  policyName: swirl-cloud-ci-job-applications
+  validationActions: [Deny]
+
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

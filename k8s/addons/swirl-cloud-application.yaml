@@ -4,7 +4,9 @@ metadata:
   name: swirl-cloud
   namespace: infra
 spec:
-  project: default
+  # Its own project (k8s/platform/argocd-projects.yaml): `default` holds the
+  # version-1 applications and admits nothing outside `apps`.
+  project: swirl-cloud-platform
   source:
     repoURL: __GITOPS_REPOSITORY_URL__
     targetRevision: main

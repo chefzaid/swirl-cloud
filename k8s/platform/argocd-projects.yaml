@@ -1,0 +1,62 @@
+# Argo CD projects for the platform and the version-1 applications.
+#
+# The root Application `swirl-cloud` deploys the platform, cluster resources
+# included, from the GitOps repository only. Argo CD's built-in project
+# `default` is where version-1 applications live (one Application per project,
+# applied by its own release job through the instance runner): it now admits only
+# repositories on the platform GitLab, the shared `apps` namespace on this
+# cluster, no cluster-scoped resource and no RBAC, so an Application created
+# there cannot reach beyond `apps`. Version-2 environments have their own
+# projects (scripts/configure-deployment-environments.py).
+#
+# The platform project is created before the root Application moves to it, and
+# `default` is narrowed last, once the root Application has left it.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: swirl-cloud-platform
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+spec:
+  description: The platform itself, from its GitOps repository; nothing else may use it.
+  sourceRepos:
+    - __GITOPS_REPOSITORY_URL__
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  orphanedResources:
+    warn: false
+
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+spec:
+  description: >-
+    Version-1 applications in the shared apps namespace, from the platform GitLab;
+    no cluster-scoped resources and no RBAC.
+  sourceRepos:
+    - http://gitlab.__INTERNAL_DNS_ZONE__/**
+    - https://gitlab.__PUBLIC_DOMAIN__/**
+    - "!__GITOPS_REPOSITORY_URL__"
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: apps
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: rbac.authorization.k8s.io
+      kind: "*"
+    - group: external-secrets.io
+      kind: SecretStore
+    - group: external-secrets.io
+      kind: PushSecret
+  orphanedResources:
+    warn: true

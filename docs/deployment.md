@@ -561,7 +561,9 @@ branches must merge or rebase the updated CI helpers first.
   runners and disables shared runners for it. Branch jobs update only their
   integration Application; release jobs update their registered environments, and
   admission rules bind Applications to their destinations. Version 1 applications
-  keep their runners and delivery contract until migrated.
+  keep their runners and delivery contract until migrated; their jobs may only
+  write Applications in the project `default`, deploying into `apps`
+  ([what CI jobs may deploy](security.md#what-ci-jobs-may-deploy)).
 
 See the app's deployment guide for job details and the
 [scanner contract](operations.md#source-analysis) for analysis-only pipelines.

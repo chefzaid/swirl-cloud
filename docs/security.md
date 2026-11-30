@@ -299,6 +299,29 @@ audit-log entry. `./install.sh --policy-report` dry-runs existing workloads and
 lists violations. Once an environment has none, move its binding to `Deny`,
 starting with `prod`.
 
+### What CI jobs may deploy
+
+Every project's jobs on the instance runner run as the ServiceAccount
+`gitlab-runners/gitlab-ci-job`, which may write Argo CD Applications so version-1
+release jobs can deploy. Three rules keep that from reaching the platform:
+
+- The root Application `swirl-cloud` is in its own Argo CD project,
+  `swirl-cloud-platform`, which only its GitOps repository may use
+  ([argocd-projects.yaml](../k8s/platform/argocd-projects.yaml)).
+- Argo CD's project `default`, where version-1 applications live, admits only
+  repositories on the platform GitLab (not the platform's own), the `apps`
+  namespace on this cluster, no cluster-scoped resource, no RBAC and no
+  `SecretStore` or `PushSecret`.
+- The admission policy `swirl-cloud-ci-job-applications`
+  ([gitlab-runner.yaml](../k8s/platform/gitlab-runner.yaml), **Deny**) refuses a
+  CI job's change to the root Application, to an Application outside `default`
+  (version-2 environment Applications included) or to one that deploys anywhere
+  but `apps` on this cluster, from more than one source, or from a repository
+  outside the platform GitLab.
+
+Version-2 projects deploy with their own delivery accounts and admission
+policies ([deployment](deployment.md#pipelines-and-outputs)).
+
 ## Encrypted volumes
 
 Claims with StorageClass `longhorn-encrypted` are encrypted with dm-crypt (LUKS2,

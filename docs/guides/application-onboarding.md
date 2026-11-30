@@ -287,7 +287,9 @@ The removal itself is not automated yet.
 ## Single-target compatibility (version 1)
 
 One local Application with a repository-local Kustomize directory or Helm chart
-(defaults only); the AppProject must permit its repository and destination.
+(defaults only), in Argo CD's project `default`, which admits only `apps` on this
+cluster, repositories on the platform GitLab, no cluster-scoped resources and no
+RBAC ([what CI jobs may deploy](../security.md#what-ci-jobs-may-deploy)).
 External charts, multi-source Applications and source overrides are unsupported.
 
 ## Onboarding declaration
