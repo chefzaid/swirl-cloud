@@ -94,6 +94,8 @@ bash tests/test-audit-cluster-nodes.sh
 bash tests/test-tailscale-fleet.sh
 bash tests/test-install-k3s-worker.sh
 bash tests/test-add-k3s-workers.sh
+bash tests/test-kafka-start.sh
+bash tests/test-clamav-signatures.sh
 bash tests/test-host-metrics.sh
 bash tests/test-postgres-dump.sh
 for suite in test-postgres-ha.py test-kafka-ha.py test-vault-unseal.py test-vault-ha.py test-node-fencing.py \

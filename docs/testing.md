@@ -110,6 +110,8 @@ The validator runs only these safety suites:
 | `test-tailscale-fleet.sh`, `test-ovh-vrack.py` | A Tailscale API token or node auth key in an argument, a server tagged with an address outside Tailscale's range or after a failed join, a remote copy left behind; an unsigned or wrongly signed OVHcloud request, a vRack task not waited for, and a private address put on the public or SSH interface, outside its network or kept after a failed apply. |
 | `test-install-k3s-worker.sh` | A worker or control plane joined with the wrong K3s arguments, the join token in an argument, K3s installed before the node firewall, and a refusal (a role collision, a reserved label or taint, a public or out-of-network address) after the host has changed. |
 | `test-add-k3s-workers.sh` | A node list with a duplicate, an empty item, an address outside the node network or in Tailscale's range, or the wrong count, or a join endpoint that is not a registered control plane, refused only after the control plane's network, firewall or datastore changed or a node was contacted. |
+| `test-kafka-start.sh` | A Kafka start that formats storage already holding data, reformats the original volume without an explicit fresh bootstrap, accepts storage of another cluster or node, or runs combined roles. |
+| `test-clamav-signatures.sh` | A ClamAV volume that downloads the whole set instead of taking the image's, replaces a newer database with the image's, loses its set when the mirror fails, or lets clamd start without a complete set. |
 
 Do not bring back broad application, UI, source-text or per-image test
 frameworks. A new suite needs a concrete deployment or recovery failure that
