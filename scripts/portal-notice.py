@@ -51,8 +51,9 @@ set -eu
 kc=/opt/keycloak/bin/kcadm.sh
 cfg="/tmp/swirl-cloud-notice.$$.cfg"
 trap 'rm -f "$cfg"' EXIT
-$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 for group in "$@"; do
   [ "$group" = "*" ] && { $kc get users -r "$REALM" --config "$cfg" -q enabled=true -q max=10000 --fields email,enabled; continue; }
   id="$($kc get groups -r "$REALM" --config "$cfg" -q search="$group" -q exact=true --fields id,name --format csv --noquotes \

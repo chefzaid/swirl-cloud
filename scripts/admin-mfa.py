@@ -22,8 +22,9 @@ set -eu
 k=/opt/keycloak/bin/kcadm.sh
 c="/tmp/swirl-cloud-admin-mfa.$$.cfg"
 trap 'rm -f "$c"' EXIT
-$k config credentials --config "$c" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $k config credentials --config "$c" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 group=$($k get groups -r "$1" --config "$c" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)
 for user in $($k get "groups/$group/members" -r "$1" --config "$c" -q max=1000 --fields id --format csv --noquotes); do
   name=$($k get "users/$user" -r "$1" --config "$c" --fields username --format csv --noquotes)

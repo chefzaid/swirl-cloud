@@ -96,8 +96,7 @@ configure_access() {
         oidc_idp_id="$(jq -er '.[0].id' <<< "$idp_matches")"
     fi
     idp_file="$WORK_DIR/access-keycloak-idp.json"
-    jq -n \
-        --arg client_secret "$oidc_client_secret" \
+    client_secret="$oidc_client_secret" jq -n \
         --arg domain "$ZONE_NAME" \
         --arg realm "$KEYCLOAK_REALM" \
         --arg name "$CLOUDFLARE_ACCESS_IDP_NAME" \
@@ -106,7 +105,7 @@ configure_access() {
             type:"oidc",
             config:{
                 client_id:"cloudflare-access",
-                client_secret:$client_secret,
+                client_secret:env.client_secret,
                 auth_url:("https://keycloak." + $domain + "/auth/realms/" + $realm + "/protocol/openid-connect/auth"),
                 token_url:("https://keycloak." + $domain + "/auth/realms/" + $realm + "/protocol/openid-connect/token"),
                 certs_url:("https://keycloak." + $domain + "/auth/realms/" + $realm + "/protocol/openid-connect/certs"),

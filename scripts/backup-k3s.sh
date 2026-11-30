@@ -252,8 +252,13 @@ if command -v kubectl >/dev/null 2>&1 && kubectl get --raw=/readyz >/dev/null 2>
     { printf '%s\n%s\n' "$mongodb_username" "$mongodb_password"; } | kubectl exec -i -n infra deployment/mongodb -- sh -ceu '
       IFS= read -r mongodb_username
       IFS= read -r mongodb_password
-      exec mongodump --username "$mongodb_username" --password "$mongodb_password" \
-        --authenticationDatabase admin --archive --gzip
+      # The password goes in a YAML config read through a pipe (--config), not
+      # in the arguments the whole host can read for the length of the dump.
+      quoted="$(printf "%s" "$mongodb_password" | sed "s/'\''/'\'''\''/g")"
+      exec mongodump --config=/dev/fd/3 --username "$mongodb_username" \
+        --authenticationDatabase admin --archive --gzip 3<<EOF
+password: '\''$quoted'\''
+EOF
     ' > "$staging_dir/application-data/mongodb.archive.gz"
     unset mongodb_username mongodb_password
   fi

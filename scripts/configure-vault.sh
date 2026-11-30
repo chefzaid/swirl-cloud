@@ -393,9 +393,8 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/de
   keycloak_user_password="$(generate_secret)"
   keycloak_client_secret="$(generate_secret)"
   realm_export_json="$(
-    jq -cn \
-      --arg keycloak_user_password "$keycloak_user_password" \
-      --arg keycloak_client_secret "$keycloak_client_secret" \
+    # Generated secrets reach jq through its environment, not its arguments.
+    keycloak_user_password="$keycloak_user_password" keycloak_client_secret="$keycloak_client_secret" jq -cn \
       --arg platform_domain "$PLATFORM_DOMAIN" \
       '{
         realm: "application",
@@ -410,7 +409,7 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/de
             credentials: [
               {
                 type: "password",
-                value: $keycloak_user_password,
+                value: env.keycloak_user_password,
                 temporary: false
               }
             ],
@@ -437,7 +436,7 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/de
             clientId: "api-gateway",
             enabled: true,
             clientAuthenticatorType: "client-secret",
-            secret: $keycloak_client_secret,
+            secret: env.keycloak_client_secret,
             redirectUris: [
               "http://localhost:8080/login/oauth2/code/keycloak",
               "http://api-gateway:8080/login/oauth2/code/keycloak",
@@ -485,13 +484,12 @@ if [[ -n "$requested_sso_username" || -n "$requested_sso_password" ]]; then
   requested_sso_email="$(sso_admin_primary_email "$requested_sso_username" "$PLATFORM_DOMAIN")"
   requested_sso_display_name="Platform Administrator"
 
-  if ! jq -e \
+  if ! password="$requested_sso_password" jq -e \
       --arg username "$requested_sso_username" \
-      --arg password "$requested_sso_password" \
       --arg email "$requested_sso_email" \
       --arg display_name "$requested_sso_display_name" \
       '.data.data.sso_bootstrap_username == $username and
-       .data.data.sso_bootstrap_password == $password and
+       .data.data.sso_bootstrap_password == env.password and
        .data.data.sso_primary_email == $email and
        .data.data.sso_display_name == $display_name' \
       <<<"$keycloak_sso_secret_json" >/dev/null; then

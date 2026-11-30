@@ -57,8 +57,9 @@ set -eu
 kc=/opt/keycloak/bin/kcadm.sh
 cfg="/tmp/swirl-cloud-access-review.$$.cfg"
 trap 'rm -f "$cfg"' EXIT
-$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noquotes); do
   echo; echo "##REALM $realm"
   $kc get "realms/$realm/events/config" --config "$cfg"

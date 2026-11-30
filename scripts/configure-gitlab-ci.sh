@@ -232,7 +232,7 @@ fi
 if [[ -n "$retention_api_token" ]]; then
   retention_token_status="$(curl --silent --show-error --request GET \
     --output /dev/null --write-out '%{http_code}' \
-    --header "PRIVATE-TOKEN: $retention_api_token" \
+    --header @<(printf 'PRIVATE-TOKEN: %s\n' "$retention_api_token") \
     "$GITLAB_URL/api/v4/groups/$encoded_group_path/projects?per_page=1")"
   if [[ "$retention_token_status" != "200" ]]; then
     info "The stored registry-retention API token is stale and will be replaced"

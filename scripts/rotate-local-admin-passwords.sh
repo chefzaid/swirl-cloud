@@ -212,12 +212,12 @@ rotate_mongodb() {
       IFS= read -r current_password
       IFS= read -r desired_password
       export CURRENT_PASSWORD="$current_password" NEW_PASSWORD="$desired_password"
-      mongosh --quiet \
-        --username "$MONGO_INITDB_ROOT_USERNAME" \
-        --password "$CURRENT_PASSWORD" \
-        --authenticationDatabase admin \
-        --eval "$1" >/dev/null
-    ' sh 'db.getSiblingDB("admin").changeUserPassword(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.NEW_PASSWORD)'
+      # Signs in from the script, with the passwords in the environment, never
+      # in the arguments the whole host can read.
+      mongosh --quiet --eval "$1" >/dev/null
+    ' sh 'const admin = db.getSiblingDB("admin");
+      admin.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.CURRENT_PASSWORD);
+      admin.changeUserPassword(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.NEW_PASSWORD)'
   vault_store secret/infra/mongodb root_password
   unset current_password
 }
@@ -241,6 +241,11 @@ rotate_grafana() {
         --password-from-stdin >/dev/null
   vault_store secret/infra/grafana admin_password
 }
+
+# Credentials reach curl and jq through a file descriptor or the environment:
+# a process's arguments are in the process list every user of the server reads.
+bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
+basic() { printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$1" "$2" | base64 -w0)"; }
 
 keycloak_login() {
   local username="$1"
@@ -268,14 +273,13 @@ rotate_keycloak() {
     access_token="$(keycloak_login "$sso_username" "$sso_password")"
   fi
   user_id="$(curl --fail --silent --show-error --get \
-    --header "Authorization: Bearer $access_token" \
+    --header @<(bearer "$access_token") \
     --data-urlencode "username=$admin_username" \
     --data-urlencode exact=true \
     "http://127.0.0.1:$forward_port/auth/admin/realms/master/users" | jq -er '.[0].id')"
-  jq -cn --arg password "$local_admin_password" \
-    '{type:"password",value:$password,temporary:false}' | \
+  password="$local_admin_password" jq -cn '{type:"password",value:env.password,temporary:false}' | \
     curl --fail --silent --show-error --request PUT \
-      --header "Authorization: Bearer $access_token" \
+      --header @<(bearer "$access_token") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
       "http://127.0.0.1:$forward_port/auth/admin/realms/master/users/$user_id/reset-password" \
@@ -293,24 +297,22 @@ rotate_portainer() {
 
   info "Rotating Portainer local superuser '$username'..."
   start_forward portainer 9000
-  auth_response="$(jq -cn --arg username "$username" --arg password "$current_password" \
-    '{Username:$username,Password:$password}' | \
+  auth_response="$(password="$current_password" jq -cn --arg username "$username" \
+    '{Username:$username,Password:env.password}' | \
     curl --fail --silent --show-error \
       --header 'Content-Type: application/json' --data-binary @- \
       "http://127.0.0.1:$forward_port/api/auth")"
   jwt="$(jq -er '.jwt' <<<"$auth_response")"
   user_id="$(curl --fail --silent --show-error \
-    --header "Authorization: Bearer $jwt" \
+    --header @<(bearer "$jwt") \
     "http://127.0.0.1:$forward_port/api/users/me" | jq -er '.Id')"
-  jq -cn --arg current "$current_password" --arg desired "$local_admin_password" \
-    '{Password:$current,NewPassword:$desired}' | \
+  current="$current_password" desired="$local_admin_password" jq -cn '{Password:env.current,NewPassword:env.desired}' | \
     curl --fail --silent --show-error --request PUT \
-      --header "Authorization: Bearer $jwt" \
+      --header @<(bearer "$jwt") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
       "http://127.0.0.1:$forward_port/api/users/$user_id/passwd" >/dev/null
-  jq -cn --arg username "$username" --arg password "$local_admin_password" \
-    '{Username:$username,Password:$password}' | \
+  password="$local_admin_password" jq -cn --arg username "$username" '{Username:$username,Password:env.password}' | \
     curl --fail --silent --show-error \
       --header 'Content-Type: application/json' --data-binary @- \
       "http://127.0.0.1:$forward_port/api/auth" >/dev/null
@@ -340,7 +342,7 @@ rotate_sonarqube() {
       --data-urlencode login=admin \
       --data-urlencode password@- \
       "http://127.0.0.1:$forward_port/api/users/change_password" >/dev/null
-  curl --fail --silent --show-error --user "admin:$local_admin_password" \
+  curl --fail --silent --show-error --header @<(basic admin "$local_admin_password") \
     "http://127.0.0.1:$forward_port/api/authentication/validate" | \
     jq -e '.valid == true' >/dev/null
   stop_forward
@@ -351,9 +353,9 @@ rotate_sonarqube() {
 set_elasticsearch_password() {
   local username="$1"
   local current_elastic_password="$2"
-  jq -cn --arg password "$local_admin_password" '{password:$password}' | \
+  password="$local_admin_password" jq -cn '{password:env.password}' | \
     curl --fail --silent --show-error --request POST \
-      --user "elastic:$current_elastic_password" \
+      --header @<(basic elastic "$current_elastic_password") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
       "http://127.0.0.1:$forward_port/_security/user/$username/_password" >/dev/null
@@ -366,9 +368,9 @@ rotate_elasticsearch() {
   start_forward elasticsearch 9200
   set_elasticsearch_password admin "$current_elastic_password"
   set_elasticsearch_password elastic "$current_elastic_password"
-  curl --fail --silent --show-error --user "admin:$local_admin_password" \
+  curl --fail --silent --show-error --header @<(basic admin "$local_admin_password") \
     "http://127.0.0.1:$forward_port/_security/_authenticate" >/dev/null
-  curl --fail --silent --show-error --user "elastic:$local_admin_password" \
+  curl --fail --silent --show-error --header @<(basic elastic "$local_admin_password") \
     "http://127.0.0.1:$forward_port/_security/_authenticate" >/dev/null
   stop_forward
   vault_store secret/infra/elasticsearch admin_password

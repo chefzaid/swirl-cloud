@@ -47,8 +47,9 @@ set -eu
 kc=/opt/keycloak/bin/kcadm.sh
 cfg="/tmp/swirl-cloud-dsr.$$.cfg"
 trap 'rm -f "$cfg"' EXIT
-$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 IFS= read -r email
 users="$($kc get users -r "$1" --config "$cfg" -q email="$email" -q exact=true)"
 printf '{"users":%s' "$users"

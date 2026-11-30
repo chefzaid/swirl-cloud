@@ -411,8 +411,9 @@ kc=/opt/keycloak/bin/kcadm.sh
 cfg="/tmp/swirl-cloud-status.$$.cfg"
 trap 'rm -f "$cfg"' EXIT
 IFS= read -r realm
-$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 group="$($kc get groups -r "$realm" --config "$cfg" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)"
 [ -n "$group" ] || { echo NO_GROUP; exit 0; }
 $kc get "groups/$group/members" -r "$realm" --config "$cfg" --fields username,enabled --format csv --noquotes

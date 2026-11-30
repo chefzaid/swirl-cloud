@@ -68,8 +68,9 @@ cfg="/tmp/swirl-cloud-profile.$$.cfg"
 trap 'rm -f "$cfg"' EXIT
 IFS= read -r realm
 IFS= read -r user
-$kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+# The password reaches kcadm through its environment, not its arguments.
+KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
+  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 id="$($kc get users -r "$realm" --config "$cfg" -q exact=true -q username="$user" --fields id --format csv --noquotes)"
 [ -n "$id" ] || { echo "NO_USER"; exit 0; }
 $kc get "users/$id/groups" -r "$realm" --config "$cfg" --fields name --format csv --noquotes
