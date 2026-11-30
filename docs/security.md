@@ -360,7 +360,15 @@ release jobs can deploy. Three rules keep that from reaching the platform:
   CI job's change to the root Application, to an Application outside `default`
   (version-2 environment Applications included) or to one that deploys anywhere
   but `apps` on this cluster, from more than one source, or from a repository
-  outside the platform GitLab.
+  outside the platform GitLab. An existing Application also keeps its
+  repository, so one project's job cannot repoint another project's production
+  Application.
+
+What these rules leave open: a job on any branch can still create a new
+Application in `default` from a repository it controls, and in the shared `apps`
+namespace that workload can mount any production Secret there. Running
+unprotected-branch jobs on a runner without these rights closes it
+([TODO](../TODO.md#bugs-to-fix)).
 
 Version-2 projects deploy with their own delivery accounts and admission
 policies ([deployment](deployment.md#pipelines-and-outputs)).

@@ -106,6 +106,18 @@ class Policy(unittest.TestCase):
         self.assertRefused(changed(metadata__name="swirl-cloud"), None, "root Application")
         self.assertRefused(RELEASE, ROOT_APPLICATION, "root Application")
 
+    def test_an_existing_application_keeps_its_repository(self):
+        # Another project's job cannot take over a production Application.
+        self.assertRefused(changed(spec__source__repoURL="http://gitlab.swirl.internal/evil/x.git"), RELEASE, "another repository")
+        self.assertRefused(changed(spec__source__repoURL="https://gitlab.swirlit.dev/swirl/shop-fork.git"), RELEASE,
+                           "another repository")
+        # The same repository under its other address, with or without .git, is the same.
+        for url in ("https://gitlab.swirlit.dev/swirl/shop.git", "http://gitlab.swirl.internal/swirl/shop",
+                    "HTTP://GITLAB.SWIRL.INTERNAL/swirl/shop.git/"):
+            self.assertAdmitted(changed(spec__source__repoURL=url), RELEASE)
+        # An Application created by its first release takes the repository it names.
+        self.assertAdmitted(changed(spec__source__repoURL="http://gitlab.swirl.internal/swirl/new-app.git"))
+
     def test_only_the_project_default(self):
         self.assertRefused(changed(spec__project="swirl-cloud-platform"), None, "project default")
         self.assertRefused(changed(spec__project=None), None, "project default")

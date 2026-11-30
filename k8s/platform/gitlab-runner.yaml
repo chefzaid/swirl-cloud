@@ -164,6 +164,33 @@ spec:
       expression: >-
         variables.repositoryTrimmed.endsWith('.git') ? variables.repositoryTrimmed.substring(0, size(variables.repositoryTrimmed) - 4) :
         variables.repositoryTrimmed
+    # The repository without its GitLab address (internal or public), so the
+    # two spellings of one repository compare equal.
+    - name: repositoryName
+      expression: >-
+        variables.repositoryPath.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') ?
+          variables.repositoryPath.substring(size('http://gitlab.__INTERNAL_DNS_ZONE__/'), size(variables.repositoryPath)) :
+        variables.repositoryPath.startsWith('https://gitlab.__PUBLIC_DOMAIN__/') ?
+          variables.repositoryPath.substring(size('https://gitlab.__PUBLIC_DOMAIN__/'), size(variables.repositoryPath)) :
+        variables.repositoryPath
+    - name: oldRepository
+      expression: >-
+        oldObject == null ? '' :
+        has(oldObject.spec.source) && has(oldObject.spec.source.repoURL) ? oldObject.spec.source.repoURL.lowerAscii() : ''
+    - name: oldRepositoryTrimmed
+      expression: >-
+        variables.oldRepository.endsWith('/') ? variables.oldRepository.substring(0, size(variables.oldRepository) - 1) : variables.oldRepository
+    - name: oldRepositoryPath
+      expression: >-
+        variables.oldRepositoryTrimmed.endsWith('.git') ? variables.oldRepositoryTrimmed.substring(0, size(variables.oldRepositoryTrimmed) - 4) :
+        variables.oldRepositoryTrimmed
+    - name: oldRepositoryName
+      expression: >-
+        variables.oldRepositoryPath.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') ?
+          variables.oldRepositoryPath.substring(size('http://gitlab.__INTERNAL_DNS_ZONE__/'), size(variables.oldRepositoryPath)) :
+        variables.oldRepositoryPath.startsWith('https://gitlab.__PUBLIC_DOMAIN__/') ?
+          variables.oldRepositoryPath.substring(size('https://gitlab.__PUBLIC_DOMAIN__/'), size(variables.oldRepositoryPath)) :
+        variables.oldRepositoryPath
     - name: platformRepository
       expression: "'__GITOPS_REPOSITORY_URL__'.lowerAscii()"
     - name: platformRepositoryPath
@@ -190,6 +217,12 @@ spec:
         (variables.repository.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') || variables.repository.startsWith('https://gitlab.__PUBLIC_DOMAIN__/')) &&
         variables.repositoryPath != variables.platformRepositoryPath
       message: "CI jobs may only deploy one repository on the platform GitLab, other than the platform's own"
+      reason: Forbidden
+    # A job may redeploy an Application, never repoint another project's: an
+    # existing Application keeps its repository (its release job or an
+    # administrator moves it).
+    - expression: "oldObject == null || variables.oldRepositoryName == variables.repositoryName"
+      message: "CI jobs may not move an existing Application to another repository"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
