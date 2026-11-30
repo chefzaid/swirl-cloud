@@ -243,6 +243,18 @@ if [[ "$PRINT_REPLICA_COUNT" == true ]]; then
     exit 0
 fi
 
+longhorn_installed=false
+if kubectl -n longhorn-system get settings.longhorn.io default-replica-count >/dev/null 2>&1; then
+    longhorn_installed=true
+fi
+# The Helm step's prerequisites are checked before any node is tainted or labelled.
+if [[ "$longhorn_installed" == "true" && "$UPDATE_LONGHORN_HELM" == "true" ]]; then
+    command -v helm >/dev/null 2>&1 || fail "helm is required to persist Longhorn topology values"
+    [[ -n "$LONGHORN_CHART_VERSION" ]] || fail "The Longhorn chart version is required"
+    [[ "$LONGHORN_HELM_TIMEOUT" =~ ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$ ]] || \
+        fail "--longhorn-timeout must be a duration such as 1200s or 20m: $LONGHORN_HELM_TIMEOUT"
+fi
+
 if [[ "$CONTROL_PLANE_SCHEDULABLE" == "true" ]]; then
     while IFS=$'\t' read -r node taint_key; do
         [[ -n "$node" ]] || continue
@@ -266,16 +278,9 @@ kubectl label nodes "${control_plane_nodes[@]}" \
     "node.swirl-cloud.io/control-plane-mode=$control_plane_mode" \
     --overwrite >/dev/null
 
-longhorn_installed=false
-if kubectl -n longhorn-system get settings.longhorn.io default-replica-count >/dev/null 2>&1; then
-    longhorn_installed=true
-fi
-
 if [[ "$longhorn_installed" == "true" && "$UPDATE_LONGHORN_HELM" == "true" ]]; then
-    command -v helm >/dev/null 2>&1 || fail "helm is required to persist Longhorn topology values"
     # shellcheck source=lib/helm-compat.sh
     source "$SCRIPT_DIR/lib/helm-compat.sh"
-    [[ -n "$LONGHORN_CHART_VERSION" ]] || fail "The Longhorn chart version is required"
     info "Persisting Longhorn's $replica_count-replica default in its Helm release."
     longhorn_ha_values=()
     if [[ "$HIGH_AVAILABILITY_ENABLED" == true ]]; then

@@ -102,6 +102,8 @@ main() {
   local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$port")
   local -a scp_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -P "$port")
   if [[ -n "$identity" ]]; then ssh_options+=(-i "$identity"); scp_options+=(-i "$identity"); fi
+  # Every control plane's SSH account is checked before the first one changes.
+  invalid="$(control_plane_invalid_account "$nodes" "$source_ip" "$account")" || error "Invalid control-plane SSH account for $invalid"
   # Globals, so the EXIT trap still sees them after main returns.
   remote_dir=""; target=""
   cleanup() {

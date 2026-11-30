@@ -24,3 +24,23 @@ control_plane_address_member() {
     local addresses="$1" address="$2"
     trusted_private_ipv4 "$address" && [[ ",$addresses," == *",$address,"* ]]
 }
+
+# Prints the first control plane (other than SOURCE_IP) whose SSH account, the
+# node's recorded node.swirl-cloud.io/ssh-user or DEFAULT_ACCOUNT, is not a valid
+# login name, and fails; succeeds when every one is valid. Callers check this
+# before the first host changes, so a bad account cannot stop a run half-way.
+control_plane_invalid_account() {
+    local nodes_json="$1" source_ip="$2" default_account="$3" name address recorded account
+    while IFS=$'\t' read -r name address recorded; do
+        [[ -n "$name" && "$address" != "$source_ip" ]] || continue
+        account="$default_account"; [[ "$recorded" == - ]] || account="$recorded"
+        if [[ ! "$account" =~ ^[A-Za-z_][A-Za-z0-9_.-]*\$?$ ]]; then
+            printf '%s\n' "$name"
+            return 1
+        fi
+    done < <(jq -r '.items[] |
+        select((.metadata.labels | has("node-role.kubernetes.io/control-plane")) or
+               (.metadata.labels | has("node-role.kubernetes.io/master"))) |
+        [.metadata.name, ([.status.addresses[] | select(.type == "InternalIP") | .address][0]),
+         (.metadata.annotations["node.swirl-cloud.io/ssh-user"] // "-")] | @tsv' <<< "$nodes_json")
+}

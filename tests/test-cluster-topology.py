@@ -5,7 +5,8 @@ planes and three storage-eligible nodes; a persisted HA mode is inherited and
 cannot be dropped without --allow-ha-disable; expected counts and readiness are
 checked before anything changes; mixed control-plane scheduling and a
 controller-only cluster without a Ready worker are refused; and a reconcile
-removes or sets the control-plane taint and records the topology."""
+removes or sets the control-plane taint and records the topology; the Longhorn
+Helm step's prerequisites are checked before any node is tainted."""
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ KUBECTL = textwrap.dedent("""\
       *"configmap swirl-cloud-topology"*"highAvailabilityEnabled"*) printf '%s' "${STORED_HA:-}" ;;
       *"configmap swirl-cloud-topology"*"controlPlaneSchedulable"*) printf '%s' "${STORED_SCHEDULABLE:-}" ;;
       "get namespace infra") exit 0 ;;
+      *"get settings.longhorn.io default-replica-count"*) [[ -n "${LONGHORN:-}" ]] ;;
       apply*) cat >/dev/null ;;
       taint*|label*) ;;
       *) exit 1 ;;
@@ -47,6 +49,9 @@ class Topology(unittest.TestCase):
         stub = self.directory / "bin/kubectl"
         stub.write_text(KUBECTL)
         stub.chmod(0o755)
+        helm = self.directory / "bin/helm"
+        helm.write_text('#!/usr/bin/env bash\necho "helm $*" >> "$FIXTURE/calls"\n')
+        helm.chmod(0o755)
 
     def run_script(self, nodes, *args, **env):
         (self.directory / "nodes.json").write_text(json.dumps({"items": nodes}))
@@ -66,6 +71,17 @@ class Topology(unittest.TestCase):
         self.assertIn(says, result.stderr)
         calls = (self.directory / "calls").read_text()
         self.assertNotRegex(calls, r"kubectl (taint|label|apply)", "changed the cluster before refusing")
+
+    def test_longhorn_helm_prerequisites_before_any_taint(self):
+        nodes = [node("cp1", True), node("w1")]
+        self.refused(nodes, "--longhorn-timeout must be a duration", "--control-plane-schedulable", "false",
+                     "--update-longhorn-helm", "--longhorn-timeout", "1200", LONGHORN="1")
+        self.refused(nodes, "The Longhorn chart version is required", "--control-plane-schedulable", "false",
+                     "--update-longhorn-helm", "--longhorn-chart-version", "", LONGHORN="1")
+        # Without Longhorn there is no Helm step, so nothing to refuse.
+        result = self.run_script(nodes, "--control-plane-schedulable", "false", "--update-longhorn-helm",
+                                 "--longhorn-timeout", "1200")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_offline_calculator(self):
         for workers, expected in (("0", "1"), ("1", "1"), ("4", "4")):

@@ -2,10 +2,12 @@
 # Guard the floating Kubernetes API endpoint without a running cluster: a VIP
 # that a node could own, a VIP held by a server whose API is down, multicast
 # VRRP leaking onto the node network, and a certificate restart that would
-# break the etcd majority.
+# break the etcd majority; endpoint inputs and every control plane's SSH
+# account are checked before the first change.
 # Mocks are called from the sourced production helpers, which ShellCheck 0.10
 # reports as SC2317 and 0.11 as SC2329.
-# shellcheck disable=SC2317,SC2329
+# The mocks also shadow commands the sourced helpers run through sudo (SC2032).
+# shellcheck disable=SC2317,SC2329,SC2032
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)"
@@ -58,4 +60,52 @@ fresh_majority cp-03 2>/dev/null || fail 'A restart that keeps two fresh members
 MOCK_NODES="{\"items\":[$(node cp-01 True),$(node cp-02 True)]}"
 ! fresh_majority '' 2>/dev/null || fail 'An even control-plane membership was accepted'
 
-printf '[PASS] API VIP placement, health-gated unicast VRRP and etcd-majority restart guard\n'
+# apply_local checks its transport inputs before writing the certificate names:
+# a refused endpoint leaves no SAN drop-in for the next K3s restart to pick up.
+WRITES="$(mktemp)"
+trap 'rm -f "$WRITES"' EXIT
+systemctl() { [[ "$1" == cat ]]; }
+write_sans() { echo "sans $1" >> "$WRITES"; }
+install_content() { echo "install $1" >> "$WRITES"; cat > /dev/null; }
+sudo() { echo "sudo $*" >> "$WRITES"; }
+apply_refused() {
+    local message="$1"; shift
+    : > "$WRITES"
+    if output="$( (apply_local "$@") 2>&1)"; then fail "apply_local accepted: $*"; fi
+    grep -q -- "$message" <<< "$output" || fail "Expected '$message' for $*: $output"
+    [[ ! -s "$WRITES" ]] || fail "apply_local wrote before refusing $*: $(cat "$WRITES")"
+}
+interface_owning_ip() { echo tailscale0; }
+tailscale() { echo "1.80.0"; }
+apply_refused 'cannot host Services' --transport tailscale --address 100.100.1.1 --service svc:k3s-api --private-ip 100.64.0.3
+apply_refused 'Invalid Tailscale Service name' --transport tailscale --address 100.100.1.1 --service bad --private-ip 100.64.0.3
+apply_refused 'cannot use tailscale0' --transport vrack --address 10.40.0.5 --private-ip 100.64.0.3
+interface_owning_ip() { echo eno2; }
+connected_ipv4_cidr() { echo 10.40.0.0/24; }
+apply_refused 'outside eno2' --transport lan --address 10.41.0.5 --private-ip 10.40.0.10
+apply_refused 'require the node address on tailscale0' --transport tailscale --address 100.100.1.1 --service svc:k3s-api --private-ip 10.40.0.10
+apply_refused 'Unknown transport' --transport wireguard --address 10.40.0.5 --private-ip 10.40.0.10
+
+# Every control plane's SSH account (its recorded one, else the default) is
+# checked before the loops in the endpoint, HA and Vault recovery scripts
+# change the first host.
+# shellcheck source=../scripts/lib/control-plane-access.sh
+source "$SCRIPT_DIR/lib/control-plane-access.sh"
+member() { printf '{"metadata":{"name":"%s","labels":{"node-role.kubernetes.io/control-plane":"true"},"annotations":%s},"status":{"addresses":[{"type":"InternalIP","address":"%s"}]}}' "$1" "$3" "$2"; }
+cp_nodes="{\"items\":[$(member cp-1 10.40.0.10 '{}'),$(member cp-2 10.40.0.11 '{"node.swirl-cloud.io/ssh-user":"ubuntu"}'),$(member cp-3 10.40.0.12 '{}')]}"
+control_plane_invalid_account "$cp_nodes" 10.40.0.12 ops >/dev/null || fail 'Valid SSH accounts were refused'
+[[ "$(control_plane_invalid_account "$cp_nodes" 10.40.0.12 'ops@corp' || true)" == cp-1 ]] || fail 'An invalid default account was accepted'
+control_plane_invalid_account "$cp_nodes" 10.40.0.10 ops >/dev/null || fail 'The local control plane was checked for an SSH account'
+cp_nodes="{\"items\":[$(member cp-1 10.40.0.10 '{}'),$(member cp-2 10.40.0.11 '{"node.swirl-cloud.io/ssh-user":"bad user"}')]}"
+[[ "$(control_plane_invalid_account "$cp_nodes" 10.40.0.10 ops || true)" == cp-2 ]] || fail 'An invalid recorded account was accepted'
+for script in configure-k3s-api-endpoint.sh configure-ha-control-planes.sh sync-vault-recovery.sh; do
+    check="$(grep -n 'control_plane_invalid_account "\$nodes"' "$SCRIPT_DIR/$script" | cut -d: -f1 || true)"
+    loop="$(grep -n 'target_user="\$account"' "$SCRIPT_DIR/$script" | cut -d: -f1 || true)"
+    if [[ -z "$check" || -z "$loop" ]] || (( check > loop )); then
+        fail "$script does not check every SSH account before its loop"
+    fi
+    first_change="$(grep -n -E 'sudo systemctl restart k3s|apply_local "|sudo jq -j' "$SCRIPT_DIR/$script" | head -n 1 | cut -d: -f1)"
+    (( check < first_change )) || fail "$script changes a host before checking the SSH accounts"
+done
+
+printf '[PASS] API VIP placement, health-gated unicast VRRP and etcd-majority restart guard, inputs checked before changes\n'

@@ -112,6 +112,7 @@ The validator runs only these safety suites:
 | `test-add-k3s-workers.sh` | A node list with a duplicate, an empty item, an address outside the node network or in Tailscale's range, or the wrong count, or a join endpoint that is not a registered control plane, refused only after the control plane's network, firewall or datastore changed or a node was contacted. |
 | `test-kafka-start.sh` | A Kafka start that formats storage already holding data, reformats the original volume without an explicit fresh bootstrap, accepts storage of another cluster or node, or runs combined roles. |
 | `test-clamav-signatures.sh` | A ClamAV volume that downloads the whole set instead of taking the image's, replaces a newer database with the image's, loses its set when the mirror fails, or lets clamd start without a complete set. |
+| `test-node-security-preflight.sh`, `test-configure-tailscale.sh` | A host hardening run that applies the baseline, then refuses an SSH user list, a Cloudflare setting, a node network or a private SSH session it could have checked first; a Tailscale run that rewrites the tailnet policy before refusing a `--tag-ip` or hostname. |
 
 Do not bring back broad application, UI, source-text or per-image test
 frameworks. A new suite needs a concrete deployment or recovery failure that

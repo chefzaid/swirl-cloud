@@ -110,6 +110,8 @@ main() {
     local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$port")
     local -a scp_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -P "$port")
     if [[ -n "$identity" ]]; then ssh_options+=(-i "$identity"); scp_options+=(-i "$identity"); fi
+    # Every control plane's SSH account is checked before the first one changes.
+    invalid="$(control_plane_invalid_account "$nodes" "$source_ip" "$account")" || error "Invalid SSH account for control plane $invalid"
     fresh_majority ''
     while IFS=$'\t' read -r name address uid recorded_user; do
         [[ -n "$name" ]] || continue

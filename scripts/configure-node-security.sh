@@ -408,6 +408,25 @@ if [[ "$RECONCILE_CONTROL_PLANE_SSH" == "true" ]]; then
 fi
 prepare_control_plane_ssh_policy
 
+# Every input and the private-network preflight are checked before the first host
+# change, so a bad value cannot leave the baseline applied without the firewall.
+if [[ "$SERVER_EXPOSURE" == "internet" ]]; then
+  [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
+    err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
+fi
+[[ -z "$CLOUDFLARE_PROXY_ONLY" || "$CLOUDFLARE_PROXY_ONLY" =~ ^(true|false)$ ]] || \
+  err "CLOUDFLARE_PROXY_ONLY must be true or false"
+if [[ -n "$K3S_NODE_NETWORK_CIDR" ]]; then
+  trusted_private_cidr "$K3S_NODE_NETWORK_CIDR" || \
+    err "K3S_NODE_NETWORK_CIDR must be RFC1918 or Tailscale 100.64.0.0/10: $K3S_NODE_NETWORK_CIDR"
+fi
+configure_tailscale_firewall_integration
+validate_worker_private_ssh_before_firewall
+if [[ -n "$K3S_NODE_NETWORK_CIDR" ]] && ! private_node_policy; then
+  [[ -n "$(detect_control_plane_cluster_interface || true)" ]] || \
+    err "Unable to find a private control-plane interface within $K3S_NODE_NETWORK_CIDR"
+fi
+
 # Search workloads need this; setting it here keeps init containers unprivileged.
 current_map_count="$(sysctl -n vm.max_map_count)"
 if (( current_map_count < 1048576 )); then
@@ -417,8 +436,6 @@ printf 'vm.max_map_count=%s\n' "$current_map_count" | write_root_file /etc/sysct
 sudo sysctl -p /etc/sysctl.d/99-swirl-cloud-search.conf >/dev/null
 configure_host_baseline
 
-configure_tailscale_firewall_integration
-validate_worker_private_ssh_before_firewall
 configure_ufw
 if private_node_policy; then persist_control_plane_ssh_policy; fi
 make_ufw_authoritative_for_tailscale

@@ -174,6 +174,10 @@ WORKER_TAG="${WORKER_TAG:-tag:${MESH_NAME}-worker}"
 [[ "$WORKER_TAG" =~ ^tag:[a-z0-9][a-z0-9-]*$ ]] || error "Invalid worker tag: $WORKER_TAG"
 [[ "$CONTROL_PLANE_TAG" != "$WORKER_TAG" ]] || error "Control-plane and worker tags must differ."
 API_SERVICE_NAME="svc:${MESH_NAME}-api"
+# Checked before the tailnet policy or this host changes.
+[[ "$MODE" != tag-ip ]] || tailscale_ipv4 "$TAG_IP" || error "--tag-ip must be a Tailscale IPv4 address."
+[[ -z "$NODE_HOSTNAME" || "$NODE_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || \
+    error "The Tailscale hostname must be one DNS label: letters, numbers and inner hyphens, at most 63."
 [[ "$AUTH_KEY_EXPIRY_SECONDS" =~ ^[0-9]+$ ]] || error "Auth-key expiry must be a positive number of seconds."
 (( AUTH_KEY_EXPIRY_SECONDS >= 60 && AUTH_KEY_EXPIRY_SECONDS <= 7776000 )) || \
     error "Auth-key expiry must be between 60 seconds and 90 days."
@@ -469,7 +473,6 @@ case "$MODE" in
         create_auth_key
         ;;
     tag-ip)
-        tailscale_ipv4 "$TAG_IP" || error "--tag-ip must be a Tailscale IPv4 address."
         tag_device_ip "$TAG_IP"
         ;;
     verify-account)

@@ -269,8 +269,7 @@ apply_local() {
     systemctl cat k3s.service >/dev/null 2>&1 || error "This host is not a K3s server."
     interface="$(interface_owning_ip "$private_ip")"
     [[ -n "$interface" ]] || error "$private_ip is not assigned to this host."
-    write_sans "$address${hostname:+,$hostname}"
-    render_ready_check | install_content "$READY_CHECK" 0755
+    # Every input is checked before the first file is written.
     case "$transport" in
         vrack|lan)
             [[ "$interface" != tailscale0 ]] || error "$transport endpoints cannot use tailscale0."
@@ -278,6 +277,20 @@ apply_local() {
             cidr_contains_ip "$subnet" "$address" || \
                 error "The API VIP $address is outside $interface's connected network $subnet; VRRP cannot move it here."
             prefix="${subnet#*/}"
+            ;;
+        tailscale)
+            [[ "$interface" == tailscale0 ]] || error "Tailscale endpoints require the node address on tailscale0."
+            valid_service_name "$service" || error "Invalid Tailscale Service name: $service"
+            version="$(tailscale version 2>/dev/null | awk 'NR == 1 {print $1}')"
+            version_at_least "${version:-0}" "$MIN_TAILSCALE_VERSION" || \
+                error "Tailscale ${version:-unknown} cannot host Services; upgrade to $MIN_TAILSCALE_VERSION or later."
+            ;;
+        *) error "Unknown transport: $transport" ;;
+    esac
+    write_sans "$address${hostname:+,$hostname}"
+    render_ready_check | install_content "$READY_CHECK" 0755
+    case "$transport" in
+        vrack|lan)
             if ! command -v keepalived >/dev/null 2>&1; then
                 info "Installing keepalived for the API VIP..."
                 sudo apt-get update -qq
@@ -295,11 +308,6 @@ apply_local() {
             systemctl is-active --quiet keepalived || error "keepalived is not running; inspect: sudo journalctl -u keepalived"
             ;;
         tailscale)
-            [[ "$interface" == tailscale0 ]] || error "Tailscale endpoints require the node address on tailscale0."
-            valid_service_name "$service" || error "Invalid Tailscale Service name: $service"
-            version="$(tailscale version 2>/dev/null | awk 'NR == 1 {print $1}')"
-            version_at_least "${version:-0}" "$MIN_TAILSCALE_VERSION" || \
-                error "Tailscale ${version:-unknown} cannot host Services; upgrade to $MIN_TAILSCALE_VERSION or later."
             sudo tailscale serve --service="$service" --tcp=6443 --yes tcp://127.0.0.1:6443 >/dev/null || \
                 error "Tailscale refused to host $service; the device must carry the control-plane tag."
             render_service_watch | install_content "$SERVICE_WATCH" 0755
@@ -312,7 +320,6 @@ apply_local() {
                 sudo systemctl restart swirl-cloud-api-endpoint.service
             fi
             ;;
-        *) error "Unknown transport: $transport" ;;
     esac
 }
 
@@ -412,6 +419,8 @@ reconcile() {
     scp_options=(-q -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -P "$port")
     if [[ -n "$identity" ]]; then ssh_options+=(-i "$identity"); scp_options+=(-i "$identity"); fi
 
+    # Every control plane's SSH account is checked before the first one changes.
+    invalid="$(control_plane_invalid_account "$nodes" "$source_ip" "$account")" || error "Invalid SSH account for $invalid"
     # This host goes last so its own API restart cannot interrupt the sequence.
     mapfile -t members < <(jq -r --arg local "$source_ip" '[.items[] |
         select((.metadata.labels | has("node-role.kubernetes.io/control-plane")) or (.metadata.labels | has("node-role.kubernetes.io/master"))) |
