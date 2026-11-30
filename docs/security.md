@@ -349,7 +349,10 @@ class ([workload priorities](operations.md#node-memory-and-eviction)).
 
 Both run in **Warn and Audit** mode: changes are admitted with a warning and an
 audit-log entry. `./install.sh --policy-report` dry-runs existing workloads and
-lists violations. Once an environment has none, move its binding to `Deny`,
+lists violations. In `prod` it also checks what a policy cannot see, as it
+involves another object: a PodDisruptionBudget must select each Deployment's and
+StatefulSet's pods without letting all of them be evicted at once, and a
+termination grace period under 10 seconds is reported. Once an environment has none, move its binding to `Deny`,
 starting with `prod`.
 
 ### What CI jobs may deploy

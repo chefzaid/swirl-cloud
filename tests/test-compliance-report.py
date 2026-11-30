@@ -66,7 +66,8 @@ class ComplianceReport(unittest.TestCase):
             return '{"changes": []}' if "change-log.py" in command[1] else "{}"
         generated = datetime(2026, 12, 1, 4, 0, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as name, mock.patch.object(compliance, "command_output", side_effect=output), \
-                mock.patch.object(compliance, "trivy_compliance", return_value={}):
+                mock.patch.object(compliance, "trivy_compliance", return_value={}), \
+                mock.patch.object(compliance, "duty_records", return_value={"duties": []}):
             for since in (None, "2026-11-01"):
                 calls.clear()
                 path, _ = compliance.write_pack(Path(name) / str(since), "controls: []", [], {}, generated, {}, {}, None,
@@ -75,6 +76,7 @@ class ComplianceReport(unittest.TestCase):
                     members = {m.name.split("/", 1)[1] for m in archive.getmembers()}
                     sums = archive.extractfile(next(m for m in archive.getmembers() if m.name.endswith("SHA256SUMS"))).read().decode()
                 logged = [c for c in calls if "change-log.py" in c[1]]
+                self.assertIn("context/duties.json", members)
                 if since:
                     self.assertIn("context/change-log.json", members)
                     self.assertIn("context/change-log.json", sums)
@@ -82,6 +84,29 @@ class ComplianceReport(unittest.TestCase):
                 else:
                     self.assertNotIn("context/change-log.json", members)
                     self.assertEqual(logged, [])
+
+    def test_the_pack_lists_every_duty_with_its_last_completion(self):
+        from datetime import datetime, timezone
+        import sys
+        from types import SimpleNamespace
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        import duties as real
+        catalog = {"access-review": {"id": "access-review", "name": "Access review", "every_days": 90, "evidence": "A.5.18"},
+                   "restore-drill": {"id": "restore-drill", "name": "Restore drill", "every_days": 180},
+                   "risk-review": {"id": "risk-review", "name": "Risk review", "every_days": 365}}
+        completions = {"access-review": {"done": "2026-10-01T09:00:00Z", "by": "ada", "note": "Q4"},
+                       "restore-drill": {"done": "2026-01-01T09:00:00Z", "by": "bob", "note": ""}}
+        fake = SimpleNamespace(catalog=lambda: catalog, recorded=lambda: completions, status=real.status)
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        records = {row["id"]: row for row in compliance.duty_records(now, fake)["duties"]}
+        self.assertEqual(records["access-review"]["status"], "done")
+        self.assertEqual((records["access-review"]["recorded_by"], records["access-review"]["evidence"]), ("ada", "A.5.18"))
+        self.assertEqual(records["restore-drill"]["status"], "overdue by 153 days")
+        self.assertEqual((records["risk-review"]["status"], records["risk-review"]["last_done"]), ("never done", None))
+        def broken():
+            raise RuntimeError("no cluster")
+        self.assertEqual(compliance.duty_records(now, SimpleNamespace(catalog=lambda: catalog, recorded=broken, status=real.status)),
+                         {"error": "no cluster"})
 
     @unittest.skipUnless(shutil.which("promtool"), "promtool is required")
     def test_every_catalog_expression_parses(self):

@@ -74,6 +74,7 @@ with mode `0600`:
 | `context/asset-inventory.json` | The [asset inventory](#asset-inventory) at the time of the pack. |
 | `context/isms-documents.json` | With `--isms-documents DIR`: each [ISMS document](#isms-document-kit), whether its signed copy is there, who approved it and when, its unfilled fields and its SHA-256. |
 | `context/access-review.json` | With `--access-review`: the [access review](#access-reviews) at the time of the pack. |
+| `context/duties.json` | Every periodic duty of the [control calendar](../../config/control-calendar.yaml): its period and evidence, when it was last recorded done, by whom and with what note, and whether it is done, overdue or never done. |
 | `context/change-log.json` | With `--change-log-since DATE`: the change records since that date (`./install.sh --change-log`): commits to `k8s/` and `config/`, Argo CD syncs of the platform and production, installer runs and administrator grants, with any source that could not be read under `errors`. |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and, with `--sign-key`, an SSH signature over the manifest. |
 

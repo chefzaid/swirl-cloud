@@ -211,6 +211,27 @@ def trivy_compliance():
     return summary
 
 
+def duty_records(now, duties=None):
+    """The control calendar's periodic duties (config/control-calendar.yaml) with
+    their last recorded completion, for the evidence pack."""
+    if duties is None:
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        import duties
+    try:
+        catalog, completions = duties.catalog(), duties.recorded()
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return {"error": str(error)}
+    rows = []
+    for duty, last, overdue in duties.status(catalog, completions, now):
+        done = completions.get(duty["id"], {})
+        rows.append({"id": duty["id"], "name": duty["name"], "every_days": duty["every_days"],
+                     "evidence": duty.get("evidence", ""), "done_by": duty.get("done_by", ""),
+                     "last_done": last.strftime("%Y-%m-%dT%H:%M:%SZ") if last else None,
+                     "recorded_by": done.get("by"), "note": done.get("note"),
+                     "status": "never done" if overdue == -1 else f"overdue by {overdue} days" if overdue is not None else "done"})
+    return {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "duties": rows}
+
+
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
                isms_documents=None, change_log_since=None):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
@@ -231,6 +252,7 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         sys.path.insert(0, str(ROOT / "scripts/lib"))
         import isms_kit
         files["context/isms-documents.json"] = json.dumps(isms_kit.approvals(isms_documents), indent=2)
+    files["context/duties.json"] = json.dumps(duty_records(generated), indent=2)
     if change_log_since:
         # Every change since then (scripts/change-log.py): commits, Argo CD syncs,
         # installer runs and administrator grants; a source it could not read is

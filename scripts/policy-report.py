@@ -5,7 +5,12 @@ Admission policies only see new requests. This command submits every
 Deployment, StatefulSet, DaemonSet and CronJob in application namespaces
 (labelled swirl-cloud.io/application-workloads=true) as an unchanged
 server-side dry-run update and collects the policy warnings, so existing
-workloads are checked by the same rules (ADR 0027). Nothing is changed.
+workloads are checked by the same rules (ADR 0027). In prod namespaces
+(swirl-cloud.io/application-environment=prod) it also checks what a policy
+cannot see, because it involves another object: a PodDisruptionBudget must
+select each Deployment's and StatefulSet's pods without letting all of them go
+at once, and the termination grace period must leave time to finish requests.
+Nothing is changed.
 """
 import argparse
 from collections import Counter
@@ -16,6 +21,56 @@ import sys
 
 KINDS = "deployments.apps,statefulsets.apps,daemonsets.apps,cronjobs.batch"
 WARNING = re.compile(r"^Warning: Validation failed for ValidatingAdmissionPolicy '([^']+)' with binding '[^']+': (.*)$")
+
+
+MINIMUM_GRACE_SECONDS = 10
+
+
+def selects(selector, labels):
+    """Whether a label selector (matchLabels and matchExpressions) selects these labels."""
+    if not selector:
+        return False
+    if any(labels.get(key) != value for key, value in (selector.get("matchLabels") or {}).items()):
+        return False
+    for expression in selector.get("matchExpressions") or []:
+        key, operator, values = expression["key"], expression["operator"], expression.get("values") or []
+        if (operator == "In" and labels.get(key) not in values) or (operator == "NotIn" and labels.get(key) in values) \
+                or (operator == "Exists" and key not in labels) or (operator == "DoesNotExist" and key in labels):
+            return False
+    return bool(selector.get("matchLabels") or selector.get("matchExpressions"))
+
+
+def lets_all_go(budget, replicas):
+    """Whether a PodDisruptionBudget allows every one of `replicas` pods to be evicted at once."""
+    spec = budget.get("spec", {})
+    def amount(value):
+        if isinstance(value, str) and value.endswith("%"):
+            return replicas * int(value[:-1]) / 100
+        return int(value)
+    if "minAvailable" in spec:
+        return amount(spec["minAvailable"]) <= 0
+    if "maxUnavailable" in spec:
+        return amount(spec["maxUnavailable"]) >= replicas
+    return True
+
+
+def availability_findings(workload, budgets):
+    """What a prod Deployment or StatefulSet lacks to survive a drained server."""
+    if workload["kind"] not in ("Deployment", "StatefulSet"):
+        return []
+    template = workload.get("spec", {}).get("template", {})
+    labels = (template.get("metadata") or {}).get("labels") or {}
+    replicas = workload.get("spec", {}).get("replicas", 1)
+    findings = []
+    matching = [b for b in budgets if selects((b.get("spec") or {}).get("selector"), labels)]
+    if not matching:
+        findings.append("no PodDisruptionBudget selects its pods, so a drain may stop every replica at once")
+    elif all(lets_all_go(budget, replicas) for budget in matching):
+        findings.append("its PodDisruptionBudget lets every replica be evicted at once")
+    grace = (template.get("spec") or {}).get("terminationGracePeriodSeconds")
+    if grace is not None and grace < MINIMUM_GRACE_SECONDS:
+        findings.append(f"terminationGracePeriodSeconds is {grace}, under {MINIMUM_GRACE_SECONDS}: requests in flight are cut off")
+    return findings
 
 
 def kubectl(*args, stdin=None):
@@ -29,8 +84,14 @@ def main():
     args = parser.parse_args()
     namespaces = args.namespace or kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-workloads=true",
                                            "-o", "jsonpath={.items[*].metadata.name}").stdout.split()
+    production = set(kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-environment=prod",
+                             "-o", "jsonpath={.items[*].metadata.name}").stdout.split())
     results = []
     for namespace in namespaces:
+        budgets = []
+        if namespace in production:
+            listing = kubectl("get", "poddisruptionbudgets.policy", "-n", namespace, "-o", "json")
+            budgets = json.loads(listing.stdout)["items"] if listing.returncode == 0 else []
         listing = kubectl("get", KINDS, "-n", namespace, "-o", "json")
         if listing.returncode:
             raise SystemExit(listing.stderr.strip())
@@ -40,6 +101,8 @@ def main():
             item["metadata"].pop("managedFields", None)
             result = kubectl("replace", "--dry-run=server", "-f", "-", stdin=json.dumps(item))
             violations = [m.group(2) for line in result.stderr.splitlines() if (m := WARNING.match(line.strip()))]
+            if namespace in production:
+                violations += availability_findings(item, budgets)
             results.append({"namespace": namespace, "kind": item["kind"], "name": item["metadata"]["name"],
                             "violations": violations,
                             "error": "" if result.returncode == 0 else result.stderr.strip().splitlines()[-1]})
