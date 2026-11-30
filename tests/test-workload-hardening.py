@@ -126,6 +126,16 @@ class Hardening(unittest.TestCase):
         self.assertEqual(set(), root - set(ROOT_USERS), "set runAsNonRoot, or list the container with a reason")
         self.assertEqual(set(), set(ROOT_USERS) - root, "a listed container runs as non-root now; remove it")
 
+    def test_every_pod_has_a_defined_priority_class(self):
+        defined = {document["metadata"]["name"] for directory in ("base", "platform", "corp", "datastores")
+                   for path in (ROOT / "k8s" / directory).glob("*.yaml")
+                   for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")) if isinstance(document, dict)
+                   and document.get("kind") == "PriorityClass"}
+        self.assertTrue({"platform-critical", "platform-standard", "platform-background"} <= defined, defined)
+        wrong = [(path, workload, pod.get("priorityClassName")) for path, workload, pod in pods()
+                 if pod.get("priorityClassName") not in defined]
+        self.assertEqual([], wrong, "set priorityClassName to one of the platform's classes")
+
     def test_resources_are_declared(self):
         missing = [(path, workload, c["name"]) for path, workload, c in containers()
                    if not (c.get("resources") or {}).get("requests") or not ((c.get("resources") or {}).get("limits") or {}).get("memory")]
