@@ -5,8 +5,9 @@ Lists every secret in Vault's KV mounts with its current version and when it
 was last written, oldest first, and flags those older than --max-age-days
 (default 365), then the active signing keys of the master and platform Keycloak
 realms, dated by their last rotation (./install.sh --keycloak-keys; a key
-never rotated there has no date). Values are never read: only KV metadata and
-key provider names are queried. The Vault
+never rotated there has no date), and the cluster's own keys, dated by the
+rotation their script records (the K3s secrets-encryption key). Values are never
+read: only KV metadata and key provider names are queried. The Vault
 bootstrap token is read with passwordless sudo and passed to the Vault pod on
 standard input, never in arguments or the environment of this host.
 """
@@ -62,6 +63,33 @@ def keycloak_keys(now, max_age_days, keys=None):
     return rows
 
 
+# The cluster's own keys, dated by the rotation each script records on the
+# control plane (root-only directory, read with passwordless sudo).
+ROTATIONS = "/var/lib/swirl-cloud/key-rotations"
+CLUSTER_KEYS = {"k3s-secrets-encryption": "k3s secrets-encryption key (scripts/rotate-k3s-secrets-key.sh)"}
+
+
+def read_rotation(name):
+    result = subprocess.run(["sudo", "-n", "cat", f"{ROTATIONS}/{name}"], capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def cluster_keys(now, max_age_days, read=read_rotation):
+    """Rows for the cluster's own keys; one never rotated by its script has no date."""
+    rows = []
+    for name, label in CLUSTER_KEYS.items():
+        try:
+            when = datetime.fromisoformat(read(name).replace("Z", "+00:00"))
+        except ValueError:
+            when = None
+        rows.append({"path": label, "version": "-",
+                     "updated": when.isoformat(timespec="minutes") if when else "never rotated",
+                     "age_days": (now - when).days if when else None,
+                     "overdue": bool(when) and (now - when).days > max_age_days})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--max-age-days", type=int, default=365)
@@ -102,6 +130,7 @@ def main():
         rows += keycloak_keys(now, args.max_age_days)
     except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"[WARN] Keycloak keys not listed: {error}", file=sys.stderr)
+    rows += cluster_keys(now, args.max_age_days)
     rows.sort(key=lambda r: -(r["age_days"] or 0))
     overdue = [r for r in rows if r["overdue"]]
     if args.format == "json":

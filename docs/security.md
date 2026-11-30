@@ -260,6 +260,29 @@ time; tokens they signed stop working then. Imported keys and the encryption
 key (`rsa-enc-generated`) are listed but never changed. A rotation of both
 realms is recorded in the control calendar (`signing-key-rotation`).
 
+## K3s secrets-encryption key
+
+K3s encrypts Kubernetes Secrets in its datastore with a key held on the control
+planes. Rotate it once a year, after a suspected compromise of a control plane
+or its backups, and when an administrator who had root there leaves:
+
+```bash
+scripts/rotate-k3s-secrets-key.sh          # checks and prints the plan
+scripts/rotate-k3s-secrets-key.sh --yes    # takes a K3s backup, then rotates
+```
+
+It follows K3s's own procedure (`k3s secrets-encrypt rotate-keys`, then wait
+for `reencrypt_finished`; with several control planes, restart K3s on this one
+and then on each other one, never dropping the etcd majority), and refuses
+unless encryption is on, no rotation is under way and every server holds the
+same keys. If re-encryption does not finish within `--timeout` (30 minutes by
+default) it stops without restarting anything: follow `sudo journalctl -u k3s -f`
+and `sudo k3s secrets-encrypt status`. The rotation is recorded for
+`--credential-age` and in the control calendar (`cluster-key-rotation`).
+Archives and recovery kits made before keep the previous key, which still reads
+their own datastore only, so export a new [recovery kit](#recovery-kit)
+afterwards.
+
 ## Identity events
 
 `keycloak-sso-reconcile` enables event storage in every realm: login events
