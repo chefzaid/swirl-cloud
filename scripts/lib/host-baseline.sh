@@ -162,6 +162,11 @@ skip-test=AUTH-9230
 # AUTH-9328: UMASK 027 would make sudo/cron files and workspace sources group-only,
 # breaking image COPY for non-root containers; user-private groups isolate users.
 skip-test=AUTH-9328
+# AUTH-9282/AUTH-9286: no forced periodic password change (NIST SP 800-63B: verifiers
+# shall not require it); a password changes when it may be compromised. pam_pwquality
+# (AUTH-9262) checks new ones, and service accounts have no password to age.
+skip-test=AUTH-9282
+skip-test=AUTH-9286
 # BOOT-5122: a GRUB password blocks remote console recovery.
 skip-test=BOOT-5122
 # FILE-6310: separate /home and /var partitions require reinstalling the host.

@@ -508,7 +508,7 @@ so new nodes inherit the result, then rerun Lynis and `swirl-cloud-audit-nodes`.
 - [x] **DEB-0280, DEB-0811, PKGS-7370, PKGS-7394:** `libpam-tmpdir`, `apt-listchanges`, `debsums` (report-only) and `apt-show-versions`. *(live, 2026-10-04)*
 - [x] **AUTH-9262:** `pam_pwquality` for new passwords. *(live, 2026-10-04)*
 - [x] **AUTH-9230 / AUTH-9328 accepted:** yescrypt is stronger than the checked SHA-512 rounds; `UMASK 027` would break non-root image builds. Recorded in the Lynis profile.
-- [ ] **AUTH-9282/9286:** password ageing only for human accounts, never for service accounts (optional once SSH is key-only).
+- [x] **AUTH-9282/9286 accepted:** no forced periodic password changes, as NIST SP 800-63B requires of verifiers (a password changes when it may be compromised); `pam_pwquality` (AUTH-9262) checks new passwords and service accounts have none to age. Recorded in the Lynis profile (`configure-node-security.sh --host-baseline`); applies on the next run on each node. *(source, 2026-11-30)*
 - [x] **NETW-3200:** `dccp`, `rds`, `sctp` and `tipc` blocked. *(live, 2026-10-04)*
 - [ ] **USB-1000:** `usb-storage` stays enabled because remote consoles attach recovery media as USB. Blacklist it only on hosts whose console recovery is proven not to need it, and record that as an accepted Lynis finding (§20 profile).
 - [x] **PKGS-7346:** leftover configuration of removed packages purged. *(live, 2026-10-04)*
@@ -1317,7 +1317,7 @@ and web analytics with Matomo (§53, added 2026-11-29).
 | P1 | `infra` network isolation and PSA enforcement | Dependency allowlists and host-agent placement validated before enforcement | §6 |
 | P1 | Vulnerability triage follow-up | Application image findings handed to their repositories; fixes rechecked before the dated exceptions expire (2026-11-04) | §21 |
 | P1 | Reactivate alert notifications and the outage watch | Owner's approval and choice of notifications first; Alertmanager paused 2026-10-11, outage watch removed 2026-10-26 | §14 |
-| P1 | Maintenance windows and remaining host hardening | Backup/unseal/console recovery verified before maintenance; AUTH-9282/9286 and USB-1000 decided | §4, §20 |
+| P1 | Maintenance windows and remaining host hardening | Backup/unseal/console recovery verified before maintenance; USB-1000 decided | §4, §20 |
 | P1 | Capacity baseline, PostgreSQL headroom and Registry cleanup | Usage/growth alerts, protected recovery images, verified reclamation | §10, §12, §26 |
 | P1 | Version-2 app migration and removal of legacy anonymous Kafka access | Owning repos verify environment isolation and delivery before credentials/listener retirement | §10, §19 |
 | P1 | Multi-host expansion, stable endpoints and HA | P0 complete; topology helpers first; three eligible storage hosts; ordered migration and host-loss drills | §5, §15, §25–26 |
