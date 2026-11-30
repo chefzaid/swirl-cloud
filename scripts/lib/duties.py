@@ -43,12 +43,20 @@ def record(duty, note="", by=None, when=None):
     completions = recorded()
     completions[duty] = {"done": (when or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "by": by or os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown", "note": note[:300]}
+    publish(completions)
+    return completions[duty]
+
+
+def publish(completions, duties=None):
+    """Write the completions and the catalog to the ConfigMap; the hourly platform
+    report snapshot reads both (k8s/platform/platform-reports.yaml)."""
+    duties = duties or catalog()
     namespace, name = CONFIGMAP
+    published = [{key: duty.get(key) for key in ("id", "name", "every_days", "evidence")} for duty in duties.values()]
     manifest = {"apiVersion": "v1", "kind": "ConfigMap",
                 "metadata": {"name": name, "namespace": namespace, "labels": {"app.kubernetes.io/part-of": "swirl-cloud"}},
-                "data": {"completions": json.dumps(completions, sort_keys=True)}}
+                "data": {"completions": json.dumps(completions, sort_keys=True), "catalog": json.dumps(published, sort_keys=True)}}
     kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
-    return completions[duty]
 
 
 def status(duties, completions, now=None):

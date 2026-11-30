@@ -1604,6 +1604,113 @@
           }
         }
       ]
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Periodic duties",
+      "description": "The control calendar's duties (access reviews, drills, key rotations, reviews) at the end of the period: days overdue, 'never done' when none was recorded. Record one with ./install.sh --duty done <id>.",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "platform-reports"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 77
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "platform-reports"
+          },
+          "query": "kind:duty",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "top_metrics",
+              "settings": {
+                "order": "desc",
+                "orderBy": "@timestamp",
+                "metrics": [
+                  "days_overdue"
+                ]
+              }
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "duty",
+              "settings": {
+                "min_doc_count": "1",
+                "size": "50",
+                "order": "asc",
+                "orderBy": "_term"
+              }
+            }
+          ],
+          "timeField": "@timestamp"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "never done",
+                  "color": "red"
+                },
+                "0": {
+                  "text": "done",
+                  "color": "green"
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1,
+                "to": 100000,
+                "result": {
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "duty": "Duty",
+              "Top Metrics days_overdue": "Days overdue"
+            }
+          }
+        }
+      ]
     }
   ]
 }

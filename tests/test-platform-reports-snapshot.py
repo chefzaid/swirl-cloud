@@ -6,7 +6,7 @@ new mapping fields to this month's index, and counts each alert's firing
 minutes, the firings that started in the hour and those that resolved within
 15 minutes (flaps), telling a start from a firing carried over from the hour
 before."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -79,6 +79,7 @@ class Snapshot(unittest.TestCase):
 
     def tearDown(self):
         self.server.shutdown()
+        self.server.server_close()
         shutil.rmtree(self.directory)
 
     def snapshot(self):
@@ -86,12 +87,35 @@ class Snapshot(unittest.TestCase):
         self.server.writes.clear()
         result = subprocess.run(["node", str(self.directory / "snapshot.mjs")], capture_output=True, text=True, timeout=60,
                                 env=dict(os.environ, PROMETHEUS_URL=url, ELASTICSEARCH_URL=url, ELASTICSEARCH_USERNAME="u",
-                                         ELASTICSEARCH_PASSWORD="p", REPORTS_DIR=str(self.directory)))
+                                         ELASTICSEARCH_PASSWORD="p", REPORTS_DIR=str(self.directory),
+                                         DUTIES_DIR=str(self.directory / "duties")))
         self.assertEqual(result.returncode, 0, result.stderr)
         bulk = [body for method, path, body in self.server.writes if method == "POST" and path.startswith("/_bulk?refresh=false")]
         self.assertEqual(len(bulk), 1)
         lines = [json.loads(line) for line in bulk[0].splitlines()]
         return list(zip(lines[::2], lines[1::2]))
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_periodic_duties_are_recorded_with_their_lateness(self):
+        end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        duties = self.directory / "duties"
+        duties.mkdir()
+        (duties / "catalog").write_text(json.dumps([
+            {"id": "access-review", "name": "Access review", "every_days": 90},
+            {"id": "restore-drill", "name": "Restore drill", "every_days": 30},
+            {"id": "risk-review", "name": "Risk review", "every_days": 365}]))
+        stamp = lambda days: (end - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        (duties / "completions").write_text(json.dumps({"access-review": {"done": stamp(10)},
+                                                        "restore-drill": {"done": stamp(40)}}))
+        records = {doc["duty"]: doc for _, doc in self.snapshot() if doc["kind"] == "duty"}
+        self.assertEqual({name: (doc["status"], doc["days_overdue"]) for name, doc in records.items()},
+                         {"Access review": ("done", 0), "Restore drill": ("overdue", 10), "Risk review": ("never_done", -1)})
+        self.assertEqual(records["Access review"]["last_done"], stamp(10))
+        self.assertNotIn("last_done", records["Risk review"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_without_the_duties_configmap_nothing_is_recorded(self):
+        self.assertEqual([], [doc for _, doc in self.snapshot() if doc["kind"] == "duty"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed")
     def test_the_hour_is_recorded_once_with_its_alert_noise(self):
@@ -154,6 +178,9 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(target["bucketAggs"][0]["field"], "alertname")
         self.assertEqual({m.get("field") for m in target["metrics"] if m["type"] == "sum"},
                          {"firings", "short_firings", "firing_minutes"})
+        duties = next(p for p in dashboard["panels"] if p.get("title") == "Periodic duties")["targets"][0]
+        self.assertEqual((duties["query"], duties["bucketAggs"][0]["field"]), ("kind:duty", "duty"))
+        self.assertEqual(duties["metrics"][0]["settings"]["metrics"], ["days_overdue"])
 
 
 if __name__ == "__main__":

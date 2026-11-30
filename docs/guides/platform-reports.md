@@ -18,6 +18,7 @@ Report** dashboard turns them into a monthly report.
 | `vulnerabilities` | `severity`, `open`, `past_deadline`, `deadline_days` | Trivy findings in running images, without unexpired [exceptions](../security.md#vulnerability-triage) |
 | `game_day` | `namespace`, `scope` (scenario), `ratio` (endpoint availability during the drill), `value` (slowest recovery, seconds) | [game days](service-levels.md#game-days), written by `./install.sh --game-day --record`, not the hourly snapshot |
 | `alert` | `alertname`, `firing_minutes`, `firings` (started in the hour), `short_firings` (of those, resolved within 15 minutes: flaps) | Prometheus's `ALERTS` series, at one-minute steps; an alert carried over from the hour before is not a new firing |
+| `duty` | `duty` (name), `status` (`done`, `overdue`, `never_done`), `days_overdue` (-1 when never done), `last_done` | the [control calendar](../../config/control-calendar.yaml), from the ConfigMap `infra/swirl-cloud-duties` that `./install.sh --duty done` and `--status` write |
 | `sli` | `indicator` (`datastore:<service>`, `ci_queue_p90_seconds`, `ci_platform_failure_ratio`, `argocd_sync_failure_ratio`), `value` | [service indicators](service-levels.md#other-indicators) |
 
 Vulnerability counts rest on the `platform-reports-vulnerability-tracking`
@@ -49,6 +50,8 @@ example *Previous month*). It shows:
 - service indicators and recorded game days;
 - alert noise: firings, flaps and minutes firing per alert, to retune the
   alerts that fire often or long without anyone acting on them;
+- the periodic duties at the end of the period: done, overdue (by how many
+  days) or never done;
 - availability and CPU allocation over time;
 - each server's price age, red after six months (live, from Prometheus, not the
   snapshots).

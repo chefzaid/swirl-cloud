@@ -498,7 +498,14 @@ def check_first_steps(report):
 def check_duties(report):
     """Periodic duties of the control calendar that are overdue or were never done."""
     import duties
-    rows = duties.status(duties.catalog(), duties.recorded())
+    catalog, completions = duties.catalog(), duties.recorded()
+    # Keep the catalog the platform reports read in step with this checkout;
+    # a cluster that cannot be written to only skips it.
+    try:
+        duties.publish(completions, catalog)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+    rows = duties.status(catalog, completions)
     late = [f"{duty['id']} - " + ("never done" if last is None else f"{days} days overdue") + f" - {duty['done_by']}"
             for duty, last, days in rows if days is not None]
     if late:

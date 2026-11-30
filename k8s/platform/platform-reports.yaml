@@ -43,7 +43,10 @@ data:
             "alertname": {"type": "keyword"},
             "firings": {"type": "long"},
             "short_firings": {"type": "long"},
-            "firing_minutes": {"type": "double"}
+            "firing_minutes": {"type": "double"},
+            "duty": {"type": "keyword"},
+            "days_overdue": {"type": "long"},
+            "last_done": {"type": "date"}
           }
         }
       }
@@ -82,6 +85,7 @@ data:
     // Elasticsearch. Document IDs are derived from the hour, so a rerun
     // replaces that hour's documents instead of duplicating them.
     import { readFile } from "node:fs/promises";
+    import { existsSync } from "node:fs";
 
     const files = process.env.REPORTS_DIR || "/opt/platform-reports";
 
@@ -196,6 +200,23 @@ data:
     }
     for (const [alertname, fields] of noise) {
       if (fields.firing_minutes) add(`alert:${alertname}`, { kind: "alert", alertname, ...fields });
+    }
+
+    // Periodic duties of the control calendar, from the ConfigMap swirl-cloud-duties
+    // (./install.sh --duty done and --status write it): days overdue at the end of
+    // the hour, -1 for a duty never recorded, 0 when done within its period.
+    const dutiesDir = process.env.DUTIES_DIR || "/duties";
+    if (existsSync(`${dutiesDir}/catalog`)) {
+      const catalog = JSON.parse(await readFile(`${dutiesDir}/catalog`, "utf8"));
+      const completions = existsSync(`${dutiesDir}/completions`)
+        ? JSON.parse(await readFile(`${dutiesDir}/completions`, "utf8")) : {};
+      for (const duty of catalog) {
+        const done = completions[duty.id]?.done;
+        const due = done ? Date.parse(done) + duty.every_days * 86400000 : null;
+        const days_overdue = !done ? -1 : due >= hour.getTime() ? 0 : Math.floor((hour.getTime() - due) / 86400000);
+        add(`duty:${duty.id}`, { kind: "duty", duty: duty.name, days_overdue, ...(done ? { last_done: done } : {}),
+          status: days_overdue === -1 ? "never_done" : days_overdue === 0 ? "done" : "overdue" });
+      }
     }
 
     await elastic("/_ilm/policy/swirl-cloud-platform-reports", "PUT", await readFile(`${files}/ilm-policy.json`));
@@ -326,7 +347,16 @@ spec:
                 - name: script
                   mountPath: /opt/platform-reports
                   readOnly: true
+                - name: duties
+                  mountPath: /duties
+                  readOnly: true
           volumes:
             - name: script
               configMap:
                 name: platform-reports-snapshot
+            # Written by ./install.sh --duty and --status, not by Git; no duty is
+            # recorded until it exists.
+            - name: duties
+              configMap:
+                name: swirl-cloud-duties
+                optional: true
