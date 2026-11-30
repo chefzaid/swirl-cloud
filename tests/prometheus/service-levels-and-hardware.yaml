@@ -1,0 +1,132 @@
+# promtool unit test for the availability budget burn (through its recording
+# rules), Longhorn volumes, compliance regressions, the CI queue and the
+# hardware alerts not covered by hardware.yaml, run by validate-manifests.py
+# against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # An application endpoint fails every probe; a platform one fails one in
+      # ten (a fast burn too); a third answers every probe.
+      - series: 'probe_success{job="availability-probes",instance="https://shop.example.com",namespace="apps"}'
+        values: '0x40'
+      - series: 'probe_success{job="availability-probes",instance="https://grafana.example.com",namespace="infra"}'
+        values: '1 1 1 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 0 1'
+      - series: 'probe_success{job="availability-probes",instance="https://gitlab.example.com",namespace="infra"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"SLOAvailabilityBudgetBurn.*", instance="https://shop.example.com"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SLOAvailabilityBudgetBurnFast",alertstate="firing",severity="critical",owner="application",instance="https://shop.example.com",namespace="apps"}'
+            value: 1
+          - labels: 'ALERTS{alertname="SLOAvailabilityBudgetBurnSlow",alertstate="firing",severity="warning",owner="application",instance="https://shop.example.com",namespace="apps"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing", alertname=~"SLOAvailabilityBudgetBurn.*", instance="https://gitlab.example.com"}
+        eval_time: 30m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      - series: 'longhorn_volume_robustness{volume="pvc-postgres",state="degraded"}'
+        values: '1x30'
+      - series: 'longhorn_volume_robustness{volume="pvc-gitlab",state="faulted"}'
+        values: '1x30'
+      - series: 'longhorn_volume_robustness{volume="pvc-vault",state="healthy"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"LonghornVolume.*"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="LonghornVolumeFaulted",alertstate="firing",severity="critical",owner="platform",volume="pvc-gitlab",state="faulted"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing", alertname=~"LonghornVolume.*"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="LonghornVolumeFaulted",alertstate="firing",severity="critical",owner="platform",volume="pvc-gitlab",state="faulted"}'
+            value: 1
+          - labels: 'ALERTS{alertname="LonghornVolumeDegraded",alertstate="firing",severity="warning",owner="platform",volume="pvc-postgres",state="degraded"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # A control passing for hours fails from minute 400; another always fails.
+      - series: 'swirl_cloud_compliance_control_status{control="backups-offsite"}'
+        values: '2x399 0x60'
+      - series: 'swirl_cloud_compliance_control_status{control="admin-mfa"}'
+        values: '0x459'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="ComplianceControlRegressed"}
+        eval_time: 420m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing", alertname="ComplianceControlRegressed"}
+        eval_time: 440m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceControlRegressed",alertstate="firing",severity="warning",owner="security",control="backups-offsite"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # Every CI job waits between 10 and 30 minutes for a runner.
+      - series: 'gitlab_runner_job_queue_duration_seconds_bucket{le="60"}'
+        values: '0x150'
+      - series: 'gitlab_runner_job_queue_duration_seconds_bucket{le="600"}'
+        values: '0x150'
+      - series: 'gitlab_runner_job_queue_duration_seconds_bucket{le="1800"}'
+        values: '0+1x150'
+      - series: 'gitlab_runner_job_queue_duration_seconds_bucket{le="+Inf"}'
+        values: '0+1x150'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="CIJobsQueueingLong"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing", alertname="CIJobsQueueingLong"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CIJobsQueueingLong",alertstate="firing",severity="warning",owner="platform"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # n1: a BMC sensor in warning, an unreadable disk, a disk reallocating
+      # sectors, 200 corrected memory errors, an NVMe drive 92 % worn and SMART
+      # metrics that stopped at 0. n2 is healthy.
+      - series: 'swirl_cloud_bmc_sensor_status{node="n1",sensor="TEMP_CPU1",unit="C"}'
+        values: '1x200'
+      - series: 'swirl_cloud_bmc_sensor_status{node="n2",sensor="TEMP_CPU1",unit="C"}'
+        values: '0x200'
+      - series: 'swirl_cloud_bmc_read_ok{node="n1"}'
+        values: '1x200'
+      - series: 'swirl_cloud_bmc_read_ok{node="n2"}'
+        values: '0x200'
+      - series: 'swirl_cloud_smart_read_ok{node="n1",device="/dev/sdb"}'
+        values: '0x200'
+      - series: 'swirl_cloud_smart_reallocated_sectors{node="n1",device="/dev/sda"}'
+        values: '8x100 9x100'
+      - series: 'swirl_cloud_smart_reallocated_sectors{node="n2",device="/dev/sda"}'
+        values: '3x200'
+      - series: 'node_edac_correctable_errors_total{node="n1",controller="0"}'
+        values: '0+2x200'
+      - series: 'swirl_cloud_nvme_percentage_used{node="n1",device="/dev/nvme0n1"}'
+        values: '92x200'
+      - series: 'swirl_cloud_nvme_percentage_used{node="n2",device="/dev/nvme0n1"}'
+        values: '12x200'
+      - series: 'swirl_cloud_smart_metrics_timestamp_seconds{node="n1"}'
+        values: '0x200'
+      - series: 'swirl_cloud_smart_metrics_timestamp_seconds{node="n2"}'
+        values: '0+60x200'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"HostBmcSensorWarning|HostBmcUnreadable|HostDisk(Reallocated|SmartUnreadable).*|HostMemoryCorrectableErrorsHigh|HostNvmeWearHigh|HostSmartMetricsStale"}
+        eval_time: 190m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostBmcSensorWarning",alertstate="firing",severity="warning",owner="platform",node="n1",sensor="TEMP_CPU1",unit="C"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostBmcUnreadable",alertstate="firing",severity="warning",owner="platform",node="n2"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostDiskSmartUnreadable",alertstate="firing",severity="warning",owner="platform",node="n1",device="/dev/sdb"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostDiskReallocatedSectorsGrowing",alertstate="firing",severity="warning",owner="platform",node="n1",device="/dev/sda"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostMemoryCorrectableErrorsHigh",alertstate="firing",severity="warning",owner="platform",node="n1",controller="0"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostNvmeWearHigh",alertstate="firing",severity="warning",owner="platform",node="n1",device="/dev/nvme0n1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostSmartMetricsStale",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1

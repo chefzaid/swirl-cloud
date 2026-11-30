@@ -98,8 +98,13 @@ fi
 install -d -o root -g root -m 0700 "$EVIDENCE_DIR"
 install -d -o root -g root -m 0700 "$SEALS_DIR"
 install -d -o root -g root -m 0755 "$METRICS_DIR"
-signer_line="evidence namespaces=\"$NAMESPACE\" $public_key"
+# The key signs evidence packs and the nightly audit seals, each in its own
+# ssh-keygen namespace; a key listed for one namespace cannot verify the other.
+NAMESPACES="$NAMESPACE,swirl-cloud-audit-seal"
+signer_line="evidence namespaces=\"$NAMESPACES\" $public_key"
 touch "$EVIDENCE_DIR/allowed_signers"
+# Keys listed before the seals existed (evidence packs only) verify seals too.
+sed -i "s/^evidence namespaces=\"$NAMESPACE\" /evidence namespaces=\"$NAMESPACES\" /" "$EVIDENCE_DIR/allowed_signers"
 grep -Fqx -- "$signer_line" "$EVIDENCE_DIR/allowed_signers" || printf '%s\n' "$signer_line" >> "$EVIDENCE_DIR/allowed_signers"
 chmod 0644 "$EVIDENCE_DIR/allowed_signers"
 

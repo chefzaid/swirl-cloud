@@ -1,0 +1,215 @@
+# promtool unit test for the Kubernetes workload, Argo CD, External Secrets,
+# datastore, Elasticsearch, TLS, Keycloak, ingress and notification alerts,
+# run by validate-manifests.py against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{node="w1",condition="Ready",status="true"}'
+        values: '0x60'
+      - series: 'kube_node_status_condition{node="cp1",condition="Ready",status="true"}'
+        values: '1x60'
+      - series: 'kube_pod_container_status_waiting_reason{namespace="apps",pod="shop-1",container="shop",reason="CrashLoopBackOff"}'
+        values: '1x60'
+      # Killed for memory at minute 30: the alert covers the 15 minutes after it.
+      - series: 'kube_pod_container_status_restarts_total{namespace="infra",pod="grafana-0",container="grafana"}'
+        values: '0x30 1x30'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="infra",pod="grafana-0",container="grafana",reason="OOMKilled"}'
+        values: '0x30 1x30'
+      - series: 'kube_deployment_spec_replicas{namespace="infra",deployment="keycloak"}'
+        values: '2x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"}'
+        values: '1x60'
+      - series: 'kube_deployment_spec_replicas{namespace="infra",deployment="grafana"}'
+        values: '1x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="infra",deployment="grafana"}'
+        values: '1x60'
+      - series: 'kube_statefulset_replicas{namespace="apps-int",statefulset="db"}'
+        values: '1x60'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="apps-int",statefulset="db"}'
+        values: '0x60'
+      - series: 'kube_persistentvolumeclaim_status_phase{namespace="infra",persistentvolumeclaim="data-new",phase="Pending"}'
+        values: '1x60'
+      - series: 'kube_persistentvolume_status_phase{persistentvolume="pv-old",phase="Released"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Kubernetes.*"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KubernetesNodeNotReady",alertstate="firing",severity="critical",owner="platform",node="w1",condition="Ready",status="true"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesPodCrashLooping",alertstate="firing",severity="critical",owner="application",namespace="apps",pod="shop-1",container="shop",reason="CrashLoopBackOff"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesContainerOOMKilled",alertstate="firing",severity="warning",owner="platform",namespace="infra",pod="grafana-0",container="grafana"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesDeploymentUnavailable",alertstate="firing",severity="critical",owner="platform",namespace="infra",deployment="keycloak"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesStatefulSetUnavailable",alertstate="firing",severity="critical",owner="application",namespace="apps-int",statefulset="db"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesPersistentVolumeClaimPending",alertstate="firing",severity="critical",owner="platform",namespace="infra",persistentvolumeclaim="data-new",phase="Pending"}'
+            value: 1
+          - labels: 'ALERTS{alertname="KubernetesPersistentVolumeReleased",alertstate="firing",severity="warning",owner="platform",persistentvolume="pv-old",phase="Released"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # A one-off job failed; a CronJob's run failed but a later run succeeded.
+      - series: 'kube_job_status_failed{namespace="infra",job_name="migrate"}'
+        values: '1x20'
+      - series: 'kube_job_status_failed{namespace="infra",job_name="nightly-100"}'
+        values: '1x20'
+      - series: 'kube_job_status_start_time{namespace="infra",job_name="nightly-100"}'
+        values: '-7200x20'
+      - series: 'kube_job_owner{namespace="infra",job_name="nightly-100",owner_kind="CronJob",owner_name="nightly",owner_is_controller="true"}'
+        values: '1x20'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="infra",cronjob="nightly"}'
+        values: '-3600x20'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="KubernetesJobFailed"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KubernetesJobFailed",alertstate="firing",severity="warning",owner="platform",namespace="infra",job_name="migrate"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="swirl-cloud",sync_status="OutOfSync",health_status="Healthy"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="shop-prod",sync_status="Synced",health_status="Degraded"}'
+        values: '1x60'
+      - series: 'argocd_app_info{name="shop-int",sync_status="Synced",health_status="Healthy"}'
+        values: '1x60'
+      - series: 'externalsecret_status_condition{namespace="apps",name="shop-runtime",condition="Ready",status="False"}'
+        values: '1x60'
+      - series: 'externalsecret_status_condition{namespace="apps",name="shop-runtime",condition="Ready",status="True"}'
+        values: '0x60'
+      - series: 'pg_up{instance="postgres"}'
+        values: '0x60'
+      - series: 'redis_up{instance="redis"}'
+        values: '1x60'
+      - series: 'kafka_brokers{instance="kafka-exporter"}'
+        values: '1x60'
+      - series: 'up{job="sonarqube",instance="sonarqube:9000"}'
+        values: '0x60'
+      - series: 'up{job="grafana",instance="grafana:3000"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"ArgoCD.*|ExternalSecretNotReady|DatastoreDown|PrometheusTargetDown"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ArgoCDApplicationOutOfSync",alertstate="firing",severity="warning",owner="platform",name="swirl-cloud",sync_status="OutOfSync",health_status="Healthy"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ArgoCDApplicationUnhealthy",alertstate="firing",severity="warning",owner="platform",name="shop-prod",sync_status="Synced",health_status="Degraded"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ExternalSecretNotReady",alertstate="firing",severity="warning",owner="platform",namespace="apps",name="shop-runtime",condition="Ready",status="False"}'
+            value: 1
+          - labels: 'ALERTS{alertname="DatastoreDown",alertstate="firing",severity="critical",owner="platform",instance="postgres"}'
+            value: 1
+          - labels: 'ALERTS{alertname="PrometheusTargetDown",alertstate="firing",severity="warning",owner="platform",job="sonarqube",instance="sonarqube:9000"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # Elasticsearch answers and reports red.
+      - series: 'elasticsearch_clusterinfo_up{instance="es"}'
+        values: '1x40'
+      - series: 'elasticsearch_cluster_health_status{instance="es",color="red"}'
+        values: '1x40'
+      - series: 'elasticsearch_cluster_health_status{instance="es",color="yellow"}'
+        values: '0x40'
+      - series: 'elasticsearch_cluster_health_status{instance="es",color="green"}'
+        values: '0x40'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Elasticsearch.*"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ElasticsearchClusterRed",alertstate="firing",severity="critical",owner="platform",instance="es",color="red"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # Yellow for 40 minutes.
+      - series: 'elasticsearch_clusterinfo_up{instance="es"}'
+        values: '1x40'
+      - series: 'elasticsearch_cluster_health_status{instance="es",color="yellow"}'
+        values: '1x40'
+      - series: 'elasticsearch_cluster_health_status{instance="es",color="green"}'
+        values: '0x40'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Elasticsearch.*"}
+        eval_time: 20m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing", alertname=~"Elasticsearch.*"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ElasticsearchClusterYellow",alertstate="firing",severity="warning",owner="platform",instance="es",color="yellow"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # The exporter is gone: no health series at all.
+      - series: 'up{job="other"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="ElasticsearchUnreachable"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ElasticsearchUnreachable",alertstate="firing",severity="critical",owner="platform",color="green"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # One certificate ends in two days, one in ten, one in sixty.
+      - series: 'traefik_tls_certs_not_after{cn="a.example.com",sans="a.example.com"}'
+        values: '172800x90'
+      - series: 'traefik_tls_certs_not_after{cn="b.example.com",sans="b.example.com"}'
+        values: '864000x90'
+      - series: 'traefik_tls_certs_not_after{cn="c.example.com",sans="c.example.com"}'
+        values: '5184000x90'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"TLSCertificate.*"}
+        eval_time: 70m
+        exp_samples:
+          - labels: 'ALERTS{alertname="TLSCertificateExpiringSoon",alertstate="firing",severity="warning",owner="platform",cn="a.example.com",sans="a.example.com"}'
+            value: 1
+          - labels: 'ALERTS{alertname="TLSCertificateExpiryCritical",alertstate="firing",severity="critical",owner="platform",cn="a.example.com",sans="a.example.com"}'
+            value: 1
+          - labels: 'ALERTS{alertname="TLSCertificateExpiringSoon",alertstate="firing",severity="warning",owner="platform",cn="b.example.com",sans="b.example.com"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # Three failed passwords a minute in the staff realm; many valid ones elsewhere.
+      - series: 'keycloak_credentials_password_hashing_validations_total{realm="staff",outcome="invalid"}'
+        values: '0+3x30'
+      - series: 'keycloak_credentials_password_hashing_validations_total{realm="master",outcome="valid"}'
+        values: '0+10x30'
+      # One request in eleven fails on an application service and a platform one.
+      - series: 'traefik_service_requests_total{service="apps-shop-80@kubernetes",code="500"}'
+        values: '0+60x40'
+      - series: 'traefik_service_requests_total{service="apps-shop-80@kubernetes",code="200"}'
+        values: '0+600x40'
+      - series: 'traefik_service_requests_total{service="infra-grafana-3000@kubernetes",code="502"}'
+        values: '0+60x40'
+      - series: 'traefik_service_requests_total{service="infra-grafana-3000@kubernetes",code="200"}'
+        values: '0+600x40'
+      - series: 'traefik_service_requests_total{service="infra-keycloak-8080@kubernetes",code="200"}'
+        values: '0+600x40'
+      # Every email notification fails; webhooks still get through.
+      - series: 'alertmanager_notifications_failed_total{integration="email"}'
+        values: '0+1x40'
+      - series: 'alertmanager_notifications_total{integration="email"}'
+        values: '0+1x40'
+      - series: 'alertmanager_notifications_failed_total{integration="webhook"}'
+        values: '0+1x40'
+      - series: 'alertmanager_notifications_total{integration="webhook"}'
+        values: '0+5x40'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="KeycloakPasswordFailuresHigh"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KeycloakPasswordFailuresHigh",alertstate="firing",severity="warning",owner="security",realm="staff"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing", alertname=~"IngressServiceErrorRateHigh|AlertNotificationsFailing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="IngressServiceErrorRateHigh",alertstate="firing",severity="warning",owner="application",service="apps-shop-80@kubernetes"}'
+            value: 1
+          - labels: 'ALERTS{alertname="IngressServiceErrorRateHigh",alertstate="firing",severity="warning",owner="platform",service="infra-grafana-3000@kubernetes"}'
+            value: 1
+          - labels: 'ALERTS{alertname="AlertNotificationsFailing",alertstate="firing",severity="critical",owner="platform",integration="email"}'
+            value: 1

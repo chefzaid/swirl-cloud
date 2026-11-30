@@ -77,7 +77,8 @@ first_key="$(< "$VAULT/public_key")"
 [[ "$first_key" == ssh-ed25519\ * ]] || fail "Not an ed25519 key: $first_key"
 [[ -z "$(private_keys_on_disk)" ]] || fail "A private key is left on disk: $(private_keys_on_disk)"
 [[ -z "$(find /dev/shm /run -maxdepth 1 -name 'swirl-cloud-evidence-key.*' 2>/dev/null)" ]] || fail 'The key scratch directory is left behind'
-grep -Fqx "evidence namespaces=\"swirl-cloud-evidence\" $first_key" "$EVIDENCE/allowed_signers" || fail 'allowed_signers lacks the key'
+grep -Fqx "evidence namespaces=\"swirl-cloud-evidence,swirl-cloud-audit-seal\" $first_key" "$EVIDENCE/allowed_signers" || \
+  fail 'allowed_signers lacks the key for packs and seals'
 [[ "$(stat -c %a "$EVIDENCE")" == 700 ]] || fail 'The evidence directory is readable by others'
 [[ -x "$STATE/sbin/swirl-cloud-evidence-pack" && -f "$STATE/units/swirl-cloud-evidence-pack.timer" ]] || fail 'The runner or timer is not installed'
 [[ -f "$STATE/lib/source/scripts/compliance-report.py" && -s "$STATE/lib/source/REVISION" && ! -e "$STATE/lib/source/.git" ]] || \
@@ -166,6 +167,55 @@ cp "$STATE/signers" "$EVIDENCE/allowed_signers"
 rm -f "$STATE/token"
 if run 2>/dev/null; then fail 'A run without the bootstrap token succeeds'; fi
 [[ "$(metric swirl_cloud_evidence_pack_last_success_timestamp_seconds)" == "$first_success" ]] || fail 'Failures moved the last success'
+
+# A key listed before the audit seals existed (packs only) is upgraded to verify seals too.
+printf 'root-token\n' > "$STATE/token"
+sed -i 's/^evidence namespaces="swirl-cloud-evidence,swirl-cloud-audit-seal" /evidence namespaces="swirl-cloud-evidence" /' "$EVIDENCE/allowed_signers"
+configure > /dev/null || fail 'A rerun after the seals were added fails'
+grep -q '^evidence namespaces="swirl-cloud-evidence" ' "$EVIDENCE/allowed_signers" && fail 'An old allowed_signers line was not upgraded'
+[[ "$(grep -c '^evidence namespaces="swirl-cloud-evidence,swirl-cloud-audit-seal" ' "$EVIDENCE/allowed_signers")" == 2 ]] || \
+  fail "The upgrade lost or duplicated a key: $(cat "$EVIDENCE/allowed_signers")"
+
+# The nightly audit seal: the real seal code (with an empty Elasticsearch) signs
+# through the agent, and the real verifier checks the chain with allowed_signers.
+cat > "$SOURCE/scripts/audit-seal.py" <<EOF
+import importlib.util, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[0] == "verify":
+    os.execv(sys.executable, [sys.executable, "$ROOT/scripts/audit-seal.py"] + args)
+spec = importlib.util.spec_from_file_location("seal", "$ROOT/scripts/audit-seal.py")
+seal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(seal)
+assert os.environ.get("SSH_AUTH_SOCK"), "no agent"
+key, out = Path(args[args.index("--sign-key") + 1]), Path(args[args.index("--output-dir") + 1])
+def request(method, path, body=None):
+    return {"id": "pit"} if "_pit" in path and method == "POST" else {"hits": {"hits": []}} if path == "/_search" else {}
+for day in seal.pending_days(out):
+    seal.seal(day, out, key, request=request)
+EOF
+seal_run() {
+  env PATH="$BIN:$PATH" SWIRL_EVIDENCE_SOURCE="$SOURCE" SWIRL_EVIDENCE_DIR="$EVIDENCE" SWIRL_METRICS_DIR="$METRICS" \
+    SWIRL_AUDIT_SEALS="$STATE/seals" SWIRL_VAULT_TOKEN_FILE="$STATE/token" SWIRL_VAULT_LIB="$ROOT/scripts/lib/vault-access.sh" \
+    bash "$ROOT/scripts/audit-seal-daily.sh"
+}
+seal_metric() { awk -v name="$1" '$1 == name {print $2}' "$METRICS/swirl_cloud_audit_seal.prom"; }
+seal_run > /dev/null || fail 'A nightly seal fails'
+sealed="$(find "$STATE/seals" -mindepth 1 -maxdepth 1 -type d -name '20*' | head -1)"
+[[ -s "$sealed/MANIFEST.json.sig" ]] || fail 'The seal is not signed'
+python3 "$ROOT/scripts/audit-seal.py" verify --output-dir "$STATE/seals" --allowed-signers "$EVIDENCE/allowed_signers" | grep -q 'intact and signed' || \
+  fail 'The seal does not verify with allowed_signers'
+[[ "$(seal_metric swirl_cloud_audit_seal_last_run_exit_code)" == 0 && -n "$(seal_metric swirl_cloud_audit_seal_last_success_timestamp_seconds)" ]] || \
+  fail 'The seal run is not recorded as a success'
+[[ -z "$(private_keys_on_disk)" ]] || fail 'The seal run left a private key on disk'
+pgrep -f "ssh-agent -s -a $STATE/tmp" >/dev/null && fail 'The seal ssh-agent outlives the run'
+seal_success="$(seal_metric swirl_cloud_audit_seal_last_success_timestamp_seconds)"
+# A changed seal fails the run's own check and keeps the last success.
+sleep 1
+chmod u+w "$sealed" "$sealed"/*; echo tampered >> "$sealed/identity.ndjson.gz"
+if seal_run >/dev/null 2>&1; then fail 'A tampered chain passes the nightly check'; fi
+[[ "$(seal_metric swirl_cloud_audit_seal_last_run_exit_code)" != 0 ]] || fail 'A failed seal run is recorded as a success'
+[[ "$(seal_metric swirl_cloud_audit_seal_last_success_timestamp_seconds)" == "$seal_success" ]] || fail 'A failed seal run moves the last success'
 
 # The timer runs monthly, catches up after downtime, and the service may write only its outputs.
 timer="$ROOT/config/host/swirl-cloud-evidence-pack.timer" service="$ROOT/config/host/swirl-cloud-evidence-pack.service"

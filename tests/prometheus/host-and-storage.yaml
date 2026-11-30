@@ -1,0 +1,205 @@
+# promtool unit test for the filesystem, volume, Vault, host security and backup
+# alerts, run by validate-manifests.py against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # n1's / has 15 % free, its /var 5 %; a tmpfs and n2's large /data are fine.
+      - series: 'node_filesystem_size_bytes{instance="n1",mountpoint="/",fstype="ext4"}'
+        values: '100000000000x60'
+      - series: 'node_filesystem_avail_bytes{instance="n1",mountpoint="/",fstype="ext4"}'
+        values: '15000000000x60'
+      - series: 'node_filesystem_size_bytes{instance="n1",mountpoint="/var",fstype="ext4"}'
+        values: '100000000000x60'
+      - series: 'node_filesystem_avail_bytes{instance="n1",mountpoint="/var",fstype="ext4"}'
+        values: '5000000000x60'
+      - series: 'node_filesystem_size_bytes{instance="n1",mountpoint="/run",fstype="tmpfs"}'
+        values: '1000000000x60'
+      - series: 'node_filesystem_avail_bytes{instance="n1",mountpoint="/run",fstype="tmpfs"}'
+        values: '0x60'
+      - series: 'node_filesystem_size_bytes{instance="n2",mountpoint="/data",fstype="xfs"}'
+        values: '1000000000000x60'
+      - series: 'node_filesystem_avail_bytes{instance="n2",mountpoint="/data",fstype="xfs"}'
+        values: '500000000000x60'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"NodeFilesystemSpace.*|NodeMaintenanceHeadroomLow"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NodeFilesystemSpaceLow",alertstate="firing",severity="warning",owner="platform",instance="n1",mountpoint="/",fstype="ext4"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NodeFilesystemSpaceLow",alertstate="firing",severity="warning",owner="platform",instance="n1",mountpoint="/var",fstype="ext4"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NodeFilesystemSpaceCritical",alertstate="firing",severity="critical",owner="platform",instance="n1",mountpoint="/var",fstype="ext4"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NodeMaintenanceHeadroomLow",alertstate="firing",severity="warning",owner="platform",instance="n1",mountpoint="/",fstype="ext4"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NodeMaintenanceHeadroomLow",alertstate="firing",severity="warning",owner="platform",instance="n1",mountpoint="/var",fstype="ext4"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # n1's / loses 100 MB a minute from 25 GB; n2's /data stays at 25 %.
+      - series: 'node_filesystem_size_bytes{instance="n1",mountpoint="/",fstype="ext4"}'
+        values: '100000000000x120'
+      - series: 'node_filesystem_avail_bytes{instance="n1",mountpoint="/",fstype="ext4"}'
+        values: '25000000000-100000000x120'
+      - series: 'node_filesystem_size_bytes{instance="n2",mountpoint="/data",fstype="xfs"}'
+        values: '1000000000000x120'
+      - series: 'node_filesystem_avail_bytes{instance="n2",mountpoint="/data",fstype="xfs"}'
+        values: '250000000000x120'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="NodeFilesystemFillingWithinDay"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NodeFilesystemFillingWithinDay",alertstate="firing",severity="warning",owner="platform",instance="n1",mountpoint="/",fstype="ext4"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # An application volume at 5 % (Low and Critical, owned by the application),
+      # a platform volume at 15 %, one losing space fast at 25 %, one with room.
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="apps",persistentvolumeclaim="shop-data"}'
+        values: '10000000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="apps",persistentvolumeclaim="shop-data"}'
+        values: '500000000x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="infra",persistentvolumeclaim="data-postgres-0"}'
+        values: '10000000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="infra",persistentvolumeclaim="data-postgres-0"}'
+        values: '1500000000x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="infra",persistentvolumeclaim="elasticsearch-data"}'
+        values: '100000000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="infra",persistentvolumeclaim="elasticsearch-data"}'
+        values: '25000000000-100000000x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="apps-int",persistentvolumeclaim="roomy"}'
+        values: '10000000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="apps-int",persistentvolumeclaim="roomy"}'
+        values: '9000000000x120'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"PersistentVolume.*"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PersistentVolumeSpaceLow",alertstate="firing",severity="warning",owner="application",namespace="apps",persistentvolumeclaim="shop-data"}'
+            value: 1
+          - labels: 'ALERTS{alertname="PersistentVolumeSpaceCritical",alertstate="firing",severity="critical",owner="application",namespace="apps",persistentvolumeclaim="shop-data"}'
+            value: 1
+          - labels: 'ALERTS{alertname="PersistentVolumeSpaceLow",alertstate="firing",severity="warning",owner="platform",namespace="infra",persistentvolumeclaim="data-postgres-0"}'
+            value: 1
+          - labels: 'ALERTS{alertname="PersistentVolumeFillingWithinDay",alertstate="firing",severity="warning",owner="platform",namespace="infra",persistentvolumeclaim="elasticsearch-data"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # Vault sealed; its audit device failing once; the unseal timer last ran at 0.
+      - series: 'vault_core_unsealed{instance="vault-0"}'
+        values: '0x30'
+      - series: 'vault_core_unsealed{instance="vault-1"}'
+        values: '1x30'
+      - series: 'vault_audit_log_request_failure{instance="vault-0"}'
+        values: '0x5 1x25'
+      - series: 'vault_audit_log_response_failure{instance="vault-1"}'
+        values: '0x30'
+      - series: 'swirl_cloud_systemd_unit_last_run_timestamp_seconds{instance="cp1",unit="swirl-cloud-vault-unseal.service"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Vault.*"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="VaultSealed",alertstate="firing",severity="critical",owner="platform",instance="vault-0"}'
+            value: 1
+          - labels: 'ALERTS{alertname="VaultAuditDeviceFailing",alertstate="firing",severity="critical",owner="security",instance="vault-0"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing", alertname="VaultUnsealTimerStopped"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="VaultUnsealTimerStopped",alertstate="firing",severity="warning",owner="platform",instance="cp1",unit="swirl-cloud-vault-unseal.service"}'
+            value: 1
+      # The failure is more than ten minutes old.
+      - expr: ALERTS{alertstate="firing", alertname="VaultAuditDeviceFailing"}
+        eval_time: 25m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      # cp1: firewall off, CrowdSec down, two bans a minute; cp2: healthy but its metrics stopped at 0.
+      - series: 'swirl_cloud_host_firewall_active{instance="cp1"}'
+        values: '0x60'
+      - series: 'swirl_cloud_host_firewall_active{instance="cp2"}'
+        values: '1x60'
+      - series: 'swirl_cloud_intrusion_service_up{instance="cp1",service="crowdsec"}'
+        values: '0x60'
+      - series: 'swirl_cloud_intrusion_service_up{instance="cp1",service="fail2ban"}'
+        values: '1x60'
+      - series: 'swirl_cloud_fail2ban_banned_total{instance="cp1",jail="sshd"}'
+        values: '0+2x60'
+      - series: 'swirl_cloud_fail2ban_banned_total{instance="cp2",jail="sshd"}'
+        values: '0+0x60'
+      - series: 'swirl_cloud_intrusion_metrics_timestamp_seconds{instance="cp1"}'
+        values: '0+60x60'
+      - series: 'swirl_cloud_intrusion_metrics_timestamp_seconds{instance="cp2"}'
+        values: '0x60'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Host(Firewall|Intrusion|BruteForce).*"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFirewallDisabled",alertstate="firing",severity="critical",owner="security",instance="cp1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostIntrusionPreventionDown",alertstate="firing",severity="critical",owner="security",instance="cp1",service="crowdsec"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostBruteForceWave",alertstate="firing",severity="warning",owner="security",instance="cp1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostIntrusionMetricsStale",alertstate="firing",severity="warning",owner="security",instance="cp2"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # cp1's last Lynis run failed; cp2 last succeeded 36 days before; cp3 is fine.
+      - series: 'swirl_cloud_lynis_last_run_exit_code{instance="cp1"}'
+        values: '1x10'
+      - series: 'swirl_cloud_lynis_last_success_timestamp_seconds{instance="cp1"}'
+        values: '-86400x10'
+      - series: 'swirl_cloud_lynis_last_run_exit_code{instance="cp2"}'
+        values: '0x10'
+      - series: 'swirl_cloud_lynis_last_success_timestamp_seconds{instance="cp2"}'
+        values: '-3110400x10'
+      - series: 'swirl_cloud_lynis_last_run_exit_code{instance="cp3"}'
+        values: '0x10'
+      - series: 'swirl_cloud_lynis_last_success_timestamp_seconds{instance="cp3"}'
+        values: '-86400x10'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Lynis.*"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="LynisAuditFailed",alertstate="firing",severity="warning",owner="security",instance="cp1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="LynisAuditMissing",alertstate="firing",severity="warning",owner="security",instance="cp2"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # The dump is 8 h 20 min old and the nightly backup 37 h; the verification
+      # job failed; cp1 has waited eight days for a reboot, cp2 one day.
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{instance="cp1",unit="swirl-cloud-postgres-dump.service"}'
+        values: '-30000x30'
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{instance="cp1",unit="swirl-cloud-k3s-backup.service"}'
+        values: '-133200x30'
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{instance="cp1",unit="swirl-cloud-k3s-backup-verify.service"}'
+        values: '-3600x30'
+      - series: 'swirl_cloud_systemd_unit_last_run_success{instance="cp1",unit="swirl-cloud-k3s-backup-verify.service"}'
+        values: '0x30'
+      - series: 'swirl_cloud_systemd_unit_last_run_success{instance="cp1",unit="swirl-cloud-k3s-backup.service"}'
+        values: '1x30'
+      - series: 'swirl_cloud_reboot_required{instance="cp1"}'
+        values: '1x30'
+      - series: 'swirl_cloud_reboot_required_since_timestamp_seconds{instance="cp1"}'
+        values: '-691200x30'
+      - series: 'swirl_cloud_reboot_required{instance="cp2"}'
+        values: '1x30'
+      - series: 'swirl_cloud_reboot_required_since_timestamp_seconds{instance="cp2"}'
+        values: '-86400x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"PostgresDumpMissing|K3sRecoveryBackupMissing|NodeRebootRequired|HostMaintenanceServiceFailed"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresDumpMissing",alertstate="firing",severity="warning",owner="platform",instance="cp1",unit="swirl-cloud-postgres-dump.service"}'
+            value: 1
+          - labels: 'ALERTS{alertname="K3sRecoveryBackupMissing",alertstate="firing",severity="critical",owner="platform",instance="cp1",unit="swirl-cloud-k3s-backup.service"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NodeRebootRequired",alertstate="firing",severity="warning",owner="platform",instance="cp1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostMaintenanceServiceFailed",alertstate="firing",severity="critical",owner="platform",instance="cp1",unit="swirl-cloud-k3s-backup-verify.service"}'
+            value: 1
