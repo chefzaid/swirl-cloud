@@ -144,6 +144,92 @@ class ApplicationClusterSafety(unittest.TestCase):
         service = registration.service_boundary(context)
         self.assertIn("object.spec.type == 'ClusterIP'", service[0]["spec"]["validations"][0]["expression"])
 
+    def test_environment_policies_refuse_what_they_say(self):
+        """The generated ingress, service and middleware policies, run on
+        sample objects (tests/cel_subset.py)."""
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cel_subset import admit
+        prod = environment_context(self.inventory, "prod")
+        integration = environment_context(self.inventory, "int")
+
+        def ingress(*hosts, secret=None, tls_hosts=None, **extra):
+            spec = {"rules": [{"host": host, "http": {"paths": []}} for host in hosts],
+                    "tls": [{"secretName": secret, "hosts": list(hosts if tls_hosts is None else tls_hosts)}], **extra}
+            if secret is None:
+                spec["tls"][0].pop("secretName")
+            return {"kind": "Ingress", "metadata": {"name": "web", "namespace": "apps"}, "spec": spec}
+
+        policy = registration.ingress_boundary(prod)[0]
+        secret = prod["tlsSecretName"]
+        central = uses_central_tls(prod)
+        tls = None if central else secret
+        self.assertTrue(admit(policy, ingress("shop.example.com", secret=tls))[0])
+        self.assertTrue(admit(policy, ingress("example.com", secret=tls))[0])
+        # Every hostname the platform serves is reserved in prod.
+        for platform_host in ("gitlab.example.com", "keycloak.example.com", "vault.example.com", "registry.example.com",
+                              "argocd.example.com", "int.example.com", "uat.example.com", "www.example.com"):
+            with self.subTest(platform_host):
+                allowed, message = admit(policy, ingress(platform_host, secret=tls))
+                self.assertFalse(allowed)
+                self.assertIn("platform hostnames", message)
+        for name, refused in {
+                "another zone": ingress("shop.example.org", secret=tls),
+                "a deeper name": ingress("a.shop.example.com", secret=tls),
+                "a look-alike zone": ingress("shop.example.com.evil.example", secret=tls),
+                "upper case": ingress("Shop.example.com", secret=tls),
+                "a rule without a host": {"kind": "Ingress", "spec": {"rules": [{"http": {}}], "tls": [{"hosts": []}]}},
+                "a default backend": ingress("shop.example.com", secret=tls, defaultBackend={"service": {"name": "x"}}),
+                "no TLS": {"kind": "Ingress", "spec": {"rules": [{"host": "shop.example.com"}]}},
+                "a TLS host without a rule": ingress("shop.example.com", secret=tls, tls_hosts=["other.example.com"]),
+                "TLS without hosts": ingress("shop.example.com", secret=tls, tls_hosts=[]),
+                "another certificate": ingress("shop.example.com", secret="stolen-tls")}.items():
+            with self.subTest(name):
+                self.assertFalse(admit(policy, refused)[0])
+        # int's hosts live under its own zone; prod's names are not int's.
+        int_policy = registration.ingress_boundary(integration)[0]
+        int_tls = None if uses_central_tls(integration) else integration["tlsSecretName"]
+        self.assertTrue(admit(int_policy, ingress("shop." + integration["domain"], secret=int_tls))[0])
+        self.assertFalse(admit(int_policy, ingress("shop.example.com", secret=int_tls))[0])
+
+        service = registration.service_boundary(prod)[0]
+        base = {"kind": "Service", "spec": {"selector": {"app": "shop"}, "ports": [{"port": 80}]}}
+        self.assertTrue(admit(service, base)[0])
+        self.assertTrue(admit(service, {"spec": {**base["spec"], "type": "ClusterIP"}})[0])
+        for name, spec in {"NodePort": {"type": "NodePort"}, "LoadBalancer": {"type": "LoadBalancer"},
+                           "ExternalName": {"type": "ExternalName", "externalName": "postgres.infra.svc.cluster.local"},
+                           "external IPs": {"externalIPs": ["203.0.113.5"]}, "a load balancer IP": {"loadBalancerIP": "203.0.113.5"},
+                           "no selector (hand-written endpoints)": {"selector": {}}}.items():
+            with self.subTest(name):
+                self.assertFalse(admit(service, {"spec": {**base["spec"], **spec}})[0])
+        self.assertFalse(admit(service, {"spec": {"ports": [{"port": 80}]}})[0])
+
+        middleware = registration.middleware_boundary(prod)[0]
+        self.assertTrue(admit(middleware, {"spec": {"headers": {"customResponseHeaders": {"X-Frame-Options": "DENY"}}}})[0])
+        self.assertTrue(admit(middleware, {"spec": {"stripPrefix": {"prefixes": ["/api"]}}})[0])
+        for name, spec in {"forwardAuth": {"forwardAuth": {"address": "http://vault.infra:8200"}},
+                           "errors": {"errors": {"service": {"name": "x"}}}, "a plugin": {"plugin": {"any": {}}}}.items():
+            with self.subTest(name):
+                self.assertFalse(admit(middleware, {"spec": spec})[0])
+
+    def test_prod_cannot_claim_any_hostname_the_platform_serves(self):
+        import yaml
+        policy = registration.ingress_boundary(environment_context(self.inventory, "prod"))[0]
+        expression = policy["spec"]["validations"][0]["expression"]
+        reserved = set(json.loads(re.search(r"!\(r\.host in (\[[^\]]*\])\)", expression)[1]))
+        served = set()
+        for path in sorted((ROOT / "k8s").rglob("*.yaml")):
+            if "charts" in path.parts or "templates" in path.parts:
+                continue
+            for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")):
+                if isinstance(document, dict) and document.get("kind") == "Ingress":
+                    served |= {rule["host"] for rule in document["spec"].get("rules", []) if "host" in rule}
+                elif isinstance(document, dict) and document.get("kind") == "IngressRoute":
+                    for route in document["spec"].get("routes", []):
+                        served |= set(re.findall(r"Host\(`([^`]+)`\)", route.get("match", "")))
+        served = {host.replace("__PUBLIC_DOMAIN__", "example.com") for host in served}
+        self.assertGreater(len(served), 10)
+        self.assertEqual(served - reserved, set(), "add the label to DEFAULT_CLOUDFLARE_HOST_LABELS in config/platform.env")
+
     def test_remote_origin_hsts_keeps_the_deployed_zone_setting(self):
         default = int(re.search(r"^DEFAULT_CLOUDFLARE_HSTS_MAX_AGE=(\d+)$", (ROOT / "config/platform.env").read_text(), re.M)[1])
         platform, target = Mock(), Mock()

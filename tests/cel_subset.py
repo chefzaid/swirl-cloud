@@ -4,7 +4,7 @@ Kubernetes API server.
 
 Supported: string, integer, boolean and null literals; lists; `object`,
 `oldObject`, `request` and `variables`; field access, indexing and `in`;
-`! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; the list macros
+`! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; `dyn(x)`; the list macros
 `all exists filter map` and `join`; and the string
 methods `lowerAscii startsWith endsWith contains matches substring`. Anything
 else raises CelError, as does reading a missing field, like CEL itself. The
@@ -200,12 +200,16 @@ def evaluate(node, scope):
         name, arguments = node[1], node[2]
         if name == "has":
             (target,) = arguments
+            if target[0] == "field" and target[1][0] == "function" and target[1][1] == "dyn":
+                target = ("field", target[1][2][0], target[2])
             if target[0] != "field":
                 raise CelError("has() needs a field selection")
             parent = evaluate(target[1], scope)
             return isinstance(parent, dict) and target[2] in parent
         if name == "size":
             return len(evaluate(arguments[0], scope))
+        if name == "dyn":
+            return evaluate(arguments[0], scope)
         raise CelError(f"unsupported function {name}")
     if kind == "call":
         target, name = evaluate(node[1], scope), node[2]
