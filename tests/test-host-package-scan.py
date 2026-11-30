@@ -2,7 +2,9 @@
 """Guards for the server package scan, run with a fake trivy: a working scan
 writes each finding once with its success and time; a failed scan keeps the
 previous findings and their time and reports the failure; the K3s binaries are
-scanned as libraries; the platform-reports snapshot tracks the findings."""
+scanned as libraries; the platform-reports snapshot tracks the findings; and
+the Trivy server's database age is read from its /version answer and kept when
+the server cannot be reached."""
 import os
 from pathlib import Path
 import shutil
@@ -28,15 +30,27 @@ FAKE_TRIVY = textwrap.dedent(f"""\
     """)
 
 
+# The Trivy server's /version answer (pkg/rpc/server/listen.go, v0.76.2).
+VERSION = ('{"Version":"0.76.2","VulnerabilityDB":{"Version":2,"NextUpdate":"2026-11-30T12:11:37.696263532Z",'
+           '"UpdatedAt":"2026-11-30T06:11:37.696263932Z","DownloadedAt":"2026-11-30T07:01:41.239158Z"}}')
+FAKE_WGET = textwrap.dedent("""\
+    #!/bin/sh
+    echo "wget $*" >> "$CALLS"
+    [ "$WGET_FAIL" = true ] && exit 1
+    printf '%s\\n' "$VERSION_ANSWER"
+    """)
+
+
 def scan_script():
     documents = [document for document in yaml.safe_load_all((ROOT / "k8s/platform/host-package-scan.yaml").read_text()) if document]
     return next(document for document in documents if document["kind"] == "ConfigMap")["data"]["scan.sh"]
 
 
 class HostPackageScan(unittest.TestCase):
-    def run_scan(self, directory, fail=False):
+    def run_scan(self, directory, fail=False, answer=VERSION, wget_fail=False):
         env = dict(os.environ, PATH=f"{directory / 'bin'}:{os.environ['PATH']}", CALLS=str(directory / "calls"),
                    TRIVY_FAIL="true" if fail else "false", HOST_ROOT=str(directory / "host"),
+                   VERSION_ANSWER=answer, WGET_FAIL="true" if wget_fail else "false",
                    TEXTFILE_DIR=str(directory / "textfile"), TMPDIR=str(directory / "work"), SCAN_ONCE="true",
                    TRIVY_SERVER="http://trivy:4954", TEMPLATE="/dev/null")
         result = subprocess.run(["sh", str(directory / "scan.sh")], env=env, capture_output=True, text=True, timeout=60)
@@ -46,19 +60,14 @@ class HostPackageScan(unittest.TestCase):
     def test_scan_writes_findings_once_and_keeps_them_when_a_scan_fails(self):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
-            for sub in ("bin", "textfile", "work", "host/usr/local/bin", "host/var/lib/rancher/k3s/data/current/bin"):
-                (directory / sub).mkdir(parents=True)
-            trivy = directory / "bin/trivy"
-            trivy.write_text(FAKE_TRIVY)
-            trivy.chmod(trivy.stat().st_mode | stat.S_IEXEC)
-            (directory / "scan.sh").write_text(scan_script())
+            self.prepare(directory)
 
             first = self.run_scan(directory)
             self.assertEqual(first.count(FINDING), 1)
             self.assertEqual(first.count(BINARY), 1)
             self.assertIn("swirl_cloud_host_vulnerability_scan_success 1", first)
             stamp = next(line for line in first.splitlines() if line.startswith("swirl_cloud_host_vulnerability_scan_timestamp_seconds"))
-            calls = (directory / "calls").read_text().splitlines()
+            calls = [line for line in (directory / "calls").read_text().splitlines() if not line.startswith("wget ")]
             self.assertEqual(len(calls), 3)
             self.assertIn("--ignore-unfixed", calls[0])
             self.assertIn(f"{directory}/host/var/lib/longhorn", calls[0])
@@ -70,6 +79,38 @@ class HostPackageScan(unittest.TestCase):
             self.assertIn(FINDING, second)
             self.assertIn(stamp, second)
             self.assertEqual(list((directory / "textfile").glob(".swirl*")), [])
+
+    def prepare(self, directory):
+        for sub in ("bin", "textfile", "work", "host/usr/local/bin", "host/var/lib/rancher/k3s/data/current/bin"):
+            (directory / sub).mkdir(parents=True, exist_ok=True)
+        for name, body in (("trivy", FAKE_TRIVY), ("wget", FAKE_WGET)):
+            tool = directory / "bin" / name
+            tool.write_text(body)
+            tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+        (directory / "scan.sh").write_text(scan_script())
+
+    def test_the_trivy_databases_age_is_recorded_and_kept(self):
+        line = "swirl_cloud_trivy_database_updated_timestamp_seconds "
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            self.prepare(directory)
+            first = self.run_scan(directory)
+            # 2026-11-30T06:11:37Z, from UpdatedAt (not NextUpdate or DownloadedAt).
+            self.assertIn(line + "1796019097\n", first)
+            self.assertIn("wget -q -T 20 -O - http://trivy:4954/version", (directory / "calls").read_text())
+            # The server cannot be reached: the last reading stays.
+            self.assertIn(line + "1796019097\n", self.run_scan(directory, wget_fail=True))
+            # An answer in another shape is not misread.
+            for answer in ('{"Version":"0.77.0","VulnerabilityDB":{"UpdatedAt":"2026-11-30T06:11:37+02:00"}}',
+                           '{"Version":"0.77.0"}', "not json", ""):
+                with self.subTest(answer):
+                    fresh = Path(name) / ("fresh-" + str(abs(hash(answer))))
+                    self.prepare(fresh)
+                    self.assertNotIn(line, self.run_scan(fresh, answer=answer))
+            # Without seconds' fractions it reads the same.
+            plain = Path(name) / "plain"
+            self.prepare(plain)
+            self.assertIn(line + "1796019097\n", self.run_scan(plain, answer=VERSION.replace(".696263932Z", "Z")))
 
     def test_reports_track_server_findings_as_images(self):
         reports = (ROOT / "k8s/platform/platform-reports.yaml").read_text()

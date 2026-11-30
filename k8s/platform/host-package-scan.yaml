@@ -6,7 +6,9 @@
 # swirl_cloud:host_vulnerability_id turns them into the image x vulnerability
 # shape the hourly platform-reports snapshot tracks, as image host/<node>, so
 # they get the same deadlines, Platform Report lines and --vulnerability-report
-# rows as container images. Runbook: docs/guides/alert-runbooks.md#hostpackagescanfailing.
+# rows as container images. Each run also records the age of the Trivy server's
+# vulnerability database (TrivyDatabaseStale). Runbooks:
+# docs/guides/alert-runbooks.md#hostpackagescanfailing and #trivydatabasestale.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -31,6 +33,17 @@ data:
         var/lib/docker var/log var/backups var/lib/swirl-cloud; do
       skip="${skip:+$skip,}$root/$dir"
     done
+    # The Trivy server's vulnerability database: when it was built (UpdatedAt,
+    # UTC), from its unauthenticated /version endpoint. A server that stops
+    # updating keeps scanning without error and finds nothing new.
+    database_updated() {
+      wget -q -T 20 -O - "$TRIVY_SERVER/version" 2>/dev/null |
+        sed -n 's/.*"VulnerabilityDB":{[^}]*"UpdatedAt":"\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\)\(\.[0-9]*\)\{0,1\}Z".*/\1/p' |
+        awk -F '[-T:]' 'NF == 6 { y = $1; m = $2; if (m <= 2) { y--; m += 12 }
+          era = int(y / 400); yoe = y - era * 400; doy = int((153 * (m - 3) + 2) / 5) + $3 - 1
+          days = era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy - 719468
+          printf "%d\n", days * 86400 + $4 * 3600 + $5 * 60 + $6; exit }'
+    }
     scan() {
       trivy rootfs --server "$TRIVY_SERVER" --cache-dir "$work/trivy" --quiet --timeout 20m \
         --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
@@ -39,6 +52,8 @@ data:
     while true; do
       body="$work/findings.prom"
       success=1
+      database="$(database_updated)"
+      [ -n "$database" ] || database="$(sed -n 's/^swirl_cloud_trivy_database_updated_timestamp_seconds //p' "$out" 2>/dev/null)"
       scan --pkg-types os --skip-dirs "$skip" "$root" > "$body" || success=0
       for dir in "$root/usr/local/bin" "$root/var/lib/rancher/k3s/data/current/bin"; do
         if [ "$success" = 1 ] && [ -d "$dir" ]; then
@@ -66,6 +81,11 @@ data:
           echo "# HELP swirl_cloud_host_vulnerability_scan_timestamp_seconds When the last successful scan finished."
           echo "# TYPE swirl_cloud_host_vulnerability_scan_timestamp_seconds gauge"
           echo "swirl_cloud_host_vulnerability_scan_timestamp_seconds $stamp"
+        fi
+        if [ -n "$database" ]; then
+          echo "# HELP swirl_cloud_trivy_database_updated_timestamp_seconds When the Trivy server's vulnerability database was built."
+          echo "# TYPE swirl_cloud_trivy_database_updated_timestamp_seconds gauge"
+          echo "swirl_cloud_trivy_database_updated_timestamp_seconds $database"
         fi
       } > "$tmp"
       chmod 0644 "$tmp"

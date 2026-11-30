@@ -670,6 +670,22 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#hostpackagescanfailing
           summary: A server's packages are not being scanned
           description: 'The package scan on {{ $labels.node }} failed or has not finished for two days, so new vulnerabilities in its packages, kernel or K3s go unseen.'
+      # A Trivy server whose database stops updating keeps scanning without an
+      # error and finds nothing new. The database is rebuilt every few hours;
+      # the package scan reads its age once a day on every server.
+      - alert: TrivyDatabaseStale
+        expr: |
+          time() - max(swirl_cloud_trivy_database_updated_timestamp_seconds) > 259200
+          or (absent(swirl_cloud_trivy_database_updated_timestamp_seconds)
+              and on () count(swirl_cloud_host_vulnerability_scan_success == 1) > 0)
+        for: 2h
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#trivydatabasestale
+          summary: Trivy's vulnerability database is out of date
+          description: 'The Trivy server has not updated its vulnerability database for three days, or its age cannot be read, so scans miss every vulnerability published since.'
       - alert: HostFirewallDisabled
         expr: swirl_cloud_host_firewall_active == 0
         for: 5m

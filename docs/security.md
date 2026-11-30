@@ -468,7 +468,10 @@ counts and `--vulnerability-report` rows; an exception names the node as its
 image. A package that unattended upgrades hold back, or a kernel waiting for a
 reboot, stays listed until the server runs the fixed version. Findings drop out
 three days after the last successful scan, and `HostPackageScanFailing` warns
-after two days without one.
+after two days without one. Each scan also reads the Trivy server's database
+age, and `TrivyDatabaseStale` warns when the database is three days old: a
+server that stops updating keeps scanning without an error and finds nothing
+new, for images and servers alike.
 
 When an advisory names a package, `./install.sh --vulnerability-report --package
 log4j-core` lists every running workload whose image contains it, with its

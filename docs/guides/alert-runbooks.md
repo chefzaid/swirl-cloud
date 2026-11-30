@@ -442,6 +442,26 @@ usual causes are the Trivy server (`kubectl -n trivy-system get pods -l
 app.kubernetes.io/name=trivy-server`) or a pod that cannot start on that server.
 Deleting the pod scans again at once.
 
+### TrivyDatabaseStale
+
+The Trivy server's vulnerability database was built more than three days ago,
+so scans keep running without an error but miss everything published since.
+The package scan reads the database's age once a day on every server, from the
+server's `/version` answer. Look at the database the server holds and its log:
+
+```bash
+kubectl -n host-agents exec ds/host-package-scan -- wget -qO- http://trivy-service.trivy-system.svc.cluster.local:4954/version
+kubectl -n trivy-system logs statefulset/trivy-server --tail=50
+```
+
+The server downloads the database from its registry (`ghcr.io` unless the
+installation mirrors it); a refused or failing download shows in its log.
+Restart it to download again: `kubectl -n trivy-system rollout restart statefulset/trivy-server`.
+If scans work but no age is read (the alert fires with
+`swirl_cloud_trivy_database_updated_timestamp_seconds` absent), the server's
+answer changed shape: compare it with `database_updated` in
+[host-package-scan.yaml](../../k8s/platform/host-package-scan.yaml).
+
 ### HostFirewallDisabled
 
 UFW is inactive or INPUT is not default-deny, so listening ports may be public.
