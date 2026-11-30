@@ -492,6 +492,14 @@ def main():
     inventory = load_inventory(args.config, allow_partial=True)
     if args.output_values and not args.prepare_auth:
         raise ServiceError("--output-values belongs to --prepare-auth")
+    # Checked before Vault, PostgreSQL, Redis or Kafka changes.
+    if args.output_values and (args.output_values.exists() or args.output_values.is_symlink()):
+        raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
+    for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
+        if seconds is not None and seconds <= 0:
+            raise ServiceError(f"{option} must be a positive number of seconds")
+    if args.field_encryption and not SERVICE_ACCOUNT.fullmatch(args.field_encryption):
+        raise ServiceError("Field encryption needs a valid service account and namespace")
     if args.environment and args.environment not in inventory["environments"]:
         raise ServiceError("The selected application environment is not registered")
     installed = kubectl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json").get("data", {})

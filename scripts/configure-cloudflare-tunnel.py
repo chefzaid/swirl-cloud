@@ -149,6 +149,10 @@ def main():
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     if not token:
         parser.error("set CLOUDFLARE_API_TOKEN (Account Cloudflare Tunnel Edit, Zone Read)")
+    # The namespace the token goes to must exist before Cloudflare changes.
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", args.namespace):
+        parser.error("--namespace must be a Kubernetes namespace name")
+    kubectl("get", "namespace", args.namespace, "-o", "json")
     nodes = kubectl("get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", "json")["items"]
     ready = [node for node in nodes if any(c["type"] == "Ready" and c["status"] == "True"
              for c in node.get("status", {}).get("conditions", []))]

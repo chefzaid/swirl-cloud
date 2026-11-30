@@ -475,7 +475,10 @@ def helm_foundation(target, context, hsts_max_age):
              "--version", versions["DEFAULT_TRAEFIK_CHART_VERSION"], "--values", path, "--wait", "--timeout", "300s"], timeout=360)
 
 
-def tls_secret(target, context, cert, key):
+def tls_material(target, context, cert, key):
+    """The ingress certificate's Secret data, after checking it is valid for a day,
+    names the environment, matches its key and, for shared TLS, the platform's.
+    Reads only."""
     certificate = Path(cert).read_bytes()
     private_key = Path(key).read_bytes()
     run(["openssl", "x509", "-in", cert, "-noout", "-checkend", "86400"])
@@ -488,6 +491,28 @@ def tls_secret(target, context, cert, key):
         existing = target.get("secret", context["tlsSecretName"], "infra", optional=True)
         if not existing or any(existing.get("data", {}).get(key) != value for key, value in data.items()):
             raise ValueError("Shared TLS is platform-owned; supplied certificate must match the existing platform certificate")
+    return data
+
+
+def check_inputs(args, context, services, target):
+    """Every supplied file and option, checked before either cluster changes: the
+    certificate pair, the Vault CA and the Vault token."""
+    if bool(args.tls_cert) != bool(args.tls_key):
+        raise ValueError("Supply both --tls-cert and --tls-key")
+    if args.tls_cert:
+        tls_material(target, context, args.tls_cert, args.tls_key)
+    if args.vault_ca:
+        if not services["vault"].get("caSecretName"):
+            raise ValueError("Set the effective vault.caSecretName when supplying --vault-ca")
+        Path(args.vault_ca).read_bytes()
+    token = private_token_file(args.vault_token_file)
+    if not token or any(c.isspace() for c in token):
+        raise ValueError("Vault token file must contain one nonempty token")
+
+
+def tls_secret(target, context, cert, key):
+    data = tls_material(target, context, cert, key)
+    if uses_central_tls(context):
         return
     for namespace in ([context["namespace"]] if context.get("mode") == "local" else [context["namespace"], "infra"]):
         target.apply(object_("Secret", context["tlsSecretName"], namespace=namespace, type="kubernetes.io/tls", data=data))
@@ -692,6 +717,7 @@ def main():
             annotations = secret["metadata"].get("annotations", {})
             registered[environment] = {"uid": annotations["swirl-cloud.io/cluster-uid"], "caHash": annotations["swirl-cloud.io/ca-sha256"]}
     identity_guard(platform_id, target_id, args.environment, registered, mode=context["mode"])
+    check_inputs(args, context, services, target)
     if local:
         register_local(args, inventory, context, platform, target, target_id)
         return

@@ -479,16 +479,17 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         require(self.state.get("phase") in {"fencing", "fenced", "restoring", "verified"} and not self.state.get("fresh"),
                 "Abort is only safe before cutover; after new writes, plan a reverse migration")
         self.maintenance()
+        # The cluster's checkpoint must be this migration's before the source changes.
+        checkpoint = self.get("configmap", "postgres-ha-state")
+        require(not checkpoint or checkpoint.get("data", {}).get("clusterUid") == self.state["clusterUid"],
+                "A different migration owns postgres-ha-state; inspect it before resuming installation")
         source = self.legacy()
         hba = (self.directory / "source-pg_hba.conf").read_bytes()
         self.tool(source, ["sh", "-ceu", 'umask 077; cat > "$PGDATA/pg_hba.conf.swirl-cloud-ha"; '
                           'mv "$PGDATA/pg_hba.conf.swirl-cloud-ha" "$PGDATA/pg_hba.conf"'], source=True, data=hba)
         self.sql(source, "postgres", "SELECT pg_reload_conf();", True)
         self.record(phase="aborted")
-        checkpoint = self.get("configmap", "postgres-ha-state")
         if checkpoint:
-            require(checkpoint.get("data", {}).get("clusterUid") == self.state["clusterUid"],
-                    "A different migration owns postgres-ha-state; inspect it before resuming installation")
             self.kube("delete", "configmap", "postgres-ha-state", "-n", NAMESPACE)
         print("Original database reconnected. Target remains isolated; no target/PVC/backup was removed.")
 

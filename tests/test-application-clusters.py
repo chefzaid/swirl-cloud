@@ -365,6 +365,35 @@ class ApplicationClusterSafety(unittest.TestCase):
         target.get.assert_called_once_with("secret", "example-com-tls", "infra", optional=True)
         target.apply.assert_not_called()
 
+    def test_inputs_are_checked_before_either_cluster_changes(self):
+        """A certificate without its key, a Vault CA without its Secret name, an
+        expired certificate or an unreadable Vault token is refused by
+        check_inputs, which main runs before its first write to either cluster."""
+        services = effective_services(self.inventory, "int")
+        def args(**values):
+            return SimpleNamespace(**{"tls_cert": None, "tls_key": None, "vault_ca": None, "vault_token_file": "token", **values})
+        target = Mock()
+        with patch.object(registration, "private_token_file", return_value="token-value"):
+            with self.assertRaisesRegex(ValueError, "both --tls-cert and --tls-key"):
+                registration.check_inputs(args(tls_cert="c.pem"), self.context, services, target)
+            without_ca = copy.deepcopy(services)
+            without_ca["vault"].pop("caSecretName", None)
+            with self.assertRaisesRegex(ValueError, "caSecretName"):
+                registration.check_inputs(args(vault_ca="ca.pem"), self.context, without_ca, target)
+            with patch.object(registration, "run", side_effect=subprocess.CalledProcessError(1, "openssl")), \
+                    patch.object(Path, "read_bytes", return_value=b"pem"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    registration.check_inputs(args(tls_cert="c.pem", tls_key="k.pem"), self.context, services, target)
+            registration.check_inputs(args(), self.context, services, target)
+        with patch.object(registration, "private_token_file", side_effect=ValueError("unreadable")):
+            with self.assertRaisesRegex(ValueError, "unreadable"):
+                registration.check_inputs(args(), self.context, services, target)
+        target.apply.assert_not_called()
+        source = (ROOT / "scripts/configure-deployment-environments.py").read_text()
+        main = source[source.index("def main():"):]
+        self.assertLess(main.index("check_inputs("), main.index("register_local("))
+        self.assertLess(main.index("check_inputs("), main.index(".apply("))
+
     def test_mixed_gateway_admits_local_pods_only_to_authenticated_kafka(self):
         mixed = copy.deepcopy(self.inventory)
         local = self.local_inventory()

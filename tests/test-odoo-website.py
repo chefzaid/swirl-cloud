@@ -75,6 +75,18 @@ class OdooWebsite(unittest.TestCase):
         values.update(overrides)
         return SimpleNamespace(**values)
 
+    def test_bad_chat_options_stop_before_the_key_or_vault_changes(self):
+        for extra in (["--timezone", "Europe/Pari"], ["--chat-from", "chat+x@example.test"],
+                      ["--chat-persona", "/nonexistent/persona.json"]):
+            with self.subTest(extra=extra), patch.object(sys, "argv", ["configure-odoo-website.py", "--application", "site",
+                    "--website-origin", ORIGIN, "--rotate", "--notify", "team@example.test", *extra]), \
+                    patch.object(odoo, "kubectl", return_value={"status": {"readyReplicas": 1}}), \
+                    patch.object(odoo, "odoo_shell") as shell, patch.object(odoo, "Services") as services:
+                with self.assertRaises((odoo.ServiceError, OSError)):
+                    odoo.main()
+                shell.assert_not_called()
+                services.assert_not_called()
+
     def test_chat_options_are_validated_before_reaching_odoo(self):
         for overrides in ({"notify": ["not an address"]}, {"reply_sender": ["Team <team@example.test>"]},
                           {"chat_from": "chat+x@example.test"}, {"timezone": "Mars/Olympus"}):

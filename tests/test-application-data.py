@@ -45,6 +45,25 @@ class DataContract(unittest.TestCase):
                 data.main()
             access.assert_not_called()
 
+    def test_bad_options_are_rejected_before_platform_access(self):
+        """A bad timeout, field-encryption service account or an existing values
+        file stops the run before Vault, PostgreSQL, Redis or Kafka change."""
+        with tempfile.TemporaryDirectory() as temp:
+            existing = Path(temp) / "values.yaml"
+            existing.write_text("kept\n")
+            for options, message in ((["--environment", "int", "--statement-timeout", "0"], "--statement-timeout must be positive"),
+                                     (["--environment", "int", "--lock-timeout", "-5"], "--lock-timeout must be positive"),
+                                     (["--environment", "int", "--field-encryption", "My_App"], "valid service account"),
+                                     (["--prepare-auth", "--legacy-clients-migrated", "--output-values", str(existing)], "existing files are never overwritten")):
+                with self.subTest(options=options), \
+                        patch.object(sys, "argv", ["configure-application-data.py", "--config", "public.yaml", *options]), \
+                        patch.object(data, "load_inventory", return_value={"environments": {"int": {}}}), \
+                        patch.object(data, "kubectl") as access:
+                    with self.assertRaisesRegex(data.ServiceError, message.replace("must be positive", "must be a positive")):
+                        data.main()
+                    access.assert_not_called()
+            self.assertEqual(existing.read_text(), "kept\n")
+
     def test_installer_reruns_preserve_shared_auth_without_enabling_ha(self):
         supplied = yaml.safe_load((ROOT / "config/application-data-values.yaml").read_text())
         first = ha_profile.resolve({}, {}, "", supplied=supplied)

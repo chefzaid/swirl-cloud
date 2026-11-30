@@ -105,6 +105,22 @@ class Safety(unittest.TestCase):
                     migration.fresh()
                 apply.assert_not_called()
 
+    def test_changing_actions_need_reviewed_values_before_any_change(self):
+        """Without --desired-values, or with unreadable ones, nothing is recorded or
+        published: the journal and the ConfigMap would block the installer."""
+        for action in ("prepare", "migrate", "fresh"):
+            for desired in (None, "missing.yaml"):
+                with self.subTest(action=action, desired=desired), tempfile.TemporaryDirectory() as directory, \
+                        patch.object(sys, "argv", ["configure-kafka-ha.py", action, "--state-dir", directory, "--maintenance",
+                                                   "--backup-confirmed", *(["--desired-values", str(Path(directory) / desired)] if desired else [])]), \
+                        patch.object(HA.Migration, action) as run, patch.object(HA.Migration, "publish") as publish:
+                    with self.assertRaises((RuntimeError, OSError)):
+                        HA.main()
+                    run.assert_not_called()
+                    publish.assert_not_called()
+                    # Only the lock taken on start; no journal or saved state.
+                    self.assertEqual([item.name for item in Path(directory).iterdir()], [".migration.lock"])
+
     def test_feature_upgrade_precedes_removal_of_static_configuration(self):
         migration = HA.Migration(argparse.Namespace(action="verify", state_dir=None, timeout=30))
         migration.state = {"phase": "prepared", "clusterId": CLUSTER_ID}

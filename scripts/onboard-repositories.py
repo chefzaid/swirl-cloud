@@ -300,12 +300,26 @@ class Replicator:
             parent = group["id"]
         return parent
 
-    def import_repository(self, slug, group_id):
+    def check_source(self, slug):
+        """GitHub reads only, before anything is created in GitLab: the repository is
+        writable with Administration permission, its default branch exists and its
+        sync workflow file is absent or the managed one. Returns what the import uses."""
         source = self.github.call("GET", f"repos/{slug}")
         if source.get("archived") or source.get("disabled") or not source.get("permissions", {}).get("admin"):
             raise ReplicationError("GitHub repository must be writable with Administration permission.")
         branch = source["default_branch"]
         self.github.call("GET", f"repos/{slug}/branches/{quote(branch, safe='')}")
+        existing = self.github.call("GET", f"repos/{slug}/contents/{WORKFLOW}?" + urlencode({"ref": branch}), missing=True)
+        current = base64.b64decode(existing["content"]) if existing else b""
+        if existing and current != (ROOT / WORKFLOW).read_bytes():
+            parsed = yaml.load(current, Loader=yaml.BaseLoader)
+            if not isinstance(parsed, dict) or parsed.get("name") != "Sync GitHub and GitLab":
+                raise ReplicationError(f"{WORKFLOW} contains an unmanaged workflow; move it before rerunning.")
+        return source, existing, current
+
+    def import_repository(self, slug, group_id, checked=None):
+        source, existing, current = checked or self.check_source(slug)
+        branch = source["default_branch"]
         path = f"{self.group}/{slug.split('/')[1]}"
         project = self.gitlab.call("GET", f"projects/{quote(path, safe='')}", missing=True)
         if project is None:
@@ -320,13 +334,7 @@ class Replicator:
             raise ReplicationError("Private GitHub source requires a private GitLab destination; fix its visibility first.")
 
         workflow_path = f"repos/{slug}/contents/{WORKFLOW}"
-        existing = self.github.call("GET", workflow_path + "?" + urlencode({"ref": branch}), missing=True)
         template = (ROOT / WORKFLOW).read_bytes()
-        current = base64.b64decode(existing["content"]) if existing else b""
-        if existing and current != template:
-            parsed = yaml.load(current, Loader=yaml.BaseLoader)
-            if not isinstance(parsed, dict) or parsed.get("name") != "Sync GitHub and GitLab":
-                raise ReplicationError(f"{WORKFLOW} contains an unmanaged workflow; move it before rerunning.")
         if current != template:
             # Avoid starting a push workflow before credentials/webhooks exist.
             payload = {"message": "ci: configure bidirectional GitHub and GitLab sync [skip ci]",
@@ -395,13 +403,27 @@ def replicate(repositories, group, public_url):
         user = replicator.github.call("GET", "user")
         if user["login"].lower() != os.environ["GITHUB_USERNAME"].lower():
             raise ReplicationError("GitHub token belongs to a different username; use owner/name for organization repositories.")
-    group_id = None if gitlab_only() else replicator.ensure_group()
-    imported, failures = {}, []
+    imported, failures, checked = {}, [], {}
+    group_id = None
+    if not gitlab_only():
+        # Every GitHub source is checked before the GitLab group or any project is created.
+        errors = (ReplicationError, yaml.YAMLError, OSError, UnicodeError)
+        for slug in repositories:
+            try:
+                checked[slug] = replicator.check_source(slug)
+            except errors as error:
+                print(f"[FAILED] {slug}: {error}", file=sys.stderr, flush=True)
+                failures.append(slug)
+        if not checked:
+            raise ReplicationError("No repository can be imported; fix the reported errors and rerun.")
+        group_id = replicator.ensure_group()
     for slug in repositories:
+        if slug in failures:
+            continue
         print(f"[{'PROJECT' if gitlab_only() else 'IMPORT'}] {slug} -> {group}/{slug.split('/')[1]}", flush=True)
         try:
             imported[slug] = (replicator.existing_project(slug) if gitlab_only()
-                              else replicator.import_repository(slug, group_id))
+                              else replicator.import_repository(slug, group_id, checked[slug]))
         except (ReplicationError, subprocess.CalledProcessError, yaml.YAMLError, OSError, UnicodeError) as error:
             print(f"[FAILED] {slug}: {error}", file=sys.stderr, flush=True)
             failures.append(slug)

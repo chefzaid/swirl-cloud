@@ -126,8 +126,22 @@ def check_reason(parser, reason):
 
 
 def record(now, expires, **fields):
-    elasticsearch("PUT", f"access-grants/_doc/{uuid.uuid4()}?refresh=true", {
+    identifier = str(uuid.uuid4())
+    elasticsearch("PUT", f"access-grants/_doc/{identifier}?refresh=true", {
         "@timestamp": now.isoformat(), "granted_at": now.isoformat(), "expires_at": expires.isoformat(), "state": "active", **fields})
+    return identifier
+
+
+def recorded_membership(realm, user, group, grant_id, now, operator):
+    """Add the membership a recorded grant allows. The record comes first, so the
+    expiry always finds it: a membership added without one would never end. If
+    Keycloak refuses, the record is closed and the error raised."""
+    try:
+        keycloak(realm, user, "add", group)
+    except BaseException:
+        elasticsearch("POST", f"access-grants/_update/{grant_id}?refresh=true",
+                      {"doc": {"state": "failed", "ended_at": now.isoformat(), "ended_by": operator}})
+        raise
 
 
 def describe(grant):
@@ -180,10 +194,10 @@ def main():
             raise SystemExit(f"{args.user} is already a permanent platform administrator.")
         if existing:
             raise SystemExit(f"{args.user} already has an active grant; revoke it first to change it.")
-        keycloak(realm, args.user, "add", ADMIN_GROUP)
         expires = now + timedelta(hours=args.hours)
-        record(now, expires, user=args.user, realm=realm, kind="admin", group=ADMIN_GROUP, reason=args.reason.strip(),
-               requested_by=operator, approved_by=args.approved_by)
+        grant_id = record(now, expires, user=args.user, realm=realm, kind="admin", group=ADMIN_GROUP, reason=args.reason.strip(),
+                          requested_by=operator, approved_by=args.approved_by)
+        recorded_membership(realm, args.user, ADMIN_GROUP, grant_id, now, operator)
         print(f"{args.user} is a platform administrator until {expires:%Y-%m-%d %H:%M} UTC (approved by {args.approved_by}).")
     elif args.command == "grant-role":
         if not ACCESS_GROUP.fullmatch(args.group):
@@ -200,9 +214,9 @@ def main():
             raise SystemExit(f"{args.user} is already a permanent member of {args.group}.")
         if existing:
             raise SystemExit(f"{args.user} already has an active grant for {args.group}; revoke it first to change it.")
-        keycloak(realm, args.user, "add", args.group)
-        record(now, expires, user=args.user, realm=realm, kind="role", group=args.group, reason=args.reason.strip(),
-               requested_by=operator, approved_by=args.approved_by)
+        grant_id = record(now, expires, user=args.user, realm=realm, kind="role", group=args.group, reason=args.reason.strip(),
+                          requested_by=operator, approved_by=args.approved_by)
+        recorded_membership(realm, args.user, args.group, grant_id, now, operator)
         print(f"{args.user} is in {args.group} until {expires - timedelta(days=1):%Y-%m-%d} (end of day UTC, approved by {args.approved_by}).")
     elif args.command == "guest":
         if args.sponsor == args.user:

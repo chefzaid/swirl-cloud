@@ -202,10 +202,22 @@ class Import(unittest.TestCase):
         self.assertNotIn("PUT", [m for m, _, _ in replicator.github.calls])
 
     def test_a_private_source_needs_a_private_destination(self):
-        replicator = self.replicator({("GET", "repos/alice/shop"): self.SOURCE},
+        replicator = self.replicator({("GET", "repos/alice/shop/contents"): None, ("GET", "repos/alice/shop"): self.SOURCE},
                                      {("GET", "projects/acme%2Fapps%2Fshop"): {"id": 7, "visibility": "internal"}})
         with self.assertRaisesRegex(Error, "private GitLab destination"):
             replicator.import_repository("alice/shop", 3)
+
+    def test_sources_are_checked_before_gitlab_changes(self):
+        """A source that cannot be imported is reported before the GitLab group or a
+        project is created; when none can be, GitLab is not touched at all."""
+        archived = {**self.SOURCE, "archived": True}
+        replicator = self.replicator({("GET", "user"): {"login": "alice"}, ("GET", "repos/alice/shop"): archived}, {})
+        with mock.patch.object(onboard, "Replicator", return_value=replicator), environment(**GITHUB), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as errors, \
+                self.assertRaisesRegex(Error, "No repository can be imported"):
+            onboard.replicate(["alice/shop"], "acme/apps", "https://gitlab.example.com")
+        self.assertEqual(replicator.gitlab.calls, [])
+        self.assertIn("[FAILED] alice/shop", errors.getvalue())
 
     def test_the_source_must_be_writable_and_active(self):
         for source in ({**self.SOURCE, "archived": True}, {**self.SOURCE, "permissions": {"push": True}}):

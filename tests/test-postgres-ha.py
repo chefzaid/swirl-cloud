@@ -46,6 +46,22 @@ class SafetyTests(unittest.TestCase):
                 self.migration.state = {"phase": phase}
                 self.migration.abort()
 
+    def test_abort_of_another_migration_changes_nothing(self):
+        """The cluster checkpoint names the owning migration; a stale state
+        directory must not restore its pg_hba.conf onto the source."""
+        self.migration.state = {"phase": "fenced", "clusterUid": "this-migration"}
+        self.migration.maintenance = lambda: None
+        self.migration.get = lambda kind, name=None, *args, **kwargs: {"data": {"clusterUid": "another-migration"}}
+        changes = []
+        self.migration.legacy = lambda: changes.append("legacy") or "source"
+        self.migration.tool = lambda *args, **kwargs: changes.append("tool")
+        self.migration.sql = lambda *args, **kwargs: changes.append("sql")
+        self.migration.kube = lambda *args, **kwargs: changes.append("kube")
+        with self.assertRaisesRegex(RuntimeError, "different migration owns"):
+            self.migration.abort()
+        self.assertEqual(changes, [])
+        self.assertEqual(self.migration.state["phase"], "fenced")
+
     def test_automatic_gitops_must_be_paused(self):
         self.migration.get = lambda *args: {"items": [{"spec": {"syncPolicy": {"automated": {}}}}]}
         with self.assertRaisesRegex(RuntimeError, "Pause automatic sync"):

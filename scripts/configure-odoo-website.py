@@ -298,14 +298,19 @@ def deploy_email_worker(token, chat_from, inbound_url, inbound_secret):
         cloudflare(token, "POST", f"/zones/{zone}/email/routing/rules", rule)
 
 
-def configure_chat(api, services, args, path, stored, version, token):
+def resend_password(api, services, args):
+    """The Resend key Odoo sends chat email with, read from Vault; None without --resend-key-path."""
+    if not args.resend_key_path:
+        return None
+    mail, _ = Services._kv_get(api, services._path(args.resend_key_path))
+    smtp_password = mail.get("RESEND_API_KEY") or None
+    if not smtp_password:
+        raise ServiceError(f"Vault {args.resend_key_path} has no RESEND_API_KEY")
+    return smtp_password
+
+
+def configure_chat(api, path, stored, version, token, args, smtp_password):
     """Apply the chat options to Odoo, keep the inbound secret in Vault and deploy the Email Worker."""
-    smtp_password = None
-    if args.resend_key_path:
-        mail, _ = Services._kv_get(api, services._path(args.resend_key_path))
-        smtp_password = mail.get("RESEND_API_KEY") or None
-        if not smtp_password:
-            raise ServiceError(f"Vault {args.resend_key_path} has no RESEND_API_KEY")
     result = odoo_shell(odoo_program(chat_parameters(args, smtp_password), CHAT_PROGRAM))
     if stored.get("inboundSecret") != result["inboundSecret"]:
         Services._kv_write(api, path, dict(stored, inboundSecret=result["inboundSecret"]), version)
@@ -355,6 +360,9 @@ def main():
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     if args.email_worker and not token:
         raise ServiceError("--email-worker needs CLOUDFLARE_API_TOKEN in the environment")
+    # The chat options and persona are checked before the integration key changes.
+    if chat_requested:
+        chat_parameters(args)
     if kubectl("-n", "corp", "get", "deployment", "odoo", "-o", "json").get("status", {}).get("readyReplicas") != 1:
         raise ServiceError("Odoo must be installed and Ready")
     path = f"apps/{args.application}/odoo"
@@ -362,6 +370,7 @@ def main():
                         "GITLAB_PROJECT_ID": "odoo", "GITLAB_PROJECT_PATH": "odoo-website"})
     with services._vault() as api:
         stored, version = Services._kv_get(api, path)
+        smtp_password = resend_password(api, services, args) if chat_requested else None
         params = parameters(args.application, args.website_origin, stored, rotate=args.rotate, revoke_previous=args.revoke_previous)
         result = provision(params)
         key = result["key"] or params["key"]
@@ -371,7 +380,7 @@ def main():
             Services._kv_write(api, path, stored, version)
             stored, version = Services._kv_get(api, path)
         if chat_requested:
-            configure_chat(api, services, args, path, stored, version, token)
+            configure_chat(api, path, stored, version, token, args, smtp_password)
     action = "issued a new key" if result["key"] else "kept the stored key"
     print(f"Odoo CRM intake for {args.application}: company {result['company']}, "
           f"{action}, revoked {result['revoked']} other key(s). Vault: {path}")
@@ -383,6 +392,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except OSError as error:
+        print(f"ERROR: cannot read {error.filename or 'a file'}: {error.strerror}", file=sys.stderr)
+        sys.exit(1)
     except (ServiceError, ValueError, KeyError) as error:
         print("ERROR: " + (str(error) if isinstance(error, ServiceError) else "Malformed Odoo integration configuration"), file=sys.stderr)
         sys.exit(1)

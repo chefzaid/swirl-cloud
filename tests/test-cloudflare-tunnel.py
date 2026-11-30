@@ -70,6 +70,10 @@ class Kubectl:
         self.applied = []
 
     def __call__(self, *args, data=None):
+        if args[:2] == ("get", "namespace"):
+            if args[2] != "infra":
+                raise RuntimeError("kubectl failed: get namespace " + args[2])
+            return {"metadata": {"name": args[2]}}
         if args[:2] == ("get", "nodes"):
             return {"items": self.nodes}
         if args[:1] == ("apply",):
@@ -108,6 +112,16 @@ class PrepareTunnel(unittest.TestCase):
             run_main(cloudflare, kube)
         self.assertEqual([], cloudflare.calls)
         self.assertEqual([], kube.applied)
+
+    def test_a_missing_namespace_stops_before_cloudflare(self):
+        for namespace in ("infar", "Bad_Name"):
+            cloudflare = FakeCloudflare()
+            kube = Kubectl([node("a"), node("b"), node("c")])
+            with self.subTest(namespace=namespace), self.assertRaises((RuntimeError, SystemExit)), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                run_main(cloudflare, kube, argv=("--domain", DOMAIN, "--namespace", namespace))
+            self.assertEqual([], cloudflare.calls)
+            self.assertEqual([], kube.applied)
 
     def test_a_new_tunnel_is_prepared_but_not_published(self):
         cloudflare = FakeCloudflare()

@@ -503,6 +503,10 @@ def main():
     args = parser.parse_args()
     require(30 <= args.timeout <= 3600, "Timeout must be between 30 and 3600 seconds")
     migration = Migration(args)
+    if args.action != "verify":
+        # Every changing action renders the reviewed values; check them before the
+        # first checkpoint, ConfigMap or resource changes.
+        migration.desired_values({})
     getattr(migration, args.action)()
 
 
