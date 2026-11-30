@@ -27,7 +27,9 @@ Known gaps are open items in [TODO.md](../TODO.md).
 - Node traffic stays on vRack, Tailscale or a trusted LAN; workers accept SSH
   only from control planes.
 - Application namespaces get only their own Vault paths, data credentials and
-  runners, never platform administrator secrets.
+  runners, never platform administrator secrets. Not yet true for the shared
+  `apps` namespace, which the platform store `vault-backend` still admits
+  ([Bugs to fix](../TODO.md#bugs-to-fix)).
 - Control-plane root access includes Vault recovery authority.
 
 ## Exposure boundaries
