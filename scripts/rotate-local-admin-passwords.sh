@@ -147,10 +147,11 @@ vault_store() {
       IFS= read -r value
       path="$1"
       field="$2"
+      # field=- reads the value from standard input, not from the arguments.
       if VAULT_ADDR="$3" VAULT_TOKEN="$token" vault kv get "$path" >/dev/null 2>&1; then
-        VAULT_ADDR="$3" VAULT_TOKEN="$token" vault kv patch "$path" "$field=$value" >/dev/null
+        printf "%s" "$value" | VAULT_ADDR="$3" VAULT_TOKEN="$token" vault kv patch "$path" "$field=-" >/dev/null
       else
-        VAULT_ADDR="$3" VAULT_TOKEN="$token" vault kv put "$path" "$field=$value" >/dev/null
+        printf "%s" "$value" | VAULT_ADDR="$3" VAULT_TOKEN="$token" vault kv put "$path" "$field=-" >/dev/null
       fi
     ' sh "$path" "$field" "$VAULT_ADDR"
 }

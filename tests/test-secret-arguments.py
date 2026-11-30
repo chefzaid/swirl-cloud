@@ -5,7 +5,8 @@ inside the pods are executed here with stub tools: Keycloak's kcadm gets the
 bootstrap password from KC_CLI_PASSWORD, mongodump from a YAML config on a pipe
 for the length of the dump, and the MongoDB password rotation signs in from its
 script; each stub checks it received the exact password, quotes and backslashes
-included. A static sweep refuses kcadm --password anywhere."""
+included. Vault writes carry their values as JSON or one value on standard input.
+Static sweeps refuse the patterns anywhere in the scripts."""
 import json
 import os
 from pathlib import Path
@@ -109,6 +110,42 @@ class SecretArguments(unittest.TestCase):
         offenders = [f"{path.name}:{number}" for path in sorted((ROOT / "scripts").rglob("*.sh"))
                      for number, line in enumerate(path.read_text().splitlines(), 1)
                      if pattern.search(line) and not any(name in line for name in allowed)]
+        self.assertEqual([], offenders)
+
+    def test_vault_writes_carry_their_values_on_stdin(self):
+        source = (ROOT / "scripts/configure-vault.sh").read_text()
+        functions = "".join(re.search(rf"^{name}\(\) {{\n.*?^}}\n", source, re.S | re.M)[0]
+                            for name in ("vault_stdin_auth", "json_string", "vault_kv_write"))
+        stub(self.bin, "kubectl", """\
+            json.dump({"args": sys.argv[1:], "stdin": sys.stdin.read()}, open(os.environ["RECORD"], "w"))
+            """)
+        values = {"plain": "abc", "quoted": PASSWORD, "json": '{"realm": "x", "list": [1, 2]}', "tab": "a\tb", "empty": ""}
+        script = ('error() { echo "$*" >&2; exit 1; }\nNAMESPACE=infra VAULT_POD=vault-0 VAULT_ADDR=http://127.0.0.1:8200\n'
+                  + functions + 'vault_kv_write root-token put secret/infra/test "$@"\n')
+        arguments = [item for pair in values.items() for item in pair]
+        result = subprocess.run(["bash", "-c", script, "bash", *arguments], env=self.env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(self.record.read_text())
+        joined = " ".join(record["args"])
+        for value in values.values():
+            if value:
+                self.assertNotIn(value, joined)
+        self.assertEqual(record["args"][-3:], ["kv", "put", "secret/infra/test"])
+        self.assertTrue(any('exec vault "$@" -' in argument for argument in record["args"]))
+        token, body = record["stdin"].split("\n", 1)
+        self.assertEqual(token, "root-token")
+        self.assertEqual(json.loads(body), values)
+        bad = subprocess.run(["bash", "-c", script, "bash", "key", "line\x01feed"], env=self.env(), capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_no_vault_write_or_form_field_carries_a_value_argument(self):
+        patterns = {"vault_cmd_auth kv put/patch with values": re.compile(r'vault_cmd_auth "\$[a-z_]+" kv (put|patch)'),
+                    "in-pod vault kv put/patch with a value": re.compile(r'vault kv (put|patch) [^|\n]*[a-z_]+="?\$'),
+                    "a secret form field": re.compile(r'--form-string "(value|token|password)=\$')}
+        offenders = []
+        for path in sorted([*(ROOT / "scripts").rglob("*.sh"), *(ROOT / "scripts").rglob("*.py")]):
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                offenders += [f"{path.name}:{number} ({name})" for name, pattern in patterns.items() if pattern.search(line)]
         self.assertEqual([], offenders)
 
     def test_no_kcadm_sign_in_passes_a_password_argument(self):

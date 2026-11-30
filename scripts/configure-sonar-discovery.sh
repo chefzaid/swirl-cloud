@@ -92,7 +92,7 @@ created = api('POST',f'groups/{group["id"]}/access_tokens', {
     'name':name, 'access_level':40, 'scopes':['api'],
     'expires_at':str(datetime.date.today()+datetime.timedelta(days=364)),
 })
-vault('IFS= read -r discovery_token; vault kv patch secret/infra/gitlab sonar_discovery_api_token="$discovery_token" >/dev/null', [created['token']])
+vault('IFS= read -r discovery_token; printf "%s" "$discovery_token" | vault kv patch secret/infra/gitlab sonar_discovery_api_token=- >/dev/null', [created['token']])
 configure_sonar(created['token'])
 # Refresh ESO before revoking an older credential.
 subprocess.run(['kubectl','-n','infra','annotate','externalsecret','sonar-apps-discovery-token',

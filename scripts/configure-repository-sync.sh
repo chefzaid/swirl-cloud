@@ -272,7 +272,9 @@ else
   gitlab_api PUT "projects/$project_id/hooks/$hook_id" "${webhook_args[@]}" >/dev/null
 fi
 
-gitlab_api PUT "projects/$project_id/hooks/$hook_id/custom_headers/Authorization"   --form-string "value=Bearer $GITHUB_ADMIN_TOKEN" >/dev/null
+# The token reaches curl on a file descriptor, not in its arguments.
+gitlab_api PUT "projects/$project_id/hooks/$hook_id/custom_headers/Authorization" \
+  --form "value=</dev/fd/3" >/dev/null 3< <(printf 'Bearer %s' "$GITHUB_ADMIN_TOKEN")
 gitlab_api PUT "projects/$project_id/hooks/$hook_id/custom_headers/Accept"   --form-string 'value=application/vnd.github+json' >/dev/null
 gitlab_api PUT "projects/$project_id/hooks/$hook_id/custom_headers/X-GitHub-Api-Version"   --form-string 'value=2022-11-28' >/dev/null
 

@@ -129,7 +129,8 @@ def main():
                        stdin="\n".join([vault_token, *values]) + "\n")
 
     def store(field, value):
-        vault(f'IFS= read -r value; vault kv patch {VAULT_PATH} {field}="$value" >/dev/null', [value])
+        # field=- reads the value from standard input, not from vault's arguments.
+        vault(f'IFS= read -r value; printf "%s" "$value" | vault kv patch {VAULT_PATH} {field}=- >/dev/null', [value])
 
     stored = json.loads(vault(f"vault kv get -format=json {VAULT_PATH}"))["data"]["data"]
     service = json.loads(kubectl("-n", namespace, "get", "service", "sonarqube", "-o", "json"))

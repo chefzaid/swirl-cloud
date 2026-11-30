@@ -80,22 +80,24 @@ upsert_project_variable() {
     --output /dev/null --write-out '%{http_code}' \
     "$GITLAB_URL/api/v4/projects/$project_id/variables/$encoded_key")"
   case "$status" in
+    # The value reaches curl on a file descriptor ("<" reads a field's text),
+    # not in its arguments.
     200)
       api_json PUT "projects/$project_id/variables/$encoded_key" \
-        --form-string "value=$value" \
+        --form "value=</dev/fd/3" \
         --form-string variable_type=env_var \
         --form-string protected=true \
         --form-string masked=true \
-        --form-string raw=true >/dev/null
+        --form-string raw=true >/dev/null 3< <(printf '%s' "$value")
       ;;
     404)
       api_json POST "projects/$project_id/variables" \
         --form-string "key=$key" \
-        --form-string "value=$value" \
+        --form "value=</dev/fd/3" \
         --form-string variable_type=env_var \
         --form-string protected=true \
         --form-string masked=true \
-        --form-string raw=true >/dev/null
+        --form-string raw=true >/dev/null 3< <(printf '%s' "$value")
       ;;
     *)
       fail "GitLab returned HTTP $status while reconciling CI variable $key"
@@ -258,7 +260,7 @@ runner_id="$(jq -r --arg description "$RUNNER_DESCRIPTION" '.[] | select(.descri
 if [[ -n "$runner_token" ]]; then
   runner_token_status="$(curl --silent --show-error --request POST \
     --output /dev/null --write-out '%{http_code}' \
-    --form-string "token=$runner_token" "$GITLAB_URL/api/v4/runners/verify")"
+    --form "token=</dev/fd/3" "$GITLAB_URL/api/v4/runners/verify" 3< <(printf '%s' "$runner_token"))"
   if [[ "$runner_token_status" != "200" ]]; then
     info "The stored runner token is stale and will be replaced"
     runner_token=""
@@ -299,9 +301,9 @@ if { printf '%s\n' "$vault_token"; } | kubectl exec -i -n "$NAMESPACE" "$VAULT_P
       IFS= read -r runner_token
       IFS= read -r retention_api_token
       export VAULT_TOKEN VAULT_ADDR=http://127.0.0.1:8200
-      vault kv patch secret/infra/gitlab \
-        runner_token="$runner_token" \
-        retention_api_token="$retention_api_token" >/dev/null
+      # One value per call from standard input (field=-), never in the arguments.
+      printf "%s" "$runner_token" | vault kv patch secret/infra/gitlab runner_token=- >/dev/null
+      printf "%s" "$retention_api_token" | vault kv patch secret/infra/gitlab retention_api_token=- >/dev/null
     '
 else
   { printf '%s\n%s\n%s\n' "$vault_token" "$runner_token" "$retention_api_token"; } | \
@@ -310,9 +312,9 @@ else
       IFS= read -r runner_token
       IFS= read -r retention_api_token
       export VAULT_TOKEN VAULT_ADDR=http://127.0.0.1:8200
-      vault kv put secret/infra/gitlab \
-        runner_token="$runner_token" \
-        retention_api_token="$retention_api_token" >/dev/null
+      # One value per call from standard input (field=-), never in the arguments.
+      printf "%s" "$runner_token" | vault kv put secret/infra/gitlab runner_token=- >/dev/null
+      printf "%s" "$retention_api_token" | vault kv patch secret/infra/gitlab retention_api_token=- >/dev/null
     '
 fi
 

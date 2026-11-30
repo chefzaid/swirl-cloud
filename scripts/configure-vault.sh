@@ -58,6 +58,37 @@ vault_stdin_auth() {
   ' sh "$VAULT_ADDR" "$@"
 }
 
+# A JSON string of $1, built with shell builtins only, so no other process's
+# arguments ever hold the value.
+json_string() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  [[ "$value" != *[$'\001'-$'\037']* ]] || error "A Vault value holds a control character."
+  printf '"%s"' "$value"
+}
+
+# vault_kv_write TOKEN put|patch PATH KEY VALUE [KEY VALUE ...]: the values
+# reach Vault as JSON on standard input, never in kubectl's or vault's
+# arguments, which every user of the server can read in the process list.
+vault_kv_write() {
+  local token="$1" verb="$2" path="$3" body="" separator="" key value
+  shift 3
+  while (( $# >= 2 )); do
+    # A refusal inside $(...) exits only that subshell: stop here too.
+    key="$(json_string "$1")" || exit 1
+    value="$(json_string "$2")" || exit 1
+    body+="$separator$key:$value"
+    separator=","
+    shift 2
+  done
+  (( $# == 0 )) || error "vault_kv_write needs KEY VALUE pairs"
+  printf '{%s}\n' "$body" | vault_stdin_auth "$token" kv "$verb" "$path"
+}
+
 generate_secret() {
   openssl rand -base64 36 | tr -d '\n' | tr '/+' 'ab' | cut -c1-32
 }
@@ -322,69 +353,69 @@ unset postgres_secret
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/postgres >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/postgres"
-  vault_cmd_auth "$root_token" kv put secret/infra/postgres \
-    username="${postgres_runtime_username:-$postgres_default_username}" \
-    password="${postgres_runtime_password:-$postgres_default_password}" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/postgres username "${postgres_runtime_username:-$postgres_default_username}" \
+    password "${postgres_runtime_password:-$postgres_default_password}" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/postgres | jq -e '.data.data.username' >/dev/null 2>&1; then
-  vault_cmd_auth "$root_token" kv patch secret/infra/postgres username="${postgres_runtime_username:-$postgres_default_username}" >/dev/null
+  vault_kv_write "$root_token" patch secret/infra/postgres username "${postgres_runtime_username:-$postgres_default_username}" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/postgres | jq -e '.data.data.password' >/dev/null 2>&1; then
-  vault_cmd_auth "$root_token" kv patch secret/infra/postgres password="${postgres_runtime_password:-$postgres_default_password}" >/dev/null
+  vault_kv_write "$root_token" patch secret/infra/postgres password "${postgres_runtime_password:-$postgres_default_password}" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/mongodb >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/mongodb"
-  vault_cmd_auth "$root_token" kv put secret/infra/mongodb \
-    root_username="admin" \
-    root_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/mongodb root_username "admin" \
+    root_password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/odoo >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/odoo"
-  vault_cmd_auth "$root_token" kv put secret/infra/odoo \
-    database_username="odoo" \
-    database_password="$(generate_secret)" \
-    admin_password="$(generate_secret)" \
-    database_master_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/odoo database_username "odoo" \
+    database_password "$(generate_secret)" \
+    admin_password "$(generate_secret)" \
+    database_master_password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/sonarqube >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/sonarqube"
   sonar_password="$(generate_secret)"
-  vault_cmd_auth "$root_token" kv put secret/infra/sonarqube \
-    postgresql_password="$sonar_password" \
-    jdbc_password="$sonar_password" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/sonarqube postgresql_password "$sonar_password" \
+    jdbc_password "$sonar_password" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/grafana >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/grafana"
-  vault_cmd_auth "$root_token" kv put secret/infra/grafana admin_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/grafana admin_password "$(generate_secret)" >/dev/null
 fi
 
 # Encrypts longhorn-encrypted volumes. Created once and never rotated: volumes
 # and their backups cannot be opened without it (docs/security.md).
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/longhorn >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/longhorn"
-  vault_cmd_auth "$root_token" kv put secret/infra/longhorn \
-    volume_encryption_key="$(openssl rand -base64 48 | tr -d '\n')" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/longhorn volume_encryption_key "$(openssl rand -base64 48 | tr -d '\n')" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/monitoring >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/monitoring"
-  vault_cmd_auth "$root_token" kv put secret/infra/monitoring \
-    gitlab_alert_token="$(openssl rand -hex 16)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/monitoring gitlab_alert_token "$(openssl rand -hex 16)" >/dev/null
 fi
 
 # Mail stays off until configure-platform-mail.py stores a relay (ADR 0029).
 # Every field exists so the platform-mail ExternalSecrets sync without mail.
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/smtp >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/smtp (platform mail off)"
-  vault_cmd_auth "$root_token" kv put secret/infra/smtp \
-    enabled=false host= port=465 tls=ssl username= password= \
-    from_address= from_name= alert_to= >/dev/null
+  vault_kv_write "$root_token" put secret/infra/smtp enabled false \
+    host "" \
+    port 465 \
+    tls ssl \
+    username "" \
+    password "" \
+    from_address "" \
+    from_name "" \
+    alert_to "" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/dev/null 2>&1; then
@@ -462,10 +493,9 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/de
         ]
       }'
   )"
-  vault_cmd_auth "$root_token" kv put secret/infra/keycloak \
-    admin_username="admin" \
-    admin_password="$keycloak_admin_password" \
-    realm_export_json="$realm_export_json" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/keycloak admin_username "admin" \
+    admin_password "$keycloak_admin_password" \
+    realm_export_json "$realm_export_json" >/dev/null
 fi
 
 # Keycloak ignores startup import for an existing realm, so the SSO realm is
@@ -494,11 +524,10 @@ if [[ -n "$requested_sso_username" || -n "$requested_sso_password" ]]; then
        .data.data.sso_display_name == $display_name' \
       <<<"$keycloak_sso_secret_json" >/dev/null; then
     info "Updating the managed Keycloak platform administrator in Vault"
-    vault_cmd_auth "$root_token" kv patch secret/infra/keycloak \
-      sso_bootstrap_username="$requested_sso_username" \
-      sso_bootstrap_password="$requested_sso_password" \
-      sso_primary_email="$requested_sso_email" \
-      sso_display_name="$requested_sso_display_name" >/dev/null
+    vault_kv_write "$root_token" patch secret/infra/keycloak sso_bootstrap_username "$requested_sso_username" \
+    sso_bootstrap_password "$requested_sso_password" \
+    sso_primary_email "$requested_sso_email" \
+    sso_display_name "$requested_sso_display_name" >/dev/null
     keycloak_sso_secret_json="$(vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak)"
   fi
 fi
@@ -527,8 +556,7 @@ for keycloak_sso_field in "${!keycloak_sso_defaults[@]}"; do
   if ! jq -e --arg field "$keycloak_sso_field" '.data.data[$field] | strings | length > 0' \
     <<<"$keycloak_sso_secret_json" >/dev/null; then
     info "Adding Keycloak SSO secret field: $keycloak_sso_field"
-    vault_cmd_auth "$root_token" kv patch secret/infra/keycloak \
-      "$keycloak_sso_field=${keycloak_sso_defaults[$keycloak_sso_field]}" >/dev/null
+    vault_kv_write "$root_token" patch secret/infra/keycloak "$keycloak_sso_field" "${keycloak_sso_defaults[$keycloak_sso_field]}" >/dev/null
   fi
 done
 
@@ -540,23 +568,20 @@ unset existing_sso_username default_sso_username default_sso_password default_ss
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/dbgate >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/dbgate"
-  vault_cmd_auth "$root_token" kv put secret/infra/dbgate \
-    login="admin" \
-    password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/dbgate login "admin" \
+    password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/kafka-ui >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/kafka-ui"
-  vault_cmd_auth "$root_token" kv put secret/infra/kafka-ui \
-    username="admin" \
-    password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/kafka-ui username "admin" \
+    password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/portainer >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/portainer"
-  vault_cmd_auth "$root_token" kv put secret/infra/portainer \
-    username="admin" \
-    password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/portainer username "admin" \
+    password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/elasticsearch >/dev/null 2>&1; then
@@ -571,30 +596,29 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/elasticsearch
   kibana_keycloak_proxy_password="$(generate_secret)"
   ci_observer_password="$(generate_secret)"
   metrics_monitor_password="$(generate_secret)"
-  vault_cmd_auth "$root_token" kv put secret/infra/elasticsearch \
-    elastic_username="elastic" \
-    elastic_password="$elastic_superuser_password" \
-    admin_username="admin" \
-    admin_password="$elastic_admin_password" \
-    kibana_system_username="kibana_system" \
-    kibana_system_password="$kibana_system_password" \
-    logstash_writer_username="logstash_writer" \
-    logstash_writer_password="$logstash_writer_password" \
-    fluent_bit_writer_username="fluent_bit_writer" \
-    fluent_bit_writer_password="$fluent_bit_writer_password" \
-    grafana_reader_username="grafana_reader" \
-    grafana_reader_password="$grafana_reader_password" \
-    kibana_bootstrap_username="kibana_dashboard_bootstrap" \
-    kibana_bootstrap_password="$kibana_bootstrap_password" \
-    kibana_keycloak_proxy_username="kibana_keycloak_proxy" \
-    kibana_keycloak_proxy_password="$kibana_keycloak_proxy_password" \
-    ci_observer_username="ci_observer" \
-    ci_observer_password="$ci_observer_password" \
-    metrics_monitor_username="metrics_monitor" \
-    metrics_monitor_password="$metrics_monitor_password" \
-    kibana_security_encryption_key="$(generate_secret)" \
-    kibana_saved_objects_encryption_key="$(generate_secret)" \
-    kibana_reporting_encryption_key="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/elasticsearch elastic_username "elastic" \
+    elastic_password "$elastic_superuser_password" \
+    admin_username "admin" \
+    admin_password "$elastic_admin_password" \
+    kibana_system_username "kibana_system" \
+    kibana_system_password "$kibana_system_password" \
+    logstash_writer_username "logstash_writer" \
+    logstash_writer_password "$logstash_writer_password" \
+    fluent_bit_writer_username "fluent_bit_writer" \
+    fluent_bit_writer_password "$fluent_bit_writer_password" \
+    grafana_reader_username "grafana_reader" \
+    grafana_reader_password "$grafana_reader_password" \
+    kibana_bootstrap_username "kibana_dashboard_bootstrap" \
+    kibana_bootstrap_password "$kibana_bootstrap_password" \
+    kibana_keycloak_proxy_username "kibana_keycloak_proxy" \
+    kibana_keycloak_proxy_password "$kibana_keycloak_proxy_password" \
+    ci_observer_username "ci_observer" \
+    ci_observer_password "$ci_observer_password" \
+    metrics_monitor_username "metrics_monitor" \
+    metrics_monitor_password "$metrics_monitor_password" \
+    kibana_security_encryption_key "$(generate_secret)" \
+    kibana_saved_objects_encryption_key "$(generate_secret)" \
+    kibana_reporting_encryption_key "$(generate_secret)" >/dev/null
   unset elastic_superuser_password elastic_admin_password kibana_system_password
   unset logstash_writer_password fluent_bit_writer_password grafana_reader_password
   unset kibana_bootstrap_password kibana_keycloak_proxy_password ci_observer_password
@@ -604,25 +628,22 @@ fi
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/elasticsearch | \
   jq -e '.data.data.metrics_monitor_username and .data.data.metrics_monitor_password' >/dev/null 2>&1; then
   info "Adding the Elasticsearch metrics monitor credential to Vault"
-  vault_cmd_auth "$root_token" kv patch secret/infra/elasticsearch \
-    metrics_monitor_username="metrics_monitor" \
-    metrics_monitor_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" patch secret/infra/elasticsearch metrics_monitor_username "metrics_monitor" \
+    metrics_monitor_password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/elasticsearch | \
   jq -e '.data.data.ci_observer_username and .data.data.ci_observer_password' >/dev/null 2>&1; then
   info "Adding the Elastic CI observer credential to Vault"
-  vault_cmd_auth "$root_token" kv patch secret/infra/elasticsearch \
-    ci_observer_username="ci_observer" \
-    ci_observer_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" patch secret/infra/elasticsearch ci_observer_username "ci_observer" \
+    ci_observer_password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/elasticsearch | \
   jq -e '.data.data.kibana_keycloak_proxy_username and .data.data.kibana_keycloak_proxy_password' >/dev/null 2>&1; then
   info "Adding the Kibana Keycloak proxy credential to Vault"
-  vault_cmd_auth "$root_token" kv patch secret/infra/elasticsearch \
-    kibana_keycloak_proxy_username="kibana_keycloak_proxy" \
-    kibana_keycloak_proxy_password="$(generate_secret)" >/dev/null
+  vault_kv_write "$root_token" patch secret/infra/elasticsearch kibana_keycloak_proxy_username "kibana_keycloak_proxy" \
+    kibana_keycloak_proxy_password "$(generate_secret)" >/dev/null
 fi
 
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/platform-ui >/dev/null 2>&1; then
@@ -630,10 +651,9 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/platform-ui >
   platform_ui_username="${PLATFORM_UI_USERNAME:-admin}"
   platform_ui_password="${PLATFORM_UI_PASSWORD:-$(generate_secret)}"
   platform_ui_htpasswd="$platform_ui_username:$(openssl passwd -apr1 "$platform_ui_password")"
-  vault_cmd_auth "$root_token" kv put secret/infra/platform-ui \
-    username="$platform_ui_username" \
-    password="$platform_ui_password" \
-    htpasswd="$platform_ui_htpasswd" >/dev/null
+  vault_kv_write "$root_token" put secret/infra/platform-ui username "$platform_ui_username" \
+    password "$platform_ui_password" \
+    htpasswd "$platform_ui_htpasswd" >/dev/null
   unset platform_ui_username platform_ui_password platform_ui_htpasswd
 fi
 
