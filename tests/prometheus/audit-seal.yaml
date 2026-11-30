@@ -1,0 +1,32 @@
+# promtool unit test for AuditSealFailed and AuditSealMissing, run by
+# validate-manifests.py against each rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+tests:
+  # Hourly samples: "stale" sealed once at time 0; "daily" seals every day and
+  # its last run failed after 60 hours.
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_audit_seal_last_success_timestamp_seconds{node="stale"}'
+        values: '0x72'
+      - series: 'swirl_cloud_audit_seal_last_success_timestamp_seconds{node="daily"}'
+        values: '0x23 86400x24 172800x24'
+      - series: 'swirl_cloud_audit_seal_last_run_exit_code{node="daily"}'
+        values: '0x59 1x12'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AuditSealMissing", alertstate="firing"}
+        eval_time: 47h
+        exp_samples: []
+      - expr: ALERTS{alertname="AuditSealMissing", alertstate="firing"}
+        eval_time: 49h
+        exp_samples:
+          - labels: 'ALERTS{alertname="AuditSealMissing",alertstate="firing",severity="warning",owner="security",node="stale"}'
+            value: 1
+      - expr: ALERTS{alertname="AuditSealFailed", alertstate="firing"}
+        eval_time: 59h
+        exp_samples: []
+      - expr: ALERTS{alertname="AuditSealFailed", alertstate="firing"}
+        eval_time: 61h
+        exp_samples:
+          - labels: 'ALERTS{alertname="AuditSealFailed",alertstate="firing",severity="warning",owner="security",node="daily"}'
+            value: 1

@@ -581,6 +581,25 @@ groups:
           description: 'No successful Lynis audit on {{ $labels.node }} for more than 35 days; check swirl-cloud-lynis.timer.'
       # scripts/evidence-pack-monthly.sh writes these on the control plane once
       # configure-evidence-schedule.sh has run; a node without it never alerts.
+      # scripts/audit-seal-daily.sh seals yesterday's audit records each night.
+      - alert: AuditSealFailed
+        expr: swirl_cloud_audit_seal_last_run_exit_code != 0
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#auditsealfailed
+          summary: The daily audit seal failed
+          description: 'The last audit seal run on {{ $labels.node }} exited with code {{ $value }}; inspect journalctl -u swirl-cloud-audit-seal.service.'
+      - alert: AuditSealMissing
+        expr: time() - swirl_cloud_audit_seal_last_success_timestamp_seconds > 2 * 86400
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#auditsealmissing
+          summary: The audit records have not been sealed for two days
+          description: 'No audit seal on {{ $labels.node }} for more than two days; the records since are not yet tamper-evident. Check swirl-cloud-audit-seal.timer.'
       - alert: EvidencePackFailed
         expr: swirl_cloud_evidence_pack_last_run_exit_code != 0
         labels:

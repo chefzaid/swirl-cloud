@@ -10,7 +10,8 @@
 # generated in memory-backed storage, written to Vault and erased.
 #
 # Installs a snapshot of this checkout under /usr/local/lib/swirl-cloud/source,
-# the runner /usr/local/sbin/swirl-cloud-evidence-pack and its systemd timer,
+# the runners /usr/local/sbin/swirl-cloud-evidence-pack (monthly evidence pack) and
+# /usr/local/sbin/swirl-cloud-audit-seal (daily audit seal) and their timers,
 # and keeps every public key that ever signed in
 # /var/lib/swirl-cloud/evidence/allowed_signers, so packs signed before a
 # rotation still verify. Packs stay in /var/lib/swirl-cloud/evidence, which the
@@ -39,6 +40,7 @@ LIB_DIR="${SWIRL_LIB_DIR:-/usr/local/lib/swirl-cloud}"
 SBIN_DIR="${SWIRL_SBIN_DIR:-/usr/local/sbin}"
 UNIT_DIR="${SWIRL_UNIT_DIR:-/etc/systemd/system}"
 EVIDENCE_DIR="${SWIRL_EVIDENCE_DIR:-/var/lib/swirl-cloud/evidence}"
+SEALS_DIR="${SWIRL_AUDIT_SEALS:-/var/lib/swirl-cloud/audit-seals}"
 METRICS_DIR="${SWIRL_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 TOKEN_FILE="${SWIRL_VAULT_TOKEN_FILE:-/var/lib/swirl-cloud/vault-bootstrap-token}"
 KEY_PATH=secret/platform/evidence-signing
@@ -94,6 +96,7 @@ fi
 [[ "$public_key" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || fail "the public key at Vault $KEY_PATH is not an ed25519 key"
 
 install -d -o root -g root -m 0700 "$EVIDENCE_DIR"
+install -d -o root -g root -m 0700 "$SEALS_DIR"
 install -d -o root -g root -m 0755 "$METRICS_DIR"
 signer_line="evidence namespaces=\"$NAMESPACE\" $public_key"
 touch "$EVIDENCE_DIR/allowed_signers"
@@ -119,13 +122,15 @@ rm -rf -- "$LIB_DIR/source.previous"
 
 install -o root -g root -m 0644 "$REPO_ROOT/scripts/lib/vault-access.sh" "$LIB_DIR/vault-access.sh"
 install -o root -g root -m 0750 "$REPO_ROOT/scripts/evidence-pack-monthly.sh" "$SBIN_DIR/swirl-cloud-evidence-pack"
-for unit in swirl-cloud-evidence-pack.service swirl-cloud-evidence-pack.timer; do
+install -o root -g root -m 0750 "$REPO_ROOT/scripts/audit-seal-daily.sh" "$SBIN_DIR/swirl-cloud-audit-seal"
+for unit in swirl-cloud-evidence-pack.service swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.service swirl-cloud-audit-seal.timer; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now swirl-cloud-evidence-pack.timer >/dev/null
+systemctl enable --now swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.timer >/dev/null
 
 echo "Monthly evidence packs: $EVIDENCE_DIR (timer swirl-cloud-evidence-pack.timer)."
+echo "Daily audit seals: $SEALS_DIR (timer swirl-cloud-audit-seal.timer)."
 echo "Public key for auditors (give them $EVIDENCE_DIR/allowed_signers):"
 echo "  $public_key"
 if [[ "$RUN_NOW" == true ]]; then

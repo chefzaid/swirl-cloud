@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Guards for the daily audit seal (scripts/audit-seal.py) against a fake
+Elasticsearch: a day's documents are paged through a point in time, oldest
+first, and the point in time is released; each manifest names its files'
+hashes and links to the previous day's manifest; verify finds a changed file,
+an extra file, a removed or reordered day and a bad signature; a sealed day is
+never rewritten and an earlier day cannot be added after a later one; after
+downtime every missing day is sealed in order."""
+from datetime import date
+import gzip
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("seal", ROOT / "scripts/audit-seal.py")
+seal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(seal)
+
+
+class FakeElasticsearch:
+    def __init__(self, documents=5):
+        self.documents, self.calls = documents, []
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if path.endswith("/_pit?keep_alive=5m&ignore_unavailable=true&allow_no_indices=true"):
+            return {"id": f"pit-{path.split('/')[1]}"}
+        if path == "/_search":
+            start = body.get("search_after", [-1])[0] + 1
+            hits = [{"_index": "identity-audit-2026.11", "_id": f"d{n}", "_source": {"@timestamp": n, "user": f"u{n}"},
+                     "sort": [n]} for n in range(start, min(start + seal.PAGE, self.documents))]
+            return {"pit_id": body["pit"]["id"], "hits": {"hits": hits}}
+        if path == "/_pit" and method == "DELETE":
+            return {}
+        raise AssertionError(path)
+
+
+class Seal(unittest.TestCase):
+    def setUp(self):
+        self.output = Path(self.enterContext(tempfile.TemporaryDirectory())) / "seals"
+        self.enterContext(mock.patch.object(seal, "PAGE", 2))
+
+    def seal_day(self, day, documents=5, **kwargs):
+        return seal.seal(date.fromisoformat(day), self.output, request=FakeElasticsearch(documents), **kwargs)
+
+    def test_export_pages_oldest_first_and_releases_the_point_in_time(self):
+        fake = FakeElasticsearch(5)
+        target = self.output.parent / "x.ndjson.gz"
+        self.assertEqual(5, seal.export("identity-audit-*", date(2026, 11, 28), target, fake))
+        lines = [json.loads(line) for line in gzip.open(target, "rt")]
+        self.assertEqual(["d0", "d1", "d2", "d3", "d4"], [line["_id"] for line in lines])
+        searches = [body for method, path, body in fake.calls if path == "/_search"]
+        self.assertEqual(3, len(searches))
+        self.assertEqual([1], searches[1]["search_after"])
+        self.assertEqual({"gte": "2026-11-28T00:00:00+00:00", "lt": "2026-11-29T00:00:00+00:00"},
+                         searches[0]["query"]["range"]["@timestamp"])
+        self.assertEqual(("DELETE", "/_pit"), fake.calls[-1][:2])
+
+    def test_the_chain_links_each_day_to_the_previous_one(self):
+        first, manifest1 = self.seal_day("2026-11-27")
+        second, manifest2 = self.seal_day("2026-11-28")
+        self.assertIsNone(manifest1["previous_manifest_sha256"])
+        self.assertEqual(seal.sha256(first / "MANIFEST.json"), manifest2["previous_manifest_sha256"])
+        self.assertEqual({"identity.ndjson.gz", "kubernetes.ndjson.gz", "database.ndjson.gz", "security-findings.ndjson.gz"},
+                         set(manifest2["files"]))
+        self.assertEqual([], seal.verify(self.output))
+
+    def test_tampering_shows(self):
+        first, _ = self.seal_day("2026-11-26")
+        second, _ = self.seal_day("2026-11-27")
+        third, _ = self.seal_day("2026-11-28")
+        target = second / "identity.ndjson.gz"
+        target.chmod(0o600)
+        with gzip.open(target, "at") as handle:
+            handle.write('{"forged": true}\n')
+        (third / "extra.txt").write_text("x")
+        problems = seal.verify(self.output)
+        self.assertIn("2026-11-27: identity.ndjson.gz was changed", problems)
+        self.assertIn("2026-11-28: extra.txt is not in the manifest", problems)
+        shutil.rmtree(second)
+        self.assertIn("2026-11-28: does not follow 2026-11-26 (a day was removed or changed)", seal.verify(self.output))
+
+    def test_a_sealed_day_is_never_rewritten_and_no_day_is_added_before_the_last(self):
+        self.seal_day("2026-11-28")
+        with self.assertRaisesRegex(SystemExit, "already sealed"):
+            self.seal_day("2026-11-28")
+        with self.assertRaisesRegex(SystemExit, "would break the chain"):
+            self.seal_day("2026-11-20")
+
+    def test_pending_days_after_downtime(self):
+        self.assertEqual([date(2026, 11, 29)], seal.pending_days(self.output, today=date(2026, 11, 30)))
+        self.seal_day("2026-11-25")
+        self.assertEqual([date(2026, 11, 26), date(2026, 11, 27), date(2026, 11, 28), date(2026, 11, 29)],
+                         seal.pending_days(self.output, today=date(2026, 11, 30)))
+        self.assertEqual([], seal.pending_days(self.output, today=date(2026, 11, 26)))
+        with self.assertRaisesRegex(SystemExit, "have no seal"):
+            seal.pending_days(self.output, today=date(2027, 1, 30))
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen is required")
+    def test_signatures(self):
+        keys = self.output.parent / "keys"
+        keys.mkdir()
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(keys / "k")], check=True)
+        signers = keys / "allowed_signers"
+        signers.write_text(f'evidence namespaces="{seal.NAMESPACE}" {(keys / "k.pub").read_text()}')
+        self.seal_day("2026-11-27", sign_key=keys / "k")
+        second, _ = self.seal_day("2026-11-28", sign_key=keys / "k")
+        self.assertEqual([], seal.verify(self.output, signers))
+        unsigned = self.seal_day("2026-11-29")[0]
+        self.assertIn("2026-11-29: unsigned", seal.verify(self.output, signers))
+        shutil.rmtree(unsigned)
+        manifest = second / "MANIFEST.json"
+        manifest.chmod(0o600)
+        manifest.write_text(manifest.read_text().replace('"documents": 5', '"documents": 4', 1))
+        self.assertIn("2026-11-28: the signature does not verify", seal.verify(self.output, signers))
+
+
+if __name__ == "__main__":
+    unittest.main()

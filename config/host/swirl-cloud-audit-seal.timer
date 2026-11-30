@@ -1,0 +1,11 @@
+[Unit]
+Description=Seal the audit records every day
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+Unit=swirl-cloud-audit-seal.service
+
+[Install]
+WantedBy=timers.target

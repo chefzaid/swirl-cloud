@@ -387,6 +387,23 @@ No successful monthly audit for 35 days. Check
 `systemctl list-timers swirl-cloud-lynis.timer`, reinstall it with
 `scripts/configure-lynis-schedule.sh` and run an audit.
 
+### AuditSealFailed
+
+The nightly audit seal did not finish. Read
+`sudo journalctl -u swirl-cloud-audit-seal.service -n 50`: an Elasticsearch
+error needs Elasticsearch healthy, a Vault or key error is the same as for
+[EvidencePackFailed](#evidencepackfailed), and "does not verify" means a sealed
+day was changed or removed: run
+`sudo python3 /usr/local/lib/swirl-cloud/source/scripts/audit-seal.py verify --allowed-signers /var/lib/swirl-cloud/evidence/allowed_signers`
+to see which, and treat an unexplained change as an incident. Then start the
+service again; it seals every missing day in order.
+
+### AuditSealMissing
+
+No day has been sealed for two days, so the audit records since are not yet
+tamper-evident. Check `systemctl list-timers swirl-cloud-audit-seal.timer` and
+rerun `scripts/configure-evidence-schedule.sh` if the timer is gone.
+
 ### EvidencePackFailed
 
 The monthly evidence pack was not built or not signed. Read

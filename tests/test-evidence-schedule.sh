@@ -60,7 +60,7 @@ export VAULT TMPDIR="$STATE/tmp"
 private_keys_on_disk() { grep -rlx -e '-----BEGIN OPENSSH PRIVATE KEY-----' "$STATE" --exclude-dir=vault 2>/dev/null; true; }
 configure() {
   env PATH="$BIN:$PATH" SWIRL_LIB_DIR="$STATE/lib" SWIRL_SBIN_DIR="$STATE/sbin" SWIRL_UNIT_DIR="$STATE/units" \
-    SWIRL_EVIDENCE_DIR="$EVIDENCE" SWIRL_METRICS_DIR="$METRICS" SWIRL_VAULT_TOKEN_FILE="$STATE/token" \
+    SWIRL_EVIDENCE_DIR="$EVIDENCE" SWIRL_AUDIT_SEALS="$STATE/seals" SWIRL_METRICS_DIR="$METRICS" SWIRL_VAULT_TOKEN_FILE="$STATE/token" \
     "${as_root[@]}" bash "$ROOT/scripts/configure-evidence-schedule.sh" "$@"
 }
 as_root=()
@@ -82,7 +82,8 @@ grep -Fqx "evidence namespaces=\"swirl-cloud-evidence\" $first_key" "$EVIDENCE/a
 [[ -x "$STATE/sbin/swirl-cloud-evidence-pack" && -f "$STATE/units/swirl-cloud-evidence-pack.timer" ]] || fail 'The runner or timer is not installed'
 [[ -f "$STATE/lib/source/scripts/compliance-report.py" && -s "$STATE/lib/source/REVISION" && ! -e "$STATE/lib/source/.git" ]] || \
   fail 'The source snapshot is incomplete'
-grep -Fq 'enable --now swirl-cloud-evidence-pack.timer' "$STATE/systemd.log" || fail 'The timer is not enabled'
+grep -Fq 'enable --now swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.timer' "$STATE/systemd.log" || fail 'The timers are not enabled'
+[[ -x "$STATE/sbin/swirl-cloud-audit-seal" && -f "$STATE/units/swirl-cloud-audit-seal.timer" ]] || fail 'The audit seal is not installed'
 grep -Fq "$first_key" <<< "$output" || fail 'The public key is not shown for auditors'
 
 # A rerun keeps the key; --rotate-key replaces it and keeps the old public key.

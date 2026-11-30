@@ -104,6 +104,30 @@ pack](#verify-a-pack)). `--rotate-key` replaces the key and keeps the old public
 key in that file, so earlier packs still verify. `EvidencePackFailed` and
 `EvidencePackMissing` alert when a run fails or no pack was signed for 35 days.
 
+### Audit seals
+
+Every night `swirl-cloud-audit-seal.timer` (installed by the same
+`scripts/configure-evidence-schedule.sh`) exports the previous UTC day of the
+identity, Kubernetes API, database and security-finding audit indices to
+`/var/lib/swirl-cloud/audit-seals/<day>/` as gzipped JSON lines, and writes a
+manifest with each file's SHA-256 and document count and the SHA-256 of the
+previous day's manifest, signed with the evidence key. Each day vouches for all
+those before it: a changed file, a removed day or a reordered chain breaks a hash,
+a link or a signature. After downtime the next run seals every missing day in
+order. Check the chain at any time, or give an auditor a copy of the directory
+and `allowed_signers`:
+
+```bash
+sudo python3 scripts/audit-seal.py verify --output-dir /var/lib/swirl-cloud/audit-seals \
+  --allowed-signers /var/lib/swirl-cloud/evidence/allowed_signers
+```
+
+The seals go off the node with the host backup. The off-site storage has no
+retention lock today, so the seals are tamper-evident, not tamper-proof: someone
+with root on the host could delete them, but not change one unnoticed. A
+retention-locked S3 bucket would close that gap. `AuditSealFailed` and
+`AuditSealMissing` alert on a failed run or two days without a seal.
+
 ## Access reviews
 
 ```bash

@@ -1,0 +1,25 @@
+[Unit]
+Description=Seal yesterday's audit records with the evidence key
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=HOME=/run/swirl-cloud-audit-seal
+Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+RuntimeDirectory=swirl-cloud-audit-seal
+ExecStart=/usr/local/sbin/swirl-cloud-audit-seal
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadOnlyPaths=/etc/rancher/k3s /var/lib/swirl-cloud
+ReadWritePaths=/var/lib/swirl-cloud/audit-seals /var/lib/node_exporter/textfile_collector
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

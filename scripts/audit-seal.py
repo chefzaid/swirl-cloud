@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Daily seal of the platform's audit records (TODO §36, tamper-evident store).
+
+  audit-seal.py seal [--day YYYY-MM-DD] [--sign-key PUBLIC_KEY] [--output-dir DIR]
+  audit-seal.py verify [--output-dir DIR] [--allowed-signers FILE]
+
+`seal` exports one UTC day (yesterday by default) of the identity, Kubernetes
+API, database and security-finding audit indices from Elasticsearch into
+gzipped NDJSON files, then writes a manifest with each file's SHA-256 and
+document count and the SHA-256 of the previous day's manifest, and signs it
+(ssh-keygen -Y sign; the timer signs with the evidence key held in Vault, through
+an agent). Each day therefore vouches for every day before it: a file changed,
+a day removed or the order changed breaks a hash, a link or a signature, which
+`verify` reports. The seals live in /var/lib/swirl-cloud/audit-seals, which the
+host backup copies off the node. Without a retention lock at the storage
+provider this is tamper-evident, not tamper-proof: someone with root can delete
+the seals, but cannot change one without the change showing.
+"""
+import argparse
+from datetime import date, datetime, timedelta, timezone
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+OUTPUT = Path(os.environ.get("SWIRL_AUDIT_SEALS", "/var/lib/swirl-cloud/audit-seals"))
+NAMESPACE = "swirl-cloud-audit-seal"
+SOURCES = {"identity": "identity-audit-*", "kubernetes": "kubernetes-audit-*", "database": "database-audit-*",
+           "security-findings": "security-findings-*"}
+PAGE = 2000
+
+
+def elasticsearch(method, path, body=None):
+    """One request to Elasticsearch through its pod, with its own credentials."""
+    script = ('curl -sS -f -u "elastic:$ELASTIC_PASSWORD" -X "$1" -H "Content-Type: application/json" '
+              '--data-binary @- "localhost:9200$2"')
+    result = subprocess.run(["kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
+                             "sh", "-c", script, "sh", method, path], input=json.dumps(body or {}), capture_output=True,
+                            text=True, timeout=300)
+    if result.returncode:
+        raise RuntimeError(f"Elasticsearch {method} {path.split('?')[0]}: {(result.stderr or result.stdout).strip()[-200:]}")
+    return json.loads(result.stdout)
+
+
+def export(pattern, day, target, request=elasticsearch):
+    """Every document of `pattern` stamped on `day`, oldest first, as gzipped NDJSON; returns the count."""
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    query = {"range": {"@timestamp": {"gte": start.isoformat(), "lt": (start + timedelta(days=1)).isoformat()}}}
+    pit = request("POST", f"/{pattern}/_pit?keep_alive=5m&ignore_unavailable=true&allow_no_indices=true")["id"]
+    count, after = 0, None
+    try:
+        with gzip.open(target, "wt", encoding="utf-8") as output:
+            while True:
+                body = {"size": PAGE, "query": query, "pit": {"id": pit, "keep_alive": "5m"},
+                        "sort": [{"@timestamp": "asc"}, {"_shard_doc": "asc"}]}
+                if after:
+                    body["search_after"] = after
+                page = request("POST", "/_search", body)
+                pit = page.get("pit_id", pit)
+                hits = page["hits"]["hits"]
+                for hit in hits:
+                    output.write(json.dumps({"_index": hit["_index"], "_id": hit["_id"], **hit["_source"]},
+                                            sort_keys=True, separators=(",", ":")) + "\n")
+                count += len(hits)
+                if len(hits) < PAGE:
+                    break
+                after = hits[-1]["sort"]
+    finally:
+        try:
+            request("DELETE", "/_pit", {"id": pit})
+        except RuntimeError:
+            pass
+    return count
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def days(output):
+    return sorted(p for p in output.iterdir() if p.is_dir() and len(p.name) == 10) if output.exists() else []
+
+
+def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory = output / day.isoformat()
+    if directory.exists():
+        raise SystemExit(f"{directory} is already sealed; seals are never rewritten")
+    sealed = days(output)
+    if sealed and sealed[-1].name > day.isoformat():
+        raise SystemExit(f"{day} is before the last sealed day ({sealed[-1].name}); sealing it would break the chain")
+    earlier = [d for d in sealed if d.name < day.isoformat()]
+    previous = sha256(earlier[-1] / "MANIFEST.json") if earlier else None
+    partial = output / f".{day.isoformat()}.partial"
+    partial.mkdir(mode=0o700, exist_ok=True)
+    files = {}
+    for name, pattern in SOURCES.items():
+        target = partial / f"{name}.ndjson.gz"
+        files[target.name] = {"documents": export(pattern, day, target, request), "sha256": None}
+        files[target.name]["sha256"] = sha256(target)
+    manifest = {"day": day.isoformat(), "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "previous_manifest_sha256": previous, "previous_day": earlier[-1].name if earlier else None, "files": files}
+    (partial / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    if sign_key:
+        (signer or ssh_sign)(sign_key, partial / "MANIFEST.json")
+    for path in partial.iterdir():
+        path.chmod(0o400)
+    partial.rename(directory)
+    return directory, manifest
+
+
+def ssh_sign(key, path):
+    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(path)], check=True,
+                   stdin=subprocess.DEVNULL)
+
+
+def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence"):
+    """Problems found across every sealed day, oldest first (empty when intact)."""
+    problems, previous = [], None
+    for directory in days(output):
+        try:
+            manifest = json.loads((directory / "MANIFEST.json").read_text())
+        except (OSError, ValueError):
+            problems.append(f"{directory.name}: manifest missing or unreadable")
+            previous = None
+            continue
+        expected_previous = sha256(previous / "MANIFEST.json") if previous else None
+        if manifest.get("day") != directory.name:
+            problems.append(f"{directory.name}: the manifest is for {manifest.get('day')}")
+        if manifest.get("previous_manifest_sha256") != expected_previous or manifest.get("previous_day") != (previous.name if previous else None):
+            problems.append(f"{directory.name}: does not follow {previous.name if previous else 'nothing'} (a day was removed or changed)")
+        listed = manifest.get("files", {})
+        present = {p.name for p in directory.iterdir()} - {"MANIFEST.json", "MANIFEST.json.sig"}
+        for name in sorted(present - set(listed)):
+            problems.append(f"{directory.name}: {name} is not in the manifest")
+        for name, entry in sorted(listed.items()):
+            if not (directory / name).exists():
+                problems.append(f"{directory.name}: {name} is missing")
+            elif sha256(directory / name) != entry.get("sha256"):
+                problems.append(f"{directory.name}: {name} was changed")
+        if allowed_signers:
+            signature = directory / "MANIFEST.json.sig"
+            if not signature.exists():
+                problems.append(f"{directory.name}: unsigned")
+            else:
+                with (directory / "MANIFEST.json").open("rb") as manifest_file:
+                    result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer_id,
+                                             "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True)
+                if result.returncode:
+                    problems.append(f"{directory.name}: the signature does not verify")
+        previous = directory
+    return problems
+
+
+def pending_days(output=OUTPUT, today=None, limit=31):
+    """Days to seal, oldest first: each day after the last sealed one up to
+    yesterday (after downtime too, so no day is skipped), or yesterday alone."""
+    yesterday = (today or datetime.now(timezone.utc).date()) - timedelta(days=1)
+    sealed = days(output)
+    if not sealed:
+        return [yesterday]
+    last = date.fromisoformat(sealed[-1].name)
+    count = (yesterday - last).days
+    if count > limit:
+        raise SystemExit(f"{count} days have no seal since {last}; seal them with --day, oldest first, or start a new chain")
+    return [last + timedelta(days=offset) for offset in range(1, count + 1)]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    seal_parser = commands.add_parser("seal")
+    seal_parser.add_argument("--day", type=date.fromisoformat)
+    seal_parser.add_argument("--sign-key", type=Path, help="SSH key (or public key with its agent) that signs the manifest")
+    seal_parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    verify_parser = commands.add_parser("verify")
+    verify_parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    verify_parser.add_argument("--allowed-signers", type=Path)
+    verify_parser.add_argument("--signer", default="evidence")
+    args = parser.parse_args(argv)
+    if args.command == "seal":
+        for day in [args.day] if args.day else pending_days(args.output_dir):
+            directory, manifest = seal(day, args.output_dir, args.sign_key)
+            total = sum(entry["documents"] for entry in manifest["files"].values())
+            print(f"Sealed {day}: {total} audit records in {directory}")
+        return 0
+    problems = verify(args.output_dir, args.allowed_signers, args.signer)
+    sealed = len(days(args.output_dir))
+    if problems:
+        print("\n".join(problems))
+        print(f"{len(problems)} problem(s) across {sealed} sealed days.")
+        return 1
+    print(f"{sealed} sealed days intact{' and signed' if args.allowed_signers else ''}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
