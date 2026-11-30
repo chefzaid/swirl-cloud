@@ -1,0 +1,75 @@
+# promtool unit test for ClusterCapacityRequestsHigh and ClusterCannotSurviveNodeLoss
+# through their recording rules, run by validate-manifests.py against each
+# rendered profile's rules.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Two servers of 4 CPUs and 16 GiB. Running pods request 7.5 CPUs and
+      # 10 GiB; a pending pod's 8 CPUs do not count.
+      - series: 'kube_node_info{node="n1"}'
+        values: '1x90'
+      - series: 'kube_node_info{node="n2"}'
+        values: '1x90'
+      - series: 'kube_node_status_allocatable{node="n1",resource="cpu",unit="core"}'
+        values: '4x90'
+      - series: 'kube_node_status_allocatable{node="n2",resource="cpu",unit="core"}'
+        values: '4x90'
+      - series: 'kube_node_status_allocatable{node="n1",resource="memory",unit="byte"}'
+        values: '17179869184x90'
+      - series: 'kube_node_status_allocatable{node="n2",resource="memory",unit="byte"}'
+        values: '17179869184x90'
+      - series: 'kube_pod_container_resource_requests{namespace="infra",pod="gitlab-0",container="gitlab",node="n1",resource="cpu",unit="core"}'
+        values: '4x90'
+      - series: 'kube_pod_container_resource_requests{namespace="infra",pod="es-0",container="es",node="n2",resource="cpu",unit="core"}'
+        values: '3.5x90'
+      - series: 'kube_pod_container_resource_requests{namespace="infra",pod="gitlab-0",container="gitlab",node="n1",resource="memory",unit="byte"}'
+        values: '5368709120x90'
+      - series: 'kube_pod_container_resource_requests{namespace="infra",pod="es-0",container="es",node="n2",resource="memory",unit="byte"}'
+        values: '5368709120x90'
+      - series: 'kube_pod_container_resource_requests{namespace="apps",pod="big",container="big",node="n2",resource="cpu",unit="core"}'
+        values: '8x90'
+      - series: 'kube_pod_status_phase{namespace="infra",pod="gitlab-0",phase="Running"}'
+        values: '1x90'
+      - series: 'kube_pod_status_phase{namespace="infra",pod="es-0",phase="Running"}'
+        values: '1x90'
+      - series: 'kube_pod_status_phase{namespace="apps",pod="big",phase="Running"}'
+        values: '0x90'
+      - series: 'kube_pod_status_phase{namespace="apps",pod="big",phase="Pending"}'
+        values: '1x90'
+    promql_expr_test:
+      - expr: swirl_cloud_capacity:requests:ratio
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_capacity:requests:ratio{resource="cpu"}'
+            value: 0.9375
+          - labels: 'swirl_cloud_capacity:requests:ratio{resource="memory"}'
+            value: 0.3125
+      - expr: ALERTS{alertstate="firing", alertname=~"ClusterCapacityRequestsHigh|ClusterCannotSurviveNodeLoss"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ClusterCapacityRequestsHigh",alertstate="firing",severity="warning",owner="platform",resource="cpu"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing", alertname=~"ClusterCapacityRequestsHigh|ClusterCannotSurviveNodeLoss"}
+        eval_time: 70m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ClusterCapacityRequestsHigh",alertstate="firing",severity="warning",owner="platform",resource="cpu"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ClusterCannotSurviveNodeLoss",alertstate="firing",severity="warning",owner="platform",resource="cpu"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      # A single server: losing it is not a capacity question.
+      - series: 'kube_node_info{node="n1"}'
+        values: '1x90'
+      - series: 'kube_node_status_allocatable{node="n1",resource="cpu",unit="core"}'
+        values: '4x90'
+      - series: 'kube_pod_container_resource_requests{namespace="infra",pod="gitlab-0",container="gitlab",node="n1",resource="cpu",unit="core"}'
+        values: '3x90'
+      - series: 'kube_pod_status_phase{namespace="infra",pod="gitlab-0",phase="Running"}'
+        values: '1x90'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="ClusterCannotSurviveNodeLoss"}
+        eval_time: 80m
+        exp_samples: []
