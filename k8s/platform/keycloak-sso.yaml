@@ -792,6 +792,7 @@ spec:
                 optional: true
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           resources:
@@ -806,11 +807,17 @@ spec:
               mountPath: /opt/platform/reconcile.sh
               subPath: reconcile.sh
               readOnly: true
+            # Keycloak's API answers are written here (response_file).
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: script
           configMap:
             name: keycloak-sso-reconciler
             defaultMode: 0555
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
 
 ---
 apiVersion: v1

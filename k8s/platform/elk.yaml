@@ -518,6 +518,7 @@ spec:
               fi
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           resources:
@@ -527,6 +528,14 @@ spec:
             limits:
               cpu: 100m
               memory: 64Mi
+          # Zammad's search password is read into a file here.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
 
 ---
 apiVersion: v1
