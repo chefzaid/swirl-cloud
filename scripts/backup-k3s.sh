@@ -26,6 +26,11 @@ fi
 # it while the storage is unreachable.
 OFFSITE_MOUNT="${OFFSITE_MOUNT:-${RUNTIME_DIRECTORY:-/run/swirl-cloud-k3s-backup}/offsite}"
 [[ -z "${BACKUP_NFS_EXPORT:-}" ]] || export RESTIC_REPOSITORY="$OFFSITE_MOUNT/${BACKUP_NFS_PATH:-swirl-cloud}/restic"
+# Checked before the run labels volumes, snapshots Elasticsearch or backs up GitLab.
+if [[ -n "${RESTIC_REPOSITORY:-}" ]] && ! command -v restic >/dev/null; then
+  echo "restic is required for off-node backup storage." >&2
+  exit 1
+fi
 offsite_mounted=false
 offsite_mount() {
   [[ -n "${BACKUP_NFS_EXPORT:-}" && "$offsite_mounted" == false ]] || return 0
@@ -602,7 +607,6 @@ backup_host_files() {
 }
 
 if [[ -n "${RESTIC_REPOSITORY:-}" ]]; then
-  command -v restic >/dev/null || { echo "restic is required for off-node backup storage." >&2; exit 1; }
   offsite_mount
   if ! restic snapshots --no-lock >/dev/null 2>&1; then
     restic init

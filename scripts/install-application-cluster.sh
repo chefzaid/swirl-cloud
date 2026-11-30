@@ -106,6 +106,29 @@ if sudo test -f "$state"; then
         die "Existing application cluster identity differs; do not reuse another environment's host"
 fi
 systemctl is-active --quiet k3s-agent && die "This host is already a K3s worker"
+# Everything below is checked before the first change to this host.
+if sudo test -f /etc/rancher/k3s/registries.yaml; then
+    # Do not let the legacy mirror helper silently retain a changed endpoint.
+    # shellcheck disable=SC2024
+    sudo cat /etc/rancher/k3s/registries.yaml > "$work/registries.yaml"
+    python3 - "$work/registries.yaml" "$registry_host" "$registry_endpoint" <<'PY'
+import sys,yaml
+path,host,endpoint=sys.argv[1:]; data=yaml.safe_load(open(path)) or {}
+if not isinstance(data.get('mirrors'), dict):
+    raise SystemExit(f'{path} exists without a top-level mirrors mapping; migrate /etc/rancher/k3s/registries.yaml explicitly before retrying')
+mirror=data['mirrors'].get(host)
+if mirror is not None and mirror.get('endpoint') != [endpoint]:
+    raise SystemExit('Existing registry mirror differs from inventory; migrate /etc/rancher/k3s/registries.yaml explicitly before retrying')
+PY
+fi
+if [[ -z "$output" ]]; then
+    output="$HOME/.kube/$cluster_name.yaml"
+fi
+[[ ! -L "$output" ]] || die "Refusing a symlink kubeconfig destination"
+# A new cluster's CA cannot match a kubeconfig that is already there.
+[[ "$installed" == true || ! -e "$output" ]] || die "Output kubeconfig already belongs to a different cluster: $output"
+[[ -z "${KUBELET_MAX_PODS:-}" || "$KUBELET_MAX_PODS" =~ ^[1-9][0-9]{0,5}$ ]] || \
+    die "KUBELET_MAX_PODS must be a positive whole number, not '$KUBELET_MAX_PODS'"
 sudo install -d -m 0755 /etc/rancher/k3s
 sudo install -m 0600 "$work/identity.json" "$state"
 sudo install -D -m 0644 "$work/node-firewall.nft" /etc/nftables.d/application-cluster.nft
@@ -160,18 +183,6 @@ for attempt in $(seq 1 60); do
     (( attempt < 60 )) || die "K3s API did not become Ready"
     sleep 2
 done
-if sudo test -f /etc/rancher/k3s/registries.yaml; then
-    # Do not let the legacy mirror helper silently retain a changed endpoint.
-    # shellcheck disable=SC2024
-    sudo cat /etc/rancher/k3s/registries.yaml > "$work/registries.yaml"
-    python3 - "$work/registries.yaml" "$registry_host" "$registry_endpoint" <<'PY'
-import sys,yaml
-path,host,endpoint=sys.argv[1:]; data=yaml.safe_load(open(path)) or {}
-mirror=data.get('mirrors',{}).get(host)
-if mirror is not None and mirror.get('endpoint') != [endpoint]:
-    raise SystemExit('Existing registry mirror differs from inventory; migrate /etc/rancher/k3s/registries.yaml explicitly before retrying')
-PY
-fi
 K3S_REGISTRY_HOST="$registry_host" K3S_REGISTRY_ENDPOINT="$registry_endpoint" \
     "$ROOT/scripts/configure-k3s-registry-mirror.sh"
 "$ROOT/scripts/configure-k3s-apparmor.sh"
@@ -184,10 +195,6 @@ print(json.dumps({'apiVersion':'v1','kind':'List','items':module.namespace_found
 PY
 kubectl apply --server-side --field-manager application-cluster-bootstrap -f "$work/foundation.json"
 kubectl wait --for=condition=Ready nodes --all --timeout=180s
-if [[ -z "$output" ]]; then
-    output="$HOME/.kube/$cluster_name.yaml"
-fi
-[[ ! -L "$output" ]] || die "Refusing a symlink kubeconfig destination"
 if [[ -e "$output" ]]; then
     old_ca="$(kubectl --kubeconfig "$output" config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"
     new_ca="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"

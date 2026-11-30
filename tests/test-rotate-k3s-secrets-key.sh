@@ -4,7 +4,8 @@
 # disabled encryption, a rotation under way or servers with different keys are
 # refused; the backup runs before the rotation and a failed backup stops it; the
 # script waits for re-encryption, never restarts a single server, and stops
-# without a restart when re-encryption does not finish.
+# without a restart when re-encryption does not finish; with several control
+# planes, every SSH account is checked before anything changes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
@@ -46,7 +47,12 @@ cat > "$BIN/kubectl" <<'STUB'
 case "$*" in
   *"get configmap"*) exit 0 ;;
   *" apply "*) cat > "$FIXTURE/duty.json" ;;
-  *) printf '%s' '{"items":[{"metadata":{"name":"cp1","uid":"u1","labels":{"node-role.kubernetes.io/control-plane":"true"}}}]}' ;;
+  *) if [[ -n "${MULTI:-}" ]]; then
+       cp() { printf '{"metadata":{"name":"%s","uid":"u-%s","labels":{"node-role.kubernetes.io/control-plane":"true"},"annotations":%s},"status":{"addresses":[{"type":"InternalIP","address":"%s"}]}}' "$1" "$1" "$3" "$2"; }
+       printf '{"items":[%s,%s,%s]}' "$(cp cp1 10.0.0.1 '{}')" "$(cp cp2 10.0.0.2 '{}')" "$(cp cp3 10.0.0.3 "${CP3_ANNOTATIONS:-{\}}")"
+     else
+       printf '%s' '{"items":[{"metadata":{"name":"cp1","uid":"u1","labels":{"node-role.kubernetes.io/control-plane":"true"}}}]}'
+     fi ;;
 esac
 STUB
 # date +%s advances 30 s a call, so a timeout is reached without waiting.
@@ -58,6 +64,7 @@ else
   exec /bin/date "$@"
 fi
 STUB
+printf '#!/usr/bin/env bash\necho "2: eno2    inet 10.0.0.1/24 scope global eno2"\n' > "$BIN/ip"
 chmod +x "$BIN"/*
 
 run() {
@@ -103,6 +110,19 @@ rotated || fail '--skip-backup did not rotate'
 if FINISH_AFTER=1000 run --yes --timeout 60; then fail 'An unfinished re-encryption is reported as done'; fi
 grep -q 'do not restart K3s' "$STATE/out" || fail "No warning on an unfinished re-encryption: $(cat "$STATE/out")"
 [[ ! -e "$STATE/fixture/state/key-rotations/k3s-secrets-encryption" && ! -e "$STATE/fixture/duty.json" ]] || fail 'An unfinished rotation is recorded'
+
+# Three control planes: every SSH account is checked before the keys change,
+# since a rotation that stops before every server restarts leaves them apart.
+multi=(--yes --node-network-cidr 10.0.0.0/24 --control-plane-ip 10.0.0.1)
+if MULTI=1 run "${multi[@]}" --ssh-user 'ops admin'; then fail 'An invalid SSH account is accepted'; fi
+grep -q 'Invalid SSH account for control plane cp2' "$STATE/out" || fail "No message for the SSH account: $(cat "$STATE/out")"
+! rotated || fail 'Rotated before checking the SSH accounts'
+calls | grep -q '^systemctl start' && fail 'A backup ran before checking the SSH accounts'
+if MULTI=1 CP3_ANNOTATIONS='{"node.swirl-cloud.io/ssh-user":"bad user"}' run "${multi[@]}" --ssh-user ops; then
+  fail 'An invalid recorded SSH account is accepted'
+fi
+grep -q 'Invalid SSH account for control plane cp3' "$STATE/out" || fail "No message for the recorded account: $(cat "$STATE/out")"
+! rotated || fail 'Rotated before checking a recorded SSH account'
 
 for bad in "--timeout 10" "--timeout x" "--other"; do
   # shellcheck disable=SC2086

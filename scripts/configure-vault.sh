@@ -128,6 +128,19 @@ require_cmd systemctl
 # shellcheck source=scripts/lib/sso-admin.sh
 source "$SSO_ADMIN_LIBRARY"
 
+# Supplied values are checked before Vault or this host changes.
+if [[ -n "${KEYCLOAK_SSO_BOOTSTRAP_USERNAME:-}" || -n "${KEYCLOAK_SSO_BOOTSTRAP_PASSWORD:-}" ]]; then
+  [[ -n "${KEYCLOAK_SSO_BOOTSTRAP_USERNAME:-}" && -n "${KEYCLOAK_SSO_BOOTSTRAP_PASSWORD:-}" ]] || \
+    error "KEYCLOAK_SSO_BOOTSTRAP_USERNAME and KEYCLOAK_SSO_BOOTSTRAP_PASSWORD must be supplied together."
+  sso_admin_validate_username "$KEYCLOAK_SSO_BOOTSTRAP_USERNAME" || error "$SSO_ADMIN_VALIDATION_ERROR"
+  sso_admin_validate_password "$KEYCLOAK_SSO_BOOTSTRAP_PASSWORD" "$KEYCLOAK_SSO_BOOTSTRAP_USERNAME" || \
+    error "$SSO_ADMIN_VALIDATION_ERROR"
+fi
+for supplied in ELASTIC_SUPERUSER_PASSWORD ELASTIC_ADMIN_PASSWORD PLATFORM_UI_USERNAME PLATFORM_UI_PASSWORD; do
+  [[ -z "${!supplied:-}" ]] || (json_string "${!supplied}" >/dev/null) || error "$supplied holds a control character."
+done
+[[ "${PLATFORM_UI_PASSWORD:-}" != *$'\n'* ]] || error "PLATFORM_UI_PASSWORD cannot hold a line break."
+
 sudo install -d -o root -g root -m 0700 "$VAULT_STATE_DIR"
 
 # Any surviving peer is enough to configure. An empty replacement vault-0 must
@@ -506,11 +519,6 @@ requested_sso_username="${KEYCLOAK_SSO_BOOTSTRAP_USERNAME:-}"
 requested_sso_password="${KEYCLOAK_SSO_BOOTSTRAP_PASSWORD:-}"
 
 if [[ -n "$requested_sso_username" || -n "$requested_sso_password" ]]; then
-  [[ -n "$requested_sso_username" && -n "$requested_sso_password" ]] || \
-    error "KEYCLOAK_SSO_BOOTSTRAP_USERNAME and KEYCLOAK_SSO_BOOTSTRAP_PASSWORD must be supplied together."
-  sso_admin_validate_username "$requested_sso_username" || error "$SSO_ADMIN_VALIDATION_ERROR"
-  sso_admin_validate_password "$requested_sso_password" "$requested_sso_username" || \
-    error "$SSO_ADMIN_VALIDATION_ERROR"
   requested_sso_email="$(sso_admin_primary_email "$requested_sso_username" "$PLATFORM_DOMAIN")"
   requested_sso_display_name="Platform Administrator"
 
@@ -650,7 +658,8 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/platform-ui >
   info "Seeding Vault secret: infra/platform-ui"
   platform_ui_username="${PLATFORM_UI_USERNAME:-admin}"
   platform_ui_password="${PLATFORM_UI_PASSWORD:-$(generate_secret)}"
-  platform_ui_htpasswd="$platform_ui_username:$(openssl passwd -apr1 "$platform_ui_password")"
+  # The password reaches openssl on standard input, not in its arguments.
+  platform_ui_htpasswd="$platform_ui_username:$(printf '%s\n' "$platform_ui_password" | openssl passwd -apr1 -stdin)"
   vault_kv_write "$root_token" put secret/infra/platform-ui username "$platform_ui_username" \
     password "$platform_ui_password" \
     htpasswd "$platform_ui_htpasswd" >/dev/null

@@ -103,7 +103,8 @@ class SecretArguments(unittest.TestCase):
 
     def test_host_scripts_keep_credentials_out_of_curl_and_jq_arguments(self):
         pattern = re.compile(r'--user "[A-Za-z_]+:\$|--header "(Authorization: (Bearer|Basic) |PRIVATE-TOKEN: )\$'
-                             r'|--arg [a-z_]+ "\$[A-Za-z_]*(password|PASSWORD|secret|SECRET|token|TOKEN)')
+                             r'|--arg [a-z_]+ "\$[A-Za-z_]*(password|PASSWORD|secret|SECRET|token|TOKEN)'
+                             r'|openssl passwd (?!.*-stdin)')
         # Names and public values that only look like secrets.
         allowed = {"--arg secret \"$TLS_SECRET_NAME\"", "--arg secret \"$credential_secret\"", "--arg name \"$SYNC_TOKEN_NAME\"",
                    "--arg encrypted_value \"$encrypted_admin_token\""}

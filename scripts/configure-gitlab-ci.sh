@@ -39,6 +39,10 @@ done
   fail "CONFIGURE_REPOSITORY_SYNC must be true or false"
 [[ "$MAX_ARTIFACTS_SIZE_MB" =~ ^[1-9][0-9]*$ ]] || \
   fail "MAX_ARTIFACTS_SIZE_MB must be a positive integer"
+# GitLab refuses access tokens that live longer than a year.
+if [[ ! "$RETENTION_TOKEN_LIFETIME_DAYS" =~ ^[1-9][0-9]{0,2}$ ]] || (( RETENTION_TOKEN_LIFETIME_DAYS > 365 )); then
+  fail "RETENTION_TOKEN_LIFETIME_DAYS must be a whole number of days from 1 to 365"
+fi
 [[ -r "$GITLAB_TOKEN_LIBRARY" ]] || fail "GitLab token helper is missing: $GITLAB_TOKEN_LIBRARY"
 # shellcheck source=scripts/lib/gitlab-admin-token.sh
 source "$GITLAB_TOKEN_LIBRARY"
@@ -51,9 +55,18 @@ if [[ -z "$GITLAB_URL" ]]; then
   [[ -n "$gitlab_service_ip" ]] || fail "Unable to resolve the internal GitLab service address"
   GITLAB_URL="http://$gitlab_service_ip"
 fi
+# Checked before GitLab changes: the repository sync needs the public HTTPS
+# address and, without a terminal, its GitHub token.
+if [[ "$CONFIGURE_REPOSITORY_SYNC" == "true" ]]; then
+  [[ "${GITLAB_PUBLIC_URL:-$GITLAB_URL}" == https://* ]] || \
+    fail "Repository sync needs GITLAB_PUBLIC_URL (or GITLAB_URL) set to the public HTTPS GitLab address"
+  [[ -n "${GITHUB_ADMIN_TOKEN:-}" || -t 0 ]] || \
+    fail "Set GITHUB_ADMIN_TOKEN to configure repository sync non-interactively"
+fi
 
-gitlab_acquire_admin_token
+# The Vault token is checked before a GitLab administrator token is created.
 sudo test -s "$VAULT_TOKEN_FILE" || fail "Vault bootstrap token is missing from $VAULT_TOKEN_FILE"
+gitlab_acquire_admin_token
 
 work_dir="$(mktemp -d /tmp/swirl-cloud-gitlab-ci.XXXXXX)"
 cleanup() {

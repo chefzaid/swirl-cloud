@@ -83,6 +83,8 @@ if (( control_planes > 1 )); then
     addresses="$(control_plane_private_ips "$nodes" "$CIDR")" || error "Control planes require verified private InternalIPs (--node-network-cidr)"
     control_plane_address_member "$addresses" "$SOURCE_IP" || error "Run from a verified control-plane private address (--control-plane-ip)"
     [[ -n "$(interface_owning_ip "$SOURCE_IP")" ]] || error "Source address is not local"
+    # Every control plane's SSH account is checked before the keys change.
+    invalid="$(control_plane_invalid_account "$nodes" "$SOURCE_IP" "$ACCOUNT")" || error "Invalid SSH account for control plane $invalid"
     FLEET_MEMBERSHIP="$(jq -c '[.items[] | select(.metadata.labels | has("node-role.kubernetes.io/control-plane") or has("node-role.kubernetes.io/master")) | {key:.metadata.name,value:.metadata.uid}] | from_entries' <<< "$nodes")"
     export FLEET_MEMBERSHIP
     fresh_majority '' || error "Every control plane must be Ready before a rotation"

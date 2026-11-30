@@ -177,6 +177,9 @@ main() {
     select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length >= 3' \
     <<< "$nodes" >/dev/null || error "Vault HA requires at least three Ready schedulable control-plane nodes"
   kubectl get storageclass longhorn local-path >/dev/null
+  # A Helm client this script cannot drive is refused before any migration step.
+  # shellcheck source=lib/helm-compat.sh
+  source "$SCRIPT_DIR/lib/helm-compat.sh"
   sudo install -d -o root -g root -m 0700 "$STATE_DIR"
   state="$(kubectl get statefulset vault -n "$NAMESPACE" --ignore-not-found -o json)"
   if [[ -n "$state" ]]; then
@@ -212,8 +215,6 @@ main() {
     delete_exact_object "/apis/apps/v1/namespaces/$NAMESPACE/statefulsets/vault" "$state_uid" Orphan
     kubectl wait --for=delete statefulset/vault -n "$NAMESPACE" --timeout=120s >/dev/null
   fi
-  # shellcheck source=lib/helm-compat.sh
-  source "$SCRIPT_DIR/lib/helm-compat.sh"
   helm upgrade --install vault hashicorp/vault --namespace "$NAMESPACE" --version "$CHART_VERSION" \
     --values "$VALUES" --values "$REPO_ROOT/config/vault-ha-values.yaml" "${HELM_APPLY[@]}"
   if [[ "$existing" == false ]]; then

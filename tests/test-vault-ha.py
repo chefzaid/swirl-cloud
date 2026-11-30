@@ -216,6 +216,18 @@ class VaultHATests(VaultFixture):
         self.assertIn('maintenance migration',result.stderr)
         self.assertFalse(any(c['tool']=='helm' or c['args'][0]=='delete' for c in self.calls()))
 
+    def test_an_unsupported_helm_stops_the_migration_before_any_change(self):
+        self.tool('helm', '#!/bin/bash\n[[ "$1" == version ]] && { echo v5.0.0; exit 0; }\necho "helm $*" >> "$FIXTURE/events"\n')
+        result=self.shell(f'''source {ROOT}/scripts/configure-vault-ha.sh
+save_migration_backup() {{ echo snapshot >> "$FIXTURE/events"; }}
+main --migrate-existing
+''')
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Helm 5 is not supported',result.stderr)
+        events=self.dir/'events'
+        self.assertFalse(events.exists() and events.read_text(), 'migrated before refusing the Helm client')
+        self.assertFalse(any(c['args'][0]=='delete' for c in self.calls()))
+
     def test_migration_orphans_controller_then_checks_quorum_before_pod_replacement(self):
         # Stub only the backup and health poll; deletes, quorum checks and the
         # migration orchestration are real.
