@@ -20,9 +20,13 @@ repositories; `swirl-cloud` has no application inventory.
    reported, not overwritten.
 4. Select deployments: all successful imports (default), a comma-separated subset or
    `none`. Each must have the [onboarding contract](application-onboarding.md).
-5. Supply declared app inputs (previous choices are defaults). The helper commits
-   public configuration with `[skip ci]` and sets up declared registry, Vault,
-   identity, bootstrap and DNS resources.
+5. Supply declared app inputs (previous choices are defaults). Before writing
+   anything, the helper refuses an application name whose Argo CD Application
+   (`<name>`, or `<name>-<environment>` for any registered environment) deploys
+   another repository: Vault paths, databases, alert rules and delivery rights
+   follow the name. It then commits public configuration with `[skip ci]` and sets
+   up declared registry, Vault, identity, bootstrap and DNS resources; a registry
+   credential written by another GitLab project is never replaced.
 6. An API pipeline gets the source SHA and a unique run ID. The app publishes images
    and applies its Argo CD Application. The helper waits for required jobs, the
    exact revision `Synced`/`Healthy`, and declared Deployment rollouts.

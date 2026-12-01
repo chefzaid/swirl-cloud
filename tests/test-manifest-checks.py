@@ -75,6 +75,27 @@ class WorkloadPolicy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cluster/pg"):
             checks.workload_priority(classes + [{"kind": "Cluster", "metadata": {"name": "pg"}, "spec": {}}])
 
+    def test_cronjobs_run_one_at_a_time_end_and_survive_missed_schedules(self):
+        def cronjob(**spec):
+            base = {"concurrencyPolicy": "Forbid", "startingDeadlineSeconds": 600,
+                    "jobTemplate": {"spec": {"activeDeadlineSeconds": 300, "template": {"spec": {}}}}}
+            for key, value in spec.items():
+                if key == "activeDeadlineSeconds":
+                    base["jobTemplate"]["spec"][key] = value
+                elif value is None:
+                    base.pop(key)
+                else:
+                    base[key] = value
+            return {"kind": "CronJob", "metadata": {"name": "job"}, "spec": base}
+        checks.cronjob_schedule([cronjob(), cronjob(concurrencyPolicy="Replace"), deployment()])
+        for spec, message in ((dict(concurrencyPolicy=None), "concurrencyPolicy"), (dict(concurrencyPolicy="Allow"), "concurrencyPolicy"),
+                              (dict(startingDeadlineSeconds=None), "startingDeadlineSeconds"),
+                              (dict(startingDeadlineSeconds=0), "startingDeadlineSeconds"),
+                              (dict(activeDeadlineSeconds=None), "activeDeadlineSeconds"),
+                              (dict(activeDeadlineSeconds="300"), "activeDeadlineSeconds")):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "CronJob/job: set " + ".*" + message):
+                checks.cronjob_schedule([cronjob(**spec)])
+
     def test_runners_name_a_rendered_priority_class(self):
         classes = [{"kind": "PriorityClass", "metadata": {"name": "ci-jobs"}}]
         config = lambda text: {"kind": "ConfigMap", "metadata": {"name": "runner"}, "data": {"config.toml": text}}  # noqa: E731

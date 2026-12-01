@@ -26,6 +26,7 @@ SETTINGS = "infra/onboarding-values.json"
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 RBAC = "rbac.authorization.k8s.io"
+BOOTSTRAP_OWNER = "swirl-cloud.io/onboarding-application"
 # Version 1 bootstrap (applied with the operator's credentials) may only add to
 # the shared apps namespace: no infra, where vault-backend reads every platform
 # credential and a RoleBinding would reach them.
@@ -489,10 +490,28 @@ def check_binding(binding, roles):
             raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps")
 
 
-def bootstrap_resources(root, contract):
+def check_external_secret(resource, application):
+    """A bootstrap ExternalSecret reads only its own application's Vault keys
+    (apps/<application>/...) through the platform store, never another's."""
+    spec = resource.get("spec")
+    prefix = f"apps/{application}/"
+    def own(key):
+        return isinstance(key, str) and key.startswith(prefix) and ".." not in key.split("/")
+    store = spec.get("secretStoreRef") if isinstance(spec, dict) else None
+    data = spec.get("data", []) if isinstance(spec, dict) else None
+    data_from = spec.get("dataFrom", []) if isinstance(spec, dict) else None
+    if (store != {"name": "vault-backend", "kind": "ClusterSecretStore"} or not isinstance(data, list) or not isinstance(data_from, list)
+            or not all(isinstance(item, dict) and "sourceRef" not in item and own((item.get("remoteRef") or {}).get("key"))
+                       for item in data)
+            or not all(isinstance(item, dict) and set(item) == {"extract"} and own((item.get("extract") or {}).get("key"))
+                       for item in data_from)):
+        raise OnboardingError(f"A bootstrap ExternalSecret may only read {prefix}... through vault-backend")
+
+
+def bootstrap_resources(root, contract, application=None):
     """The version-1 bootstrap resources, refused unless each only adds to apps
     what an application needs: no other namespace, no secrets, workloads or RBAC
-    beyond its own reading Role."""
+    beyond its own reading Role, and only its own application's Vault keys."""
     resources = []
     for name in contract.get("bootstrap", []):
         try:
@@ -520,6 +539,8 @@ def bootstrap_resources(root, contract):
             check_role(resource)
         elif resource["kind"] == "RoleBinding":
             check_binding(resource, roles)
+        elif resource["kind"] == "ExternalSecret" and application is not None:
+            check_external_secret(resource, application)
     return resources
 
 
@@ -555,7 +576,7 @@ class Onboarding:
         ci = local_path(root, ".gitlab-ci.yml").read_text()
         if not isinstance(yaml.load(ci, Loader=yaml.BaseLoader), dict):
             raise OnboardingError("Missing or invalid .gitlab-ci.yml")
-        self.bootstrap_resources(root, contract)
+        self.bootstrap_resources(root, contract, app["metadata"]["name"])
         namespace = self.kubectl("get", "namespace", "apps", "-o", "json")
         if (namespace.get("status", {}).get("phase") != "Active"
                 or namespace.get("metadata", {}).get("labels", {}).get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted")):
@@ -600,11 +621,49 @@ class Onboarding:
                             raise OnboardingError("The platform TLS certificate is expired or does not cover an application hostname")
         return ci
 
-    def bootstrap_resources(self, root, contract):
-        return bootstrap_resources(root, contract)
+    def bootstrap_resources(self, root, contract, application=None):
+        return bootstrap_resources(root, contract, application)
 
-    def bootstrap(self, root, contract):
-        for resource in self.bootstrap_resources(root, contract):
+    def check_name_claim(self, name, context, project):
+        """Refuse an application name whose Argo CD Application, bare or for any
+        registered environment, deploys another repository."""
+        environments = []
+        document = self.kubectl("get", "configmap", "deployment-environments", "-n", "infra", "--ignore-not-found", "-o", "json")
+        if document:
+            try:
+                environments = list(json.loads(document["data"]["environments.json"]).get("environments", {}))
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                raise OnboardingError("The deployment inventory cannot be read") from error
+        permitted_hosts = {urlparse(context["GITLAB_REPOSITORY_URL"]).hostname, urlparse(self.runner.public_url).hostname}
+        for candidate in [name, *(name + "-" + environment for environment in environments)]:
+            existing = self.kubectl("get", "application", candidate, "-n", "infra", "--ignore-not-found", "-o", "json")
+            if not existing:
+                continue
+            spec = existing.get("spec", {})
+            urls = [spec.get("source", {}).get("repoURL", "")] + [item.get("repoURL", "") for item in spec.get("sources", []) or []]
+            if any(urlparse(url).hostname not in permitted_hosts
+                   or urlparse(url).path.removesuffix(".git") != "/" + project["path_with_namespace"] for url in urls if url) \
+                    or not any(urls):
+                raise OnboardingError(f"Application name already belongs to another repository ({candidate})")
+
+    def bootstrap(self, root, contract, application):
+        """Apply the bootstrap objects, each marked with its application. Applications
+        share apps, so an object of the same name marked for, or deployed by,
+        another application is refused instead of overwritten."""
+        resources = self.bootstrap_resources(root, contract, application)
+        for resource in resources:
+            if resource["kind"] == "Namespace":
+                continue
+            existing = self.kubectl("get", resource["kind"].lower(), resource["metadata"]["name"], "-n", "apps",
+                                    "--ignore-not-found", "-o", "json")
+            metadata = (existing or {}).get("metadata", {})
+            annotations, labels = metadata.get("annotations") or {}, metadata.get("labels") or {}
+            owners = {annotations.get(BOOTSTRAP_OWNER), annotations.get("argocd.argoproj.io/tracking-id", "").split(":")[0],
+                      labels.get("argocd.argoproj.io/instance")} - {None, ""}
+            if owners - {application}:
+                raise OnboardingError(f"Bootstrap {resource['kind']} {resource['metadata']['name']} belongs to another application")
+            resource["metadata"].setdefault("annotations", {})[BOOTSTRAP_OWNER] = application
+        for resource in resources:
             self.kubectl("apply", "-f", "-", resource=resource)
 
     def repository_credentials(self, contract, context):
@@ -786,13 +845,11 @@ class Onboarding:
                 settings["deploymentEnvironment"] = self.environments.environment
             print(f"[SETUP] {slug}@{checkout.sha[:12]} -> {', '.join(resolved['dns']['hosts'])}", flush=True)
             ci = self.validate_local(checkout, resolved, app)
+            # Before anything is written: the name is this repository's under every
+            # scheme it is used with (version 1 <name>, version 2 <name>-<environment>),
+            # since Vault paths, databases, alert rules and delivery rights follow it.
+            self.check_name_claim(context["APPLICATION_NAME"], context, project)
             existing = self.kubectl("get", "application", app["metadata"]["name"], "-n", "infra", "--ignore-not-found", "-o", "json")
-            if existing:
-                old_url = existing.get("spec", {}).get("source", {}).get("repoURL", "")
-                permitted_hosts = {urlparse(context["GITLAB_REPOSITORY_URL"]).hostname, urlparse(self.runner.public_url).hostname}
-                if (urlparse(old_url).hostname not in permitted_hosts
-                        or urlparse(old_url).path.removesuffix(".git") != "/" + project["path_with_namespace"]):
-                    raise OnboardingError("Application name already belongs to another repository")
             cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
             if not cf_token and os.environ.get("REPOSITORY_NONINTERACTIVE") != "true":
                 cf_token = getpass.getpass("Cloudflare token for application DNS (input hidden): ")
@@ -834,7 +891,7 @@ class Onboarding:
             services.provision(resolved, checkout.root)
             self.repository_credentials(resolved, context)
             if not self.environments:
-                self.bootstrap(checkout.root, resolved)
+                self.bootstrap(checkout.root, resolved, context["APPLICATION_NAME"])
             self.refresh_credentials(resolved)
             if self.environments:
                 self.environments.refresh_credentials()

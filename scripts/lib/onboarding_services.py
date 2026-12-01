@@ -308,10 +308,14 @@ class Services:
     def _registry(self, api, path):
         for _ in range(3):
             stored, version = self._kv_get(api, path)
+            # Each write records its project, so another project's credential is never replaced.
+            if stored.get("gitlab_project") not in (None, self.project):
+                raise ServiceError("The registry credential path belongs to another GitLab project")
             if self._registry_valid(stored, self._tokens()):
-                if stored.get("registry") != self.context["REGISTRY_HOST"]:
+                if stored.get("registry") != self.context["REGISTRY_HOST"] or stored.get("gitlab_project") != self.project:
                     try:
-                        self._kv_write(api, path, {**stored, "registry": self.context["REGISTRY_HOST"]}, version)
+                        self._kv_write(api, path, {**stored, "registry": self.context["REGISTRY_HOST"],
+                                                   "gitlab_project": self.project}, version)
                     except HTTPFailure as error:
                         if error.cas:
                             continue
@@ -323,7 +327,8 @@ class Services:
             if not isinstance(token, dict) or not all(token.get(key) for key in ("id", "username", "token")):
                 raise ServiceError("GitLab did not return usable project deployment credentials")
             candidate = {**stored, "registry": self.context["REGISTRY_HOST"],
-                         "username": token["username"], "password": token["token"], "token_id": str(token["id"])}
+                         "username": token["username"], "password": token["token"], "token_id": str(token["id"]),
+                         "gitlab_project": self.project}
             retain_token, write_started = False, False
             try:
                 if not self._registry_valid(candidate, self._tokens()):
@@ -603,6 +608,8 @@ class Services:
                         raise ServiceError("Vault credentials lack read/create/update access to the declared application path")
                     stored, _ = self._kv_get(api, path)
                     if contract.get("registry", {}).get("path") == path:
+                        if stored.get("gitlab_project") not in (None, self.project):
+                            raise ServiceError("The registry credential path belongs to another GitLab project")
                         self._registry_valid(stored, self._tokens())
                     for item in contract.get("vault", []):
                         if item["path"] == path:

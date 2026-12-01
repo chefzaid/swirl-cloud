@@ -413,6 +413,21 @@ def runner_priority(resources):
                         f"ConfigMap {doc['metadata']['name']}: runners need priority_class_name of a rendered PriorityClass")
 
 
+def cronjob_schedule(resources):
+    """Every CronJob runs one job at a time, ends, and keeps being scheduled after
+    an outage: without startingDeadlineSeconds the controller stops starting a
+    CronJob for good once it has missed more than 100 schedules."""
+    for doc in resources:
+        if doc["kind"] != "CronJob":
+            continue
+        label = f"CronJob/{doc['metadata'].get('name')}"
+        spec = doc["spec"]
+        require(spec.get("concurrencyPolicy") in ("Forbid", "Replace"), f"{label}: set concurrencyPolicy Forbid (or Replace)")
+        for key, value in (("startingDeadlineSeconds", spec.get("startingDeadlineSeconds")),
+                           ("jobTemplate activeDeadlineSeconds", spec["jobTemplate"]["spec"].get("activeDeadlineSeconds"))):
+            require(isinstance(value, int) and not isinstance(value, bool) and value > 0, f"{label}: set {key}")
+
+
 def workload_priority(resources):
     """Every workload names a rendered PriorityClass, so eviction and preemption follow a stated order."""
     classes = {doc["metadata"]["name"] for doc in resources if doc["kind"] == "PriorityClass"}
