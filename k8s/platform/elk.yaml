@@ -527,6 +527,10 @@ spec:
               # Its password is generated in corp; wait a minute for External Secrets to write it.
               ZAMMAD_PASSWORD=""
               sa=/var/run/secrets/kubernetes.io/serviceaccount
+              # The downloaded Secret is private and gone however the Job ends (a failed
+              # hook pod is kept, with its /tmp).
+              umask 077
+              trap 'rm -f /tmp/zammad-secret.json' EXIT
               # The token as a header file on a pipe, not in an argument.
               kubernetes_curl() {
                 curl -H @/dev/fd/4 "$@" 4<<SA_TOKEN

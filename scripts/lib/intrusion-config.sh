@@ -230,7 +230,8 @@ write_crowdsec_bouncer_config() {
   local api_key="$1"
 
   backup_file_if_exists /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
-  write_root_file /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml <<EOF
+  # The LAPI key reads every decision and acts as this node's bouncer: root only.
+  write_root_file /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml 0600 <<EOF
 # Managed by scripts/configure-node-security.sh
 mode: nftables
 update_frequency: 10s

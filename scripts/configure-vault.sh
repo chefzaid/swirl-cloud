@@ -96,13 +96,9 @@ generate_secret() {
 install_host_secret() {
   local value="$1"
   local destination="$2"
-  local temporary_file
 
-  umask 077
-  temporary_file="$(mktemp)"
-  printf '%s' "$value" > "$temporary_file"
-  sudo install -o root -g root -m 0600 "$temporary_file" "$destination"
-  rm -f "$temporary_file"
+  # Straight to the root-only file: no copy left in /tmp if install fails or is interrupted.
+  printf '%s' "$value" | sudo install -o root -g root -m 0600 /dev/stdin "$destination"
 }
 
 install_host_unseal_service() {
@@ -178,11 +174,12 @@ configure_vault_sso() {
   fi
 
   info "Configuring Vault OIDC authentication against the $KEYCLOAK_REALM Keycloak realm..."
-  if ! output="$(vault_cmd_auth "$root_token" write auth/oidc/config \
-      oidc_discovery_url="$discovery_url" \
-      oidc_client_id="vault" \
-      oidc_client_secret="$client_secret" \
-      default_role="platform-admin" 2>&1 >/dev/null)"; then
+  # The client secret reaches Vault as JSON on standard input, never in an argument.
+  local discovery_json secret_json
+  discovery_json="$(json_string "$discovery_url")" || exit 1
+  secret_json="$(json_string "$client_secret")" || exit 1
+  if ! output="$(printf '{"oidc_discovery_url":%s,"oidc_client_id":"vault","oidc_client_secret":%s,"default_role":"platform-admin"}\n' \
+      "$discovery_json" "$secret_json" | vault_stdin_auth "$root_token" write auth/oidc/config 2>&1 >/dev/null)"; then
     [[ "$output" == *"oidc discovery URL"* ]] || error "Vault rejected its OIDC configuration: $output"
     warn "Vault SSO sign-in waits until Keycloak answers at $discovery_url; the installer retries after the platform services, or rerun ./install.sh."
   fi

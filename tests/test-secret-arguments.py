@@ -265,6 +265,18 @@ class SecretArguments(unittest.TestCase):
                         checked += 1
         self.assertGreaterEqual(checked, 5)
 
+    def test_no_psql_variable_sed_or_vault_field_carries_a_secret_argument(self):
+        """psql reads passwords with \\getenv, the runner token is substituted by the
+        shell, and Vault's OIDC client secret goes as JSON on standard input."""
+        patterns = {"a psql --set password": re.compile(r'--set=[a-z_]*(password|secret|token)='),
+                    "a sed substitution of a secret": re.compile(r'\bsed [^\n]*\$\{?[A-Z_]*(TOKEN|PASSWORD|SECRET)'),
+                    "a Vault field holding a secret": re.compile(r'(client_secret|password|token)="\$[a-z_]*(secret|password|token)" \\$')}
+        paths = [*(ROOT / "scripts").rglob("*.sh"), *(ROOT / "k8s").rglob("*.yaml"), *(ROOT / "k8s/files").rglob("*.sh")]
+        offenders = [f"{path.relative_to(ROOT)}:{number} ({name})" for path in sorted(set(paths)) if "charts" not in path.parts
+                     for number, line in enumerate(path.read_text().splitlines(), 1)
+                     for name, pattern in patterns.items() if pattern.search(line)]
+        self.assertEqual([], offenders)
+
     def test_no_kcadm_sign_in_passes_a_password_argument(self):
         offenders = []
         for path in sorted([*(ROOT / "scripts").rglob("*"), *(ROOT / "k8s").rglob("*.yaml"), *(ROOT / "k8s/files").rglob("*")]):

@@ -340,8 +340,9 @@ spec:
             --host=postgres.__INTERNAL_DNS_ZONE__ \
             --username="$POSTGRES_ADMIN_USER" \
             --dbname=postgres \
-            --set=ON_ERROR_STOP=1 \
-            --set=sonar_password="$SONAR_DB_PASSWORD" <<'SQL'
+            --set=ON_ERROR_STOP=1 <<'SQL'
+          -- The password comes from the environment, never from psql's arguments.
+          \getenv sonar_password SONAR_DB_PASSWORD
           -- Keep the password out of the database audit log.
           SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;
           SELECT 'CREATE ROLE sonar LOGIN'

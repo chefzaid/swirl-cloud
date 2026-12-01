@@ -417,7 +417,9 @@ spec:
           args:
             - |
               install -d -m 0700 /home/gitlab-runner/.gitlab-runner
-              sed "s|__RUNNER_TOKEN__|${RUNNER_TOKEN}|g" /config/config.template.toml > /home/gitlab-runner/.gitlab-runner/config.toml
+              # The token is substituted by the shell, never passed to another program's arguments.
+              template="$(cat /config/config.template.toml)"
+              printf '%s\n' "${template//__RUNNER_TOKEN__/$RUNNER_TOKEN}" > /home/gitlab-runner/.gitlab-runner/config.toml
               exec gitlab-runner run --config=/home/gitlab-runner/.gitlab-runner/config.toml --user=gitlab-runner --working-directory=/home/gitlab-runner
           env:
             - name: RUNNER_TOKEN

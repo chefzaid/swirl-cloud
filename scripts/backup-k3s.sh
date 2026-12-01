@@ -131,7 +131,14 @@ backup_failed() {
 }
 
 staging_dir="$(mktemp -d "$BACKUP_DIR/.staging.XXXXXX")"
-trap 'rm -rf -- "$staging_dir"; offsite_unmount' EXIT
+# A Vault snapshot written inside the pod is removed however the run ends.
+vault_snapshot_pod="" vault_snapshot_path=""
+remove_vault_snapshot() {
+  [[ -n "$vault_snapshot_path" ]] || return 0
+  kubectl exec -n infra "$vault_snapshot_pod" -- rm -f -- "$vault_snapshot_path" >/dev/null 2>&1 || true
+  vault_snapshot_path=""
+}
+trap 'remove_vault_snapshot; rm -rf -- "$staging_dir"; offsite_unmount' EXIT
 install -d -m 0700 "$staging_dir/k3s-db" "$staging_dir/k3s-server" \
   "$staging_dir/k3s-config" "$staging_dir/vault" "$staging_dir/application-data" \
   "$staging_dir/kubernetes" "$staging_dir/gitlab" "$staging_dir/elasticsearch"
@@ -226,15 +233,16 @@ if command -v kubectl >/dev/null 2>&1 && kubectl get --raw=/readyz >/dev/null 2>
 
   if kubectl get service vault -n infra >/dev/null 2>&1 && [[ -s /var/lib/swirl-cloud/vault-bootstrap-token ]]; then
     vault_backup_pod="$(vault_runtime_pod infra)"
-    vault_snapshot_path="/vault/data/.swirl-cloud-$TIMESTAMP.snap"
+    vault_snapshot_pod="$vault_backup_pod" vault_snapshot_path="/vault/data/.swirl-cloud-$TIMESTAMP.snap"
     vault_token="$(< /var/lib/swirl-cloud/vault-bootstrap-token)"
     { printf '%s\n' "$vault_token"; } | kubectl exec -i -n infra "$vault_backup_pod" -- sh -ceu '
+      umask 077
       IFS= read -r VAULT_TOKEN
       export VAULT_TOKEN VAULT_ADDR=http://127.0.0.1:8200
       vault operator raft snapshot save "$1"
     ' sh "$vault_snapshot_path" >/dev/null
     kubectl exec -n infra "$vault_backup_pod" -- cat "$vault_snapshot_path" > "$staging_dir/vault/raft.snap"
-    kubectl exec -n infra "$vault_backup_pod" -- rm -f -- "$vault_snapshot_path"
+    remove_vault_snapshot
     unset vault_token
   fi
 
@@ -314,9 +322,12 @@ SCRIPT
   # Both take comma-separated absolute paths. Copies run in the application's own
   # container (sqlite3, else Node's node:sqlite), next to the database.
   sqlite_copy_script="$(cat <<'SCRIPT'
+# A full copy of the database: private, and removed however the stream ends.
+umask 077
 copy="$(dirname "$1")/.swirl-cloud-backup-$(basename "$1")"
 rm -f -- "$copy"
 trap 'rm -f -- "$copy"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 vacuum="VACUUM INTO '$copy'"
 if command -v sqlite3 >/dev/null 2>&1; then
   sqlite3 "$1" ".timeout 60000" "$vacuum" >/dev/null

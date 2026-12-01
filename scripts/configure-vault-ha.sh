@@ -140,8 +140,11 @@ save_migration_backup() {
     kubectl exec -n "$NAMESPACE" "$VAULT_POD" -- rm -f -- "$remote_file" >/dev/null
     error "Raft snapshot failed; no controller or pod has been replaced"
   fi
-  kubectl exec -n "$NAMESPACE" "$VAULT_POD" -- cat "$remote_file" |
-    sudo tee "$backup/raft.snap" >/dev/null
+  # The snapshot leaves the pod whether or not the copy succeeds.
+  if ! kubectl exec -n "$NAMESPACE" "$VAULT_POD" -- cat "$remote_file" | sudo tee "$backup/raft.snap" >/dev/null; then
+    kubectl exec -n "$NAMESPACE" "$VAULT_POD" -- rm -f -- "$remote_file" >/dev/null 2>&1 || true
+    error "Copying the Raft snapshot failed; no controller or pod has been replaced"
+  fi
   kubectl exec -n "$NAMESPACE" "$VAULT_POD" -- rm -f -- "$remote_file" >/dev/null
   sudo test -s "$backup/raft.snap" || error "Empty Raft backup"
   kubectl get statefulset vault -n "$NAMESPACE" -o yaml | sudo tee "$backup/statefulset.yaml" >/dev/null
