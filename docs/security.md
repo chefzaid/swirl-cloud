@@ -67,6 +67,18 @@ scan limits ([what it refuses](guides/application-onboarding.md#malware-scanning
 Each replica checks `database.clamav.net` every hour, its only outbound traffic;
 a refused file raises `MalwareDetected`.
 
+Platform hostnames (`keycloak.<domain>`, `grafana.<domain>` and the rest of
+`DEFAULT_CLOUDFLARE_HOST_LABELS`) route only to the platform. Traefik prefers the
+longer of two rules for one host, so an application's Ingress for
+`keycloak.<domain>/auth/...` would otherwise take Keycloak's sign-in page. The
+admission policy `swirl-cloud-platform-hosts`
+([ingress-hosts.yaml](../k8s/base/ingress-hosts.yaml), **Deny**, every namespace
+but `infra` and `corp`) refuses an Ingress for a platform host, without a host,
+with a wildcard host or a default backend, and an IngressRoute that does not
+start with `Host(`one host`)` narrowed only by `&&` (`HostSNI` for TCP; UDP
+routes are refused). Version-2 environments also keep each Ingress to their own
+hostnames ([deployment](deployment.md#pipelines-and-outputs)).
+
 Odoo is not behind Cloudflare Access: its login page, Live Chat endpoints and the
 website chat frame (`/platform_crm_intake/chat/<id>`) are public by design. Chat
 starts share the login rate limit, the website's lead intake key can only create

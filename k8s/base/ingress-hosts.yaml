@@ -1,0 +1,77 @@
+# Platform hostnames route only to the platform. Traefik prefers the longer of
+# two rules for the same host, so without this an application's Ingress or
+# IngressRoute could take keycloak.<domain>/auth/... (or any path of any
+# platform host) and serve its own page there, with the platform's certificate.
+# An Ingress rule without a host, a wildcard host or a default backend matches
+# every host, so outside infra and corp each route names one host, and never a
+# platform one. tests/test-ingress-hosts.py keeps the list equal to the hosts the
+# platform's Ingresses route.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-platform-hosts
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ingresses"]
+      - apiGroups: ["traefik.io", "traefik.containo.us"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ingressroutes", "ingressroutetcps", "ingressrouteudps"]
+  variables:
+    - name: reserved
+      expression: >-
+        ['argocd', 'cloud', 'dbgate', 'gitlab', 'grafana', 'kafka', 'keycloak', 'kibana', 'longhorn', 'odoo',
+        'passwords', 'portainer', 'registry', 'sonarqube', 'support', 'vault'].map(n, n + '.__PUBLIC_DOMAIN__')
+    - name: rules
+      expression: "object.kind == 'Ingress' && has(object.spec.rules) ? object.spec.rules : []"
+    - name: routes
+      expression: "object.kind != 'Ingress' && has(object.spec.routes) ? object.spec.routes : []"
+    # One lowercase host, then only && clauses: no | anywhere, so no || widening it.
+    - name: host
+      expression: "'`[a-z0-9]([a-z0-9.-]*[a-z0-9])?`\\\\)( *&& *[^|]+)?$'"
+  validations:
+    - expression: "object.kind != 'Ingress' || !has(object.spec.defaultBackend)"
+      message: "Outside infra and corp an Ingress may not set a default backend, which answers for every host"
+      reason: Forbidden
+    - expression: "variables.rules.all(r, has(r.host) && r.host != '' && !r.host.startsWith('*'))"
+      message: "Outside infra and corp every Ingress rule names one host: no rule without a host, no wildcard host"
+      reason: Forbidden
+    - expression: >-
+        variables.rules.all(r, !has(r.host) || !(r.host.lowerAscii() in variables.reserved)) &&
+        (object.kind != 'Ingress' || !has(object.spec.tls) ||
+         object.spec.tls.all(t, !has(t.hosts) || t.hosts.all(h, !(h.lowerAscii() in variables.reserved))))
+      messageExpression: >-
+        'platform hostnames route only to the platform: ' +
+        variables.rules.filter(r, has(r.host) && r.host.lowerAscii() in variables.reserved).map(r, r.host).join(', ')
+      reason: Forbidden
+    - expression: >-
+        object.kind == 'Ingress' || object.kind == 'IngressRouteUDP' ||
+        variables.routes.all(r,
+          r.match.matches('^' + (object.kind == 'IngressRoute' ? 'Host' : 'HostSNI') + '\\(' + variables.host) &&
+          variables.reserved.all(h, !r.match.lowerAscii().contains('`' + h + '`')))
+      message: >-
+        Outside infra and corp each IngressRoute route starts with Host(`one.host`) (HostSNI for TCP), may
+        only narrow it with &&, has no ||, and is not a platform hostname
+      reason: Forbidden
+    - expression: "object.kind != 'IngressRouteUDP'"
+      message: "Outside infra and corp UDP routes are refused: they cannot be limited to a host"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-platform-hosts
+spec:
+  policyName: swirl-cloud-platform-hosts
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [infra, corp]
