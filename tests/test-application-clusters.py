@@ -144,6 +144,55 @@ class ApplicationClusterSafety(unittest.TestCase):
         service = registration.service_boundary(context)
         self.assertIn("object.spec.type == 'ClusterIP'", service[0]["spec"]["validations"][0]["expression"])
 
+    def test_external_secrets_read_only_their_own_applications_keys(self):
+        """Applications share an environment's store (and may share its namespace):
+        an ExternalSecret on that store reads only its own application's keys, the
+        application named by Argo CD's tracking annotation (tests/cel_subset.py)."""
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cel_subset import Parser, admit, evaluate
+        prod = environment_context(self.inventory, "prod")
+        policy, binding = registration.secret_boundary(prod)
+        store = prod["secretStoreName"]
+        self.assertEqual(["Deny"], binding["spec"]["validationActions"])
+        self.assertEqual({"kubernetes.io/metadata.name": prod["namespace"]},
+                         binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"])
+
+        def secret(*keys, owner="shop-prod", store_name=store, data_from=None, **entry):
+            annotations = {} if owner is None else {"argocd.argoproj.io/tracking-id": owner + ":external-secrets.io/ExternalSecret:apps/x"}
+            spec = {"secretStoreRef": {"name": store_name, "kind": "ClusterSecretStore"},
+                    "data": [{"secretKey": "v", "remoteRef": {"key": key, "property": "password"}, **entry} for key in keys]}
+            if data_from is not None:
+                spec["dataFrom"] = data_from
+            return {"kind": "ExternalSecret", "metadata": {"name": "x", "annotations": annotations}, "spec": spec}
+
+        def applies(obj):
+            return evaluate(Parser(policy["spec"]["matchConditions"][0]["expression"]).parse(), {"object": obj, "variables": {}})
+
+        own = secret("apps/shop/prod/database", "apps/shop/registry")
+        self.assertTrue(applies(own))
+        self.assertTrue(admit(policy, own)[0])
+        self.assertTrue(admit(policy, secret(data_from=[{"extract": {"key": "apps/shop/prod/redis"}}]))[0])
+        self.assertTrue(admit(policy, secret("apps/shop-admin/prod/database", owner="shop-admin-prod"))[0])
+        for name, refused in {
+                "another application's database": secret("apps/other/prod/database"),
+                "a prefix of another name": secret("apps/shop-admin/prod/database"),
+                "another environment": secret("apps/shop/int/database"),
+                "another application's registry": secret("apps/other/registry"),
+                "a climb out of its path": secret("apps/shop/prod/../../other/prod/database"),
+                "no tracking annotation": secret("apps/shop/prod/database", owner=None),
+                "another environment's Application": secret("apps/shop/prod/database", owner="shop-int"),
+                "a search": secret(data_from=[{"find": {"path": "apps"}}]),
+                "a search beside an own extract": secret(data_from=[{"extract": {"key": "apps/shop/prod/redis"}, "find": {"path": "apps"}}]),
+                "another application's extract": secret(data_from=[{"extract": {"key": "apps/other/prod/kafka"}}]),
+                "an entry routed to the store": secret("apps/other/prod/database", store_name="other-store",
+                                                       sourceRef={"storeRef": {"name": store, "kind": "ClusterSecretStore"}})}.items():
+            with self.subTest(name):
+                self.assertTrue(applies(refused))
+                self.assertFalse(admit(policy, refused)[0])
+        self.assertIn("must belong to an application's Argo CD Application", admit(policy, secret("apps/shop/prod/database", owner=None))[1])
+        # Other stores (a version-1 application's vault-backend in apps) are not this policy's concern.
+        self.assertFalse(applies(secret("apps/legacy/mail", owner="legacy", store_name="vault-backend")))
+
     def test_environment_policies_refuse_what_they_say(self):
         """The generated ingress, service and middleware policies, run on
         sample objects (tests/cel_subset.py)."""
@@ -313,7 +362,12 @@ class ApplicationClusterSafety(unittest.TestCase):
             registration.register_local(args, inventory, context, platform, target, identity)
             self.assertEqual(publish.call_args.args[4]["environments"]["prod"]["namespace"], "apps")
         applied = [resource for call in target.apply.call_args_list for resource in (call.args[0] if isinstance(call.args[0], list) else [call.args[0]])]
-        kinds = {r["kind"] for r in applied}
+        # Only the secret boundary, which applies to ExternalSecrets on the environment's own store.
+        scoped = [r for r in applied if r["metadata"]["name"] == "application-secrets-prod"]
+        self.assertEqual({"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"}, {r["kind"] for r in scoped})
+        self.assertIn(context["secretStoreName"], next(r for r in scoped if r["kind"] == "ValidatingAdmissionPolicy")
+                      ["spec"]["matchConditions"][0]["expression"])
+        kinds = {r["kind"] for r in applied if r not in scoped}
         self.assertTrue(kinds.isdisjoint({"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ResourceQuota", "LimitRange", "NetworkPolicy"}))
         self.assertIn({"kind": "Role", "namespace": "apps"}, [{"kind": r["kind"], "namespace": r["metadata"].get("namespace")} for r in applied])
 

@@ -28,7 +28,7 @@ BINDING = find("ValidatingAdmissionPolicyBinding", "swirl-cloud-apps-platform-se
 STORE = {"name": "vault-backend", "kind": "ClusterSecretStore"}
 
 
-def external_secret(data=None, data_from=None, store=STORE, name="shop-runtime"):
+def external_secret(data=None, data_from=None, store=STORE, name="shop-runtime", owner="shop", annotations=None):
     spec = {"refreshInterval": "1h", "target": {"name": name}}
     if store:
         spec["secretStoreRef"] = store
@@ -36,8 +36,10 @@ def external_secret(data=None, data_from=None, store=STORE, name="shop-runtime")
         spec["data"] = data
     if data_from is not None:
         spec["dataFrom"] = data_from
+    if annotations is None:
+        annotations = {"argocd.argoproj.io/tracking-id": f"{owner}:external-secrets.io/ExternalSecret:apps/{name}"} if owner else {}
     return {"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
-            "metadata": {"name": name, "namespace": "apps"}, "spec": spec}
+            "metadata": {"name": name, "namespace": "apps", "annotations": annotations}, "spec": spec}
 
 
 def entry(key, prop="password", **extra):
@@ -69,7 +71,25 @@ class Policy(unittest.TestCase):
         self.assertAdmitted(external_secret([entry("apps/shop/prod/database"), entry("apps/shop/registry", "token")]))
         self.assertAdmitted(external_secret(data_from=[{"extract": {"key": "apps/shop/runtime"}}]))
         self.assertAdmitted(external_secret([entry("apps/catalog/runtime", "SIGNING_KEY")],
-                                            [{"extract": {"key": "apps/catalog/odoo"}}]))
+                                            [{"extract": {"key": "apps/catalog/odoo"}}], owner="catalog"))
+
+    def test_an_application_reads_only_its_own_paths(self):
+        """Version-1 applications share apps and this store: each reads only
+        apps/<its Argo CD Application>/..., or for an untracked bootstrap object the
+        application onboarding marked it with."""
+        for owner, data, data_from in (("shop", [entry("apps/catalog/runtime")], None),
+                                       ("shop", None, [{"extract": {"key": "apps/catalog/odoo"}}]),
+                                       ("shop", [entry("apps/shop/runtime"), entry("apps/shopping/runtime")], None),
+                                       ("shop", [entry("apps/shop-admin/runtime")], None),
+                                       (None, [entry("apps/shop/runtime")], None)):
+            with self.subTest(owner=owner, data=data, data_from=data_from):
+                self.assertRefused(external_secret(data, data_from, owner=owner), "their own application")
+        marked = {"swirl-cloud.io/onboarding-application": "shop"}
+        self.assertAdmitted(external_secret([entry("apps/shop/runtime")], annotations=marked))
+        self.assertRefused(external_secret([entry("apps/catalog/runtime")], annotations=marked), "apps/shop/")
+        # Argo CD's tracking wins over a mark the manifest set itself.
+        both = {**marked, "argocd.argoproj.io/tracking-id": "catalog:external-secrets.io/ExternalSecret:apps/x"}
+        self.assertRefused(external_secret([entry("apps/shop/runtime")], annotations=both), "apps/catalog/")
 
     def test_platform_credentials_are_refused(self):
         for key in ("infra/postgres", "infra/keycloak", "infra/gitlab", "platform/evidence-signing", "secret/infra/postgres",

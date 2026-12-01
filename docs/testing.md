@@ -89,7 +89,7 @@ The validator runs only these safety suites:
 | `test-vault-unseal.py` | Recovery keys in process arguments, false unseal success, and a recovery kit that is unreadable, incomplete or stale. |
 | `test-vault-ha.py` | Unsafe peer replacement, loss of recovery access and keys sent to the wrong host. |
 | `test-node-fencing.py` | Powering off a healthy or wrong host, or recovering storage before fencing is confirmed. |
-| `test-application-clusters.py` | Wrong cluster/namespace identity, unsafe shared-cluster ingress and unverified remote gateway access. |
+| `test-application-clusters.py` | Wrong cluster/namespace identity, unsafe shared-cluster ingress, unverified remote gateway access, and an application's ExternalSecret reading another application's keys on the environment store. |
 | `test-application-data.py` | Cross-environment data access, anonymous remote cache access and unsafe database adoption; optional disposable datastore checks. |
 | `test-environment-onboarding.py` | Wrong-target publication, runner privilege crossover, credential leakage, a certificate missing an environment hostname, a branch deployed to `uat`/`prod`, and concurrent runs on one environment. |
 | `test-onboarding-bootstrap.py` | A version-1 application's bootstrap files reaching `infra` or another namespace, labelling `apps`, granting Secrets, exec, workloads or RBAC, binding a ClusterRole or a Role it did not declare, or binding users, groups or another namespace's service accounts. |

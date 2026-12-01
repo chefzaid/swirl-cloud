@@ -547,6 +547,49 @@ def ingress_boundary(context):
             "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
 
 
+def secret_boundary(context):
+    """An ExternalSecret on this environment's store reads only its own
+    application's keys (apps/<application>/<environment>/... and its registry
+    credential). The store may read every application's keys for the environment,
+    and applications can share its namespace, so the application comes from Argo
+    CD's tracking annotation (<application>-<environment>:...), which Argo CD sets."""
+    name = "application-secrets-" + context["environment"]
+    store, suffix = json.dumps(context["secretStoreName"]), "-" + context["environment"]
+    on_store = "(has(d.sourceRef) && has(d.sourceRef.storeRef) && d.sourceRef.storeRef.name == " + store + ")"
+    own = ("(!k.contains('..') && (k.startsWith('apps/' + variables.application + '/" + context["environment"] + "/') || "
+           "k == 'apps/' + variables.application + '/registry'))")
+    variables = [
+        {"name": "tracking", "expression": "has(object.metadata.annotations) && 'argocd.argoproj.io/tracking-id' in object.metadata.annotations"
+                                           " ? object.metadata.annotations['argocd.argoproj.io/tracking-id'] : ''"},
+        {"name": "owner", "expression": "variables.tracking.split(':')[0]"},
+        {"name": "application", "expression": "variables.owner.endsWith(" + json.dumps(suffix) + ") ? variables.owner.substring(0, size(variables.owner) - "
+                                              + str(len(suffix)) + ") : ''"},
+        {"name": "data", "expression": "has(object.spec.data) ? object.spec.data : []"},
+        {"name": "dataFrom", "expression": "has(object.spec.dataFrom) ? object.spec.dataFrom : []"}]
+    uses_store = ("(has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == " + store + ")"
+                  " || (has(object.spec.data) && object.spec.data.exists(d, " + on_store + "))"
+                  " || (has(object.spec.dataFrom) && object.spec.dataFrom.exists(d, " + on_store + "))")
+    on_default = "(has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == " + store + ")"
+    reads = "((" + on_default + " && !has(d.sourceRef)) || " + on_store + ")"
+    validations = [
+        {"expression": "variables.application.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')",
+         "message": "ExternalSecrets on the environment store must belong to an application's Argo CD Application for this environment."},
+        {"expression": "variables.data.all(d, !" + reads + " || (has(d.remoteRef) && has(d.remoteRef.key) && "
+                       + own.replace("k.", "d.remoteRef.key.").replace("k ==", "d.remoteRef.key ==") + "))",
+         "message": "An application may only read its own keys (apps/<application>/" + context["environment"] + "/... and apps/<application>/registry)."},
+        {"expression": "variables.dataFrom.all(d, !" + reads + " || (!has(d.find) && has(d.extract) && has(d.extract.key) && "
+                       + own.replace("k.", "d.extract.key.").replace("k ==", "d.extract.key ==") + "))",
+         "message": "An application may only extract its own keys; searches across the environment store are refused."}]
+    return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
+        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["external-secrets.io"], "apiVersions": ["*"],
+            "operations": ["CREATE", "UPDATE"], "resources": ["externalsecrets"]}]},
+        "matchConditions": [{"name": "environment-store", "expression": uses_store}],
+        "variables": variables, "validations": validations}),
+        object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
+            "policyName": name, "validationActions": ["Deny"],
+            "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
+
+
 def service_boundary(context):
     name = "application-service-" + context["environment"]
     return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
@@ -626,6 +669,8 @@ def register_local(args, inventory, context, platform, target, identity):
         context["gatewayPorts"] = [broker["port"] for broker in services["kafka"].get("brokers", [])]
     target.apply(namespace_foundation(context))
     target.apply(argo_rbac(context))
+    # Scoped to the environment store, so it also holds in a shared namespace.
+    target.apply(secret_boundary(context))
     if not context["sharedNamespace"]:
         # Namespace-wide admission rules would also bind the shared namespace's other applications.
         target.apply(ingress_boundary(context))

@@ -6,7 +6,7 @@ Supported: string, integer, boolean and null literals; lists; `object`,
 `oldObject`, `request` and `variables`; field access, indexing and `in`;
 `! && || == != < <= > >= + - ?:`; `has(a.b.c)`; `size(x)`; `dyn(x)`; the list macros
 `all exists filter map` and `join`; and the string
-methods `lowerAscii startsWith endsWith contains matches substring`. Anything
+methods `lowerAscii startsWith endsWith contains matches substring split`. Anything
 else raises CelError, as does reading a missing field, like CEL itself. The
 policies were also checked once with cel-go (Kubernetes' own CEL library); this
 keeps the checks running in the repository's validation, which has no Go.
@@ -221,7 +221,8 @@ def evaluate(node, scope):
         methods = {"lowerAscii": lambda: target.lower(), "startsWith": lambda: target.startswith(values[0]),
                    "endsWith": lambda: target.endswith(values[0]), "contains": lambda: values[0] in target,
                    "matches": lambda: re.search(values[0], target) is not None,
-                   "substring": lambda: target[values[0]:values[1] if len(values) > 1 else None]}
+                   "substring": lambda: target[values[0]:values[1] if len(values) > 1 else None],
+                   "split": lambda: target.split(values[0])}
         if name not in methods:
             raise CelError(f"unsupported method {name}")
         return methods[name]()

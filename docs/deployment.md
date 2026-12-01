@@ -429,6 +429,14 @@ and Tailscale.
 - Local `prod` shares `apps` with single-environment applications: it gets its own
   Argo project and Vault store, but quotas, network and admission rules stay
   platform-owned, and each application ships its own ingress NetworkPolicy.
+- An environment's Vault store can read every application's keys for that
+  environment, so the admission policy `application-secrets-<environment>` lets an
+  ExternalSecret on it read only its own application's keys
+  (`apps/<application>/<environment>/...` and `apps/<application>/registry`). The
+  application is the one Argo CD records in its tracking annotation
+  (`<application>-<environment>:...`); an ExternalSecret without it, a search
+  across the store or another application's key is refused. It applies to the
+  store only, so it also holds in the shared `apps`.
 - Environments on one cluster share its outages, upgrades and resources.
 
 `platform.hostnameStyle: suffix` gives the hostnames above, covered by the

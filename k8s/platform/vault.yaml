@@ -90,8 +90,9 @@ spec:
 ---
 # The store above reads infra/* (the platform's administrator credentials) and
 # admits the namespace apps, where version-1 applications and local prod
-# deploy. In apps, an ExternalSecret on this store may only read application
-# paths (apps/<application>/...), whoever writes it: no infra/* key, no find
+# deploy. In apps, an ExternalSecret on this store may only read its own
+# application's paths (apps/<application>/..., the application named by Argo
+# CD's tracking annotation), whoever writes it: no infra/* key, no find
 # across the store, no entry routed to this store from another one. The one
 # platform ExternalSecret in apps, kibana-bootstrap-credentials, is admitted
 # exactly as declared below.
@@ -116,6 +117,18 @@ spec:
       expression: "has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == 'vault-backend'"
     - name: applicationPath
       expression: "'^apps/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'"
+    # The application an ExternalSecret belongs to: the Argo CD Application in its
+    # tracking annotation, which Argo CD sets itself, or for a version-1 bootstrap
+    # object (applied by onboarding, untracked) the application onboarding marked.
+    - name: tracking
+      expression: >-
+        has(object.metadata.annotations) && 'argocd.argoproj.io/tracking-id' in object.metadata.annotations ?
+        object.metadata.annotations['argocd.argoproj.io/tracking-id'] : ''
+    - name: owner
+      expression: >-
+        variables.tracking != '' ? variables.tracking.split(':')[0] :
+        (has(object.metadata.annotations) && 'swirl-cloud.io/onboarding-application' in object.metadata.annotations ?
+         object.metadata.annotations['swirl-cloud.io/onboarding-application'] : '')
     - name: kibanaBootstrap
       expression: >-
         object.metadata.name == 'kibana-bootstrap-credentials' && size(variables.dataFrom) == 0 && size(variables.data) == 2 &&
@@ -136,6 +149,16 @@ spec:
       message: >-
         ExternalSecrets in apps on vault-backend may only read application paths (apps/<application>/...):
         platform credentials under infra/ and searches across the store are refused
+      reason: Forbidden
+    - expression: >-
+        !variables.onPlatformStore || variables.kibanaBootstrap ||
+        (variables.owner.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$') &&
+         variables.data.all(d, has(d.sourceRef) || d.remoteRef.key.startsWith('apps/' + variables.owner + '/')) &&
+         variables.dataFrom.all(d, has(d.sourceRef) || d.extract.key.startsWith('apps/' + variables.owner + '/')))
+      messageExpression: >-
+        'ExternalSecrets in apps on vault-backend may only read their own application paths (apps/' +
+        (variables.owner == '' ? '<application>' : variables.owner) +
+        '/...); the application is the Argo CD Application that deploys it'
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

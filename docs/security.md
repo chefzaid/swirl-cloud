@@ -31,10 +31,12 @@ Known gaps are open items in [TODO.md](../TODO.md).
   still admitted by the platform store `vault-backend`, so the admission policy
   `swirl-cloud-apps-platform-secrets` ([vault.yaml](../k8s/platform/vault.yaml),
   **Deny**) refuses an ExternalSecret there on that store that reads anything
-  but an application path (`apps/<application>/...`): no `infra/*` key, no
-  search across the store, no entry routed to it from another store. Applications
-  in `apps` can still read each other's paths under `apps/` until they move to
-  the `prod` environment store ([Bugs to fix](../TODO.md#bugs-to-fix)).
+  but its own application's path (`apps/<application>/...`, the application
+  being the Argo CD Application that deploys it, or the one onboarding marked a
+  bootstrap object with): no `infra/*` key, no other application's key, no
+  search across the store, no entry routed to it from another store. Each
+  environment store has the same rule for its own keys
+  ([application deployment clusters](deployment.md#application-deployment-clusters)).
 - Control-plane root access includes Vault recovery authority.
 
 ## Exposure boundaries
