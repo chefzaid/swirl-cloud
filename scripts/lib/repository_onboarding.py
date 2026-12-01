@@ -25,7 +25,20 @@ CONTRACT = "infra/onboarding.json"
 SETTINGS = "infra/onboarding-values.json"
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-ALLOWED_BOOTSTRAP = {"Namespace", "Role", "RoleBinding", "ExternalSecret"}
+RBAC = "rbac.authorization.k8s.io"
+# Version 1 bootstrap (applied with the operator's credentials) may only add to
+# the shared apps namespace: no infra, where vault-backend reads every platform
+# credential and a RoleBinding would reach them.
+BOOTSTRAP_API = {"Namespace": "v1", "Role": f"{RBAC}/v1", "RoleBinding": f"{RBAC}/v1",
+                 "ExternalSecret": "external-secrets.io/v1"}
+READ = {"get", "list", "watch"}
+# What an application's own Role may grant in apps, which version-1 applications
+# share: reading configuration, finding its peers, recording events and electing
+# a leader. Secrets, workloads, RBAC, exec, port-forward and tokens stay with the platform.
+BOOTSTRAP_RULES = {("", "configmaps"): READ, ("", "pods"): READ, ("", "services"): READ, ("", "endpoints"): READ,
+                   ("discovery.k8s.io", "endpointslices"): READ,
+                   ("", "events"): {"create", "patch"}, ("events.k8s.io", "events"): {"create", "patch"},
+                   ("coordination.k8s.io", "leases"): READ | {"create", "update", "patch"}}
 
 
 class OnboardingError(Exception):
@@ -435,6 +448,81 @@ def project_allows(project, app):
         raise OnboardingError("The Argo CD AppProject does not permit this repository and apps destination")
 
 
+def string_list(value):
+    return isinstance(value, list) and bool(value) and all(isinstance(item, str) and item for item in value)
+
+
+def check_role(role):
+    rules = role.get("rules")
+    if not isinstance(rules, list) or set(role) - {"apiVersion", "kind", "metadata", "rules"}:
+        raise OnboardingError("A bootstrap Role must only list rules")
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) - {"apiGroups", "resources", "verbs", "resourceNames"}:
+            raise OnboardingError("Bootstrap Role rules may only name apiGroups, resources, verbs and resourceNames")
+        groups, resources, verbs = rule.get("apiGroups"), rule.get("resources"), rule.get("verbs")
+        if not (string_list(resources) and string_list(verbs) and isinstance(groups, list) and groups
+                and all(isinstance(group, str) for group in groups)):
+            raise OnboardingError("Bootstrap Role rules need explicit apiGroups, resources and verbs")
+        if "resourceNames" in rule and not string_list(rule["resourceNames"]):
+            raise OnboardingError("Bootstrap Role resourceNames must be a list of names")
+        for group in groups:
+            for resource in resources:
+                allowed = BOOTSTRAP_RULES.get((group, resource), set())
+                if not set(verbs) <= allowed:
+                    raise OnboardingError(f"A bootstrap Role may not grant {','.join(sorted(set(verbs) - allowed))} on "
+                                          f"{resource}{'.' + group if group else ''}; ask the platform operator")
+
+
+def check_binding(binding, roles):
+    if set(binding) - {"apiVersion", "kind", "metadata", "roleRef", "subjects"}:
+        raise OnboardingError("A bootstrap RoleBinding must only name roleRef and subjects")
+    ref = binding.get("roleRef")
+    if not isinstance(ref, dict) or ref != {"apiGroup": RBAC, "kind": "Role", "name": ref.get("name")} or ref["name"] not in roles:
+        raise OnboardingError("A bootstrap RoleBinding may only grant a Role declared in the same bootstrap files")
+    subjects = binding.get("subjects")
+    if not isinstance(subjects, list) or not subjects:
+        raise OnboardingError("A bootstrap RoleBinding needs subjects")
+    for subject in subjects:
+        if (not isinstance(subject, dict) or subject.get("kind") != "ServiceAccount" or not isinstance(subject.get("name"), str)
+                or not LABEL.match(subject["name"]) or subject.get("namespace", "apps") != "apps"
+                or set(subject) - {"kind", "name", "namespace", "apiGroup"} or subject.get("apiGroup", "") != ""):
+            raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps")
+
+
+def bootstrap_resources(root, contract):
+    """The version-1 bootstrap resources, refused unless each only adds to apps
+    what an application needs: no other namespace, no secrets, workloads or RBAC
+    beyond its own reading Role."""
+    resources = []
+    for name in contract.get("bootstrap", []):
+        try:
+            loaded = [item for item in yaml.safe_load_all(local_path(root, name).read_text()) if item]
+        except yaml.YAMLError as error:
+            raise OnboardingError(f"Bootstrap file {name} is not valid YAML") from error
+        for resource in loaded:
+            if not isinstance(resource, dict) or resource.get("kind") not in BOOTSTRAP_API:
+                raise OnboardingError("Bootstrap files may only contain Namespace, Role, RoleBinding and ExternalSecret resources")
+            if resource.get("apiVersion") != BOOTSTRAP_API[resource["kind"]]:
+                raise OnboardingError(f"A bootstrap {resource['kind']} must use {BOOTSTRAP_API[resource['kind']]}")
+            metadata = resource.get("metadata")
+            if not isinstance(metadata, dict) or not isinstance(metadata.get("name"), str) or not LABEL.match(metadata["name"]):
+                raise OnboardingError("Bootstrap resources need a valid metadata.name")
+            if resource["kind"] == "Namespace":
+                if metadata != {"name": "apps"} or set(resource) - {"apiVersion", "kind", "metadata"}:
+                    raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
+            else:
+                if metadata.setdefault("namespace", "apps") != "apps":
+                    raise OnboardingError("Application bootstrap resources must stay in apps")
+            resources.append(resource)
+    roles = {item["metadata"]["name"] for item in resources if item["kind"] == "Role"}
+    for resource in resources:
+        if resource["kind"] == "Role":
+            check_role(resource)
+        elif resource["kind"] == "RoleBinding":
+            check_binding(resource, roles)
+    return resources
+
+
 class Onboarding:
     def __init__(self, runner):
         self.runner = runner
@@ -513,22 +601,7 @@ class Onboarding:
         return ci
 
     def bootstrap_resources(self, root, contract):
-        resources = []
-        for name in contract.get("bootstrap", []):
-            for resource in yaml.safe_load_all(local_path(root, name).read_text()):
-                if not resource:
-                    continue
-                if not isinstance(resource, dict) or resource.get("kind") not in ALLOWED_BOOTSTRAP:
-                    raise OnboardingError("Bootstrap files may only contain Namespace, Role, RoleBinding and ExternalSecret resources")
-                namespace = resource.get("metadata", {}).get("namespace", "apps")
-                if namespace not in ("infra", "apps"):
-                    raise OnboardingError("Application bootstrap resources must stay in infra/apps")
-                if resource["kind"] == "Namespace" and resource["metadata"]["name"] != "apps":
-                    raise OnboardingError("Application bootstrap can only create the apps namespace")
-                if resource["kind"] != "Namespace":
-                    resource.setdefault("metadata", {}).setdefault("namespace", "apps")
-                resources.append(resource)
-        return resources
+        return bootstrap_resources(root, contract)
 
     def bootstrap(self, root, contract):
         for resource in self.bootstrap_resources(root, contract):
