@@ -197,6 +197,9 @@ def main(argv=None):
     verify_parser.add_argument("--signer", default="evidence")
     args = parser.parse_args(argv)
     if args.command == "seal":
+        # Checked before any day is exported, so a wrong path cannot leave half-sealed days.
+        if args.sign_key and not args.sign_key.is_file():
+            raise SystemExit(f"--sign-key {args.sign_key} is not a readable file")
         for day in [args.day] if args.day else pending_days(args.output_dir):
             directory, manifest = seal(day, args.output_dir, args.sign_key)
             total = sum(entry["documents"] for entry in manifest["files"].values())

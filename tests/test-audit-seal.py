@@ -113,6 +113,13 @@ class Seal(unittest.TestCase):
             seal.pending_days(self.output, today=date(2027, 1, 30))
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen is required")
+    def test_a_missing_signing_key_stops_before_any_export(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(seal, "seal") as sealing:
+            with self.assertRaisesRegex(SystemExit, "is not a readable file"):
+                seal.main(["seal", "--day", "2026-11-01", "--output-dir", directory, "--sign-key", str(Path(directory) / "missing")])
+            sealing.assert_not_called()
+            self.assertEqual([], list(Path(directory).iterdir()))
+
     def test_signatures(self):
         keys = self.output.parent / "keys"
         keys.mkdir()
