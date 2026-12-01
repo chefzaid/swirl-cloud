@@ -1,8 +1,8 @@
 # Restart workloads when a Secret or ConfigMap they use changes (TODO §46), so a
 # credential rotated in Vault reaches running pods without a manual restart.
-# Stakater Reloader (Apache-2.0), opt-in twice: it watches only namespaces
-# labelled swirl-cloud.io/reloader=enabled, and restarts only workloads annotated
-# reloader.stakater.com/auto: "true" (or naming the Secret). It restarts through a
+# Stakater Reloader (Apache-2.0), opt-in twice: it watches only the namespaces
+# listed in --namespaces below, each with its own RoleBinding, and restarts only
+# workloads annotated reloader.stakater.com/auto: "true" (or naming the Secret). It restarts through a
 # pod-template annotation, which the root Application ignores
 # (k8s/addons/swirl-cloud-application.yaml), so Argo CD does not revert it and
 # restart the pods a second time. See docs/operations.md#restart-on-secret-change.
@@ -14,8 +14,10 @@ metadata:
 automountServiceAccountToken: false
 
 ---
-# Kubernetes RBAC cannot limit a list to some namespaces' Secrets; the namespace
-# selector below keeps Reloader's informers to opted-in namespaces.
+# Granted only through a RoleBinding in each watched namespace, never cluster-wide:
+# with --namespaces, Reloader lists Secrets, ConfigMaps and workloads per
+# namespace, so it can neither read another namespace's Secrets nor change its
+# workloads (kube-system DaemonSets, infra's Portainer).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -23,9 +25,6 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets, configmaps]
-    verbs: [list, get, watch]
-  - apiGroups: [""]
-    resources: [namespaces]
     verbs: [list, get, watch]
   - apiGroups: [apps]
     resources: [deployments, daemonsets, statefulsets]
@@ -35,10 +34,12 @@ rules:
     verbs: [create, patch]
 
 ---
+# One per namespace in --namespaces.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: swirl-cloud-reloader
+  namespace: apps
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -88,7 +89,9 @@ spec:
           args:
             - --reload-strategy=annotations
             - --auto-reload-all=false
-            - --namespace-selector=swirl-cloud.io/reloader=enabled
+            # Scoped mode: informers per listed namespace, no namespace selector.
+            # Never empty: without it Reloader watches every namespace.
+            - --namespaces=apps
           env:
             - name: GOMEMLIMIT
               value: "100MiB"

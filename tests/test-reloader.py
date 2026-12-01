@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guards for Reloader (restart on Secret or ConfigMap change): it watches only
-opted-in namespaces and restarts only opted-in workloads, through a pod-template
+the namespaces it lists, with rights bound in each of them and never cluster-wide,
+and restarts only opted-in workloads, through a pod-template
 annotation that the root Application ignores (so self-heal does not revert it and
 restart the pods again); its role reads Secrets but never writes them, touches no
 RBAC and no pods, and its image is pinned."""
@@ -20,10 +21,11 @@ def documents(path):
 class Reloader(unittest.TestCase):
     def setUp(self):
         self.docs = {d["kind"]: d for d in documents("k8s/platform/reloader.yaml")}
+        self.container = self.docs["Deployment"]["spec"]["template"]["spec"]["containers"][0]
 
     def test_opt_in_twice_and_annotation_restarts(self):
         container = self.docs["Deployment"]["spec"]["template"]["spec"]["containers"][0]
-        self.assertIn("--namespace-selector=swirl-cloud.io/reloader=enabled", container["args"])
+        self.assertFalse([a for a in container["args"] if a.startswith("--namespace-selector")])
         self.assertIn("--auto-reload-all=false", container["args"])
         self.assertIn("--reload-strategy=annotations", container["args"])
         self.assertRegex(container["image"], r"^docker\.io/stakater/reloader:v[\d.]+@sha256:[0-9a-f]{64}$")
@@ -39,8 +41,26 @@ class Reloader(unittest.TestCase):
                 self.assertEqual({"list", "get", "watch"}, set(rule["verbs"]))
         writes = {r for rule in rules if {"update", "patch"} & set(rule["verbs"]) for r in rule["resources"]}
         self.assertEqual({"deployments", "daemonsets", "statefulsets", "events"}, writes)
-        binding = self.docs["ClusterRoleBinding"]
-        self.assertEqual([{"kind": "ServiceAccount", "name": "reloader", "namespace": "infra"}], binding["subjects"])
+        self.assertFalse([r for rule in rules for r in rule["resources"] if r == "namespaces"])
+
+    def test_rights_are_bound_only_in_the_watched_namespaces(self):
+        watched = [a.split("=", 1)[1] for a in self.container["args"] if a.startswith("--namespaces=")]
+        self.assertEqual(1, len(watched), "an empty or missing --namespaces watches every namespace")
+        namespaces = watched[0].split(",")
+        self.assertEqual(["apps"], namespaces)
+        self.assertNotIn("KUBERNETES_NAMESPACE", {e["name"] for e in self.container["env"]})
+        bindings = []
+        for path in sorted((ROOT / "k8s").rglob("*.yaml")):
+            if "charts" in path.parts or "swirl-cloud-reloader" not in path.read_text():
+                continue
+            for doc in documents(path.relative_to(ROOT)):
+                if isinstance(doc, dict) and doc.get("kind") in ("RoleBinding", "ClusterRoleBinding") \
+                        and doc.get("roleRef", {}).get("name") == "swirl-cloud-reloader":
+                    bindings.append(doc)
+        self.assertEqual(["RoleBinding"], sorted({b["kind"] for b in bindings}))
+        self.assertEqual(sorted(namespaces), sorted(b["metadata"]["namespace"] for b in bindings))
+        for binding in bindings:
+            self.assertEqual([{"kind": "ServiceAccount", "name": "reloader", "namespace": "infra"}], binding["subjects"])
 
     def test_the_root_application_keeps_its_restarts(self):
         application = documents("k8s/addons/swirl-cloud-application.yaml")[0]["spec"]
@@ -48,13 +68,6 @@ class Reloader(unittest.TestCase):
         ignored = {(rule["kind"], tuple(rule["jqPathExpressions"])) for rule in application["ignoreDifferences"]}
         for kind in ("Deployment", "StatefulSet", "DaemonSet"):
             self.assertIn((kind, (MARKER,)), ignored)
-
-    def test_nothing_is_opted_in_by_the_chart_yet(self):
-        for path in sorted((ROOT / "k8s").rglob("*.yaml")):
-            if path.name in ("reloader.yaml", "swirl-cloud-application.yaml") or "charts" in path.parts:
-                continue
-            text = path.read_text()
-            self.assertNotIn("swirl-cloud.io/reloader: enabled", text, path)
 
 
 if __name__ == "__main__":

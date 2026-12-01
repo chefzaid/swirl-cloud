@@ -386,6 +386,25 @@ unprotected-branch jobs on a runner without these rights closes it
 Version-2 projects deploy with their own delivery accounts and admission
 policies ([deployment](deployment.md#pipelines-and-outputs)).
 
+### Platform controller rights
+
+A controller holds only the rights it uses, so one compromised third-party image
+does not hand over the cluster:
+
+| Controller | Rights | Left out |
+|---|---|---|
+| Prometheus | Reads nodes, pods, services, endpoints, ingresses; `nodes/metrics` | `nodes/proxy`: it scrapes each kubelet's `/metrics` and `/metrics/cadvisor` on port 10250 directly, checking the certificate against the cluster CA. `nodes/proxy` would also open the kubelet's exec, attach and run endpoints on every node. |
+| kube-state-metrics | Lists the objects it exports (`--resources`) | Secrets and ConfigMaps, which nothing reads. |
+| Reloader | Reads Secrets and ConfigMaps and restarts workloads in `apps` only (RoleBinding, `--namespaces=apps`) | Every other namespace. |
+| Application bootstrap | Version-1 `bootstrap` files add only to `apps` ([fields](guides/application-onboarding.md#fields)) | `infra`, Secrets, workloads, RBAC beyond a reading Role. |
+
+Accepted, with a reason: Portainer is `cluster-admin`
+([TODO › Needs Input](../TODO.md#needs-input)); Grafana reads ConfigMaps in
+every namespace, because applications may ship `grafana_dashboard` ConfigMaps
+from their own namespaces; the instance runner's `gitlab-ci-job` may `get` any
+`infra` ConfigMap (platform settings, no credentials), which pipelines outside
+this repository may read.
+
 ## Encrypted volumes
 
 Claims with StorageClass `longhorn-encrypted` are encrypted with dm-crypt (LUKS2,

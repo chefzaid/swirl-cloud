@@ -655,8 +655,10 @@ the refresh interval, but running pods keep the value they started with.
 [Reloader](../k8s/platform/reloader.yaml) (Stakater, Apache-2.0) restarts a
 workload when a Secret or ConfigMap it uses changes. It is opt-in twice:
 
-1. Label the namespace: `kubectl label namespace apps swirl-cloud.io/reloader=enabled`
-   (in Git for platform namespaces). Reloader watches no other namespace.
+1. The namespace is listed in Reloader's `--namespaces` (only `apps` today) and has
+   a RoleBinding to `swirl-cloud-reloader` there, both in Git
+   ([reloader.yaml](../k8s/platform/reloader.yaml)). Reloader watches no other
+   namespace and has no rights outside the listed ones.
 2. Annotate the Deployment, StatefulSet or DaemonSet:
    `reloader.stakater.com/auto: "true"` (every Secret and ConfigMap it uses), or
    `secret.reloader.stakater.com/reload: "<secret-name>"` for named ones only.
@@ -665,9 +667,9 @@ It restarts the workload by setting `reloader.stakater.com/last-reloaded-from` o
 its pod template, a rolling restart like `kubectl rollout restart`. The root
 Application ignores that annotation, so Argo CD's self-heal does not revert it and
 restart the pods a second time; Applications of onboarded applications need the
-same `ignoreDifferences` rule before their workloads opt in. Kubernetes RBAC
-cannot limit which namespaces' Secrets a controller may list, so its role can
-read Secrets cluster-wide; the namespace selector keeps it to labelled ones. Try
+same `ignoreDifferences` rule before their workloads opt in. Reloader reads
+Secrets and restarts workloads only in the listed namespaces: it never had a use
+for the cluster-wide rights a namespace selector needs. Try
 one workload at a time and check that a rotation restarts it exactly once.
 The root Application's rule applies at the next
 `scripts/reconcile-platform-release.sh argocd` (or installer rerun).
