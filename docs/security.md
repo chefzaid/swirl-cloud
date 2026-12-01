@@ -410,6 +410,7 @@ does not hand over the cluster:
 | Prometheus | Reads nodes, pods, services, endpoints, ingresses; `nodes/metrics` | `nodes/proxy`: it scrapes each kubelet's `/metrics` and `/metrics/cadvisor` on port 10250 directly, checking the certificate against the cluster CA. `nodes/proxy` would also open the kubelet's exec, attach and run endpoints on every node. |
 | kube-state-metrics | Lists the objects it exports (`--resources`) | Secrets and ConfigMaps, which nothing reads. |
 | Reloader | Reads Secrets and ConfigMaps and restarts workloads in `apps` only (RoleBinding, `--namespaces=apps`) | Every other namespace. |
+| Longhorn UI | Forwards Longhorn's whole API (delete or detach any volume) with no sign-in; answers only Traefik in `infra`, which serves it behind single sign-on (NetworkPolicy `longhorn-ui-traefik-only`) | Every other pod. |
 | Alertmanager | Its API (which can silence any alert, with no sign-in) answers only the platform's own pods in `infra` (NetworkPolicy `alertmanager-platform-only`); administrators use `kubectl exec` or a port-forward | Every application and CI namespace. |
 | Application bootstrap | Version-1 `bootstrap` files add only to `apps` ([fields](guides/application-onboarding.md#fields)) | `infra`, Secrets, workloads, RBAC beyond a reading Role. |
 

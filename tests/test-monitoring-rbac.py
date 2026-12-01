@@ -115,5 +115,20 @@ class Alertmanager(unittest.TestCase):
         self.assertLessEqual({"security-detection", "token-expiry"}, set(clients))
 
 
+class LonghornUi(unittest.TestCase):
+    def test_only_traefik_reaches_the_ui(self):
+        """The UI forwards Longhorn's API with no sign-in; another namespace's pod
+        must not reach it, only Traefik, which serves it behind single sign-on."""
+        policy = named("NetworkPolicy", "longhorn-ui-traefik-only")
+        self.assertEqual("longhorn-system", policy["metadata"]["namespace"])
+        self.assertEqual({"matchLabels": {"app": "longhorn-ui"}}, policy["spec"]["podSelector"])
+        self.assertEqual([{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]}],
+                         policy["spec"]["ingress"])
+        # The platform's route to the UI is Traefik's, behind the SSO gate.
+        ingress = (ROOT / "k8s/platform/ingress.yaml").read_text()
+        self.assertIn("name: longhorn-frontend", ingress)
+
+
 if __name__ == "__main__":
     unittest.main()

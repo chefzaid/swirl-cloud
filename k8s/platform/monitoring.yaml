@@ -600,6 +600,30 @@ spec:
           port: 9500
 
 ---
+# Longhorn's UI forwards its whole API (delete or detach any volume) with no
+# sign-in, and its chart only limits it when networkPolicies.enabled, which this
+# installation leaves off (the manager is limited regardless). Only Traefik in
+# infra, which serves it behind single sign-on at longhorn.<domain>, connects.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: longhorn-ui-traefik-only
+  namespace: longhorn-system
+spec:
+  podSelector:
+    matchLabels:
+      app: longhorn-ui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+
+---
 # Nothing connects into host-agents but Prometheus. Fluent Bit, the events collector and Filebeat serve metrics only; node-exporter
 # uses the host network, which these policies do not cover.
 apiVersion: networking.k8s.io/v1
