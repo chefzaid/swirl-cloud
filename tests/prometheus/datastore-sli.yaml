@@ -1,0 +1,27 @@
+# promtool unit test for the datastore service indicator, run by
+# validate-manifests.py against each rendered profile's rules: PostgreSQL keeps
+# its indicator when HA PostgreSQL (CloudNativePG, job "postgres") replaces the
+# single server and its exporter.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_collector_up{job="postgres",pod="postgres-ha-1",instance="a"}'
+        values: '1x5'
+      - series: 'cnpg_collector_up{job="postgres",pod="postgres-ha-2",instance="b"}'
+        values: '0x5'
+      - series: 'mongodb_up{job="mongodb",instance="c"}'
+        values: '0x5'
+      - series: 'kafka_brokers{job="kafka",instance="d"}'
+        values: '3x5'
+    promql_expr_test:
+      - expr: swirl_cloud_sli:datastore_up
+        eval_time: 2m
+        exp_samples:
+          - labels: 'swirl_cloud_sli:datastore_up{job="postgres",service="postgres"}'
+            value: 1
+          - labels: 'swirl_cloud_sli:datastore_up{job="mongodb",service="mongodb"}'
+            value: 0
+          - labels: 'swirl_cloud_sli:datastore_up{job="kafka",service="kafka"}'
+            value: 1

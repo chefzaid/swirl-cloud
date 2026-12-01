@@ -561,6 +561,8 @@ The shared PostgreSQL has used more than 80 % of its 100 connections for ten
 minutes. When it runs out, Keycloak cannot open one and sign-in stops for
 everyone. Find who holds them:
 `kubectl -n infra exec deploy/postgres -c postgres -- psql -U "$POSTGRES_USER" -d postgres -c "SELECT usename, datname, state, count(*) FROM pg_stat_activity GROUP BY 1,2,3 ORDER BY 4 DESC"`.
+With HA PostgreSQL active, the alert names the CloudNativePG instance; run the
+same query there with `kubectl -n infra exec <instance> -c postgres -- psql -d postgres -c "..."`.
 An application role at its cap of 30 is leaking connections or needs a pooler;
 ask its team to fix it, and end its idle sessions with `pg_terminate_backend` if
 it starves the platform. Slow statements (over 5 seconds) are in PostgreSQL's

@@ -800,8 +800,12 @@ groups:
       # Metric appears after the first six-hourly dump on a node that runs them.
       # One application's connection leak must not take the shared server's last
       # connections from Keycloak and Odoo; each application role is capped at 30.
+      # The single server's exporter, or each CloudNativePG instance once HA
+      # PostgreSQL is active (the single Deployment and its exporter are then at zero).
       - alert: PostgresConnectionsNearLimit
-        expr: sum by (instance) (pg_stat_activity_count) / max by (instance) (pg_settings_max_connections) > 0.8
+        expr: |
+          sum by (instance) (pg_stat_activity_count) / max by (instance) (pg_settings_max_connections) > 0.8
+          or sum by (instance) (cnpg_backends_total) / max by (instance) (cnpg_pg_settings_setting{name="max_connections"}) > 0.8
         for: 10m
         labels:
           severity: warning
@@ -1119,7 +1123,7 @@ groups:
       - record: swirl_cloud_sli:datastore_up
         expr: |
           label_replace(
-            max by (job) (pg_up or mongodb_up or redis_up or (kafka_brokers >= bool 1)),
+            max by (job) (pg_up or cnpg_collector_up or mongodb_up or redis_up or (kafka_brokers >= bool 1)),
             "service", "$1", "job", "(.*)"
           )
       # CI failures caused by the platform (runner, system, timeouts), not by

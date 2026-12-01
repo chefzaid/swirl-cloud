@@ -30,3 +30,25 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="PostgresConnectionsNearLimit",alertstate="firing",severity="warning",owner="platform",instance="busy"}'
             value: 1
+  # HA PostgreSQL: each CloudNativePG instance reports its own backends and limit;
+  # the primary "postgres-ha-1" holds 85 of 100, a replica 10.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_settings_setting{instance="postgres-ha-1",name="max_connections"}'
+        values: '100x30'
+      - series: 'cnpg_pg_settings_setting{instance="postgres-ha-1",name="shared_buffers"}'
+        values: '16384x30'
+      - series: 'cnpg_backends_total{instance="postgres-ha-1",datname="keycloak",usename="keycloak",application_name="",state="idle"}'
+        values: '25x30'
+      - series: 'cnpg_backends_total{instance="postgres-ha-1",datname="shop_prod",usename="shop_prod",application_name="",state="active"}'
+        values: '60x30'
+      - series: 'cnpg_pg_settings_setting{instance="postgres-ha-2",name="max_connections"}'
+        values: '100x30'
+      - series: 'cnpg_backends_total{instance="postgres-ha-2",datname="shop_prod",usename="shop_prod",application_name="",state="active"}'
+        values: '10x30'
+    promql_expr_test:
+      - expr: ALERTS{alertname="PostgresConnectionsNearLimit", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresConnectionsNearLimit",alertstate="firing",severity="warning",owner="platform",instance="postgres-ha-1"}'
+            value: 1

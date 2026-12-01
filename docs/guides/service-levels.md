@@ -83,7 +83,7 @@ otherwise, and link to their [runbook](alert-runbooks.md#sloavailabilitybudgetbu
 
 | Series | Meaning |
 | --- | --- |
-| `swirl_cloud_sli:datastore_up{service}` | Shared PostgreSQL, MongoDB, Redis and Kafka reachable by their exporters (1 or 0) |
+| `swirl_cloud_sli:datastore_up{service}` | Shared PostgreSQL, MongoDB, Redis and Kafka reachable by their exporters (1 or 0); with HA PostgreSQL active, its CloudNativePG instances |
 | `swirl_cloud_sli:ci_queue_seconds:p90_6h` | Time nine in ten CI jobs waited for a runner over six hours |
 | `swirl_cloud_sli:ci_platform_failures:ratio_rate6h` | CI jobs failed by the runner, the system or a timeout (script failures and cancellations excluded) |
 | `swirl_cloud_sli:argocd_sync_failures:ratio_rate6h` | Argo CD sync operations that failed |
