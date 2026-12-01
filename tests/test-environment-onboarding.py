@@ -446,6 +446,37 @@ class DeliveryBoundaryTests(unittest.TestCase):
         self.assertFalse(allowed(integration, application("int", operation={"sync": {"revision": "b"}}), running))
         # The release account cannot rename one environment's Application to another's target.
         self.assertFalse(allowed(release, application("prod", metadata__name="swirl-demo-app-int")))
+        # An Application on another repository stays there, even under a name this contract claims.
+        foreign = application("prod", spec__source__repoURL="http://gitlab.internal.example.com/team/other.git")
+        self.assertFalse(allowed(release, application("prod"), foreign))
+        self.assertFalse(allowed(release, application("prod"), application("prod", spec__source=None)))
+
+    def test_a_name_held_by_another_repository_gets_no_delivery_rights(self):
+        targets = {env: environment_context(INVENTORY, env) for env in ("int", "uat", "prod")}
+        manager = self.manager(targets)
+        held = {"metadata": {"name": "swirl-demo-app-prod", "namespace": "infra"},
+                "spec": {"project": targets["prod"]["project"],
+                         "destination": {"name": targets["prod"]["clusterName"], "namespace": targets["prod"]["namespace"]},
+                         "source": {"repoURL": "http://gitlab.internal.example.com/team/other.git", "path": "infra/environments/prod"}}}
+        applied = []
+        def api(method, path, data=None):
+            if "/repository/branches/" in path:
+                return {"protected": True}
+            if "/jobs?" in path or "/runners?" in path:
+                return []
+            if path == "projects/7":
+                return {"default_branch": "main", "shared_runners_enabled": False, "group_runners_enabled": False}
+            raise AssertionError((method, path))
+        def kubectl(*arguments, resource=None):
+            if arguments[0] == "apply":
+                applied.append(resource)
+                return None
+            return held if arguments[1:3] == ("application", "swirl-demo-app-prod") else None
+        manager.api = SimpleNamespace(call=api, url="http://fixture/api/v4", headers={})
+        manager.kubectl = kubectl
+        with self.assertRaisesRegex(ServiceError, "another delivery target or repository"):
+            manager.reconcile()
+        self.assertEqual([], applied)
 
     def test_local_delivery_binds_namespace_even_when_cluster_name_is_shared(self):
         inventory = local_inventory()

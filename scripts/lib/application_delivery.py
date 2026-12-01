@@ -110,6 +110,10 @@ class ApplicationDelivery:
                 "!(has(object.spec.sources))", "has(object.spec.source)",
                 "object.spec.source.repoURL == " + json.dumps(self.context["GITLAB_REPOSITORY_URL"]),
                 "object.spec.source.targetRevision.matches('^[0-9a-f]{40}$')",
+                # Jobs only update: an Application on another repository stays there, even
+                # one whose name this project's contract happens to claim.
+                "(oldObject == null || (has(oldObject.spec.source) && has(oldObject.spec.source.repoURL) && "
+                "oldObject.spec.source.repoURL == object.spec.source.repoURL))",
                 "(!has(object.operation) || object.operation == null || "
                 "(oldObject != null && has(oldObject.operation) && object.operation == oldObject.operation))",
                 "(" + (" || ".join(allowed) or "false") + ")",
@@ -125,23 +129,39 @@ class ApplicationDelivery:
                 spec={"policyName": name, "validationActions": ["Deny"]}))
         return documents
 
+    def application_specs(self, env, target):
+        expected = {"project": target["project"], "destination": {"name": target["clusterName"], "namespace": target["namespace"]}}
+        return expected, {"repoURL": self.context["GITLAB_REPOSITORY_URL"], "path": "infra/environments/" + env}
+
+    def existing_applications(self):
+        """This project's existing Applications by environment, refused when one of
+        their names is held by another target or repository. Runs before any
+        delivery right is installed, so a contract claiming another application's
+        name never gets rights over that application's Applications."""
+        found = {}
+        for env, target in self.environments.targets.items():
+            existing = self.get("application", self.app + "-" + env, "infra")
+            if existing:
+                expected, source = self.application_specs(env, target)
+                spec = existing.get("spec", {})
+                if (any(spec.get(key) != value for key, value in expected.items()) or
+                        any(spec.get("source", {}).get(key) != value for key, value in source.items()) or spec.get("sources")):
+                    raise ServiceError("An existing Application belongs to another delivery target or repository")
+            found[env] = existing
+        return found
+
     def prepare_applications(self):
         if not self.environments.targets:
             return
+        existing = self.existing_applications()
         template = yaml.safe_load((self.environments.checkout.root / self.environments.contract["application"]).read_text())
         revision = self.environments.checkout.git("rev-parse", "HEAD")
         if not re.fullmatch(r"[0-9a-f]{40}", revision):
             raise ServiceError("Application bootstrap requires its published configuration commit")
         for env, target in self.environments.targets.items():
             name = self.app + "-" + env
-            existing = self.get("application", name, "infra")
-            expected = {"project": target["project"], "destination": {"name": target["clusterName"], "namespace": target["namespace"]}}
-            source = {"repoURL": self.context["GITLAB_REPOSITORY_URL"], "path": "infra/environments/" + env}
-            if existing:
-                spec = existing.get("spec", {})
-                if (any(spec.get(key) != value for key, value in expected.items()) or
-                        any(spec.get("source", {}).get(key) != value for key, value in source.items()) or spec.get("sources")):
-                    raise ServiceError("An existing Application belongs to another delivery target or repository")
+            expected, source = self.application_specs(env, target)
+            if existing[env]:
                 continue
             app = resource("Application", name, "infra", api="argoproj.io/v1alpha1",
                 spec={**expected, "source": {**source, "targetRevision": revision},
@@ -196,6 +216,7 @@ class ApplicationDelivery:
         secret = self.get("secret", self.name)
         self.require_owned(secret)
         saved = {key: base64.b64decode(value).decode() for key, value in (secret or {}).get("data", {}).items()}
+        self.existing_applications()
         # Install the complete boundary before registering any eligible runner.
         for document in self.permissions():
             existing = self.get(document["kind"], document["metadata"]["name"], document["metadata"].get("namespace"))

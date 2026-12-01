@@ -564,7 +564,10 @@ branches must merge or rebase the updated CI helpers first.
 - Version 2 onboarding gives each project its own integration and protected-release
   runners and disables shared runners for it. Branch jobs update only their
   integration Application; release jobs update their registered environments, and
-  admission rules bind Applications to their destinations. Version 1 applications
+  admission rules bind Applications to their destinations and repository: a job
+  cannot move another repository's Application onto its own, and onboarding
+  grants no rights while an Application with the contract's name belongs to
+  another repository. Version 1 applications
   keep their runners and delivery contract until migrated; their jobs may only
   write Applications in the project `default`, deploying into `apps`
   ([what CI jobs may deploy](security.md#what-ci-jobs-may-deploy)).
