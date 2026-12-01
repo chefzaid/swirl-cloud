@@ -27,6 +27,7 @@ import socket
 import subprocess
 import sys
 import uuid
+from urllib.parse import quote
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -77,10 +78,13 @@ def keycloak(realm, user, action, group=""):
 
 
 def elasticsearch(method, path, body=None):
-    script = ES_CURL + (f'es_curl -sS -X {method} -H "Content-Type: application/json" '
-              f'--data-binary @- "localhost:9200/{path}"')
+    # The method and path go to the shell as arguments, never as code: a document
+    # id read from the index could otherwise run commands in the pod.
+    if method not in ("GET", "POST", "PUT", "DELETE"):
+        raise ValueError(method)
+    script = ES_CURL + 'es_curl -sS -X "$1" -H "Content-Type: application/json" --data-binary @- "localhost:9200/$2"'
     response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
-                              "sh", "-c", script, stdin=json.dumps(body or {})))
+                              "sh", "-c", script, "elasticsearch", method, path, stdin=json.dumps(body or {})))
     if isinstance(response, dict) and response.get("error"):
         raise SystemExit(str(response["error"])[:300])
     return response
@@ -240,7 +244,7 @@ def main():
             keycloak(realm, args.user, "disable")
         else:
             keycloak(realm, args.user, "remove", group_of(grant["_source"]))
-        elasticsearch("POST", f"access-grants/_update/{grant['_id']}?refresh=true",
+        elasticsearch("POST", f"access-grants/_update/{quote(grant['_id'], safe='')}?refresh=true",
                       {"doc": {"state": "revoked", "ended_at": now.isoformat(), "ended_by": operator}})
         print(f"Ended {args.user}'s {describe(grant['_source'])}.")
     else:

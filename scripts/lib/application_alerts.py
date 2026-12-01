@@ -6,8 +6,10 @@ An application's rules may read only its own namespaces: every series selector
 in every expression must match `namespace` exactly ("apps") or with an
 alternation of exact names ("apps|apps-shop-int"). Only alerting rules are
 accepted, each with the `owner: application` and `severity` labels, a summary,
-a description and an https runbook link. Every rule gets `application: <name>`,
-so Alertmanager can route it to the application's owner.
+a description and an https runbook link. Labels and annotations may template
+only the alert's value and labels; expressions may not hold comments. Every rule
+gets `application: <name>`, so Alertmanager can route it to the application's
+owner.
 """
 import re
 
@@ -21,6 +23,11 @@ LABEL_LISTS = {"by", "without", "on", "ignoring", "group_left", "group_right"}
 IDENT = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]*")
 NAMESPACE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ALERT = re.compile(r"[A-Z][A-Za-z0-9]{2,80}")
+# The only templates a label or annotation may use: the alert's own value and
+# labels. Anything else (query, a range, a pipeline) could read other series.
+TEMPLATE = re.compile(r"\{\{ *(?:\$value(?: *\| *(?:humanize|humanizePercentage|humanizeDuration|humanize1024"
+                      r'|printf "%(?:\.[0-9])?[dfg]"))?'
+                      r"|\$labels\.[A-Za-z_][A-Za-z0-9_]*) *\}\}")
 
 
 class AlertRulesError(Exception):
@@ -135,7 +142,30 @@ def balanced(expr):
     return depth == 0
 
 
+def no_comments(expr):
+    """PromQL comments run to the end of the line; the selector scan does not
+    read them, so a comment could hide an expression from it."""
+    i = 0
+    while i < len(expr):
+        if expr[i] in "\"'`":
+            i = _skip_string(expr, i)
+            continue
+        if expr[i] == "#":
+            raise AlertRulesError("expressions may not contain comments (#)")
+        i += 1
+
+
+def check_templates(alert, values):
+    for key, value in values.items():
+        if not isinstance(value, str):
+            raise AlertRulesError(f"{alert}: {key} must be text")
+        rest = TEMPLATE.sub("", value)
+        if "{{" in rest or "}}" in rest:
+            raise AlertRulesError(f"{alert}: {key} may template only {{{{ $value }}}} and {{{{ $labels.<name> }}}}")
+
+
 def check_expression(expr, allowed):
+    no_comments(expr)
     if not balanced(expr):
         raise AlertRulesError("an expression has unbalanced parentheses")
     found = selectors(expr)
@@ -185,6 +215,8 @@ def validate(text, application, namespaces):
                 raise AlertRulesError(f"{alert}: needs summary, description and an https runbook_url")
             if not isinstance(rule.get("expr"), str):
                 raise AlertRulesError(f"{alert}: expr must be text")
+            check_templates(alert, labels)
+            check_templates(alert, annotations)
             try:
                 check_expression(rule["expr"], allowed)
             except AlertRulesError as error:

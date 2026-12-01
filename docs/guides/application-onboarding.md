@@ -205,14 +205,17 @@ python3 scripts/refresh-test-data.py --config /secure/deployment-environments.ya
   --application shop --repository ../shop --to uat     # or --anonymize FILE
 ```
 
-It asks to type `shop-uat`, then runs one transaction on the shared PostgreSQL:
-it drops everything `uat`'s role owns in its database, restores the production
-dump as that role, runs the masking as that role, and checks every text column
+It asks to type `shop-uat`, then runs one transaction on the shared PostgreSQL,
+signed in as `uat`'s own role (its Vault credential), never as the platform's
+administrator: it drops everything that role owns in its database, restores the
+production dump, runs the masking, and checks every text column
 for e-mail addresses outside reserved test domains (`example.com`, `.test`,
 `.invalid`) and every column named like a phone number for numbers other than
 zeros. Any failure, the check included, rolls the whole refresh back: `uat` keeps
-its previous contents and no unmasked row is committed there. Statement logging
-is off for the session. Each run writes a record (who, when, from where, the
+its previous contents and no unmasked row is committed there. The masking file
+is plain SQL that the server runs in one `EXECUTE`: psql meta-commands (`\set`,
+`\i`, `\!`) and transaction control (`COMMIT`, `ROLLBACK`) are refused. Statement
+logging is off for the role while the refresh runs. Each run writes a record (who, when, from where, the
 masking file's SHA-256, the result) under `~/.local/state/swirl-cloud/test-data-refresh/`.
 The check is a safety net, not a proof: mask every personal column, including
 free text, in the SQL itself.

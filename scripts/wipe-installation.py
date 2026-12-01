@@ -23,10 +23,12 @@ first, then the other control planes, then this one. The record is written to
 """
 import argparse
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
 import socket
+import re
 import subprocess
 import sys
 
@@ -42,6 +44,12 @@ KEPT = [
     "Disk blocks: files are deleted, not overwritten; ask the provider for a disk wipe or reinstall to sanitise the media.",
     "Copies held outside the installation: the recovery kit, exported evidence packs, GitLab mirrors elsewhere.",
 ]
+
+
+# The login account the shell scripts accept (lib/control-plane-access.sh).
+ACCOUNT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\$?")
+# RFC 1918 and Tailscale, as lib/network.sh's trusted_private_ipv4.
+PRIVATE_NETWORKS = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
 
 
 class WipeError(Exception):
@@ -140,15 +148,25 @@ class Nodes:
         self.ssh_user = ssh_user
 
     def target(self, node):
+        """user@address, after the checks the shell scripts make: a node can set its
+        own annotation and address, and neither may become an ssh option."""
         account = node["ssh_user"] or self.ssh_user
-        return f"{account}@{node['address']}" if account else node["address"]
+        if account and not ACCOUNT.fullmatch(account):
+            raise WipeError(f"{node['name']}: invalid SSH account {account!r}")
+        try:
+            address = ipaddress.IPv4Address(node["address"])
+        except ValueError:
+            raise WipeError(f"{node['name']}: no IPv4 InternalIP to reach it over SSH") from None
+        if not any(address in network for network in PRIVATE_NETWORKS):
+            raise WipeError(f"{node['name']}: {address} is not a private address")
+        return f"{account}@{address}" if account else str(address)
 
     def check(self, node):
         if node["local"]:
             if os.geteuid() != 0:
                 raise WipeError("run the wipe as root (sudo ./install.sh --wipe)")
             return
-        run("ssh", *self.options, self.target(node), 'test "$(id -u)" -eq 0 || sudo -n true', timeout=30)
+        run("ssh", *self.options, "--", self.target(node), 'test "$(id -u)" -eq 0 || sudo -n true', timeout=30)
 
     def wipe(self, node, script):
         """(records, error) from wipe-node.sh on the node."""
@@ -158,7 +176,7 @@ class Nodes:
             role = node["role"]
             remote = (f'if [ "$(id -u)" -eq 0 ]; then bash -s -- --role {role}; '
                       f'else sudo -n bash -s -- --role {role}; fi')
-            command = ["ssh", *self.options, self.target(node), remote]
+            command = ["ssh", *self.options, "--", self.target(node), remote]
         result = subprocess.run(command, input=script, capture_output=True, text=True, timeout=3600)
         records = []
         for line in result.stdout.splitlines():

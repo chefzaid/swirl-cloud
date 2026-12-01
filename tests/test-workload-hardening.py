@@ -3,8 +3,8 @@
 container forbids privilege escalation, drops all capabilities, is not
 privileged and declares its resources, unless it is listed below with the
 reason; and only the workloads that call the Kubernetes API mount a service
-account token. A new workload that forgets either fails here instead of
-reaching the cluster."""
+account token; every Job has a deadline. A new workload that forgets either
+fails here instead of reaching the cluster."""
 from pathlib import Path
 import unittest
 
@@ -146,6 +146,23 @@ class Hardening(unittest.TestCase):
         mounting = {(path, workload) for path, workload, pod in pods() if pod.get("automountServiceAccountToken") is not False}
         self.assertEqual(set(), mounting - TOKEN_USERS, "set automountServiceAccountToken: false, or list the workload with a reason")
         self.assertEqual(set(), TOKEN_USERS - mounting, "a listed workload no longer mounts a token; remove it")
+
+    def test_every_job_has_a_deadline(self):
+        """A Job that hangs (an API or service that never answers) is stopped by
+        activeDeadlineSeconds instead of holding its slot and resources forever."""
+        unbounded = []
+        for directory in ("base", "platform", "corp", "datastores", "addons"):
+            for path in sorted((ROOT / "k8s" / directory).glob("*.yaml")):
+                for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")):
+                    if not isinstance(document, dict) or document.get("kind") not in ("Job", "CronJob"):
+                        continue
+                    spec = document.get("spec") or {}
+                    if document["kind"] == "CronJob":
+                        spec = spec.get("jobTemplate", {}).get("spec", {})
+                    if not isinstance(spec.get("activeDeadlineSeconds"), int):
+                        metadata = document["metadata"]
+                        unbounded.append((str(path.relative_to(ROOT)), metadata.get("name") or metadata.get("generateName")))
+        self.assertEqual([], unbounded)
 
     def test_the_scan_sees_the_workloads(self):
         self.assertGreater(len(list(containers())), 40)

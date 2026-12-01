@@ -6,8 +6,12 @@ before its membership is added, and closed when Keycloak refuses it, so no
 membership ever outlives its record."""
 from datetime import date, datetime, timezone
 import importlib.util
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +72,35 @@ class AdminAccess(unittest.TestCase):
                 self.assertEqual(events[-1][:3], ("elasticsearch", "POST", next(e[2] for e in events if e[1] == "PUT")
                                                    .replace("_doc", "_update")))
                 self.assertEqual(events[-1][3], "failed")
+
+    @unittest.skipUnless(shutil.which("sh"), "sh is needed")
+    def test_document_ids_never_reach_the_pod_shell_as_code(self):
+        """A grant's _id comes from the index, which another writer can fill: it is
+        URL-encoded and passed to the pod's shell as an argument."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "pwned"
+            curl = Path(directory) / "curl"
+            curl.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "$CURL_LOG"\necho "{}"\n')
+            curl.chmod(0o755)
+            calls = []
+            def run(*command, stdin=None):
+                calls.append(command)
+                script_and_args = command[command.index("-c") + 1:]
+                env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}", "ELASTIC_PASSWORD": "pw",
+                       "CURL_LOG": str(Path(directory) / "curl.log")}
+                return subprocess.run(["sh", "-c", *script_and_args], input=stdin, capture_output=True, text=True,
+                                      env=env, check=True).stdout
+            grant = {"_id": f"x$(touch {marker})", "_source": {"user": "alice", "kind": "admin"}}
+            with patch.object(access, "run", run):
+                access.elasticsearch("POST", f"access-grants/_update/{access.quote(grant['_id'], safe='')}?refresh=true",
+                                     {"doc": {"state": "revoked"}})
+            self.assertFalse(marker.exists(), "the document id ran as a command")
+            logged = (Path(directory) / "curl.log").read_text().splitlines()
+            self.assertIn("localhost:9200/access-grants/_update/x%24%28touch%20" + "%2F".join(str(marker).split("/")) + "%29?refresh=true",
+                          logged)
+            self.assertNotIn(grant["_id"], " ".join(calls[0][:calls[0].index("-c") + 2]))
+            with self.assertRaises(ValueError):
+                access.elasticsearch("POST; id", "x")
 
 
 if __name__ == "__main__":

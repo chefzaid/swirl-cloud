@@ -7,6 +7,8 @@ metadata:
     app: descheduler
 spec:
   backoffLimit: 0
+  # A run that hangs (an unreachable API server) is stopped instead of waiting forever.
+  activeDeadlineSeconds: 900
   ttlSecondsAfterFinished: 300
   template:
     metadata:

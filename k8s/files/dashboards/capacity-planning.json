@@ -751,6 +751,84 @@
           }
         }
       ]
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Space for data by storage profile",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Longhorn's schedulable disk space after its reserve, divided by the copies each profile keeps: capacity (1 copy), two-copies, three-copies. The installed profile is in ./install.sh --status; see the storage profiles in docs/guides/node-enrollment.md.",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((longhorn_node_storage_capacity_bytes - longhorn_node_storage_reservation_bytes) and on (node) (longhorn_node_status{condition=\"allowScheduling\"} == 1)) / 1",
+          "instant": true,
+          "legendFormat": "capacity (1 copy)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((longhorn_node_storage_capacity_bytes - longhorn_node_storage_reservation_bytes) and on (node) (longhorn_node_status{condition=\"allowScheduling\"} == 1)) / 2",
+          "instant": true,
+          "legendFormat": "two-copies"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((longhorn_node_storage_capacity_bytes - longhorn_node_storage_reservation_bytes) and on (node) (longhorn_node_status{condition=\"allowScheduling\"} == 1)) / 3",
+          "instant": true,
+          "legendFormat": "three-copies"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      }
     }
   ]
 }

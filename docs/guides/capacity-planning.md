@@ -17,8 +17,12 @@ keep room to lose a server.
 
 Grafana's **Capacity Planning** dashboard (Applications folder) shows requested
 and used CPU and memory, requests per server, requests after losing the largest
-server (empty on a single server), the cores and memory to add, and the storage
-running out with days left at the current rate.
+server (empty on a single server), the cores and memory to add, the storage
+running out with days left at the current rate, and the space left for data
+with one, two and three copies of each volume: Longhorn's schedulable disk
+space after its reserve, divided by the copies (the
+[storage profiles](node-enrollment.md#scheduling-and-storage); the installed
+one is in `./install.sh --status`).
 
 | Alert | Fires when |
 | --- | --- |

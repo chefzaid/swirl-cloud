@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Guards for refresh-test-data.py: the refresh is one transaction that drops
-the test role's objects, restores production as that role, runs the
-application's masking as that role and checks for e-mail addresses and phone
-numbers before committing. Against a throwaway PostgreSQL (skipped without its
-server binaries): a complete masking replaces uat with a masked copy that uat's
-role owns and can still read; an incomplete one rolls back and leaves uat as it
-was; reserved test domains and zeroed numbers pass the check."""
+"""Guards for refresh-test-data.py: the refresh is one transaction, signed in as
+the test environment's role, that drops its objects, restores production, runs
+the application's masking inside one server-side EXECUTE and checks for e-mail
+addresses and phone numbers before committing. Against a throwaway PostgreSQL
+(skipped without its server binaries): a complete masking replaces uat with a
+masked copy that uat's role owns and can still read; an incomplete one rolls
+back and leaves uat as it was; reserved test domains and zeroed numbers pass the
+check; masking SQL that tries to become superuser, run a shell through psql or
+commit before the check gets nowhere."""
 import glob
 import importlib.util
 import os
@@ -24,13 +26,23 @@ BIN = next(iter(sorted(glob.glob("/usr/lib/postgresql/*/bin"))), None)
 
 class Sql(unittest.TestCase):
     def test_order_of_the_transaction(self):
-        sql = refresh.refresh_sql("shop_uat", "shop_uat", "CREATE TABLE t (a int);\n", "UPDATE t SET a = 0;\n")
-        steps = ["BEGIN;", "SET LOCAL log_statement = 'none';", "DROP OWNED BY shop_uat;",
-                 "GRANT CONNECT ON DATABASE shop_uat TO shop_uat;", "SET ROLE shop_uat;", "CREATE TABLE t (a int);",
-                 "UPDATE t SET a = 0;", "RESET ROLE;", "DO $check$", "COMMIT;"]
+        sql = refresh.refresh_sql("shop_uat", "shop_uat", "CREATE TABLE t (a int);\n", "UPDATE t SET a = 0;\n", key="k1")
+        steps = ["BEGIN;", "DROP OWNED BY shop_uat;", "GRANT CONNECT ON DATABASE shop_uat TO shop_uat;",
+                 "CREATE TABLE t (a int);", "\\restrict k1", "DO $refresh_k1$ BEGIN EXECUTE $anonymize_k1$",
+                 "UPDATE t SET a = 0;", "$anonymize_k1$; END $refresh_k1$;", "\\unrestrict k1", "DO $check$", "COMMIT;"]
         positions = [sql.index(step) for step in steps]
         self.assertEqual(sorted(positions), positions, "steps out of order")
         self.assertTrue(sql.startswith("\\set ON_ERROR_STOP on"))
+        # Signed in as the role: nothing switches roles or needs a superuser.
+        self.assertNotIn("SET ROLE", sql)
+        self.assertNotIn("log_statement", sql)
+        with self.assertRaisesRegex(ValueError, "quoting tag"):
+            refresh.refresh_sql("shop_uat", "shop_uat", "", "UPDATE t SET a = 0; $anonymize_k1$; DROP x;", key="k1")
+        self.assertNotEqual(refresh.refresh_sql("r", "d", "", "x", ), refresh.refresh_sql("r", "d", "", "x"), "the key is random")
+        self.assertIn("ALTER ROLE shop_uat IN DATABASE shop_uat SET log_statement = 'none';",
+                      refresh.logging_sql("shop_uat", "shop_uat", True))
+        self.assertIn("ALTER ROLE shop_uat IN DATABASE shop_uat RESET log_min_error_statement;",
+                      refresh.logging_sql("shop_uat", "shop_uat", False))
 
     def test_a_refresh_without_masking_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".sql") as empty:
@@ -121,7 +133,12 @@ class Live(unittest.TestCase):
         dump = as_postgres(f"{BIN}/pg_dump", "--no-owner", "--no-privileges", "-h", self.directory,
                            "-p", self.port, "-U", "admin", "-d", "shop_prod")
         self.assertEqual(0, dump.returncode, dump.stderr)
-        return self.psql(refresh.refresh_sql("shop_uat", "shop_uat", dump.stdout, anonymize), database="shop_uat", check=False)
+        self.psql(refresh.logging_sql("shop_uat", "shop_uat", True), database="shop_uat")
+        try:
+            return self.psql(refresh.refresh_sql("shop_uat", "shop_uat", dump.stdout, anonymize), database="shop_uat",
+                             user="shop_uat", check=False)
+        finally:
+            self.psql(refresh.logging_sql("shop_uat", "shop_uat", False), database="shop_uat")
 
     def test_complete_masking_is_committed_and_owned_by_the_test_role(self):
         result = self.run_refresh("UPDATE customers SET name = 'Customer ' || id, email = 'customer' || id || '@example.com',"
@@ -152,6 +169,22 @@ class Live(unittest.TestCase):
         result = self.run_refresh("UPDATE no_such_table SET x = 1;")
         self.assertNotEqual(0, result.returncode)
         self.assertEqual("1", self.psql("SELECT count(*) FROM old_fixture;", database="shop_uat").stdout.strip())
+
+    def test_masking_sql_cannot_escape_the_role(self):
+        marker = Path(self.directory) / "pwned"
+        for anonymize in ("RESET ROLE; ALTER ROLE shop_uat SUPERUSER;",
+                          f"\\! touch {marker}\nUPDATE customers SET email = NULL;",
+                          "UPDATE customers SET email = 'customer' || id || '@example.com'; COMMIT;"):
+            with self.subTest(anonymize=anonymize):
+                result = self.run_refresh(anonymize)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual("f", self.psql("SELECT rolsuper FROM pg_roles WHERE rolname = 'shop_uat';").stdout.strip())
+                self.assertFalse(marker.exists(), "a psql meta-command ran")
+                self.assertEqual("1", self.psql("SELECT count(*) FROM old_fixture;", database="shop_uat").stdout.strip(),
+                                 "uat keeps its previous contents")
+        # The role's settings are back to the server's after every refresh.
+        self.assertEqual("", self.psql("SELECT setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
+                                       "WHERE r.rolname = 'shop_uat';").stdout.strip())
 
 
 if __name__ == "__main__":

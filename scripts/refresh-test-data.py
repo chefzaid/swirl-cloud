@@ -7,12 +7,16 @@ personal data masked (TODO §46, production-like test data).
 
 The application owns the anonymisation: a SQL file in its repository that
 masks or deletes personal data (names, e-mail addresses, phone numbers, free
-text). The refresh runs as one transaction on the shared PostgreSQL:
+text). The refresh runs as one transaction on the shared PostgreSQL, signed in
+as the target environment's own role (its Vault credential), never as the
+platform's administrator, so nothing the application's SQL or data does can act
+beyond that role:
 
   1. drop everything the target environment's role owns in its database;
-  2. restore the production dump (schema and data, no owners or grants) as that
-     role, so the copy belongs to the test environment;
-  3. run the application's anonymisation, as that role too;
+  2. restore the production dump (schema and data, no owners or grants), so the
+     copy belongs to the test environment;
+  3. run the application's anonymisation on the server, inside one EXECUTE: no
+     psql meta-command (\\! included) and no transaction control reaches it;
   4. check every text column for e-mail addresses outside reserved test domains
      (example.com, .test, .invalid, ...) and every phone-named column for numbers
      that are not zeros, and abort on any;
@@ -21,7 +25,8 @@ text). The refresh runs as one transaction on the shared PostgreSQL:
 A failed step, the check included, rolls everything back: the test database
 keeps its previous contents and no unmasked row is ever committed there. A
 refresh without an anonymisation file is refused. Statement logging is off for
-the session, so the data never reaches the database logs.
+the role while the refresh runs (the administrator sets and resets it), so the
+data never reaches the database logs.
 """
 import argparse
 from datetime import datetime, timezone
@@ -31,6 +36,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 
@@ -62,13 +68,13 @@ BEGIN
                 AND t.table_type = 'BASE TABLE'
                 AND c.data_type IN ('text', 'character varying', 'character')
               ORDER BY 1, 2, 3 LOOP
-    EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I ~* %L AND %I !~* %L', item.table_schema, item.table_name,
+    EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I OPERATOR(pg_catalog.~*) %L AND %I OPERATOR(pg_catalog.!~*) %L', item.table_schema, item.table_name,
                    item.column_name, '{EMAIL}', item.column_name, '{TEST_DOMAINS}') INTO found;
     IF found > 0 THEN
       report := report || format('%s.%s: %s e-mail addresses; ', item.table_name, item.column_name, found);
     END IF;
     IF item.column_name ~* '{PHONE_COLUMN}' THEN
-      EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I ~ %L AND %I !~ %L', item.table_schema, item.table_name,
+      EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I OPERATOR(pg_catalog.~) %L AND %I OPERATOR(pg_catalog.!~) %L', item.table_schema, item.table_name,
                      item.column_name, '{PHONE}', item.column_name, '{MASKED_PHONE}') INTO found;
       IF found > 0 THEN
         report := report || format('%s.%s: %s phone numbers; ', item.table_name, item.column_name, found);
@@ -83,25 +89,38 @@ $check$;
 """
 
 
-def refresh_sql(role, database, dump, anonymize):
-    """The whole refresh, as one transaction for psql."""
+def logging_sql(role, database, quiet):
+    """For the administrator: no statement or error text of the role in the logs
+    while it refreshes (these settings need a superuser), and back afterwards."""
+    settings = (("log_statement", "'none'"), ("log_min_duration_statement", "-1"), ("log_min_error_statement", "panic"))
+    if quiet:
+        return "".join(f"ALTER ROLE {role} IN DATABASE {database} SET {name} = {value};\n" for name, value in settings)
+    return "".join(f"ALTER ROLE {role} IN DATABASE {database} RESET {name};\n" for name, _ in settings)
+
+
+def refresh_sql(role, database, dump, anonymize, key=None):
+    """The whole refresh, as one transaction for psql signed in as the target role.
+    The anonymisation runs inside one server-side EXECUTE, in a dollar quote whose
+    random tag it cannot close, behind psql's \\restrict with a random key."""
+    key = key or secrets.token_hex(16)
+    tag = f"$anonymize_{key}$"
+    if tag in anonymize:
+        raise ValueError("The anonymisation file contains the refresh's quoting tag")
     return "\n".join([
         "\\set ON_ERROR_STOP on",
         "BEGIN;",
-        # Production rows must not reach the database logs.
-        "SET LOCAL log_statement = 'none';",
-        "SET LOCAL log_min_duration_statement = -1;",
-        "SET LOCAL log_min_error_statement = panic;",
         f"DROP OWNED BY {role};",
         # DROP OWNED also revokes the role's own grants; give back what onboarding gave.
         f"GRANT CONNECT ON DATABASE {database} TO {role};",
         f"GRANT USAGE, CREATE ON SCHEMA public TO {role};",
-        f"SET ROLE {role};",
         dump.rstrip("\n"),
         "SET search_path TO public;",
-        "-- The application's anonymisation",
+        "-- The application's anonymisation, run by the server: no psql meta-command reaches it",
+        f"\\restrict {key}",
+        f"DO $refresh_{key}$ BEGIN EXECUTE {tag}",
         anonymize.rstrip("\n"),
-        "RESET ROLE;",
+        f"{tag}; END $refresh_{key}$;",
+        f"\\unrestrict {key}",
         check_sql(),
         "COMMIT;",
         ""])
@@ -155,6 +174,11 @@ def main(argv=None, run=subprocess.run):
                              "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:
         admin, _ = data.Services._kv_get(api, "infra/postgres")
+        # The refresh signs in as the test environment's own role, never as the administrator.
+        role, _ = data.Services._kv_get(api, f"apps/{args.application}/{args.target}/database")
+    if role.get("username") != target["username"] or not role.get("password"):
+        raise SystemExit(f"Vault apps/{args.application}/{args.target}/database holds no credential for "
+                         f"{target['username']}; run configure-application-data.py for {args.target} first")
     pod = data.postgres_target()
     psql_env = 'IFS= read -r PGPASSWORD; export PGPASSWORD; export PGCONNECT_TIMEOUT=10;'
     dump = run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
@@ -163,12 +187,25 @@ def main(argv=None, run=subprocess.run):
                capture_output=True, text=True, timeout=3600)
     if dump.returncode:
         raise SystemExit("pg_dump of the production database failed: " + (dump.stderr.strip().splitlines() or ["?"])[-1][:300])
-    sql = refresh_sql(target["username"], target["database"], dump.stdout, anonymize)
+    try:
+        sql = refresh_sql(target["username"], target["database"], dump.stdout, anonymize)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+
+    def psql(user, password, text):
+        return run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
+                    psql_env + ' exec psql -X -q -v ON_ERROR_STOP=1 -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
+                    "psql", user, target["database"]], input=password + "\n" + text,
+                   capture_output=True, text=True, timeout=3600)
+
+    quiet = psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], True))
+    if quiet.returncode:
+        raise SystemExit("Could not turn statement logging off for the refresh; nothing was changed")
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    result = run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
-                  psql_env + ' exec psql -X -q -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
-                  "psql", admin["username"], target["database"]], input=admin["password"] + "\n" + sql,
-                 capture_output=True, text=True, timeout=3600)
+    try:
+        result = psql(role["username"], role["password"], sql)
+    finally:
+        psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], False))
     record = {"application": args.application, "from": source["database"], "to": target["database"], "started": started,
               "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"), "operator": getpass.getuser(),
               "anonymize_sha256": hashlib.sha256(anonymize.encode()).hexdigest(),

@@ -104,6 +104,14 @@ grep -Fqx 'RESTIC_REPOSITORY=s3:https://s3.example.com/backups/restic' "$env_fil
 ( source "$env_file"; [[ "$AWS_SECRET_ACCESS_KEY" == "$SECRET_KEY" && "$RESTIC_PASSWORD" == "$PASSWORD" ]] ) || \
   fail 'backup.env does not read back the secrets exactly'
 calls | grep -q 'systemctl enable --now swirl-cloud-k3s-backup-verify.timer' || fail 'The off-node verification is not enabled'
+# The root-run backup sources backup.env: an endpoint that holds shell syntax stays text.
+crafted='https://s3.example.com/$(touch '"$STATE"'/pwned)'
+run "${s3[@]}" "BACKUP_S3_ENDPOINT=$crafted" || fail "A crafted endpoint setup fails: $(cat "$STATE/out")"
+# shellcheck disable=SC1090
+repository="$(source "$env_file"; printf '%s' "$RESTIC_REPOSITORY")"
+[[ ! -e "$STATE/pwned" ]] || fail 'Sourcing backup.env ran a command from the endpoint'
+[[ "$repository" == "s3:$crafted/backups/restic" ]] || fail "The endpoint did not read back as text: $repository"
+run "${s3[@]}" || fail "An S3 setup fails: $(cat "$STATE/out")"
 calls | grep -q '"backupTargetURL":"s3://backups@eu-west/longhorn"' || fail 'Longhorn does not back up to the bucket'
 grep -q "\"AWS_SECRET_ACCESS_KEY\": \"$SECRET_KEY\"" "$STATE/applied" || fail 'The Longhorn credential Secret lacks the key'
 grep -q '"cron": "15 3 \* \* \*"' "$STATE/applied" || fail 'No daily Longhorn backup job'

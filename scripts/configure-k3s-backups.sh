@@ -101,7 +101,8 @@ if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]]; then
   chmod 600 "$backup_environment"
   {
     if [[ "$BACKUP_STORAGE" == s3 ]]; then
-      printf 'RESTIC_REPOSITORY=s3:%s/%s/restic\n' "${BACKUP_S3_ENDPOINT%/}" "$BACKUP_S3_BUCKET"
+      # Quoted like the others: the root-run backup sources this file.
+      printf 'RESTIC_REPOSITORY=%q\n' "s3:${BACKUP_S3_ENDPOINT%/}/$BACKUP_S3_BUCKET/restic"
       printf 'RESTIC_PASSWORD=%q\n' "$BACKUP_REPOSITORY_PASSWORD"
       printf 'AWS_ACCESS_KEY_ID=%q\n' "$BACKUP_S3_ACCESS_KEY"
       printf 'AWS_SECRET_ACCESS_KEY=%q\n' "$BACKUP_S3_SECRET_KEY"

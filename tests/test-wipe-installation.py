@@ -227,6 +227,19 @@ class NodeScript(unittest.TestCase):
         self.assertEqual("SCRIPT", run.call_args.kwargs["input"])
         self.assertEqual((1, None), (len(items), error))
         self.assertEqual("ops@10.0.0.2", nodes.target({"address": "10.0.0.2", "ssh_user": "ops"}))
+        self.assertEqual("--", command[-3], "the target can never be read as an option")
+
+    def test_a_node_cannot_turn_its_annotation_or_address_into_an_ssh_option(self):
+        """A kubelet sets its own Node's annotations and addresses: an account or
+        address that is not one is refused before ssh runs."""
+        nodes = wipe.Nodes("admin", 22, None)
+        for ssh_user, address in (("-oProxyCommand=touch /tmp/pwned;#", "10.0.0.5"), ("ops admin", "10.0.0.5"),
+                                  (None, "-oProxyCommand=id"), (None, "203.0.113.9"), (None, "")):
+            with self.subTest(user=ssh_user, address=address), self.assertRaises(wipe.WipeError), \
+                    mock.patch.object(wipe, "run") as run:
+                nodes.check({"name": "w-1", "address": address, "ssh_user": ssh_user, "local": False})
+            run.assert_not_called()
+        self.assertEqual("100.64.0.9", nodes.target({"name": "t", "address": "100.64.0.9", "ssh_user": None}).split("@")[-1])
 
 
 if __name__ == "__main__":

@@ -81,6 +81,29 @@ class Check(unittest.TestCase):
             alerts.validate(yaml.safe_dump(twice), "shop", {"apps"})
 
 
+    def test_templates_and_comments_cannot_read_other_series(self):
+        scoped = 'up{namespace="apps"} == 0'
+        runbook = "https://gitlab.example.com/shop/-/blob/main/RUNBOOK.md"
+        for description in ('{{ $labels.pod }} is down for {{ $value | humanizeDuration }}',
+                            '{{ $value | printf "%.0f" }} failures', '{{ $value }} at {{ $labels.instance }}'):
+            with self.subTest(description):
+                alerts.validate(rule(scoped, annotations={"summary": "s", "description": description, "runbook_url": runbook}),
+                                "shop", {"apps"})
+        for description in ('{{ range query "kube_secret_info" }}{{ .Labels.secret }} {{ end }}',
+                            '{{ with query "up" }}{{ . }}{{ end }}', '{{ $value | printf "%s" }}', '{{- $value }}', '{{ template "x" }}'):
+            with self.subTest(description), self.assertRaisesRegex(alerts.AlertRulesError, "may template only"):
+                alerts.validate(rule(scoped, annotations={"summary": "s", "description": description, "runbook_url": runbook}),
+                                "shop", {"apps"})
+        with self.assertRaisesRegex(alerts.AlertRulesError, "may template only"):
+            alerts.validate(rule(scoped, labels={"severity": "warning", "owner": "application",
+                                                 "team": '{{ range query "up" }}x{{ end }}'}), "shop", {"apps"})
+        # A comment hid the rest of the expression from the selector scan.
+        hidden = 'up{namespace="apps"} # \'\n or on() kube_secret_info\n# \''
+        with self.assertRaisesRegex(alerts.AlertRulesError, "comments"):
+            alerts.validate(rule(hidden), "shop", {"apps"})
+        alerts.validate(rule('x{namespace="apps",path="/a#b"} > 0'), "shop", {"apps"})
+
+
 class Contract(unittest.TestCase):
     BASE = {"inventory": "infra/deployment-environments.json", "settingsDirectory": "infra/environments",
             "defaultEnvironment": "int", "dataServices": ["postgres", "redis", "kafka"]}
