@@ -25,6 +25,8 @@ KUBECTL = textwrap.dedent("""\
       "get nodes -o json") cat "$FIXTURE/nodes.json" ;;
       *"create configmap swirl-cloud-topology"*) echo "$*" > "$FIXTURE/topology" ;;
       *"configmap swirl-cloud-topology"*"highAvailabilityEnabled"*) printf '%s' "${STORED_HA:-}" ;;
+      *"configmap swirl-cloud-topology"*"longhornStorageProfileChosen"*) printf '%s' "${STORED_PROFILE_CHOSEN:-}" ;;
+      *"configmap swirl-cloud-topology"*"longhornStorageProfile}"*) printf '%s' "${STORED_PROFILE:-}" ;;
       *"configmap swirl-cloud-topology"*"controlPlaneSchedulable"*) printf '%s' "${STORED_SCHEDULABLE:-}" ;;
       "get namespace infra") exit 0 ;;
       *"get settings.longhorn.io default-replica-count"*) [[ -n "${LONGHORN:-}" ]] ;;
@@ -83,8 +85,35 @@ class Topology(unittest.TestCase):
                                  "--longhorn-timeout", "1200")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_storage_profiles(self):
+        workers = [node("cp1", True, tainted=True)] + [node(f"w{i}") for i in range(1, 5)]
+        # Without a choice: one copy per storage node up to three.
+        self.assertEqual(self.replicas([node("cp1", True)]), 1)
+        self.assertEqual(self.replicas([node("cp1", True, tainted=True), node("w1"), node("w2")]), 2)
+        self.assertEqual(self.replicas(workers), 3)
+        for profile, copies in (("capacity", 1), ("two-copies", 2), ("three-copies", 3)):
+            self.assertEqual(self.replicas(workers, LONGHORN_STORAGE_PROFILE=profile), copies)
+        # A recorded choice is kept until another is given.
+        self.assertEqual(self.replicas(workers, STORED_PROFILE="capacity", STORED_PROFILE_CHOSEN="true"), 1)
+        self.assertEqual(self.replicas(workers, STORED_PROFILE="capacity", STORED_PROFILE_CHOSEN="false"), 3)
+        self.assertEqual(self.replicas(workers, STORED_PROFILE="capacity", STORED_PROFILE_CHOSEN="true",
+                                       LONGHORN_STORAGE_PROFILE="two-copies"), 2)
+        self.refused([node("cp1", True)], "only 1 storage node(s) exist", "--print-longhorn-replicas",
+                     LONGHORN_STORAGE_PROFILE="two-copies")
+        self.refused(workers, "must be capacity, two-copies or three-copies", LONGHORN_STORAGE_PROFILE="four-copies")
+        planes = [node(f"cp{i}", True) for i in range(1, 4)]
+        self.assertEqual(self.replicas(planes, HIGH_AVAILABILITY_ENABLED="true"), 3)
+        self.refused(planes, "HA keeps three copies", "--print-longhorn-replicas", HIGH_AVAILABILITY_ENABLED="true",
+                     LONGHORN_STORAGE_PROFILE="two-copies")
+        # A reconcile records the profile and whether it was chosen.
+        result = self.run_script(workers, "--control-plane-schedulable", "false", "--storage-profile", "two-copies")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        topology = (self.directory / "topology").read_text()
+        self.assertIn("longhornStorageProfile=two-copies", topology)
+        self.assertIn("longhornStorageProfileChosen=true", topology)
+
     def test_offline_calculator(self):
-        for workers, expected in (("0", "1"), ("1", "1"), ("4", "4")):
+        for workers, expected in (("0", "1"), ("1", "1"), ("2", "2"), ("4", "3")):
             result = subprocess.run(["bash", str(SCRIPT), "--replicas-for-worker-count", workers], capture_output=True, text=True)
             self.assertEqual(result.stdout.strip(), expected)
         self.assertNotEqual(subprocess.run(["bash", str(SCRIPT), "--replicas-for-worker-count", "-1"], capture_output=True).returncode, 0)
@@ -111,7 +140,8 @@ class Topology(unittest.TestCase):
         self.refused(planes, "requires explicit HIGH_AVAILABILITY_ENABLED=false", "--allow-ha-disable")
         result = self.run_script(planes, "--print-longhorn-replicas", "--allow-ha-disable", STORED_HA="true",
                                  HIGH_AVAILABILITY_ENABLED="false")
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, "1"), result.stderr)
+        # Three control planes still hold the data: the default keeps three copies.
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "3"), result.stderr)
         self.refused(planes, "must be true or false", STORED_HA="maybe")
 
     def test_counts_and_readiness_are_checked_first(self):

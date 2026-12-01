@@ -15,6 +15,9 @@ PRINT_REPLICA_COUNT=false
 CALCULATE_WORKER_COUNT=""
 LONGHORN_CHART_VERSION=""
 LONGHORN_HELM_TIMEOUT="1200s"
+# capacity (1 copy), two-copies or three-copies; empty keeps the recorded choice,
+# else the default for the storage nodes (1, 2, 3 or more nodes: 1, 2, 3 copies).
+STORAGE_PROFILE="${LONGHORN_STORAGE_PROFILE:-}"
 
 if [[ -r "$PLATFORM_CONFIG" ]]; then
     # shellcheck source=../config/platform.env
@@ -27,11 +30,27 @@ info() { printf '[INFO] %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 
-longhorn_replica_count() {
-    local worker_count="$1"
+profile_copies() {
+    case "$1" in
+        capacity) printf '1\n' ;;
+        two-copies) printf '2\n' ;;
+        three-copies) printf '3\n' ;;
+        *) return 1 ;;
+    esac
+}
 
-    [[ "$worker_count" =~ ^[0-9]+$ ]] || return 1
-    (( worker_count >= 1 )) && printf '%s\n' "$worker_count" || printf '1\n'
+# The profile a cluster gets when none was chosen, from its storage-eligible nodes.
+default_storage_profile() {
+    local storage_nodes="$1"
+
+    [[ "$storage_nodes" =~ ^[0-9]+$ ]] || return 1
+    if (( storage_nodes <= 1 )); then
+        printf 'capacity\n'
+    elif (( storage_nodes == 2 )); then
+        printf 'two-copies\n'
+    else
+        printf 'three-copies\n'
+    fi
 }
 
 usage() {
@@ -48,6 +67,7 @@ Usage: scripts/reconcile-cluster-topology.sh [options]
   --longhorn-timeout DURATION
   --print-longhorn-replicas
   --replicas-for-worker-count COUNT
+  --storage-profile capacity|two-copies|three-copies
   --allow-ha-disable
 
 Expected counts require the corresponding registered nodes to be Ready.
@@ -55,9 +75,14 @@ The control-plane count must be odd: 1 for standalone or 3, 5, ... for HA.
 HIGH_AVAILABILITY_ENABLED=true requires at least three registered control planes
 and three storage-eligible nodes, and selects three Longhorn replicas. Schedulable
 control planes participate in HA storage alongside workers.
-Otherwise, Longhorn uses max(registered workers, 1) replicas and excludes control
-planes from storage when workers exist. Existing volumes are never automatically
-reduced. --replicas-for-worker-count is the offline non-HA replica calculator.
+Otherwise Longhorn keeps the storage profile's copies (LONGHORN_STORAGE_PROFILE or
+--storage-profile, recorded once chosen): capacity keeps one copy, two-copies two
+and three-copies three. Without a choice, one storage node gets capacity, two get
+two-copies and three or more three-copies. Storage nodes are the workers, or the
+control planes when there are none; a profile needing more is refused. HA requires
+three-copies. Existing volumes are never automatically reduced, and those below
+the profile are raised with a warning. --replicas-for-worker-count is the offline
+non-HA calculator of the default copies.
 An omitted HIGH_AVAILABILITY_ENABLED inherits the persisted topology mode.
 Disabling a persisted HA mode requires explicit HIGH_AVAILABILITY_ENABLED=false
 and --allow-ha-disable, after a separately planned application/storage migration.
@@ -105,6 +130,11 @@ while (( $# > 0 )); do
             CALCULATE_WORKER_COUNT="$2"
             shift 2
             ;;
+        --storage-profile)
+            (( $# >= 2 )) || fail "$1 requires capacity, two-copies or three-copies"
+            STORAGE_PROFILE="$2"
+            shift 2
+            ;;
         --allow-ha-disable)
             ALLOW_HA_DISABLE=true
             shift
@@ -136,9 +166,11 @@ if [[ -n "$EXPECTED_CONTROL_PLANE_COUNT" ]]; then
     [[ -z "$EXPECTED_NODE_COUNT" || "$EXPECTED_CONTROL_PLANE_COUNT" -le "$EXPECTED_NODE_COUNT" ]] || \
         fail "The expected control-plane count cannot exceed the expected node count"
 fi
+[[ -z "$STORAGE_PROFILE" ]] || profile_copies "$STORAGE_PROFILE" >/dev/null || \
+    fail "LONGHORN_STORAGE_PROFILE must be capacity, two-copies or three-copies"
 if [[ -n "$CALCULATE_WORKER_COUNT" ]]; then
-    longhorn_replica_count "$CALCULATE_WORKER_COUNT" || \
-        fail "--replicas-for-worker-count must be a non-negative integer"
+    [[ "$CALCULATE_WORKER_COUNT" =~ ^[0-9]+$ ]] || fail "--replicas-for-worker-count must be a non-negative integer"
+    profile_copies "$(default_storage_profile "$CALCULATE_WORKER_COUNT")"
     exit 0
 fi
 
@@ -172,7 +204,28 @@ ready_worker_count="$(jq '[.items[] |
     select((.metadata.labels | has("node-role.kubernetes.io/control-plane")) | not) |
     select((.metadata.labels | has("node-role.kubernetes.io/master")) | not)
 ] | length' <<< "$nodes_json")"
-replica_count="$(longhorn_replica_count "$worker_count")"
+# Without workers the control planes hold the data (outside HA).
+storage_node_count="$worker_count"
+(( storage_node_count > 0 )) || storage_node_count="$control_plane_count"
+profile_chosen=false
+if [[ -n "$STORAGE_PROFILE" ]]; then
+    profile_chosen=true
+elif [[ "$(kubectl -n infra get configmap swirl-cloud-topology --ignore-not-found \
+        -o jsonpath='{.data.longhornStorageProfileChosen}')" == true ]]; then
+    STORAGE_PROFILE="$(kubectl -n infra get configmap swirl-cloud-topology -o jsonpath='{.data.longhornStorageProfile}')"
+    profile_copies "$STORAGE_PROFILE" >/dev/null || fail "The recorded Longhorn storage profile is invalid: $STORAGE_PROFILE"
+    profile_chosen=true
+fi
+if [[ "$HIGH_AVAILABILITY_ENABLED" == true ]]; then
+    [[ "$profile_chosen" == false || "$STORAGE_PROFILE" == three-copies ]] || \
+        fail "HA keeps three copies of every volume; set LONGHORN_STORAGE_PROFILE=three-copies (now $STORAGE_PROFILE)"
+    STORAGE_PROFILE=three-copies
+else
+    [[ "$profile_chosen" == true ]] || STORAGE_PROFILE="$(default_storage_profile "$storage_node_count")"
+    replica_count="$(profile_copies "$STORAGE_PROFILE")"
+    (( replica_count <= storage_node_count )) || \
+        fail "The $STORAGE_PROFILE storage profile keeps $replica_count copies on distinct nodes; only $storage_node_count storage node(s) exist"
+fi
 
 if [[ "$PRINT_REPLICA_COUNT" == "true" && "$HIGH_AVAILABILITY_ENABLED" == false ]]; then
     printf '%s\n' "$replica_count"
@@ -373,6 +426,11 @@ if [[ "$longhorn_installed" == "true" ]]; then
     done
 
     longhorn_volumes_json="$(kubectl -n longhorn-system get volumes.longhorn.io -o json)"
+    raised="$(jq --argjson replicas "$replica_count" '[.items[] | select(.metadata.deletionTimestamp == null) |
+        select(.spec.numberOfReplicas < $replicas)] | length' <<< "$longhorn_volumes_json")"
+    if (( raised > 0 )); then
+        warn "Raising $raised existing volume(s) to $replica_count copies ($STORAGE_PROFILE): each extra copy uses as much disk as its data."
+    fi
     # Readiness and node removal must not silently reduce existing redundancy.
     # Test the observed count atomically so a concurrent increase is preserved.
     while IFS=$'\t' read -r volume previous_replicas; do
@@ -427,6 +485,8 @@ if kubectl get namespace infra >/dev/null 2>&1; then
         --from-literal="controlPlaneSchedulable=$CONTROL_PLANE_SCHEDULABLE" \
         --from-literal="highAvailabilityEnabled=$HIGH_AVAILABILITY_ENABLED" \
         --from-literal="longhornReplicaCount=$replica_count" \
+        --from-literal="longhornStorageProfile=$STORAGE_PROFILE" \
+        --from-literal="longhornStorageProfileChosen=$profile_chosen" \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     info "Cluster topology configuration is reconciled in infra/swirl-cloud-topology."
 fi

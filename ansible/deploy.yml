@@ -361,6 +361,7 @@
       environment:
         HIGH_AVAILABILITY_ENABLED: "{{ high_availability_mode }}"
         CONTROL_PLANE_SCHEDULABLE: "{{ control_plane_scheduling_mode }}"
+        LONGHORN_STORAGE_PROFILE: "{{ lookup('ansible.builtin.env', 'LONGHORN_STORAGE_PROFILE') }}"
       changed_when: false
       when: high_availability_mode == 'true'
 
@@ -651,6 +652,7 @@
       register: topology_reconciliation
       environment:
         HIGH_AVAILABILITY_ENABLED: "{{ high_availability_mode }}"
+        LONGHORN_STORAGE_PROFILE: "{{ lookup('ansible.builtin.env', 'LONGHORN_STORAGE_PROFILE') }}"
       changed_when: true
 
     - name: Apply Kubernetes admission and namespace security baseline
@@ -756,6 +758,7 @@
       environment:
         HIGH_AVAILABILITY_ENABLED: "{{ high_availability_mode }}"
         CONTROL_PLANE_SCHEDULABLE: "{{ control_plane_scheduling_mode }}"
+        LONGHORN_STORAGE_PROFILE: "{{ lookup('ansible.builtin.env', 'LONGHORN_STORAGE_PROFILE') }}"
       register: longhorn_replica_count
       changed_when: false
       when: longhorn_enabled
@@ -780,6 +783,7 @@
           - "{{ control_plane_scheduling_mode }}"
       environment:
         HIGH_AVAILABILITY_ENABLED: "{{ high_availability_mode }}"
+        LONGHORN_STORAGE_PROFILE: "{{ lookup('ansible.builtin.env', 'LONGHORN_STORAGE_PROFILE') }}"
       when: longhorn_enabled
 
     - name: Configure recurring off-node Longhorn backups

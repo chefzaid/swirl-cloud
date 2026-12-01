@@ -92,6 +92,22 @@ class InstallInputs(unittest.TestCase):
             self.assertTrue(vip_problems({**lan, "K3S_API_VIP": taken}), taken)
         self.assertEqual([], vip_problems({**lan, "K3S_NODE_TRANSPORT": "tailscale"}))
 
+    def test_storage_profile_fits_the_planned_nodes(self):
+        values = {**VALID, install_inputs.VERSION_KEY: "1"}
+        def problems(**extra):
+            return [p for p in install_inputs.validate({**values, **extra}) if p.startswith("LONGHORN_STORAGE_PROFILE")]
+        self.assertEqual([], problems(), "empty takes the default for the nodes")
+        self.assertEqual([], problems(LONGHORN_STORAGE_PROFILE="capacity"))
+        self.assertTrue(problems(LONGHORN_STORAGE_PROFILE="four-copies"))
+        # One control plane and two workers: two storage nodes.
+        self.assertEqual([], problems(LONGHORN_STORAGE_PROFILE="two-copies", CONTROL_PLANE_COUNT="1", CLUSTER_NODE_COUNT="3"))
+        self.assertTrue(problems(LONGHORN_STORAGE_PROFILE="three-copies", CONTROL_PLANE_COUNT="1", CLUSTER_NODE_COUNT="3"))
+        # Three control planes and no worker: they hold the data.
+        self.assertEqual([], problems(LONGHORN_STORAGE_PROFILE="three-copies", CONTROL_PLANE_COUNT="3", CLUSTER_NODE_COUNT="3"))
+        self.assertIn("HA keeps three copies", problems(LONGHORN_STORAGE_PROFILE="two-copies", HIGH_AVAILABILITY_ENABLED="true",
+                                                        CONTROL_PLANE_COUNT="3", CLUSTER_NODE_COUNT="3")[0])
+        self.assertIn("Storage", install_inputs.SECTIONS)
+
     def test_pods_per_node_fit_a_node_pod_range(self):
         values = {**VALID, install_inputs.VERSION_KEY: "1"}
         problems = lambda value: [p for p in install_inputs.validate({**values, "KUBELET_MAX_PODS": value})

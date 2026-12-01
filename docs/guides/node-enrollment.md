@@ -266,19 +266,36 @@ values, default StorageClass and volumes. The mode follows the
 `--allow-ha-disable` and a separately planned migration; it does not migrate
 applications or shrink replicas.
 
+Outside HA, the storage profile sets how many copies of each volume Longhorn
+keeps (`LONGHORN_STORAGE_PROFILE`, asked in the hub's **Storage** section, or
+`--storage-profile`). The storage nodes are the workers, or the control planes
+when there are none:
+
+| Profile | Copies | Usable disk space | Survives |
+| --- | ---: | --- | --- |
+| `capacity` | 1 | all of it (2 TB of raw disk: about 1.6 TB after Longhorn's 20 % reserve) | nothing: a lost disk or node loses its volumes; only backups protect them |
+| `two-copies` | 2 | about half (about 800 GB) | the loss of one node |
+| `three-copies` | 3 | about a third (about 530 GB) | the loss of two nodes; HA requires it |
+
+Without a choice, one storage node gets `capacity`, two get `two-copies` and
+three or more `three-copies`; a chosen profile is recorded in
+`infra/swirl-cloud-topology` and kept on reruns. A profile that needs more
+storage nodes than exist is refused, in the input file and at reconciliation.
+
 | Storage topology | Longhorn default replicas |
 | --- | ---: |
 | HA: at least three control planes and three storage-eligible nodes | 3 |
-| Non-HA: no workers, regardless of control-plane count | 1 |
-| Non-HA: one or more registered workers | Registered worker count |
+| Non-HA | The storage profile's copies |
 
 - **HA:** schedulable control planes store data; controller-only ones do not,
   so that mode needs three workers
   ([host requirements](high-availability.md#prepare-hosts-and-capacity)). Same-host
   replicas are forbidden. Invalid topology fails before any change.
 - **Non-HA with workers:** control-plane replicas move to workers.
-- Replica counts are only ever raised, and NotReady nodes do not lower them.
-  Reducing replicas or PVC size is a separate storage task.
+- Replica counts are only ever raised, with a warning naming how many volumes
+  grow, and NotReady nodes do not lower them. A profile with fewer copies
+  applies to new volumes; reducing existing replicas or PVC size is a separate
+  storage task.
 
 Requested counts do not prove redundancy: before a failure test, check each
 volume's healthy replicas sit on distinct nodes. Writer fencing is in

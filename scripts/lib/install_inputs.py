@@ -97,8 +97,10 @@ def platform_mail(values):
     return flag(values, "CONFIGURE_PLATFORM_MAIL")
 
 
-SECTIONS = ("Identity", "Repositories", "Exposure and scope", "Nodes", "Components",
+SECTIONS = ("Identity", "Repositories", "Exposure and scope", "Nodes", "Storage", "Components",
             "Backups", "Email", "Public access", "Administrators")
+# Copies of each Longhorn volume per storage profile (scripts/reconcile-cluster-topology.sh).
+STORAGE_COPIES = {"capacity": 1, "two-copies": 2, "three-copies": 3}
 
 INPUTS = (
     # Identity
@@ -213,6 +215,13 @@ INPUTS = (
     Input("KUBELET_MAX_PODS", "Nodes", "Pods per node", kind="int",
           help="Empty follows the sizing profile: 200 on large, else the K3s default of 110. "
                f"At most {MAX_PODS_PER_NODE} on a node's /24 pod range."),
+    # Storage
+    Input("LONGHORN_STORAGE_PROFILE", "Storage", "Copies of each storage volume", kind="choice",
+          choices=tuple(STORAGE_COPIES),
+          help="Each extra copy stores the same data again. capacity: one copy, all disk space usable, "
+               "but a lost disk or node loses its volumes (backups only). two-copies: about half the space, "
+               "survives the loss of one node. three-copies: about a third, survives two; HA requires it. "
+               "Empty: one copy per storage node, up to three."),
     # Components
     Input("INSTALL_PREREQS", "Components", "Install/upgrade system prerequisites?", kind="bool", default="true"),
     Input("INSTALL_DEVELOPER_TOOLS", "Components", "Also install developer tools (Java 21, Maven, Docker)?", kind="bool",
@@ -446,7 +455,24 @@ def validate(values):
     if values.get("INTERNAL_DNS_ZONE") and values.get("INTERNAL_DNS_ZONE") == values.get("PLATFORM_DOMAIN"):
         problems.append("INTERNAL_DNS_ZONE: must differ from PLATFORM_DOMAIN")
     problems.extend(backup_problems(values))
+    problems.extend(storage_problems(values, counts))
     return problems
+
+
+def storage_problems(values, counts):
+    """A storage profile needs a storage node per copy: the workers, or the control
+    planes when there are none; HA keeps three copies."""
+    profile = values.get("LONGHORN_STORAGE_PROFILE", "")
+    if profile not in STORAGE_COPIES:
+        return []
+    if flag(values, "HIGH_AVAILABILITY_ENABLED") and profile != "three-copies":
+        return ["LONGHORN_STORAGE_PROFILE: HA keeps three copies of every volume; choose three-copies"]
+    nodes, planes = counts.get("CLUSTER_NODE_COUNT"), counts.get("CONTROL_PLANE_COUNT", 1)
+    storage = (nodes - planes or planes) if nodes else None
+    if storage is not None and STORAGE_COPIES[profile] > storage:
+        return [f"LONGHORN_STORAGE_PROFILE: {profile} keeps {STORAGE_COPIES[profile]} copies on distinct nodes; "
+                f"the planned cluster has {storage} storage node(s)"]
+    return []
 
 
 def backup_problems(values):

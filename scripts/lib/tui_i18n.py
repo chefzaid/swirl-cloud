@@ -69,9 +69,19 @@ FR = {
     "Guides": "Guides",
     # Sections
     "Identity": "Identité", "Repositories": "Dépôts", "Exposure and scope": "Exposition et périmètre",
-    "Nodes": "Nœuds", "Components": "Composants", "Backups": "Sauvegardes", "Email": "E-mail", "Public access": "Accès public",
+    "Nodes": "Nœuds", "Storage": "Stockage", "Components": "Composants", "Backups": "Sauvegardes", "Email": "E-mail", "Public access": "Accès public",
     "Administrators": "Administrateurs",
     # Inputs
+    "Copies of each storage volume": "Copies de chaque volume de stockage",
+    "Each extra copy stores the same data again. capacity: one copy, all disk space usable, "
+    "but a lost disk or node loses its volumes (backups only). two-copies: about half the space, "
+    "survives the loss of one node. three-copies: about a third, survives two; HA requires it. "
+    "Empty: one copy per storage node, up to three.":
+        "Chaque copie supplémentaire stocke à nouveau les mêmes données. capacity : une copie, tout l'espace "
+        "disque est utilisable, mais un disque ou un nœud perdu perd ses volumes (seules les sauvegardes restent). "
+        "two-copies : environ la moitié de l'espace, résiste à la perte d'un nœud. three-copies : environ un tiers, "
+        "résiste à la perte de deux ; la haute disponibilité l'exige. Vide : une copie par nœud de stockage, "
+        "jusqu'à trois.",
     "Company or organization display name": "Nom affiché de l'entreprise ou de l'organisation",
     "Shown in the portal, GitLab and Access; spaces and punctuation are allowed.":
         "Affiché dans le portail, GitLab et Access ; espaces et ponctuation autorisés.",
