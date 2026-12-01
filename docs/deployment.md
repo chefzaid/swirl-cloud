@@ -526,7 +526,9 @@ python3 scripts/configure-application-delivery.py \
 
 It creates and revokes a temporary GitLab administrator token (or uses
 `GITLAB_ADMIN_TOKEN`). With no registered targets, jobs build but cannot write
-Applications. Runner credentials stay in a central Secret; job caches are ephemeral.
+Applications. The project's runners, their credentials and their job accounts live
+in its own namespace, `gitlab-runners-<project id>`; job caches are ephemeral. A
+rerun moves runners from before that out of `gitlab-runners`, between jobs.
 Rerun onboarding after registering targets.
 
 ## Delivery Flow
@@ -570,7 +572,9 @@ branches must merge or rebase the updated CI helpers first.
   stale branch. Snapshot GitOps commits go to `gitops/int/<pipeline-id>` and leave
   the source branches and version counter unchanged.
 - Version 2 onboarding gives each project its own integration and protected-release
-  runners and disables shared runners for it. Branch jobs update only their
+  runners, in its own namespace with its own manager account (so one project's
+  runner can neither read another's runner tokens nor start a pod as another's
+  release account), and disables shared runners for it. Branch jobs update only their
   integration Application; release jobs update their registered environments, and
   admission rules bind Applications to their destinations and repository: a job
   cannot move another repository's Application onto its own, and onboarding

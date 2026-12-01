@@ -199,7 +199,7 @@ def validate_inventory(document, *, allow_partial=False):
             seen[value] = mode
         namespace = target.setdefault("namespace", SHARED_NAMESPACE if environment == "prod" or not local else "apps-" + environment)
         if (not isinstance(namespace, str) or not LABEL.fullmatch(namespace) or namespace in {"default", "infra", "corp", "gitlab-runners"}
-                or namespace.startswith("kube-")):
+                or namespace.startswith(("kube-", "gitlab-runners-"))):
             raise InventoryError("Use an application namespace; platform namespaces are reserved")
         if local and namespace == SHARED_NAMESPACE and environment != "prod":
             raise InventoryError("Only local prod runs in the shared apps namespace; int and uat need dedicated namespaces")

@@ -2,7 +2,10 @@
 
 Only trusted platform code constructs runner pods and permissions. Application
 branches may change their CI scripts, but cannot obtain a release runner token
-or turn their integration Application into a production deployment.
+or turn their integration Application into a production deployment. Each
+project's runners live in their own namespace (gitlab-runners-<project id>)
+with their own manager account, so one project's runner can neither read
+another's runner tokens nor start a pod as another's release account.
 """
 import base64
 import copy
@@ -18,7 +21,10 @@ from onboarding_services import HTTP, HTTPFailure, ServiceError
 import sizing
 
 ROOT = Path(__file__).resolve().parents[2]
+# The instance runner's namespace, where project runners lived before they got
+# their own; reconcile moves them out.
 NAMESPACE = "gitlab-runners"
+RUNNER_MANAGER = "runner-manager"
 MANAGER = "swirl-cloud-application-delivery"
 TAGS = {"int": "swirl-cloud-application-int", "release": "swirl-cloud-application-release"}
 # Deploy jobs select their runner by environment tag; only the protected
@@ -44,10 +50,12 @@ class ApplicationDelivery:
         if not re.fullmatch(r"[1-9][0-9]*", self.project):
             raise ServiceError("Application delivery requires a numeric GitLab project identity")
         self.name = "gitlab-project-" + self.project
+        self.namespace = "gitlab-runners-" + self.project
         self.owner = self.context["GITLAB_PROJECT_PATH"]
         self.system_id = "r_" + hashlib.sha256((self.project + ":" + self.owner).encode()).hexdigest()[:12]
 
-    def get(self, kind, name, namespace=NAMESPACE):
+    def get(self, kind, name, namespace=""):
+        namespace = self.namespace if namespace == "" else namespace
         args = ["get", kind, name, "--ignore-not-found", "-o", "json"]
         if namespace:
             args.extend(["-n", namespace])
@@ -80,12 +88,37 @@ class ApplicationDelivery:
         if jobs:
             raise ServiceError("Finish or cancel existing project jobs before changing delivery runners or their credentials")
 
+    def foundation(self):
+        """This project's runner namespace: the shared runner namespace's Pod Security
+        levels and ingress rules (only Prometheus connects), and a manager account
+        whose rights end at this namespace."""
+        baseline = list(yaml.safe_load_all((ROOT / "k8s/platform/gitlab-runner.yaml").read_text()))
+        rules = next(item for item in baseline if item["kind"] == "Role" and item["metadata"]["name"] == "gitlab-runner-manager")["rules"]
+        shared = next(item for item in yaml.safe_load_all((ROOT / "k8s/base/security-baseline.yaml").read_text())
+                      if item and item["kind"] == "Namespace" and item["metadata"]["name"] == NAMESPACE)
+        namespace = resource("Namespace", self.namespace)
+        namespace["metadata"]["labels"].update({key: value for key, value in shared["metadata"]["labels"].items()
+                                                if key.startswith("pod-security.kubernetes.io/")})
+        prometheus = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                      "podSelector": {"matchLabels": {"app": "prometheus"}}}
+        rbac = "rbac.authorization.k8s.io/v1"
+        return [namespace,
+            resource("NetworkPolicy", "default-deny-ingress", self.namespace, api="networking.k8s.io/v1",
+                     spec={"podSelector": {}, "policyTypes": ["Ingress"]}),
+            resource("NetworkPolicy", "allow-prometheus", self.namespace, api="networking.k8s.io/v1",
+                     spec={"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{"from": [prometheus]}]}),
+            resource("ServiceAccount", RUNNER_MANAGER, self.namespace, automountServiceAccountToken=True),
+            resource("Role", RUNNER_MANAGER, self.namespace, api=rbac, rules=copy.deepcopy(rules)),
+            resource("RoleBinding", RUNNER_MANAGER, self.namespace, api=rbac,
+                     roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": RUNNER_MANAGER},
+                     subjects=[{"kind": "ServiceAccount", "name": RUNNER_MANAGER, "namespace": self.namespace}])]
+
     def permissions(self):
         documents = []
         for lane in TAGS:
             name = self.name + "-" + lane
             targets = {env: target for env, target in self.environments.targets.items() if lane == "release" or env == "int"}
-            documents.append(resource("ServiceAccount", name, NAMESPACE, automountServiceAccountToken=True))
+            documents.append(resource("ServiceAccount", name, self.namespace, automountServiceAccountToken=True))
             rules = [{"apiGroups": [""], "resources": ["configmaps"],
                       "resourceNames": ["deployment-environments"], "verbs": ["get"]}]
             if targets:
@@ -95,7 +128,7 @@ class ApplicationDelivery:
             documents.append(resource("Role", name, "infra", api="rbac.authorization.k8s.io/v1", rules=rules))
             documents.append(resource("RoleBinding", name, "infra", api="rbac.authorization.k8s.io/v1",
                 roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name},
-                subjects=[{"kind": "ServiceAccount", "name": name, "namespace": NAMESPACE}]))
+                subjects=[{"kind": "ServiceAccount", "name": name, "namespace": self.namespace}]))
             allowed = []
             for env, target in targets.items():
                 allowed.append("(" + " && ".join([
@@ -122,7 +155,7 @@ class ApplicationDelivery:
                 "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["argoproj.io"],
                     "apiVersions": ["v1alpha1"], "operations": ["CREATE", "UPDATE"], "resources": ["applications"]}]},
                 "matchConditions": [{"name": "delivery-service-account", "expression":
-                    "request.userInfo.username == " + json.dumps(f"system:serviceaccount:{NAMESPACE}:{name}")}],
+                    "request.userInfo.username == " + json.dumps(f"system:serviceaccount:{self.namespace}:{name}")}],
                 "validations": [{"expression": expression,
                     "message": "Delivery must retain its registered application, environment, repository and immutable revision."}]}))
             documents.append(resource("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1",
@@ -191,13 +224,17 @@ class ApplicationDelivery:
             block = block.replace("__RUNNER_TOKEN__", "__RUNNER_" + lane.upper() + "_TOKEN__")
             blocks.append("[[runners]]" + block)
         config = (prefix + "\n".join(blocks)).replace("__INTERNAL_DNS_ZONE__", self.context["INTERNAL_DNS_ZONE"])
+        if config.count('namespace = "' + NAMESPACE + '"') != len(TAGS):
+            raise ServiceError("The runner configuration no longer names its job namespace as expected")
+        config = config.replace('namespace = "' + NAMESPACE + '"', 'namespace = ' + json.dumps(self.namespace))
         config = re.sub(r"(?m)^#.*\n", "", config)
         deployment = copy.deepcopy(next(item for item in baseline if item["kind"] == "Deployment"))
         deployment = json.loads(json.dumps(deployment).replace("__PUBLIC_DOMAIN__", self.context["PUBLIC_DOMAIN"]))
-        deployment["metadata"] = resource("Deployment", self.name, NAMESPACE)["metadata"]
+        deployment["metadata"] = resource("Deployment", self.name, self.namespace)["metadata"]
         deployment["spec"]["selector"]["matchLabels"] = {"app": self.name}
         pod = deployment["spec"]["template"]
         pod["metadata"]["labels"] = {"app": self.name}
+        pod["spec"]["serviceAccountName"] = RUNNER_MANAGER
         pod["metadata"]["annotations"]["swirl-cloud.io/runner-config"] = hashlib.sha256(config.encode()).hexdigest()
         container = pod["spec"]["containers"][0]
         container["args"] = ['install -d -m 0700 /home/gitlab-runner/.gitlab-runner\n'
@@ -209,19 +246,27 @@ class ApplicationDelivery:
         container["env"] = [{"name": "RUNNER_" + lane.upper() + "_TOKEN", "valueFrom": {"secretKeyRef": {
             "name": self.name, "key": lane + "-token"}}} for lane in TAGS]
         pod["spec"]["volumes"][0]["configMap"]["name"] = self.name
-        return [resource("ConfigMap", self.name, NAMESPACE, data={"config.template.toml": config}), deployment]
+        return [resource("ConfigMap", self.name, self.namespace, data={"config.template.toml": config}), deployment]
 
     def reconcile(self):
         self.project_settings()
-        secret = self.get("secret", self.name)
+        # Runners from before per-project namespaces move out of the shared one,
+        # between jobs: their job accounts lose their rights when this one's take over.
+        legacy = self.get("deployment", self.name, NAMESPACE)
+        self.require_owned(legacy)
+        if legacy:
+            self.require_idle()
+        secret = self.get("secret", self.name) or self.get("secret", self.name, NAMESPACE)
         self.require_owned(secret)
         saved = {key: base64.b64decode(value).decode() for key, value in (secret or {}).get("data", {}).items()}
         self.existing_applications()
         # Install the complete boundary before registering any eligible runner.
-        for document in self.permissions():
+        for document in self.foundation() + self.permissions():
             existing = self.get(document["kind"], document["metadata"]["name"], document["metadata"].get("namespace"))
             self.require_owned(existing)
             self.apply(document)
+        if legacy:
+            self.kubectl("delete", "deployment", self.name, "-n", NAMESPACE, "--wait=true", "--timeout=120s")
         self.prepare_applications()
         runner_ids = []
         for lane in TAGS:
@@ -260,7 +305,7 @@ class ApplicationDelivery:
             runner_ids.append(identity)
             saved.update({lane + "-id": str(identity), lane + "-token": token})
             # Save at once, so an interruption never leaves a usable token only in memory.
-            self.apply(resource("Secret", self.name, NAMESPACE, type="Opaque",
+            self.apply(resource("Secret", self.name, self.namespace, type="Opaque",
                 data={key: base64.b64encode(value.encode()).decode() for key, value in saved.items()}))
         for document in self.runner_resources():
             existing = self.get(document["kind"], self.name)
@@ -274,7 +319,15 @@ class ApplicationDelivery:
                     self.require_idle()
                 annotations["swirl-cloud.io/runner-template"] = template_hash
             self.apply(document)
-        self.kubectl("rollout", "status", "deployment/" + self.name, "-n", NAMESPACE, "--timeout=120s")
+        self.kubectl("rollout", "status", "deployment/" + self.name, "-n", self.namespace, "--timeout=120s")
+        # The shared namespace keeps nothing of this project: its old token copy,
+        # configuration and job accounts go once the runner runs here.
+        for kind, name in (("secret", self.name), ("configmap", self.name),
+                           *(("serviceaccount", self.name + "-" + lane) for lane in TAGS)):
+            existing = self.get(kind, name, NAMESPACE)
+            if existing:
+                self.require_owned(existing)
+                self.kubectl("delete", kind, name, "-n", NAMESPACE, "--wait=false")
         self.api.call("PUT", "projects/" + self.project, {"shared_runners_enabled": False,
             "group_runners_enabled": False, "ci_separated_caches": True,
             "ci_config_path": ".gitlab-ci.yml", "ci_push_repository_for_job_token_allowed": True})

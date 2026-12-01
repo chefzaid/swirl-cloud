@@ -102,7 +102,7 @@ class ApplicationClusterSafety(unittest.TestCase):
         self.assertEqual(names[0], "platform-argocd-int-token")
 
     def test_local_namespace_names_cannot_claim_foundation(self):
-        for namespace in ("infra", "apps", "kube-system", "corp", "gitlab-runners", "default"):
+        for namespace in ("infra", "apps", "kube-system", "corp", "gitlab-runners", "gitlab-runners-7", "default"):
             inventory = self.local_inventory()
             inventory["environments"]["int"]["namespace"] = namespace
             with self.assertRaises(ValueError):

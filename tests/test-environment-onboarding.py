@@ -420,7 +420,8 @@ class DeliveryBoundaryTests(unittest.TestCase):
         for policy in (integration, release):
             account = policy["metadata"]["name"]
             condition = Parser(policy["spec"]["matchConditions"][0]["expression"]).parse()
-            self.assertTrue(evaluate(condition, {"request": {"userInfo": {"username": f"system:serviceaccount:gitlab-runners:{account}"}}}))
+            self.assertTrue(evaluate(condition, {"request": {"userInfo": {"username": f"system:serviceaccount:gitlab-runners-7:{account}"}}}))
+            self.assertFalse(evaluate(condition, {"request": {"userInfo": {"username": f"system:serviceaccount:gitlab-runners:{account}"}}}))
             self.assertFalse(evaluate(condition, {"request": {"userInfo": {"username": "system:serviceaccount:gitlab-runners:gitlab-ci-job"}}}))
         current = application("int")
         self.assertTrue(allowed(integration, current, current))
@@ -517,7 +518,10 @@ class DeliveryBoundaryTests(unittest.TestCase):
                              {"cpu_limit_overwrite_max_allowed": "4", "memory_limit_overwrite_max_allowed": "6Gi"})
             self.assertEqual((executor["cpu_request"], executor["memory_request"]), ("100m", "2Gi"))
         pod = resources[1]["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"], "gitlab-runner-manager")
+        # Its own manager account, in its own namespace, where its jobs run too.
+        self.assertEqual(pod["serviceAccountName"], "runner-manager")
+        self.assertEqual({"gitlab-runners-7"}, {item["metadata"]["namespace"] for item in resources})
+        self.assertEqual(["gitlab-runners-7", "gitlab-runners-7"], [runner["kubernetes"]["namespace"] for runner in config["runners"]])
         self.assertTrue(all("persistentVolumeClaim" not in volume for volume in pod["volumes"]))
 
     def test_unprotected_default_branch_and_active_legacy_jobs_refuse_migration(self):
@@ -610,8 +614,100 @@ class DeliveryBoundaryTests(unittest.TestCase):
         self.assertEqual(runners[1]["access_level"], "not_protected")
         self.assertEqual(runners[2]["access_level"], "ref_protected")
         self.assertTrue(all(value["locked"] and not value["run_untagged"] for value in runners.values()))
-        saved = objects[("secret", "gitlab-project-7", "gitlab-runners")]["data"]
+        saved = objects[("secret", "gitlab-project-7", "gitlab-runners-7")]["data"]
         self.assertEqual(set(saved), {"int-id", "int-token", "release-id", "release-token"})
+
+    def test_each_project_has_its_own_runner_namespace_and_manager(self):
+        """One project's runner manager cannot read another's runner tokens or start
+        a pod as another's release account: its rights end at its own namespace."""
+        from deployment_environments import environment_context
+        manager = self.manager({env: environment_context(INVENTORY, env) for env in ("int", "prod")})
+        foundation = {(item["kind"], item["metadata"]["name"]): item for item in manager.foundation()}
+        namespace = foundation[("Namespace", "gitlab-runners-7")]
+        self.assertEqual("baseline", namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"])
+        self.assertNotIn("namespace", namespace["metadata"])
+        self.assertEqual({"podSelector": {}, "policyTypes": ["Ingress"]}, foundation[("NetworkPolicy", "default-deny-ingress")]["spec"])
+        self.assertEqual([{"kubernetes.io/metadata.name": "infra"}],
+                         [source["namespaceSelector"]["matchLabels"] for rule in foundation[("NetworkPolicy", "allow-prometheus")]["spec"]["ingress"]
+                          for source in rule["from"]])
+        role, binding = foundation[("Role", "runner-manager")], foundation[("RoleBinding", "runner-manager")]
+        self.assertEqual("gitlab-runners-7", role["metadata"]["namespace"])
+        self.assertIn("secrets", {resource for rule in role["rules"] for resource in rule["resources"]})
+        self.assertEqual([{"kind": "ServiceAccount", "name": "runner-manager", "namespace": "gitlab-runners-7"}], binding["subjects"])
+        documents = manager.permissions()
+        accounts = [item for item in documents if item["kind"] == "ServiceAccount"]
+        self.assertEqual({"gitlab-runners-7"}, {item["metadata"]["namespace"] for item in accounts})
+        for binding in (item for item in documents if item["kind"] == "RoleBinding"):
+            self.assertEqual({"gitlab-runners-7"}, {subject["namespace"] for subject in binding["subjects"]})
+        self.assertFalse([item for item in documents + list(foundation.values())
+                          if item["metadata"].get("namespace") == "gitlab-runners"])
+
+    def test_runners_move_out_of_the_shared_namespace_between_jobs(self):
+        manager = self.manager()
+        objects, deleted, jobs = {}, [], []
+        owner = {"annotations": {"swirl-cloud.io/gitlab-project": manager.owner}}
+        token = {"int-id": "1", "int-token": "glrt-old-1", "release-id": "2", "release-token": "glrt-old-2"}
+        objects[("deployment", "gitlab-project-7", "gitlab-runners")] = {"metadata": owner, "spec": {"template": {"metadata": {}}}}
+        objects[("secret", "gitlab-project-7", "gitlab-runners")] = {"metadata": owner, "data": {
+            key: base64.b64encode(value.encode()).decode() for key, value in token.items()}}
+        for name in ("configmap/gitlab-project-7", "serviceaccount/gitlab-project-7-int", "serviceaccount/gitlab-project-7-release"):
+            kind, name = name.split("/")
+            objects[(kind, name, "gitlab-runners")] = {"metadata": owner}
+        runners = {1: {"id": 1, "description": "gitlab-project-7-int", "projects": [{"id": 7}], "runner_type": "project_type"},
+                   2: {"id": 2, "description": "gitlab-project-7-release", "projects": [{"id": 7}], "runner_type": "project_type"}}
+        def api(method, path, data=None):
+            if "/repository/branches/" in path: return {"protected": True}
+            if "/jobs?" in path: return jobs
+            if path.startswith("projects/7/runners?"): return list(runners.values())
+            if path == "projects/7": return {"default_branch": "main", "shared_runners_enabled": False, "group_runners_enabled": False}
+            if path.startswith("runners/"): return runners[int(path.split("/")[1])]
+            raise AssertionError((method, path))
+        def kubectl(*arguments, resource=None):
+            if arguments[0] == "get":
+                namespace = arguments[arguments.index("-n") + 1] if "-n" in arguments else None
+                return objects.get((arguments[1].lower(), arguments[2], namespace))
+            if arguments[0] == "apply":
+                meta = resource["metadata"]
+                objects[(resource["kind"].lower(), meta["name"], meta.get("namespace"))] = copy.deepcopy(resource)
+                return None
+            if arguments[0] == "delete":
+                deleted.append((arguments[1], arguments[2], arguments[arguments.index("-n") + 1]))
+                objects.pop((arguments[1], arguments[2], arguments[arguments.index("-n") + 1]), None)
+                return None
+            self.assertEqual(arguments[:2], ("rollout", "status"))
+        manager.api = SimpleNamespace(call=api, url="http://fixture/api/v4", headers={})
+        manager.kubectl = kubectl
+        jobs.append({"id": 3})
+        with self.assertRaisesRegex(ServiceError, "Finish or cancel"):
+            manager.reconcile()
+        self.assertEqual([], deleted)
+        jobs.clear()
+        with patch("application_delivery.HTTP", return_value=SimpleNamespace(request=lambda _m, _p, data: {"id": int(data["token"][-1])})):
+            manager.reconcile()
+        # The tokens carried over without new registrations, and the shared namespace keeps nothing of the project.
+        moved = objects[("secret", "gitlab-project-7", "gitlab-runners-7")]["data"]
+        self.assertEqual("glrt-old-2", base64.b64decode(moved["release-token"]).decode())
+        self.assertEqual({("deployment", "gitlab-project-7"), ("secret", "gitlab-project-7"), ("configmap", "gitlab-project-7"),
+                          ("serviceaccount", "gitlab-project-7-int"), ("serviceaccount", "gitlab-project-7-release")},
+                         {(kind, name) for kind, name, namespace in deleted if namespace == "gitlab-runners"})
+        self.assertEqual("runner-manager", objects[("deployment", "gitlab-project-7", "gitlab-runners-7")]["spec"]["template"]["spec"]["serviceAccountName"])
+
+    def test_a_namespace_held_by_another_project_is_refused(self):
+        manager = self.manager()
+        manager.api = SimpleNamespace(call=lambda _m, path, data=None: {"protected": True} if "/branches/" in path else
+                                      [] if "?" in path else {"default_branch": "main"})
+        applied = []
+        def kubectl(*arguments, resource=None):
+            if arguments[0] == "apply":
+                applied.append(resource)
+            elif arguments[0] == "get" and arguments[1].lower() == "namespace" and arguments[2] == "gitlab-runners-7":
+                return {"metadata": {"annotations": {"swirl-cloud.io/gitlab-project": "team/other"}}}
+            return None
+        manager.kubectl = kubectl
+        with self.assertRaisesRegex(ServiceError, "belongs to another project"):
+            manager.reconcile()
+        self.assertEqual([], applied)
+
 
 class DeploymentCommand(unittest.TestCase):
     """The hub/CLI deployment honors environment branch rules and one run per environment."""
