@@ -37,7 +37,7 @@ READ = {"get", "list", "watch"}
 # share: reading configuration, finding its peers, recording events and electing
 # a leader. Secrets, workloads, RBAC, exec, port-forward and tokens stay with the platform.
 BOOTSTRAP_RULES = {("", "configmaps"): READ, ("", "pods"): READ, ("", "services"): READ, ("", "endpoints"): READ,
-                   ("discovery.k8s.io", "endpointslices"): READ,
+                   ("discovery.k8s.io", "endpointslices"): READ, ("apps", "deployments"): READ, ("apps", "statefulsets"): READ,
                    ("", "events"): {"create", "patch"}, ("events.k8s.io", "events"): {"create", "patch"},
                    ("coordination.k8s.io", "leases"): READ | {"create", "update", "patch"}}
 
@@ -474,6 +474,11 @@ def check_role(role):
                                           f"{resource}{'.' + group if group else ''}; ask the platform operator")
 
 
+# The instance runner's job account: a version-1 pipeline may watch its own
+# rollout through it, so it may be bound, to a Role that only reads.
+CI_JOB = {"kind": "ServiceAccount", "name": "gitlab-ci-job", "namespace": "gitlab-runners"}
+
+
 def check_binding(binding, roles):
     if set(binding) - {"apiVersion", "kind", "metadata", "roleRef", "subjects"}:
         raise OnboardingError("A bootstrap RoleBinding must only name roleRef and subjects")
@@ -484,10 +489,14 @@ def check_binding(binding, roles):
     if not isinstance(subjects, list) or not subjects:
         raise OnboardingError("A bootstrap RoleBinding needs subjects")
     for subject in subjects:
+        if subject == CI_JOB:
+            if any(set(rule.get("verbs", [])) - READ for rule in roles[ref["name"]].get("rules", [])):
+                raise OnboardingError("The CI job account may only be bound to a Role that reads")
+            continue
         if (not isinstance(subject, dict) or subject.get("kind") != "ServiceAccount" or not isinstance(subject.get("name"), str)
                 or not LABEL.match(subject["name"]) or subject.get("namespace", "apps") != "apps"
                 or set(subject) - {"kind", "name", "namespace", "apiGroup"} or subject.get("apiGroup", "") != ""):
-            raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps")
+            raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps (or the CI job account to a reading Role)")
 
 
 def check_external_secret(resource, application):
@@ -531,9 +540,13 @@ def bootstrap_resources(root, contract, application=None):
                     raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
             else:
                 if metadata.setdefault("namespace", "apps") != "apps":
+                    if resource["kind"] == "ExternalSecret" and metadata["namespace"] == "infra":
+                        raise OnboardingError(f"Application bootstrap resources must stay in apps: ExternalSecret {metadata['name']} "
+                                              "is in infra, and onboarding creates the Argo CD repository credential itself; "
+                                              "remove that file from bootstrap")
                     raise OnboardingError("Application bootstrap resources must stay in apps")
             resources.append(resource)
-    roles = {item["metadata"]["name"] for item in resources if item["kind"] == "Role"}
+    roles = {item["metadata"]["name"]: item for item in resources if item["kind"] == "Role"}
     for resource in resources:
         if resource["kind"] == "Role":
             check_role(resource)
@@ -635,11 +648,16 @@ class Onboarding:
             except (KeyError, TypeError, ValueError, AttributeError) as error:
                 raise OnboardingError("The deployment inventory cannot be read") from error
         permitted_hosts = {urlparse(context["GITLAB_REPOSITORY_URL"]).hostname, urlparse(self.runner.public_url).hostname}
-        for candidate in [name, *(name + "-" + environment for environment in environments)]:
+        for candidate, environment in [(name, None), *((name + "-" + environment, environment) for environment in environments)]:
             existing = self.kubectl("get", "application", candidate, "-n", "infra", "--ignore-not-found", "-o", "json")
             if not existing:
                 continue
             spec = existing.get("spec", {})
+            # <name>-<environment> is this name's only as a version-2 environment
+            # Application; an unrelated application may simply be called that.
+            sources = [spec.get("source") or {}, *(spec.get("sources") or [])]
+            if environment and not any(item.get("path") == "infra/environments/" + environment for item in sources):
+                continue
             urls = [spec.get("source", {}).get("repoURL", "")] + [item.get("repoURL", "") for item in spec.get("sources", []) or []]
             if any(urlparse(url).hostname not in permitted_hosts
                    or urlparse(url).path.removesuffix(".git") != "/" + project["path_with_namespace"] for url in urls if url) \

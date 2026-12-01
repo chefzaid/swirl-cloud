@@ -126,6 +126,27 @@ class Bootstrap(unittest.TestCase):
             with self.subTest(subjects=subjects), self.assertRaises(OnboardingError):
                 load(ROLE, changed(BINDING, ["subjects"], subjects))
 
+    def test_a_pipeline_may_watch_its_own_rollout(self):
+        """The Swirl Website's pipeline reads its own Deployment through the instance
+        runner's job account: a reading Role may be bound to it, nothing more."""
+        watch = {"apiVersion": RBAC, "kind": "Role", "metadata": {"name": "web-observer"},
+                 "rules": [{"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["web"],
+                            "verbs": ["get", "list", "watch"]}]}
+        ci = {"kind": "ServiceAccount", "name": "gitlab-ci-job", "namespace": "gitlab-runners"}
+        bind = changed(changed(BINDING, ["roleRef", "name"], "web-observer"), ["subjects"], [ci])
+        self.assertEqual(["Role", "RoleBinding"], [r["kind"] for r in load(watch, bind)])
+        with self.assertRaisesRegex(OnboardingError, "only be bound to a Role that reads"):
+            load(ROLE, changed(BINDING, ["subjects"], [ci]))  # ROLE may update leases
+        for subject in ({**ci, "name": "gitlab-runner-manager"}, {**ci, "namespace": "gitlab-runners-7"}):
+            with self.subTest(subject=subject), self.assertRaisesRegex(OnboardingError, "service accounts in apps"):
+                load(watch, changed(bind, ["subjects"], [subject]))
+        with self.assertRaisesRegex(OnboardingError, "may not grant"):
+            load(changed(watch, ["rules", 0, "verbs"], ["patch"]))
+
+    def test_a_repository_credential_in_infra_points_at_onboarding(self):
+        with self.assertRaisesRegex(OnboardingError, "creates the Argo CD repository credential itself"):
+            load(changed(SECRET, ["metadata", "namespace"], "infra"))
+
     def test_invalid_yaml_is_a_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "b.yaml").write_text("kind: [\n")

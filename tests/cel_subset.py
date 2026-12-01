@@ -220,7 +220,8 @@ def evaluate(node, scope):
             raise CelError(f"{name}() needs a string")
         methods = {"lowerAscii": lambda: target.lower(), "startsWith": lambda: target.startswith(values[0]),
                    "endsWith": lambda: target.endswith(values[0]), "contains": lambda: values[0] in target,
-                   "matches": lambda: re.search(values[0], target) is not None,
+                   # RE2, as in Kubernetes: $ is the end of the text, not also before a final newline.
+                   "matches": lambda: re.search(re.sub(r"(?<!\\)\$", r"\\Z", values[0]), target) is not None,
                    "substring": lambda: target[values[0]:values[1] if len(values) > 1 else None],
                    "split": lambda: target.split(values[0])}
         if name not in methods:

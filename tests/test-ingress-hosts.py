@@ -74,7 +74,7 @@ class PlatformHosts(unittest.TestCase):
 
     def test_ingress_routes_name_one_host_and_only_narrow_it(self):
         admitted = ["Host(`shop.swirlit.dev`)", "Host(`shop.swirlit.dev`) && PathPrefix(`/api`)",
-                    "Host(`shop.swirlit.dev`)&&Headers(`X-A`, `b`)"]
+                    "Host(`shop.swirlit.dev`)&&Headers(`X-A`, `b`)", "Host(`shop.swirlit.dev`)\n"]  # a YAML block ends in a newline
         refused = ["PathPrefix(`/`)", "Host(`keycloak.swirlit.dev`)", "Host(`keycloak.swirlit.dev`) && PathPrefix(`/auth`)",
                    "Host(`shop.swirlit.dev`) || Host(`keycloak.swirlit.dev`)", "Host(`shop.swirlit.dev`) || PathPrefix(`/`)",
                    "HostRegexp(`.+`)", "Host(`Keycloak.swirlit.dev`)", "Host(`shop.swirlit.dev`, `keycloak.swirlit.dev`)",

@@ -29,8 +29,12 @@ OURS = "http://gitlab.internal.example/team/shop.git"
 THEIRS = "http://gitlab.internal.example/team/other.git"
 
 
-def application(url=OURS, sources=None):
+def application(url=OURS, sources=None, path=None):
     spec = {"source": {"repoURL": url}} if sources is None else {"sources": [{"repoURL": u} for u in sources]}
+    if path:
+        for source in [spec.get("source")] + spec.get("sources", []):
+            if source:
+                source["path"] = path
     return {"metadata": {"name": "x"}, "spec": spec}
 
 
@@ -53,10 +57,12 @@ class NameClaim(unittest.TestCase):
     def test_a_name_of_another_repository_is_refused_under_every_scheme(self):
         for held in ("shop", "shop-int", "shop-prod"):
             with self.subTest(held=held):
-                manager, _ = onboarding({("application", held): application(THEIRS)})
+                environment = held.split("-")[1] if "-" in held else None
+                manager, _ = onboarding({("application", held): application(
+                    THEIRS, path=f"infra/environments/{environment}" if environment else None)})
                 with self.assertRaisesRegex(OnboardingError, "belongs to another repository \\(" + held):
                     manager.check_name_claim("shop", CONTEXT, PROJECT)
-        manager, _ = onboarding({("application", "shop-uat"): application(sources=[OURS, THEIRS])})
+        manager, _ = onboarding({("application", "shop-uat"): application(sources=[OURS, THEIRS], path="infra/environments/uat")})
         with self.assertRaisesRegex(OnboardingError, "shop-uat"):
             manager.check_name_claim("shop", CONTEXT, PROJECT)
         manager, _ = onboarding({("application", "shop"): {"metadata": {}, "spec": {}}})
@@ -68,6 +74,9 @@ class NameClaim(unittest.TestCase):
             ("shop", OURS), ("shop-int", OURS), ("shop-prod", "https://gitlab.example.com/team/shop"),
             ("shop-admin", THEIRS), ("shop-staging", THEIRS))}
         manager, _ = onboarding(ours)
+        manager.check_name_claim("shop", CONTEXT, PROJECT)
+        # An unrelated application merely named shop-prod (not an environment Application) is not shop's.
+        manager, _ = onboarding({("application", "shop-prod"): application(THEIRS, path="k8s")})
         manager.check_name_claim("shop", CONTEXT, PROJECT)
         manager, _ = onboarding({("application", "shop-int"): application(THEIRS)}, environments=None)
         manager.check_name_claim("shop", CONTEXT, PROJECT)
