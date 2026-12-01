@@ -405,6 +405,10 @@ def replicate(repositories, group, public_url):
             raise ReplicationError("GitHub token belongs to a different username; use owner/name for organization repositories.")
     imported, failures, checked = {}, [], {}
     group_id = None
+    # A given deployment selection, and the platform settings deployment needs,
+    # are checked before anything is imported.
+    if os.environ.get("DEPLOY_REPOSITORIES") and select_repositories(os.environ["DEPLOY_REPOSITORIES"], repositories):
+        platform_context(required=True)
     if not gitlab_only():
         # Every GitHub source is checked before the GitLab group or any project is created.
         errors = (ReplicationError, yaml.YAMLError, OSError, UnicodeError)

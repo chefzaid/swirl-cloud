@@ -99,9 +99,12 @@ class Checkpoint(unittest.TestCase):
             self.assertTrue(all(s["spec"]["volumeSnapshotClassName"] == "longhorn-snapshot" for s in snapshots))
             self.assertEqual({s["metadata"]["annotations"][checkpoint.EXPIRES] for s in snapshots}, {data["expires"]})
             self.assertIn("is ready", result.stdout)
-            limited = subprocess.run([sys.executable, str(ROOT / "scripts/checkpoint.py"), "create", "--hours", "400"],
-                                     env=env, capture_output=True, text=True, timeout=60)
-            self.assertNotEqual(limited.returncode, 0)
+            log.write_text("")
+            for bad in (["--hours", "400"], ["--timeout", "0"], ["--timeout", "-5"]):
+                limited = subprocess.run([sys.executable, str(ROOT / "scripts/checkpoint.py"), "create", *bad],
+                                         env=env, capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(limited.returncode, 0, bad)
+            self.assertEqual(log.read_text(), "", "a refused checkpoint recorded or snapshotted something")
 
     @unittest.skipUnless(shutil.which("node"), "node is required")
     def test_expiry_deletes_only_expired_checkpoint_objects(self):

@@ -153,6 +153,8 @@ def database_dump(directory, checkpoint):
 def create(args, now):
     if not 1 <= args.hours <= MAX_HOURS:
         raise SystemExit(f"--hours must be between 1 and {MAX_HOURS}")
+    if not 30 <= args.timeout <= 7200:
+        raise SystemExit("--timeout must be between 30 and 7200 seconds")
     kubectl_json("get", "volumesnapshotclass", CLASS)
     checkpoint = now.strftime("cp-%Y%m%d-%H%M%S")
     expires = (now + timedelta(hours=args.hours)).isoformat()

@@ -219,6 +219,18 @@ class Import(unittest.TestCase):
         self.assertEqual(replicator.gitlab.calls, [])
         self.assertIn("[FAILED] alice/shop", errors.getvalue())
 
+    def test_a_deployment_selection_is_checked_before_any_import(self):
+        """An unknown repository in DEPLOY_REPOSITORIES, or missing platform settings,
+        stops the run before GitHub or GitLab is touched."""
+        for selection, context in (("ghost", None), ("shop", Error("Platform settings are missing"))):
+            replicator = self.replicator({("GET", "user"): {"login": "alice"}, ("GET", "repos/alice/shop"): self.SOURCE}, {})
+            with self.subTest(selection=selection), mock.patch.object(onboard, "Replicator", return_value=replicator), \
+                    environment(**GITHUB, DEPLOY_REPOSITORIES=selection), \
+                    mock.patch.object(onboard, "platform_context", side_effect=context), self.assertRaises(Error):
+                onboard.replicate(["alice/shop"], "acme/apps", "https://gitlab.example.com")
+            self.assertEqual([path for _, path, _ in replicator.github.calls], ["user"])
+            self.assertEqual(replicator.gitlab.calls, [])
+
     def test_the_source_must_be_writable_and_active(self):
         for source in ({**self.SOURCE, "archived": True}, {**self.SOURCE, "permissions": {"push": True}}):
             replicator = self.replicator({("GET", "repos/alice/shop"): source}, {})
@@ -266,6 +278,7 @@ class Replicate(unittest.TestCase):
                 deployed.append(slug)
 
         with environment(REPOSITORY_SOURCE="gitlab", DEPLOY_REPOSITORIES="all"), mock.patch.object(onboard, "Replicator", Replicator), \
+                mock.patch.object(onboard, "platform_context", return_value={}), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             code = onboard.replicate(["apps/shop", "apps/broken", "apps/api"], "acme/apps", "https://gitlab.example.com")
         self.assertEqual(1, code)
