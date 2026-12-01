@@ -23,8 +23,9 @@ repositories; `swirl-cloud` has no application inventory.
 5. Supply declared app inputs (previous choices are defaults). Before writing
    anything, the helper refuses an application name whose Argo CD Application
    (`<name>`, or `<name>-<environment>` for any registered environment) deploys
-   another repository: Vault paths, databases, alert rules and delivery rights
-   follow the name. It then commits public configuration with `[skip ci]` and sets
+   another repository, or that another GitLab project holds (`apps/<name>/owner`
+   in Vault, written at the first onboarding): Vault paths, databases, alert rules
+   and delivery rights follow the name. It then commits public configuration with `[skip ci]` and sets
    up declared registry, Vault, identity, bootstrap and DNS resources; a registry
    credential written by another GitLab project is never replaced.
 6. An API pipeline gets the source SHA and a unique run ID. The app publishes images

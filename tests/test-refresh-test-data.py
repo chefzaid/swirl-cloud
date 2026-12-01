@@ -68,6 +68,26 @@ class Sql(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "without masking is refused"):
                 refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
 
+    def test_the_repository_must_be_the_applications_own(self):
+        """Another application's checkout would mask this one's production copy
+        with the wrong rules: its published Application must be <application>-<to>."""
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "infra/argocd").mkdir(parents=True)
+            (root / "infra/onboarding.json").write_text(json.dumps({"deployment": {"anonymize": "infra/anonymize.sql"}}))
+            (root / "infra/anonymize.sql").write_text("UPDATE customers SET email = 'x@example.invalid';\n")
+            for published in (None, "not: [yaml", "metadata: {name: other-uat}", "metadata: {name: shop-int}"):
+                if published is not None:
+                    (root / "infra/argocd/uat.yaml").write_text(published)
+                with self.subTest(published=published), self.assertRaisesRegex(SystemExit, "does not publish shop-uat"):
+                    refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
+            (root / "infra/argocd/uat.yaml").write_text("metadata: {name: shop-uat}\n")
+            # Its own checkout passes this check and stops later, at the missing inventory "x".
+            with self.assertRaises(BaseException) as raised:
+                refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
+            self.assertNotIn("does not publish", str(raised.exception))
+
     def test_the_contract_entry_is_validated(self):
         import sys
         sys.path.insert(0, str(ROOT / "scripts/lib"))

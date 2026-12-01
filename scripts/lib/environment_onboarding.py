@@ -264,6 +264,9 @@ class EnvironmentOnboarding:
                         secret_inputs, target=target) for env, target in self.targets.items()}
         return self
 
+    def claim_name(self):
+        return Services(self.onboarding.api, self.onboarding.kubectl, self.context, self.secret_inputs).claim_name()
+
     def dns(self, env, *, check=False):
         with self.target_kubeconfig(env) as path:
             self.invoke("configure-application-dns.py", "--config", str(self.checkout.root / self.contract["deployment"]["inventory"]),

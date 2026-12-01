@@ -858,6 +858,7 @@ class Onboarding:
             secrets["CLOUDFLARE_API_TOKEN"] = cf_token
             services = self.environments.services(secrets) if self.environments else Services(self.api, self.kubectl, context, secrets)
             services.preflight(resolved, checkout.root)
+            services.claim_name()
             project_id = project["id"]
             previous_builds = project.get("builds_access_level", "enabled")
             self.api.call("PUT", f"projects/{project_id}", {"builds_access_level": "enabled"})

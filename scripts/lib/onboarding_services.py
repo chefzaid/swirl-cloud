@@ -305,6 +305,28 @@ class Services:
             # A 403 may be an IP abuse-protection block; do not churn tokens.
             raise
 
+    def claim_name(self):
+        """Record which GitLab project holds the application name, before any
+        resource keyed by it is written (Vault paths, databases, alert rules,
+        delivery rights), and refuse a name another project holds. The record,
+        apps/<name>/owner, is outside every path an application's store may read."""
+        path = "apps/" + self.app + "/owner"
+        with self._vault() as api:
+            for _ in range(3):
+                stored, version = self._kv_get(api, path)
+                if stored:
+                    if stored.get("gitlab_project") != self.project:
+                        raise ServiceError(f"The application name {self.app} belongs to another GitLab project "
+                                           f"({stored.get('gitlab_project_path') or stored.get('gitlab_project')})")
+                    return "held"
+                try:
+                    self._kv_write(api, path, {"gitlab_project": self.project, "gitlab_project_path": self.project_path}, version)
+                    return "claimed"
+                except HTTPFailure as error:
+                    if not error.cas:
+                        raise
+        raise ServiceError("Concurrent onboarding claimed the application name; rerun")
+
     def _registry(self, api, path):
         for _ in range(3):
             stored, version = self._kv_get(api, path)

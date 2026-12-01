@@ -28,7 +28,8 @@ flowchart LR
 | `secret/infra/gitlab` | `root_password`, runner, retention and `sonar_discovery_api_token` tokens | GitLab bootstrap, runner, retention and discovery jobs |
 | `secret/infra/application-redis` | Platform Redis administrator password | Platform only; never applications |
 | `secret/infra/smtp` | Platform mail relay: `enabled`, host, port, TLS mode, login, sender and alert recipients; seeded with mail off ([guide](guides/platform-mail.md)) | `platform-mail` Secrets in `infra` and `corp`, Alertmanager's rendered configuration, the outage watch Worker's secret |
-| `secret/apps/<app>/registry` | Verified `read_registry`/`read_repository` deploy token | Application pulls and Argo CD repository credentials |
+| `secret/apps/<app>/owner` | The GitLab project holding the application name (`gitlab_project`, `gitlab_project_path`), written at its first onboarding | Onboarding only: another project's onboarding under that name is refused |
+| `secret/apps/<app>/registry` | Verified `read_registry`/`read_repository` deploy token and the GitLab project that wrote it | Application pulls and Argo CD repository credentials |
 | `secret/apps/<app>/<env>/{database,redis,kafka}` | Environment-scoped data credentials | Environment secret store (`kubernetes-<env>` auth mount) |
 | `secret/apps/<website>/odoo` | Odoo URL, database, integration login and lead-intake API key, plus `inboundSecret` for emailed chat replies ([guide](guides/odoo-website.md)) | The website's ExternalSecret; the Cloudflare Email Worker |
 | `secret/apps/<app>/...` | Other values declared by the onboarding contract | Application ExternalSecrets |

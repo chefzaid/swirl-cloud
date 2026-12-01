@@ -172,5 +172,49 @@ class RegistryOwner(unittest.TestCase):
         self.assertEqual(("retained", []), (result, writes))
 
 
+class DurableClaim(unittest.TestCase):
+    """apps/<name>/owner records the GitLab project holding a name, so a name
+    whose Applications do not exist yet still cannot be borrowed."""
+    def claim(self, stored, conflicts=0):
+        from contextlib import contextmanager
+        from onboarding_services import HTTPFailure
+        services = Services(None, None, {"APPLICATION_NAME": "shop", "GITLAB_PROJECT_ID": "7", "GITLAB_PROJECT_PATH": "team/shop"})
+        state = {"data": dict(stored), "version": 1 if stored else 0, "conflicts": conflicts}
+        writes = []
+        def kv_get(_api, path):
+            self.assertEqual("apps/shop/owner", path)
+            return dict(state["data"]), state["version"]
+        def kv_write(_api, _path, data, version):
+            if state["conflicts"]:
+                state["conflicts"] -= 1
+                raise HTTPFailure(400, cas=True)
+            writes.append((data, version))
+            state["data"], state["version"] = dict(data), state["version"] + 1
+        @contextmanager
+        def vault(_self):
+            yield None
+        with patch.object(Services, "_vault", vault), patch.object(Services, "_kv_get", staticmethod(kv_get)), \
+                patch.object(Services, "_kv_write", staticmethod(kv_write)):
+            return services.claim_name(), writes
+
+    def test_a_free_name_is_claimed_with_compare_and_set(self):
+        result, writes = self.claim({})
+        self.assertEqual("claimed", result)
+        self.assertEqual([({"gitlab_project": "7", "gitlab_project_path": "team/shop"}, 0)], writes)
+        self.assertEqual("claimed", self.claim({}, conflicts=1)[0])
+
+    def test_the_holder_passes_and_another_project_is_refused(self):
+        self.assertEqual(("held", []), self.claim({"gitlab_project": "7", "gitlab_project_path": "team/shop"}))
+        with self.assertRaisesRegex(ServiceError, "belongs to another GitLab project \\(team/other\\)"):
+            self.claim({"gitlab_project": "8", "gitlab_project_path": "team/other"})
+
+    def test_onboarding_claims_the_name_before_any_shared_write(self):
+        source = (ROOT / "scripts/lib/repository_onboarding.py").read_text()
+        claim = source.index("services.claim_name()")
+        for later in ("services.provision(", "self.repository_credentials(", "self.bootstrap(", "configure_delivery()", "publish_dns("):
+            self.assertLess(claim, source.index(later), later)
+        self.assertLess(source.index("services.preflight("), claim)
+
+
 if __name__ == "__main__":
     unittest.main()

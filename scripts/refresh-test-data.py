@@ -40,6 +40,8 @@ import secrets
 import subprocess
 import sys
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud/test-data-refresh"
@@ -157,6 +159,17 @@ def main(argv=None, run=subprocess.run):
         raise SystemExit(f"Cannot read the anonymisation file: {error}") from None
     if not anonymize.strip():
         raise SystemExit("The anonymisation file is empty; a refresh without masking is refused")
+    if args.repository:
+        # The masking must be this application's: its checkout publishes <application>-<environment>.
+        expected_name = f"{args.application}-{args.target}"
+        try:
+            published = yaml.safe_load((args.repository / "infra/argocd" / f"{args.target}.yaml").read_text())
+            name = published["metadata"]["name"]
+        except (OSError, yaml.YAMLError, KeyError, TypeError):
+            name = None
+        if name != expected_name:
+            raise SystemExit(f"The repository does not publish {expected_name} (infra/argocd/{args.target}.yaml); "
+                             f"pass the checkout of {args.application}")
     inventory = data.load_inventory(args.config, allow_partial=True)
     for environment in (args.source, args.target):
         if environment not in inventory["environments"]:

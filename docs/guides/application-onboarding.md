@@ -205,7 +205,9 @@ python3 scripts/refresh-test-data.py --config /secure/deployment-environments.ya
   --application shop --repository ../shop --to uat     # or --anonymize FILE
 ```
 
-It asks to type `shop-uat`, then runs one transaction on the shared PostgreSQL,
+With `--repository`, the checkout must publish `shop-uat` (`infra/argocd/uat.yaml`),
+so another application's masking never runs on this one's data. It asks to type
+`shop-uat`, then runs one transaction on the shared PostgreSQL,
 signed in as `uat`'s own role (its Vault credential), never as the platform's
 administrator: it drops everything that role owns in its database, restores the
 production dump, runs the masking, and checks every text column
