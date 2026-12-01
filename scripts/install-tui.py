@@ -19,6 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import longhorn_space  # noqa: E402
 from install_inputs import (FILE_SUFFIX, INPUTS, SCHEMA_VERSION, SECTIONS, TRUE, VERSION_KEY, InputError,  # noqa: E402
                             applies, check_value, parse, read, read_secret_file, resolve, validate, write)
 from tui_checks import FAIL, credential_checks, host_checks, render, unit_exists  # noqa: E402
@@ -109,6 +110,14 @@ def describe(item):
     return item.prompt + (f"\n\n{item.help}" if item.help else "")
 
 
+def choice_notes(item):
+    """A line beside each option: for the storage profile, what it survives and,
+    on an installed cluster, how much data fits in its disks."""
+    if item.name != "LONGHORN_STORAGE_PROFILE":
+        return {}
+    return longhorn_space.profile_notes(longhorn_space.live_nodes())
+
+
 def ask(dialog, item, values):
     """Ask one input until it is valid; an empty answer leaves it unset."""
     current = values.get(item.name, "")
@@ -116,7 +125,9 @@ def ask(dialog, item, values):
         if item.kind == "bool":
             value = "true" if dialog.yes_no(describe(item), (current or item.default or "false").lower() in TRUE) else "false"
         elif item.kind == "choice":
-            value = dialog.menu(describe(item), [(choice, "") for choice in item.choices], current or item.default or None)
+            notes = choice_notes(item)
+            value = dialog.menu(describe(item), [(choice, notes.get(choice, "")) for choice in item.choices],
+                                current or item.default or None)
         elif item.secret:
             reference = values.get(item.name + FILE_SUFFIX, "")
             options = [("enter", "Type the value")]

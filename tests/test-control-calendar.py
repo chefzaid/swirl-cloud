@@ -64,5 +64,30 @@ class ControlCalendarTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("restore-drill - never done - ") for line in result["details"]))
 
 
+    def test_status_report_shows_the_storage_profile_and_space(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify-platform.py")
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        gib = 2 ** 30
+        def node(scheduling=True, disk_scheduling=True):
+            return {"spec": {"allowScheduling": scheduling, "disks": {"d": {"allowScheduling": disk_scheduling, "storageReserved": 200 * gib}}},
+                    "status": {"diskStatus": {"d": {"storageMaximum": 1000 * gib}}}}
+        # Two schedulable disks of 1000 GiB with a 200 GiB reserve each; the other two are excluded.
+        nodes = [node(), node(), node(scheduling=False), node(disk_scheduling=False)]
+        self.assertEqual((1600, 800), verify.longhorn_space.storage_space(nodes, 2))
+        self.assertEqual((1600, 533), verify.longhorn_space.storage_space(nodes, 3))
+        topology = {"data": {"longhornStorageProfile": "two-copies", "longhornReplicaCount": "2"}}
+        report = verify.Report()
+        with mock.patch.object(verify, "kubectl", return_value=topology), mock.patch.object(verify, "items", return_value=nodes):
+            verify.check_storage_profile(report)
+        self.assertEqual(("PASS", "two-copies, 2 copies of each volume: about 800 GiB for data of 1600 GiB usable"),
+                         (report.results[0]["status"], report.results[0]["summary"]))
+        report = verify.Report()
+        with mock.patch.object(verify, "kubectl", side_effect=RuntimeError("not found")):
+            verify.check_storage_profile(report)
+        self.assertEqual("WARN", report.results[0]["status"])
+
+
 if __name__ == "__main__":
     unittest.main()

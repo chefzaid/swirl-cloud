@@ -30,6 +30,10 @@ not installed	non installé
 $unsealed/$total unsealed	$unsealed/$total descellés
 volumes not readable (Longhorn not installed?)	volumes illisibles (Longhorn non installé ?)
 $volumes volumes, $degraded degraded, $faulted faulted	$volumes volumes, $degraded dégradés, $faulted en panne
+Storage profile	Profil de stockage
+not recorded yet: rerun ./install.sh to reconcile the cluster topology	pas encore enregistré : relancez ./install.sh pour réconcilier la topologie du cluster
+$profile, $copies copies of each volume	$profile, $copies copies de chaque volume
+$profile, $copies copies of each volume: about $data GiB for data of $usable GiB usable	$profile, $copies copies de chaque volume : environ $data Gio de données sur $usable Gio utilisables
 $checked certificates, $expiring expiring within 30 days, $expired expired	$checked certificats, $expiring expirant sous 30 jours, $expired expirés
 $answering/$total answer over HTTPS	$answering/$total répondent en HTTPS
 not set up: the platform-mail Secret is missing (Vault infra/smtp)	non configurée : le Secret platform-mail est absent (Vault infra/smtp)

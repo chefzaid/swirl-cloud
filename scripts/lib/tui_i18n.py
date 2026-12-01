@@ -72,6 +72,9 @@ FR = {
     "Nodes": "Nœuds", "Storage": "Stockage", "Components": "Composants", "Backups": "Sauvegardes", "Email": "E-mail", "Public access": "Accès public",
     "Administrators": "Administrateurs",
     # Inputs
+    "survives no disk or node loss": "ne résiste à la perte d'aucun disque ni nœud",
+    "survives the loss of one node": "résiste à la perte d'un nœud",
+    "survives the loss of two nodes": "résiste à la perte de deux nœuds",
     "Copies of each storage volume": "Copies de chaque volume de stockage",
     "Each extra copy stores the same data again. capacity: one copy, all disk space usable, "
     "but a lost disk or node loses its volumes (backups only). two-copies: about half the space, "
@@ -346,6 +349,10 @@ PATTERNS = [
     (r"Rotation stopped \(exit code (\d+)\); rerun resumes with START_AT\. Last lines:",
      r"Rotation arrêtée (code \1) ; relancer reprend avec START_AT. Dernières lignes :"),
     (r"Path of the file holding (.+)\.", r"Chemin du fichier contenant \1."),
+    (r"about (\d+) GiB for data, survives no disk or node loss",
+     r"environ \1 Gio de données, ne résiste à la perte d'aucun disque ni nœud"),
+    (r"about (\d+) GiB for data, survives the loss of one node", r"environ \1 Gio de données, résiste à la perte d'un nœud"),
+    (r"about (\d+) GiB for data, survives the loss of two nodes", r"environ \1 Gio de données, résiste à la perte de deux nœuds"),
 ]
 COMPILED = [(re.compile(pattern + r"\Z"), template) for pattern, template in PATTERNS]
 

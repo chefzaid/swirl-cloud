@@ -28,6 +28,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 from console_i18n import translate  # noqa: E402
+import longhorn_space  # noqa: E402
 
 BACKUP_METRICS = Path("/var/lib/node_exporter/textfile_collector/swirl_cloud_unit_swirl_cloud_k3s_backup_service.prom")
 BACKUP_UNIT = "swirl-cloud-k3s-backup"
@@ -203,6 +204,24 @@ def check_longhorn(report):
     status = FAIL if faulted else WARN if degraded else PASS
     report.add(status, "Longhorn", f"{len(volumes)} volumes, {len(degraded)} degraded, {len(faulted)} faulted",
                [f"faulted: {n}" for n in faulted] + [f"degraded: {n}" for n in degraded])
+
+
+def check_storage_profile(report):
+    """The copies of each volume (LONGHORN_STORAGE_PROFILE) and the space they leave for data."""
+    try:
+        topology = kubectl("-n", "infra", "get", "configmap", "swirl-cloud-topology", "-o", "json").get("data", {})
+    except RuntimeError:
+        topology = {}
+    profile, copies = topology.get("longhornStorageProfile", ""), topology.get("longhornReplicaCount", "")
+    if not profile or not copies.isdigit():
+        report.add(WARN, "Storage profile", "not recorded yet: rerun ./install.sh to reconcile the cluster topology")
+        return
+    try:
+        usable, data = longhorn_space.storage_space(items("nodes.longhorn.io", "longhorn-system"), int(copies))
+    except RuntimeError:
+        report.add(PASS, "Storage profile", f"{profile}, {copies} copies of each volume")
+        return
+    report.add(PASS, "Storage profile", f"{profile}, {copies} copies of each volume: about {data} GiB for data of {usable} GiB usable")
 
 
 def check_tls_secrets(report):
@@ -565,7 +584,7 @@ def main():
     if args.lang:
         os.environ["SWIRL_CLOUD_LANG"] = args.lang
     report = Report()
-    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_longhorn,
+    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_longhorn, check_storage_profile,
               check_tls_secrets, check_mail] + ([] if args.skip_endpoints else [check_ingress])
     for check in checks:
         try:
