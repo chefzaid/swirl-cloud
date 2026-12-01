@@ -236,6 +236,28 @@ data:
       return [...findings.values()];
     }
 
+    // One client walking the public sites: many refused or missing pages over many
+    // paths in 15 minutes, from Traefik's access log. The client is the address
+    // Cloudflare forwards; requests without it (the probes inside the cluster, a
+    // tunnel's loopback) are not counted. Nothing is blocked: requests arrive
+    // through Cloudflare, so a host ban would not reach the client.
+    const EDGE_ERRORS = 100;
+    const EDGE_PATHS = 30;
+    async function webProbingFromOneClient() {
+      const result = await search("kubernetes-logs-v2-*", { size: 0,
+        query: { bool: { filter: [{ term: { "kubernetes.namespace_name": "infra" } }, { term: { "kubernetes.container_name": "traefik" } },
+                                  { range: { DownstreamStatus: { gte: 400, lt: 500 } } }, { range: { "@timestamp": { gte: minutes(15) } } }] } },
+        aggs: { clients: { terms: { field: "request_Cf-Connecting-Ip", min_doc_count: EDGE_ERRORS, size: 20 },
+          aggs: { paths: { cardinality: { field: "RequestPath" } }, hosts: { terms: { field: "RequestHost", size: 3 } },
+                  statuses: { terms: { field: "DownstreamStatus", size: 4 } } } } } });
+      return (result.aggregations?.clients?.buckets || []).filter((bucket) => (bucket.paths?.value || 0) >= EDGE_PATHS)
+        .map((bucket) => ({ alertname: "WebProbingFromOneClient", severity: "warning", source_address: String(bucket.key),
+          summary: "One client requested many missing or refused pages",
+          description: `${bucket.key} got ${bucket.doc_count} client errors (${bucket.statuses.buckets.map((b) => `${b.key}: ${b.doc_count}`).join(", ")}) `
+            + `on ${bucket.paths.value} paths of ${bucket.hosts.buckets.map((b) => b.key).join(", ")} in 15 minutes: a scanner or a broken client. `
+            + "Block it in Cloudflare (WAF custom rule) if it is a scanner." }));
+    }
+
     // The first run learns a week of sudo users; later runs report a new one for a day.
     const SUDO_COMMAND = /^\s*(\S+) : .*COMMAND=/;
     async function sudoByNewUser() {
@@ -441,7 +463,7 @@ data:
     const findings = [];
     const failures = [];
     for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, gitlabRootSignedIn, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
-                        endTimedAccess, sshBruteForceThenSuccess, sudoByNewUser, malwareDetected]) {
+                        endTimedAccess, sshBruteForceThenSuccess, sudoByNewUser, malwareDetected, webProbingFromOneClient]) {
       try {
         findings.push(...await rule());
       } catch (error) {

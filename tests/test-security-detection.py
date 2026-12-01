@@ -68,6 +68,30 @@ MOCK = textwrap.dedent("""\
           }
           return reply(200, { hits: { hits: [] }, aggregations: { found: { buckets: [...groups.values()] } } });
         }
+        if (index === "kubernetes-logs-v2-*" && body.aggs?.clients) {
+          // Traefik's 4xx lines in infra since the window's start, per forwarded client.
+          const filter = body.query.bool.filter;
+          const [low, high] = [filter[2].range.DownstreamStatus.gte, filter[2].range.DownstreamStatus.lt];
+          const since = Date.parse(filter[3].range["@timestamp"].gte);
+          const groups = new Map();
+          for (const line of fixture.edge || []) {
+            const client = line["request_Cf-Connecting-Ip"];
+            if (line.kubernetes.namespace_name !== filter[0].term["kubernetes.namespace_name"]
+                || line.kubernetes.container_name !== filter[1].term["kubernetes.container_name"]
+                || line.DownstreamStatus < low || line.DownstreamStatus >= high || Date.parse(line["@timestamp"]) < since || !client) continue;
+            const group = groups.get(client) || { key: client, doc_count: 0, paths: new Set(), hosts: new Map(), statuses: new Map() };
+            group.doc_count += 1;
+            group.paths.add(line.RequestPath);
+            group.hosts.set(line.RequestHost, (group.hosts.get(line.RequestHost) || 0) + 1);
+            group.statuses.set(line.DownstreamStatus, (group.statuses.get(line.DownstreamStatus) || 0) + 1);
+            groups.set(client, group);
+          }
+          const buckets = [...groups.values()].filter((group) => group.doc_count >= body.aggs.clients.terms.min_doc_count)
+            .map((group) => ({ key: group.key, doc_count: group.doc_count, paths: { value: group.paths.size },
+              hosts: { buckets: [...group.hosts].map(([key, doc_count]) => ({ key, doc_count })) },
+              statuses: { buckets: [...group.statuses].map(([key, doc_count]) => ({ key, doc_count })) } }));
+          return reply(200, { hits: { hits: [] }, aggregations: { clients: { buckets } } });
+        }
         if (index === "kubernetes-logs-v2-*" && body.size) {
           // Vault's audit lines, from its container only.
           const container = body.query.bool.filter[0].term["kubernetes.container_name"];
@@ -129,7 +153,8 @@ def sudo(timestamp, user, host="node-1"):
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required")
 class SecurityDetectionTest(unittest.TestCase):
-    def run_detection(self, journal, state=None, stored=(), identity=(), grants=None, scans=(), pods=None, extra_env=None, vault=()):
+    def run_detection(self, journal, state=None, stored=(), identity=(), grants=None, scans=(), pods=None, extra_env=None, vault=(),
+                      edge=()):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         documents = yaml.safe_load_all((ROOT / "k8s/platform/security-detection.yaml").read_text())
         script = next(d for d in documents if d and d["kind"] == "ConfigMap")["data"]["detect.mjs"]
@@ -137,7 +162,8 @@ class SecurityDetectionTest(unittest.TestCase):
         (directory / "smtp.mjs").write_text((ROOT / "k8s/files/smtp.mjs").read_text())
         (directory / "mock.mjs").write_text(MOCK)
         fixture = {"now": NOW, "journal": journal, "state": state or {}, "stored": list(stored), "identity": list(identity),
-                   "scans": list(scans), "pods": pods or {}, "vault": list(vault)}
+                   "scans": list(scans), "pods": pods or {}, "vault": list(vault),
+                   "edge": list(edge)}
         if grants is not None:
             fixture["grants"] = grants
         (directory / "fixture.json").write_text(json.dumps(fixture))
@@ -288,6 +314,56 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertEqual(["RCPT TO:<frank@example.com>", "RCPT TO:<erin@example.com>"], [l for l in server.log if l.startswith("RCPT")])
         self.assertEqual([{"id": "w1", "doc": {"warned_at": NOW, "warned_by_mail": 2}}],
                          [u for u in self.output["updates"] if "warned_at" in u["doc"]])
+
+
+def edge(minute, client, path, status=404, host="www.example.com", container="traefik"):
+    return {"@timestamp": f"2026-10-27T11:{minute:02d}:00.000Z", "kubernetes": {"namespace_name": "infra", "container_name": container},
+            "DownstreamStatus": status, "RequestPath": path, "RequestHost": host, "request_Cf-Connecting-Ip": client}
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is required")
+class WebProbing(SecurityDetectionTest):
+    def test_one_client_on_many_missing_paths_alerts(self):
+        scanner = [edge(50 + i % 9, "203.0.113.9", f"/wp-admin/{i % 40}.php", status=404 if i % 3 else 403) for i in range(120)]
+        alerts, _ = self.run_detection([], edge=scanner)
+        self.assertIn(("WebProbingFromOneClient", "203.0.113.9"), alerts)
+        alert = next(a for a in self.output["posted"] if a["labels"]["alertname"] == "WebProbingFromOneClient")
+        self.assertEqual("warning", alert["labels"]["severity"])
+        self.assertIn("on 40 paths of www.example.com", alert["annotations"]["description"])
+
+    def test_repeated_errors_on_few_paths_old_lines_and_unforwarded_clients_do_not(self):
+        lines = [edge(50, "198.51.100.7", f"/api/poll/{i % 5}", status=401) for i in range(500)]  # a broken client
+        lines += [edge(30, "203.0.113.10", f"/x/{i}") for i in range(200)]                        # before the window
+        lines += [edge(55, "", f"/probe/{i}") for i in range(200)]                                 # no forwarded client
+        lines += [edge(55, "203.0.113.11", f"/y/{i}", status=500) for i in range(200)]            # server errors
+        lines += [edge(55, "203.0.113.12", f"/z/{i}", container="app") for i in range(200)]       # not Traefik
+        lines += [edge(55, "203.0.113.13", f"/w/{i}") for i in range(99)]                          # under the count
+        alerts, _ = self.run_detection([], edge=lines)
+        self.assertFalse([a for a in alerts if a[0] == "WebProbingFromOneClient"], alerts)
+
+
+class DetectionAccess(unittest.TestCase):
+    def test_the_role_reads_every_index_the_job_searches(self):
+        """A wildcard search skips an index the role cannot read and answers
+        empty, so a rule on an unreadable index never fires and never fails."""
+        import fnmatch
+        import re
+        script = (ROOT / "k8s/platform/security-detection.yaml").read_text()
+        searched = set(re.findall(r'search\("([^"]+)"', script))
+        elk = (ROOT / "k8s/platform/elk.yaml").read_text()
+        body = re.search(r"--data-binary '(\{[^']*\})'\s*\\\s*\n\s*\"\$\{endpoint\}/_security/role/security_detection\"", elk)
+        self.assertTrue(body, "security_detection role not found")
+        readable = [name for entry in json.loads(body.group(1))["indices"] if "read" in entry["privileges"] for name in entry["names"]]
+        self.assertIn("kubernetes-logs-v2-*", searched)
+        self.assertEqual([], sorted(index for index in searched if not any(fnmatch.fnmatchcase(index, name) for name in readable)))
+
+    def test_the_access_log_fields_the_rule_counts_are_mapped(self):
+        agent = next(d for d in yaml.safe_load_all((ROOT / "k8s/platform/logging-agent.yaml").read_text())
+                     if d and d.get("kind") == "ConfigMap" and "index-template.json" in d.get("data", {}))
+        properties = json.loads(agent["data"]["index-template.json"])["mappings"]["properties"]
+        self.assertEqual("integer", properties["DownstreamStatus"]["type"])
+        for field in ("RequestPath", "RequestHost", "request_Cf-Connecting-Ip"):
+            self.assertEqual("keyword", properties[field]["type"], field)
 
 
 class DetectionRunbooks(unittest.TestCase):

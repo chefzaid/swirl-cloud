@@ -2,8 +2,9 @@
 
 Some attacks show only in events, not metrics. Every five minutes the
 `security-detection` CronJob in `infra` checks the identity events, the
-Kubernetes API audit log, the hosts' SSH and sudo journal lines and the Keycloak
-administrators, and posts findings to
+Kubernetes API audit log, the hosts' SSH and sudo journal lines, Vault's and
+GitLab's audit lines, Traefik's access log and the Keycloak administrators, and
+posts findings to
 Alertmanager with `owner: security`, `source: security-detection` and a
 [runbook](alert-runbooks.md#security-detection).
 
@@ -18,6 +19,7 @@ Alertmanager with `owner: security`, `source: security-detection` and a
 | `NewPlatformAdministrator` | A user added to `platform-admins` in the platform realm, or given the `admin` role in the master realm, compared with the previous run | reported for a day |
 | `HostSSHBruteForceThenSuccess` (critical) | A successful SSH login from an address that failed five or more times on the same host; Fail2ban and CrowdSec bans are not in the journal, so the failures stand in for them | 15 minutes |
 | `HostSudoByNewUser` | A user running a command with sudo who is not in the learned history; the first run learns the last seven days | reported for a day |
+| `WebProbingFromOneClient` | One client address forwarded by Cloudflare getting 100 or more client errors (4xx) over 30 or more paths of the public sites, from Traefik's access log; reported, not blocked | 15 minutes |
 | `MalwareDetected` (critical for malware, warning for a refusal by policy) | ClamAV answered `FOUND` for a file an application sent: one finding per signature and sender, the sender named as the pod that held its address in the last hour (kube-state-metrics in Prometheus) | 15 minutes |
 
 Each run re-posts current findings with a 30-minute end time, so an alert stays
@@ -34,8 +36,10 @@ and warns a week before those end.
 
 The job reads `identity-audit-*` ([identity events](../security.md#identity-events)),
 `kubernetes-audit-*` ([API audit log](../security.md#kubernetes-api-audit-log)),
-`kubernetes-logs-host-*` (the host journal) and `malware-scans-*` (ClamAV's
-results, [malware scanning](application-onboarding.md#malware-scanning)) as the
+`kubernetes-logs-host-*` (the host journal), `kubernetes-logs-v2-*` (Vault's and
+GitLab's audit lines and Traefik's access log, among every container's logs) and
+`malware-scans-*` (ClamAV's results,
+[malware scanning](application-onboarding.md#malware-scanning)) as the
 Elasticsearch user `security_detection`, and asks Prometheus which pod held a
 sender's address. That user may also write `security-detection-state`
 (administrator and sudo baselines), `security-findings-*` and
@@ -49,7 +53,11 @@ the master realm's events every five minutes.
 Rules live in [`k8s/platform/security-detection.yaml`](../../k8s/platform/security-detection.yaml).
 Add a function that returns findings (`alertname`, `severity`, identifying
 labels, `summary`, `description`), add it to the rule loop, write its runbook
-section and test with a harmless event:
+section, give the `security_detection` role (in
+[`elk.yaml`](../../k8s/platform/elk.yaml)) read on any new index (a wildcard
+search silently skips an index the role cannot read, so the rule would never
+fire; `tests/test-security-detection.py` checks it) and test with a harmless
+event:
 
 ```bash
 kubectl create rolebinding detection-test --clusterrole=view --serviceaccount=default:default -n default

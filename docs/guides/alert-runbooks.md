@@ -671,6 +671,18 @@ not the owner, remove the key or lock the account, kill its sessions
 (`sudo pkill -KILL -u <user>`), block the address and review what it ran
 (`sudo journalctl _UID=<uid>`). Key-only SSH (TODO §4) prevents the password case.
 
+### WebProbingFromOneClient
+
+One address forwarded by Cloudflare got at least 100 client errors (4xx) on 30 or
+more paths of the public sites in 15 minutes: usually a scanner trying known
+paths, sometimes a broken client. In Kibana, filter `kubernetes-logs-v2-*` on
+`kubernetes.container_name: traefik` and the address in `request_Cf-Connecting-Ip`
+to see the paths and user agent. Check that no request to that address got a
+2xx on a path it should not reach. A host ban would not help (requests arrive
+through Cloudflare): block a scanner with a Cloudflare WAF custom rule on the
+address, or its network. Clients without a forwarded address, such as the
+platform's own probes, are not counted.
+
 ### HostSudoByNewUser
 
 A user ran sudo for the first time in the recorded history; the alert lasts a day.

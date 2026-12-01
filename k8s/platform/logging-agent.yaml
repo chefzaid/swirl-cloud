@@ -342,6 +342,10 @@ data:
           "path": {"type": "keyword"},
           "statusCode": {"type": "integer"},
           "durationMs": {"type": "float"},
+          "DownstreamStatus": {"type": "integer"},
+          "RequestHost": {"type": "keyword", "ignore_above": 256},
+          "RequestPath": {"type": "keyword", "ignore_above": 1024},
+          "request_Cf-Connecting-Ip": {"type": "keyword", "ignore_above": 64},
           "kubernetes": {
             "dynamic": false,
             "properties": {
