@@ -5,6 +5,7 @@ certificate against the cluster CA, and has no nodes/proxy, which would also rea
 the kubelet's exec, attach and run endpoints on every node. kube-state-metrics
 neither lists nor exports Secrets or ConfigMaps, and every resource it does export
 is one its role may list, so no collector fails for want of a right."""
+import json
 from pathlib import Path
 import re
 import unittest
@@ -85,6 +86,33 @@ class KubeStateMetrics(unittest.TestCase):
         exported = {resource.rstrip("s") for resource in self.resources} | {"persistentvolumeclaim", "persistentvolume"}
         # kube_reserved_* is K3s's own metric, not kube-state-metrics'.
         self.assertLessEqual(used - {"reserved"}, exported)
+
+
+class Alertmanager(unittest.TestCase):
+    def test_only_the_platforms_own_pods_reach_its_api(self):
+        """Its API silences alerts without a sign-in: an application's pod in another
+        namespace must not reach it."""
+        policy = named("NetworkPolicy", "alertmanager-platform-only")
+        self.assertEqual("infra", policy["metadata"]["namespace"])
+        self.assertEqual({"matchLabels": {"app": "alertmanager"}}, policy["spec"]["podSelector"])
+        self.assertEqual(["Ingress"], policy["spec"]["policyTypes"])
+        self.assertEqual([{"from": [{"podSelector": {}}]}], policy["spec"]["ingress"])
+        deployment = named("Deployment", "alertmanager")
+        self.assertEqual("alertmanager", deployment["spec"]["template"]["metadata"]["labels"]["app"])
+        # Every in-cluster client of its API runs in infra.
+        clients = []
+        for path in sorted((ROOT / "k8s").rglob("*.yaml")):
+            if "charts" in path.parts:
+                continue
+            text = path.read_text()
+            if "alertmanager." in text and ":9093" in text:
+                for doc in yaml.safe_load_all(re.sub(r"^( *)# swirl-cloud:file .*$", r"\1{}", text, flags=re.M)):
+                    if isinstance(doc, dict) and doc.get("kind") in ("Deployment", "CronJob", "Job", "StatefulSet") \
+                            and "alertmanager." in json.dumps(doc):
+                        clients.append(doc["metadata"]["name"])
+                        with self.subTest(path=path.name, workload=doc["metadata"]["name"]):
+                            self.assertEqual("infra", doc["metadata"].get("namespace"))
+        self.assertLessEqual({"security-detection", "token-expiry"}, set(clients))
 
 
 if __name__ == "__main__":

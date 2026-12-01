@@ -673,6 +673,25 @@ data:
     # swirl-cloud:file prometheus/rules.yaml
 
 ---
+# Alertmanager's API needs no sign-in and can silence every alert, so only the
+# platform's own pods in infra reach it (Prometheus, security detection, token
+# expiry); administrators go through kubectl exec (scripts/portal-notice.py,
+# verify-platform.py) or a port-forward, which this does not filter.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-platform-only
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app: alertmanager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+
+---
 # Alertmanager configuration, rendered from the platform mail relay in Vault
 # infra/smtp (ADR 0029). Notifications are paused: every alert routes to the
 # "paused" receiver, which sends nothing; restoring the gitlab and email routes

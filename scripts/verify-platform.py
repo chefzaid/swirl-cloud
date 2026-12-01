@@ -464,7 +464,9 @@ def first_steps():
               "Copy the nightly archives off site",
               "./install.sh > Configure > Backups, then scripts/configure-k3s-backups.sh")]
     try:
-        status = kubectl("get", "--raw", "/api/v1/namespaces/infra/services/alertmanager:9093/proxy/api/v2/status")
+        # Inside the pod: its NetworkPolicy admits only infra's pods, not the API server's proxy.
+        status = kubectl("-n", "infra", "exec", "deploy/alertmanager", "-c", "alertmanager", "--",
+                         "wget", "-qO-", "http://127.0.0.1:9093/api/v2/status")
         route = re.search(r"^route:\n(?:\s+.*\n)*?\s+receiver: (\S+)", status["config"]["original"], re.M)
         notifying = bool(route) and route[1].strip("'\"") != "paused"
     except (RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
