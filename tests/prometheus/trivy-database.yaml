@@ -1,0 +1,56 @@
+# promtool unit test for TrivyDatabaseStale, run by validate-manifests.py against
+# each rendered profile's rules. Its cases span days, so rules are evaluated
+# hourly: every minute to 90 h was 5,400 evaluations of every rule per profile.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+tests:
+  - interval: 1h
+    input_series:
+      # The database was built at 0 and never again; both servers read it.
+      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-a"}'
+        values: '0x100'
+      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-b"}'
+        values: '0x100'
+    promql_expr_test:
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 72h
+        exp_samples: []
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 75h
+        exp_samples:
+          - labels: 'ALERTS{alertname="TrivyDatabaseStale",alertstate="firing",severity="warning",owner="security"}'
+            value: 1
+  - interval: 1h
+    input_series:
+      # One server reads a fresh database: the other's stale reading does not count.
+      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-a"}'
+        values: '0+3600x100'
+      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-b"}'
+        values: '0x100'
+    promql_expr_test:
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 90h
+        exp_samples: []
+  - interval: 1h
+    input_series:
+      # Scans work but no age is read (the server's answer changed): alert.
+      - series: 'swirl_cloud_host_vulnerability_scan_success{job="node-exporter",node="node-a"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 3h
+        exp_samples:
+          - labels: 'ALERTS{alertname="TrivyDatabaseStale",alertstate="firing",severity="warning",owner="security"}'
+            value: 1
+  - interval: 1h
+    input_series:
+      # Before the first scan nothing is known yet, and nothing fires.
+      - series: 'up{job="node-exporter",node="node-a"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
+        eval_time: 5h
+        exp_samples: []

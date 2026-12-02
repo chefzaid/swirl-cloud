@@ -1,6 +1,6 @@
-# promtool unit test for the server package findings, HostPackageScanFailing and
-# TrivyDatabaseStale,
-# run by validate-manifests.py against each rendered profile's rules.
+# promtool unit test for the server package findings and HostPackageScanFailing,
+# run by validate-manifests.py against each rendered profile's rules
+# (TrivyDatabaseStale: trivy-database.yaml).
 rule_files: [rules.yaml]
 evaluation_interval: 1m
 tests:
@@ -39,53 +39,3 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="HostPackageScanFailing",alertstate="firing",severity="warning",owner="security",node="node-a"}'
             value: 1
-  - interval: 1m
-    input_series:
-      # The database was built at 0 and never again; both servers read it.
-      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-a"}'
-        values: '0x6000'
-      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-b"}'
-        values: '0x6000'
-    promql_expr_test:
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 72h
-        exp_samples: []
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 75h
-        exp_samples:
-          - labels: 'ALERTS{alertname="TrivyDatabaseStale",alertstate="firing",severity="warning",owner="security"}'
-            value: 1
-  - interval: 1m
-    input_series:
-      # One server reads a fresh database: the other's stale reading does not count.
-      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-a"}'
-        values: '0+60x6000'
-      - series: 'swirl_cloud_trivy_database_updated_timestamp_seconds{job="node-exporter",node="node-b"}'
-        values: '0x6000'
-    promql_expr_test:
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 90h
-        exp_samples: []
-  - interval: 1m
-    input_series:
-      # Scans work but no age is read (the server's answer changed): alert.
-      - series: 'swirl_cloud_host_vulnerability_scan_success{job="node-exporter",node="node-a"}'
-        values: '1x600'
-    promql_expr_test:
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 1h
-        exp_samples: []
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 3h
-        exp_samples:
-          - labels: 'ALERTS{alertname="TrivyDatabaseStale",alertstate="firing",severity="warning",owner="security"}'
-            value: 1
-  - interval: 1m
-    input_series:
-      # Before the first scan nothing is known yet, and nothing fires.
-      - series: 'up{job="node-exporter",node="node-a"}'
-        values: '1x600'
-    promql_expr_test:
-      - expr: ALERTS{alertname="TrivyDatabaseStale", alertstate="firing"}
-        eval_time: 5h
-        exp_samples: []
