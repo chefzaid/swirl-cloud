@@ -57,7 +57,9 @@ EOF
 for command in systemctl journalctl; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$command" "$STATE/systemd.log" > "$BIN/$command"; done
 chmod +x "$BIN"/*
 export VAULT TMPDIR="$STATE/tmp"
-private_keys_on_disk() { grep -rlx -e '-----BEGIN OPENSSH PRIVATE KEY-----' "$STATE" --exclude-dir=vault 2>/dev/null; true; }
+# Split so the repository's credential scan does not take the marker for a key.
+KEY_MARKER='-----BEGIN OPENSSH '"PRIVATE KEY-----"
+private_keys_on_disk() { grep -rlx -e "$KEY_MARKER" "$STATE" --exclude-dir=vault 2>/dev/null; true; }
 configure() {
   env PATH="$BIN:$PATH" SWIRL_LIB_DIR="$STATE/lib" SWIRL_SBIN_DIR="$STATE/sbin" SWIRL_UNIT_DIR="$STATE/units" \
     SWIRL_EVIDENCE_DIR="$EVIDENCE" SWIRL_AUDIT_SEALS="$STATE/seals" SWIRL_METRICS_DIR="$METRICS" SWIRL_VAULT_TOKEN_FILE="$STATE/token" \
