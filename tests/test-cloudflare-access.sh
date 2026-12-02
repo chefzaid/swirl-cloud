@@ -68,7 +68,7 @@ run() {
         configure_access
     ) 2>&1
 }
-body() { grep -F "$1"$'\t' "$LOG" | head -n 1 | cut -f2; }
+body() { grep -m 1 -F "$1"$'\t' "$LOG" | cut -f2; }
 writes() { cut -f1 "$LOG" | grep -v '^GET ' || true; }
 
 # A fresh account: organization, provider, policy and one application per label.

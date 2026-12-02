@@ -76,7 +76,7 @@ CLOUDFLARE_PROXY_CIDRS=(173.245.48.0/20 2400:cb00::/32)
 cloudflare_proxy_cidr_csv="173.245.48.0/20,2400:cb00::/32"
 printf '# Managed by swirl-cloud\n173.245.48.0/20\n198.41.128.0/17\nnot-a-cidr\n' > "$PROXY_FILE"
 [[ "$(lock true | tail -n 1)" == "Cloudflare proxy networks only" ]] || fail 'The origin is not locked'
-first_delete="$(grep -n -- '--force delete' "$LOG" | head -n 1 | cut -d: -f1)"
+first_delete="$(grep -m 1 -n -- '--force delete' "$LOG" | cut -d: -f1)"
 last_allow="$(grep -n 'ufw allow from' "$LOG" | tail -n 1 | cut -d: -f1)"
 (( last_allow < first_delete )) || fail 'Rules are removed before the current networks are allowed'
 grep -Fqx 'ufw allow from 2400:cb00::/32 to any port 443 proto tcp comment Cloudflare proxy' "$LOG" || fail 'IPv6 networks are not allowed'

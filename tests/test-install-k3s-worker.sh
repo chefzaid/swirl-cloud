@@ -76,7 +76,7 @@ run() {
 nothing_changed() {
   ! grep -Eq '^(apt-get|configure-|curl|k3s-install|systemctl enable)' "$STATE/calls" || fail "$1 changed the host: $(cat "$STATE/calls")"
 }
-line() { grep -n "^$1" "$STATE/calls" | head -n 1 | cut -d: -f1; }
+line() { grep -m 1 -n "^$1" "$STATE/calls" | cut -d: -f1; }
 
 token="$TOKEN" environment=()
 run --node-name w1 --labels " tier=db , zone=a" --taints "dedicated=db:NoSchedule" || fail "The worker join fails: $(cat "$STATE/out")"

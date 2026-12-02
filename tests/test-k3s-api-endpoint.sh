@@ -104,7 +104,7 @@ for script in configure-k3s-api-endpoint.sh configure-ha-control-planes.sh sync-
     if [[ -z "$check" || -z "$loop" ]] || (( check > loop )); then
         fail "$script does not check every SSH account before its loop"
     fi
-    first_change="$(grep -n -E 'sudo systemctl restart k3s|apply_local "|sudo jq -j' "$SCRIPT_DIR/$script" | head -n 1 | cut -d: -f1)"
+    first_change="$(grep -m 1 -n -E 'sudo systemctl restart k3s|apply_local "|sudo jq -j' "$SCRIPT_DIR/$script" | cut -d: -f1)"
     (( check < first_change )) || fail "$script changes a host before checking the SSH accounts"
 done
 
