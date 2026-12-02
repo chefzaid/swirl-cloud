@@ -18,7 +18,6 @@ data = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(data)
 from environment_onboarding import database_timeouts  # noqa: E402
 from repository_onboarding import OnboardingError  # noqa: E402
-PASSWORD = "p" * 40
 
 
 class Settings(unittest.TestCase):
@@ -38,7 +37,7 @@ class Settings(unittest.TestCase):
 class Role(unittest.TestCase):
     def sql(self, **timeouts):
         spec = {**data.identity("shop", "prod"), **timeouts}
-        return data.database_sql(spec, PASSWORD, existing_role=True, existing_database=True)
+        return data.guard_rails_sql(spec)
 
     def test_timeouts_are_set_on_the_role(self):
         sql = self.sql(statementTimeout=30, lockTimeout=5)

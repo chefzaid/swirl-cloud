@@ -7,6 +7,7 @@ Vault/Kubernetes Secrets and are passed to subprocesses through stdin only.
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import re
 import secrets
 import subprocess
 import sys
+from types import SimpleNamespace
 import yaml
 
 from lib.deployment_environments import InventoryError, load_inventory
@@ -172,22 +174,15 @@ CONNECTION_LIMIT = 30
 IDLE_IN_TRANSACTION = "10min"
 
 
-def database_sql(spec, password, *, existing_role=False, existing_database=False):
-    # Identifiers and generated passwords are validated before interpolation.
-    role, database = spec["username"], spec["database"]
-    if not IDENTIFIER.fullmatch(role) or not IDENTIFIER.fullmatch(database) or not re.fullmatch(r"[A-Za-z0-9_-]{32,}", password):
-        raise ServiceError("Invalid database identity or credential")
-    # Keep the password out of the database audit log (log_statement = ddl), the
-    # slow-statement log and the log of a statement that fails.
-    statements = ["SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;"]
-    if not existing_role:
-        statements.append(f"CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{password}';")
-    if not existing_database:
-        statements += [f"CREATE DATABASE {database} OWNER {role};"]
+def guard_rails_sql(spec):
+    """The platform's caps on an environment's role, whoever created it."""
+    role = spec["username"]
+    if not IDENTIFIER.fullmatch(role):
+        raise ServiceError("Invalid database identity")
     # Guard rails on the shared server (100 connections): one environment cannot take
     # every connection, and a transaction left open cannot hold locks for long.
-    statements += [f"ALTER ROLE {role} CONNECTION LIMIT {CONNECTION_LIMIT};",
-                   f"ALTER ROLE {role} SET idle_in_transaction_session_timeout = '{IDLE_IN_TRANSACTION}';"]
+    statements = [f"ALTER ROLE {role} CONNECTION LIMIT {CONNECTION_LIMIT};",
+                  f"ALTER ROLE {role} SET idle_in_transaction_session_timeout = '{IDLE_IN_TRANSACTION}';"]
     # Optional per environment (settings.json databaseTimeouts); unset means none,
     # so removing the setting removes the limit at the next run.
     for setting, seconds in (("statement_timeout", spec.get("statementTimeout")), ("lock_timeout", spec.get("lockTimeout"))):
@@ -197,17 +192,32 @@ def database_sql(spec, password, *, existing_role=False, existing_database=False
             statements.append(f"ALTER ROLE {role} SET {setting} = '{seconds}s';")
         else:
             raise ServiceError(f"Invalid {setting}")
-    statements += [f"REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;", f"GRANT CONNECT ON DATABASE {database} TO {role};", f"\\connect {database}",
-                   "REVOKE CREATE ON SCHEMA public FROM PUBLIC;", f"GRANT USAGE, CREATE ON SCHEMA public TO {role};"]
     return "\n".join(statements) + "\n"
 
 
+def provisioning_login():
+    """scripts/provision-postgres-login.py: the login an application's setup Job
+    creates its database and role with."""
+    spec = importlib.util.spec_from_file_location("provision_postgres_login", Path(__file__).resolve().parent / "provision-postgres-login.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def provision_database(api, spec):
+    """The application creates its environment's database and role with its own
+    setup Job; the platform does not (owner's decision, 2026-12-02). The platform
+    keeps the role's credential at apps/<app>/<env>/database, which the Job sets
+    and the application signs in with, provides the Job's login
+    <app>_<env>_provisioner at apps/<app>/<env>/postgres-admin, hands it a role
+    that already exists, and caps that role on the shared server."""
     path = f"apps/{spec['application']}/{spec['environment']}/database"
     stored, _ = Services._kv_get(api, path)
     admin, _ = Services._kv_get(api, "infra/postgres")
     target = postgres_target()
     role, database = spec["username"], spec["database"]
+    if not IDENTIFIER.fullmatch(role) or not IDENTIFIER.fullmatch(database):
+        raise ServiceError("Invalid database identity")
     ownership = postgres(f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='{database}';\n", target, admin)
     existing_role = postgres(f"SELECT rolname || ':' || (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR EXISTS (SELECT FROM pg_auth_members WHERE member=pg_roles.oid))::text FROM pg_roles WHERE rolname='{role}';\n", target, admin)
     if (ownership and ownership != role) or (existing_role and existing_role != role + ":false"):
@@ -215,9 +225,13 @@ def provision_database(api, spec):
     if (ownership or existing_role) and not stored:
         raise ServiceError("Existing database/role has no matching scoped Vault credential; explicit adoption requires restoring that credential first")
     value = credentials(api, path, {"username": role, "database": database})
-    postgres(database_sql(spec, value["password"], existing_role=bool(existing_role), existing_database=bool(ownership)), target, admin)
-    if postgres("SELECT current_user;\n", target, value, database) != role:
+    data = SimpleNamespace(postgres_target=postgres_target, postgres=postgres, credentials=credentials)
+    provisioning_login().provide(api, data, spec["application"], [role] if existing_role else [], spec["environment"])
+    if existing_role:
+        postgres(guard_rails_sql(spec), target, admin)
+    if ownership and postgres("SELECT current_user;\n", target, value, database) != role:
         raise ServiceError("The scoped PostgreSQL credential could not authenticate to its database")
+    return bool(ownership)
 
 
 MAIL_SECRET = "mail-relay-users"
@@ -552,7 +566,7 @@ def main():
             raise ServiceError("Existing database adoption is limited to an explicit production migration")
         spec = identity(args.application, args.environment, args.adopt_existing_database)
         spec.update(statementTimeout=args.statement_timeout, lockTimeout=args.lock_timeout)
-        provision_database(api, spec)
+        database_ready = provision_database(api, spec)
         provision_redis(api, spec, admin["password"])
         provision_kafka(api, spec)
         if args.mail:
@@ -563,6 +577,7 @@ def main():
             key, role = provision_transit(api, spec, args.field_encryption, namespace, args.rotate_transit_key)
             print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
         print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
+              f"{'' if database_ready else ' to be created by the application with ' + spec['username'] + '_provisioner'}"
               f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}.")
 
 

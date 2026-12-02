@@ -109,7 +109,7 @@ watched by the central Prometheus and cannot publish alerts this way.
 
 | Service | Sharing model |
 |---|---|
-| PostgreSQL | One service; per-environment databases and logins (`swirl_demo_app_int`, `_uat`, `_prod`). |
+| PostgreSQL | One service; per-environment databases and logins (`swirl_demo_app_int`, `_uat`, `_prod`), created by the application ([environment databases](#environment-databases)). |
 | Redis | One cache; environment-prefixed keys and ACL users. |
 | Kafka | One cluster; environment-prefixed topics/groups and SCRAM credentials. |
 
@@ -148,8 +148,32 @@ Isolation requires authenticated Redis and Kafka. With anonymous Redis clients:
 The gateway stays closed until `configure-application-data.py --config ... --check`
 verifies authenticated Redis and the Kafka remote listeners on every broker.
 
-Onboarding creates fresh databases and never drops, empties or re-owns the existing
-production `swirl_demo_app_db`. To keep it: migrate ownership to the app role
+### Environment databases
+
+The application creates each environment's database and role with its own setup
+Job (an Argo CD sync hook, like a version-1 application's), so it deploys the same
+way anywhere; the platform creates neither. For each environment
+`configure-application-data.py`:
+
+- keeps the role's credential at `apps/<app>/<env>/database` (`username`
+  `<app>_<env>`, `database`, `password`): the Job sets it on the role and the
+  application signs in with it;
+- provides the Job's login `<app>_<env>_provisioner` at
+  `apps/<app>/<env>/postgres-admin` (`username`, `password`), the
+  [provisioning login](#postgresql-provisioning-login) for that environment only;
+- hands it the environment's role when that already exists (an installation from
+  before 2026-12-02, whose role the platform created), so the Job can keep
+  updating it;
+- caps the role on the shared server once it exists: 30 connections, transactions
+  left idle ended after 10 minutes, and `databaseTimeouts` from the environment's
+  `settings.json`. A fresh environment's role gets them when its Job creates it
+  (if the Job sets them) and from the next run in any case.
+
+Both paths are read through the environment's secret store. Give the Job's Secret
+only to the Job: the application's pods need the role's credential, not the login.
+
+Onboarding never drops, empties or re-owns an existing database, such as the
+production `swirl_demo_app_db`. To keep one: migrate ownership to the app role
 (reviewed), store its credentials at `apps/swirl-demo-app/prod/database`, set
 `"databaseName": "swirl_demo_app_db"` in the production `settings.json`, and rerun.
 The `--adopt-existing-database` check refuses missing ownership or credentials.
@@ -340,6 +364,13 @@ whose password the admission policy keeps out of `apps`:
   (run by onboarding when the contract has `postgres`, or by an administrator)
   creates `<name>_provisioner` with `CREATEDB` and `CREATEROLE` only, and stores
   its password at `apps/<name>/postgres-admin`.
+- A version-2 environment gets `<name>_<env>_provisioner` at
+  `apps/<name>/<env>/postgres-admin` from `configure-application-data.py` (or
+  `--environment <env>`), which may adopt only that environment's role
+  ([environment databases](#environment-databases)).
+- A login that already exists is updated only from the path holding its password,
+  so one application never takes over another's login of the same name (a
+  version-1 `shop-int` and a version-2 `shop` in `int` would share one).
 - Since PostgreSQL 16 such a login manages only the roles it created or was given:
   it cannot change another application's or the platform's roles, drop their
   databases, create a superuser or grant itself a platform role.

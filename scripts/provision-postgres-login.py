@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Give an application its own PostgreSQL provisioning login.
+"""Give an application, or one of its environments, its own PostgreSQL provisioning login.
 
 Applications create their own database and role, with their own setup Job, so
 each stays deployable on its own. On the shared server that Job signs in with
@@ -8,11 +8,16 @@ roles (CREATEDB, CREATEROLE) and, since PostgreSQL 16, manage only the roles it
 created or was given, never another application's or the platform's. It cannot
 create a superuser or grant itself any platform role.
 
-The login is <application>_provisioner, its password in Vault at
+Version 1: the login is <application>_provisioner, its password in Vault at
 apps/<application>/postgres-admin (username, password), which the application's
 ExternalSecret reads like any of its own paths. --adopt-role hands an existing
 role of the application (created earlier by the administrator) to the login, so
 its Job can keep updating that role's password and its database's grants.
+
+Version 2 (--environment): the login is <application>_<environment>_provisioner,
+its password at apps/<application>/<environment>/postgres-admin, read through the
+environment's secret store; it may adopt only the environment's role
+<application>_<environment>. configure-application-data.py provides it.
 
   scripts/provision-postgres-login.py --application indezy --adopt-role indezy_user
 """
@@ -23,13 +28,15 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts/lib"))
-from onboarding_services import Services, ServiceError  # noqa: E402
+# Imported as configure-application-data.py imports it, so both raise one ServiceError.
+sys.path.insert(0, str(ROOT / "scripts"))
+from lib.onboarding_services import Services, ServiceError  # noqa: E402
 
 # The platform's own database roles; never handed to an application.
 PLATFORM_ROLES = {"admin", "postgres", "keycloak", "vaultwarden", "sonar", "sonarqube", "odoo", "zammad", "gitlab",
                   "grafana", "dbgate", "readonly", "replication", "streaming_replica"}
 APPLICATION = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
+ENVIRONMENTS = ("int", "uat", "prod")
 CONNECTION_LIMIT = 5
 
 
@@ -40,20 +47,29 @@ def application_data():
     return module
 
 
-def names(application, adopt):
+def names(application, adopt, environment=None):
     """The login's name and the roles it may adopt, refused unless each is the
-    application's own: named after it, and not one of the platform's."""
+    application's own: named after it, and not one of the platform's. An
+    environment's login may adopt only that environment's role."""
     if not APPLICATION.fullmatch(application):
         raise ServiceError("Use the application's DNS label")
+    if environment is not None and environment not in ENVIRONMENTS:
+        raise ServiceError("Use int, uat or prod")
     base = application.replace("-", "_")
-    login = base + "_provisioner"
+    owner = base + ("_" + environment if environment else "")
+    login = owner + "_provisioner"
     if base in PLATFORM_ROLES:
         raise ServiceError(f"{application} is a platform name; its database roles are the platform's")
     for role in adopt:
-        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) or role in PLATFORM_ROLES or role == login \
-                or not (role == base or role.startswith(base + "_")):
-            raise ServiceError(f"--adopt-role {role}: only {base} or {base}_... roles of this application can be adopted")
+        own = role == owner if environment else (role == base or role.startswith(base + "_"))
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) or role in PLATFORM_ROLES or role == login or not own:
+            allowed = owner if environment else f"{base} or {base}_..."
+            raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")
     return login, list(dict.fromkeys(adopt))
+
+
+def vault_path(application, environment=None):
+    return f"apps/{application}/{environment}/postgres-admin" if environment else f"apps/{application}/postgres-admin"
 
 
 def login_sql(login, password, exists):
@@ -82,40 +98,56 @@ def adoptable(row, role):
         raise ServiceError(f"--adopt-role {role} has elevated attributes or role memberships; migrate it explicitly")
 
 
+def provide(api, data, application, adopt=(), environment=None):
+    """Create or update the login and hand it the roles to adopt. data supplies
+    postgres_target, postgres and credentials (configure-application-data.py).
+    Returns the login's credential and the roles adopted."""
+    login, adopt = names(application, list(adopt), environment)
+    path = vault_path(application, environment)
+    admin, _ = Services._kv_get(api, "infra/postgres")
+    target = data.postgres_target()
+    current = data.postgres(f"SELECT rolname || ':' || (rolsuper OR rolreplication OR rolbypassrls)::text FROM pg_roles WHERE rolname='{login}';\n",
+                            target, admin)
+    if current and current != login + ":false":
+        raise ServiceError(f"{login} exists with elevated attributes; migrate it explicitly")
+    # A login whose password is not at this path is someone else's (the same name
+    # from another application or environment): never take it over.
+    if current and not Services._kv_get(api, path)[0]:
+        raise ServiceError(f"{login} exists but {path} holds no credential for it; migrate it explicitly")
+    for role in adopt:
+        row = data.postgres(
+            f"SELECT rolname || ':' || (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin "
+            f"OR EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid OR (roleid = pg_roles.oid AND member <> "
+            f"COALESCE((SELECT oid FROM pg_roles WHERE rolname = '{login}'), 0))))::text "
+            f"FROM pg_roles WHERE rolname='{role}';\n", target, admin)
+        adoptable(row, role)
+    value = data.credentials(api, path, {"username": login})
+    data.postgres(login_sql(login, value["password"], bool(current)), target, admin)
+    for role in adopt:
+        data.postgres(f"GRANT {role} TO {login} WITH ADMIN TRUE, SET TRUE, INHERIT TRUE;\n", target, admin)
+    if data.postgres("SELECT current_user;\n", target, value) != login:
+        raise ServiceError("The provisioning login could not authenticate")
+    return value, adopt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--application", required=True)
+    parser.add_argument("--environment", choices=ENVIRONMENTS,
+                        help="a version-2 environment's login (configure-application-data.py provides it)")
     parser.add_argument("--adopt-role", action="append", default=[], metavar="ROLE",
                         help="an existing role of the application to hand to the login (repeatable)")
     args = parser.parse_args(argv)
-    login, adopt = names(args.application, args.adopt_role)
+    names(args.application, args.adopt_role, args.environment)
     data = application_data()
     services = Services(None, data.kubectl, {"APPLICATION_NAME": args.application, "GITLAB_PROJECT_ID": "data",
                                              "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:
-        admin, _ = Services._kv_get(api, "infra/postgres")
-        target = data.postgres_target()
-        current = data.postgres(f"SELECT rolname || ':' || (rolsuper OR rolreplication OR rolbypassrls)::text FROM pg_roles WHERE rolname='{login}';\n",
-                                target, admin)
-        if current and current != login + ":false":
-            raise ServiceError(f"{login} exists with elevated attributes; migrate it explicitly")
-        rows = {}
-        for role in adopt:
-            rows[role] = data.postgres(
-                f"SELECT rolname || ':' || (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin "
-                f"OR EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid OR (roleid = pg_roles.oid AND member <> "
-                f"COALESCE((SELECT oid FROM pg_roles WHERE rolname = '{login}'), 0))))::text "
-                f"FROM pg_roles WHERE rolname='{role}';\n", target, admin)
-            adoptable(rows[role], role)
-        value = data.credentials(api, f"apps/{args.application}/postgres-admin", {"username": login})
-        data.postgres(login_sql(login, value["password"], bool(current)), target, admin)
-        for role in adopt:
-            data.postgres(f"GRANT {role} TO {login} WITH ADMIN TRUE, SET TRUE, INHERIT TRUE;\n", target, admin)
-        if data.postgres("SELECT current_user;\n", target, value) != login:
-            raise ServiceError("The provisioning login could not authenticate")
+        value, adopt = provide(api, data, args.application, args.adopt_role, args.environment)
+    scope = f"{args.application}/{args.environment}" if args.environment else args.application
     adopted = f", with {', '.join(adopt)}" if adopt else ""
-    print(f"{login} can create {args.application}'s database and roles{adopted}; its password is in Vault "
-          f"apps/{args.application}/postgres-admin (username, password).")
+    print(f"{value['username']} can create {scope}'s database and roles{adopted}; its password is in Vault "
+          f"{vault_path(args.application, args.environment)} (username, password).")
 
 
 if __name__ == "__main__":

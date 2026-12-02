@@ -6,7 +6,11 @@ the platform's administrator. Only the application's own roles can be handed to
 the login, never the platform's or one with other rights; the login is created
 or updated without a password in the server log, and its password goes to the
 application's own Vault path. Version-1 contracts ask for it with "postgres",
-and onboarding provides it after claiming the name, before anything else."""
+and onboarding provides it after claiming the name, before anything else.
+A version-2 environment gets <application>_<environment>_provisioner, which may
+adopt only that environment's role, and a login whose password is not at the
+application's own path (the same name from another application) is never
+taken over."""
 import importlib.util
 from pathlib import Path
 import sys
@@ -21,7 +25,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 spec = importlib.util.spec_from_file_location("postgres_login", ROOT / "scripts/provision-postgres-login.py")
 login = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(login)
-from onboarding_services import ServiceError  # noqa: E402
+ServiceError = login.ServiceError
 from repository_onboarding import Onboarding, OnboardingError, validate_contract  # noqa: E402
 
 
@@ -38,6 +42,18 @@ class Names(unittest.TestCase):
         for application in ("keycloak", "odoo", "Shop", "-x", "a" * 40):
             with self.subTest(application=application), self.assertRaises(ServiceError):
                 login.names(application, [])
+
+    def test_an_environment_login_adopts_only_the_environments_role(self):
+        self.assertEqual(("swirl_demo_app_int_provisioner", ["swirl_demo_app_int"]),
+                         login.names("swirl-demo-app", ["swirl_demo_app_int"], "int"))
+        self.assertEqual("apps/swirl-demo-app/int/postgres-admin", login.vault_path("swirl-demo-app", "int"))
+        self.assertEqual("apps/swirl-demo-app/postgres-admin", login.vault_path("swirl-demo-app"))
+        for role in ("swirl_demo_app_uat", "swirl_demo_app_prod", "swirl_demo_app", "swirl_demo_app_int_user",
+                     "swirl_demo_app_int_provisioner", "admin"):
+            with self.subTest(role=role), self.assertRaisesRegex(ServiceError, "adopt-role"):
+                login.names("swirl-demo-app", [role], "int")
+        with self.assertRaises(ServiceError):
+            login.names("swirl-demo-app", [], "qa")
 
     def test_the_login_can_create_but_not_escalate_and_logs_no_password(self):
         sql = login.login_sql("shop_provisioner", "p" * 40, exists=False)
@@ -59,13 +75,12 @@ class Names(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_main(self, rows, argv=("--application", "shop", "--adopt-role", "shop_user")):
+    def run_main(self, rows, argv=("--application", "shop", "--adopt-role", "shop_user"), stored=True):
         executed, written = [], []
         def postgres(sql, _target, credential, database="postgres"):
             executed.append((credential["username"], sql))
             if sql.startswith("SELECT rolname"):
-                name = "shop_provisioner" if "rolname='shop_provisioner'" in sql else "shop_user"
-                return rows.get(name, "")
+                return next((row for name, row in rows.items() if f"rolname='{name}';" in sql), "")
             if sql == "SELECT current_user;\n":
                 return credential["username"]
             return ""
@@ -76,7 +91,8 @@ class Main(unittest.TestCase):
         vault = mock.MagicMock()
         with mock.patch.object(login, "application_data", return_value=data), \
                 mock.patch.object(login.Services, "_vault", return_value=vault), \
-                mock.patch.object(login.Services, "_kv_get", return_value=({"username": "admin", "password": "a"}, 1)), \
+                mock.patch.object(login.Services, "_kv_get", side_effect=lambda _api, path: (
+                    {"username": "admin", "password": "a"} if path == "infra/postgres" or stored else {}, 1)), \
                 mock.patch("builtins.print"):
             login.main(list(argv))
         return executed, written
@@ -92,6 +108,26 @@ class Main(unittest.TestCase):
     def test_a_rerun_updates_the_login(self):
         executed, _ = self.run_main({"shop_provisioner": "shop_provisioner:false", "shop_user": "shop_user:false"})
         self.assertTrue(any("ALTER ROLE shop_provisioner LOGIN" in sql for _, sql in executed))
+
+    def test_an_environment_login_adopts_the_environments_role(self):
+        executed, written = self.run_main({"swirl_demo_app_prod": "swirl_demo_app_prod:false"},
+                                          ("--application", "swirl-demo-app", "--environment", "prod",
+                                           "--adopt-role", "swirl_demo_app_prod"))
+        self.assertEqual(["apps/swirl-demo-app/prod/postgres-admin"], written)
+        statements = [sql for user, sql in executed if user == "admin"]
+        self.assertTrue(any("CREATE ROLE swirl_demo_app_prod_provisioner" in sql for sql in statements))
+        self.assertIn("GRANT swirl_demo_app_prod TO swirl_demo_app_prod_provisioner WITH ADMIN TRUE, SET TRUE, INHERIT TRUE;\n",
+                      statements)
+
+    def test_another_applications_login_of_the_same_name_is_not_taken_over(self):
+        # A version-1 application "shop-int" and a version-2 "shop" in int would both
+        # name their login shop_int_provisioner; only the one holding its password updates it.
+        with self.assertRaisesRegex(ServiceError, "holds no credential"):
+            self.run_main({"shop_int_provisioner": "shop_int_provisioner:false"},
+                          ("--application", "shop", "--environment", "int"), stored=False)
+        executed, _ = self.run_main({"shop_int_provisioner": "shop_int_provisioner:false"},
+                                    ("--application", "shop", "--environment", "int"))
+        self.assertTrue(any("ALTER ROLE shop_int_provisioner LOGIN" in sql for _, sql in executed))
 
     def test_nothing_changes_for_an_elevated_role_or_login(self):
         for rows in ({"shop_user": "shop_user:true"}, {"shop_user": ""},

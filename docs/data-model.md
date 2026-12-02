@@ -32,6 +32,7 @@ flowchart LR
 | `secret/apps/<app>/owner` | The GitLab project holding the application name (`gitlab_project`, `gitlab_project_path`), written at its first onboarding | Onboarding only: another project's onboarding under that name is refused |
 | `secret/apps/<app>/registry` | Verified `read_registry`/`read_repository` deploy token and the GitLab project that wrote it | Application pulls and Argo CD repository credentials |
 | `secret/apps/<app>/<env>/{database,redis,kafka}` | Environment-scoped data credentials | Environment secret store (`kubernetes-<env>` auth mount) |
+| `secret/apps/<app>/<env>/postgres-admin` | The environment's PostgreSQL provisioning login (`username` `<app>_<env>_provisioner`, `password`): creates the environment's database and role and manages only its own | The application's database setup Job, through the environment secret store ([environment databases](guides/application-onboarding.md#environment-databases)) |
 | `secret/apps/<website>/odoo` | Odoo URL, database, integration login and lead-intake API key, plus `inboundSecret` for emailed chat replies ([guide](guides/odoo-website.md)) | The website's ExternalSecret; the Cloudflare Email Worker |
 | `secret/apps/<app>/...` | Other values declared by the onboarding contract | Application ExternalSecrets |
 

@@ -108,7 +108,7 @@ def validate_contract(root):
         # The application creates its own database and role; it asks only for a
         # login that may do so (scripts/provision-postgres-login.py).
         if contract["version"] != 1:
-            raise OnboardingError("postgres is for version 1; version 2 environments get their database from the inventory")
+            raise OnboardingError("postgres is for version 1; each version-2 environment gets its own login from configure-application-data.py")
         roles = postgres.get("adoptRoles", []) if isinstance(postgres, dict) else None
         if (not isinstance(postgres, dict) or set(postgres) - {"adoptRoles"} or not isinstance(roles, list)
                 or not all(isinstance(role, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) for role in roles)):

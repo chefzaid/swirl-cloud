@@ -84,27 +84,69 @@ class DataContract(unittest.TestCase):
         self.assertEqual("swirl_demo_app_int", data.identity("swirl-demo-app", "int")["database"])
         self.assertEqual("swirl_demo_app_db", data.identity("swirl-demo-app", "prod", "swirl_demo_app_db")["database"])
 
-    def test_database_creation_is_restricted_and_reruns_preserve_owners(self):
-        identity = data.identity("swirl-demo-app", "int")
-        sql = data.database_sql(identity, "x" * 40)
-        self.assertIn("NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS", sql)
-        self.assertIn("CREATE DATABASE swirl_demo_app_int OWNER swirl_demo_app_int", sql)
-        repeat = data.database_sql(identity, "x" * 40, existing_role=True, existing_database=True)
-        self.assertNotIn("CREATE DATABASE", repeat)
-        self.assertNotIn("PASSWORD", repeat)
-        # Reruns bring existing roles to the current guard rails.
-        self.assertIn("ALTER ROLE swirl_demo_app_int CONNECTION LIMIT 30;", repeat)
-        self.assertIn("idle_in_transaction_session_timeout = '10min'", repeat)
-        self.assertIn("REVOKE CONNECT ON DATABASE swirl_demo_app_int FROM PUBLIC", repeat)
+    def test_the_platform_only_caps_the_environment_role(self):
+        sql = data.guard_rails_sql(data.identity("swirl-demo-app", "int"))
+        self.assertIn("ALTER ROLE swirl_demo_app_int CONNECTION LIMIT 30;", sql)
+        self.assertIn("idle_in_transaction_session_timeout = '10min'", sql)
+        for created in ("CREATE", "PASSWORD", "GRANT", "REVOKE"):
+            self.assertNotIn(created, sql)
         with self.assertRaises(data.ServiceError):
-            data.database_sql(identity, "';bad")
+            data.guard_rails_sql({"username": "bad;role"})
+
+    def provision(self, owner, role, stored=True):
+        """provision_database against a server where the database has owner and the role row is role."""
+        login = unittest.mock.MagicMock()
+        login.provide.return_value = ({"username": "swirl_demo_app_prod_provisioner", "password": "p" * 40}, [])
+        executed = []
+        def postgres(sql, _target, credential, database="postgres"):
+            executed.append((credential["username"], database, sql))
+            if sql.startswith("SELECT pg_get_userbyid"):
+                return owner
+            if sql.startswith("SELECT rolname"):
+                return role
+            return "swirl_demo_app_prod" if sql == "SELECT current_user;\n" else ""
+        def kv_get(_api, path):
+            return ({"username": "admin", "password": "a" * 40} if path == "infra/postgres"
+                    else {"username": "swirl_demo_app_prod"} if stored else {}), 1
+        credential = {"username": "swirl_demo_app_prod", "database": "swirl_demo_app_db", "password": "r" * 40}
+        with patch.object(data.Services, "_kv_get", side_effect=kv_get), patch.object(data, "postgres_target", return_value="pod"), \
+                patch.object(data, "postgres", side_effect=postgres), patch.object(data, "credentials", return_value=credential) as create, \
+                patch.object(data, "provisioning_login", return_value=login):
+            ready = data.provision_database(object(), data.identity("swirl-demo-app", "prod", "swirl_demo_app_db"))
+        return ready, executed, create, login
+
+    def test_an_existing_database_is_handed_to_the_environment_login(self):
+        ready, executed, create, login = self.provision("swirl_demo_app_prod", "swirl_demo_app_prod:false")
+        self.assertTrue(ready)
+        create.assert_called_once_with(unittest.mock.ANY, "apps/swirl-demo-app/prod/database",
+                                       {"username": "swirl_demo_app_prod", "database": "swirl_demo_app_db"})
+        self.assertEqual(("swirl-demo-app", ["swirl_demo_app_prod"], "prod"), login.provide.call_args.args[2:])
+        statements = "".join(sql for _, _, sql in executed)
+        self.assertIn("ALTER ROLE swirl_demo_app_prod CONNECTION LIMIT 30;", statements)
+        for created in ("CREATE ROLE", "CREATE DATABASE", "PASSWORD", "REVOKE", "GRANT"):
+            self.assertNotIn(created, statements)
+        self.assertEqual(("swirl_demo_app_prod", "swirl_demo_app_db", "SELECT current_user;\n"), executed[-1])
+
+    def test_a_new_environment_gets_only_its_credential_and_login(self):
+        ready, executed, create, login = self.provision("", "", stored=False)
+        self.assertFalse(ready)
+        create.assert_called_once()
+        self.assertEqual(("swirl-demo-app", [], "prod"), login.provide.call_args.args[2:])
+        self.assertEqual(2, len(executed), "nothing is created, capped or signed in to before the application's Job runs")
 
     def test_legacy_or_privileged_database_owner_is_rejected_before_credential_write(self):
-        for owner, role in (("admin", "swirl_demo_app_prod:false"), ("swirl_demo_app_prod", "swirl_demo_app_prod:true")):
-            with patch.object(data.Services, "_kv_get", return_value=({}, 0)), patch.object(data, "postgres_target", return_value="deployment/postgres"), patch.object(data, "postgres", side_effect=[owner, role]), patch.object(data, "credentials") as create:
+        # A database another role owns, an elevated role, or one without its Vault credential.
+        for owner, role, stored in (("admin", "swirl_demo_app_prod:false", {"username": "swirl_demo_app_prod"}),
+                                    ("swirl_demo_app_prod", "swirl_demo_app_prod:true", {"username": "swirl_demo_app_prod"}),
+                                    ("swirl_demo_app_prod", "swirl_demo_app_prod:false", {})):
+            login = unittest.mock.MagicMock()
+            with self.subTest(owner=owner, role=role), patch.object(data.Services, "_kv_get", return_value=(stored, 1)), \
+                    patch.object(data, "postgres_target", return_value="pod"), patch.object(data, "postgres", side_effect=[owner, role]), \
+                    patch.object(data, "credentials") as create, patch.object(data, "provisioning_login", return_value=login):
                 with self.assertRaises(data.ServiceError):
                     data.provision_database(object(), data.identity("swirl-demo-app", "prod", "swirl_demo_app_db"))
                 create.assert_not_called()
+                login.provide.assert_not_called()
 
     def test_redis_secret_keeps_other_environments_and_prevents_lost_updates(self):
         first = data.redis_secret("admin" * 10, user_line=data.redis_acl_user("swirl_demo_app_int", "x" * 40, "swirl-demo-app:int:"))
@@ -260,6 +302,13 @@ class DataContract(unittest.TestCase):
                 self.assertEqual(1, paths.count("/opt/swirl-cloud"))
 
 
+def application_setup_sql(spec, password):
+    """What an application's own setup Job creates (the platform no longer does)."""
+    role, database = spec["username"], spec["database"]
+    return (f"CREATE ROLE {role} LOGIN PASSWORD '{password}';\nCREATE DATABASE {database} OWNER {role};\n"
+            f"REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;\n")
+
+
 @unittest.skipUnless(os.environ.get("BM_TEST_DATA_DOCKER") == "1", "set BM_TEST_DATA_DOCKER=1 for disposable PostgreSQL/Redis checks")
 class LiveDataIsolation(unittest.TestCase):
     def docker(self, *args, payload=None, check=True):
@@ -284,7 +333,7 @@ class LiveDataIsolation(unittest.TestCase):
                 def postgres_exec(command, payload=None):
                     return original_run(["docker", "exec", "-i", pg, *command[command.index("--") + 1:]], payload)
                 for env in ("int", "uat"):
-                    self.docker("exec", "-i", pg, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", payload=data.database_sql(data.identity("swirl-demo-app", env), env * 20))
+                    self.docker("exec", "-i", pg, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", payload=application_setup_sql(data.identity("swirl-demo-app", env), env * 20))
                     with patch.object(data, "run", side_effect=postgres_exec):
                         credential = {"username": "swirl_demo_app_" + env, "password": env * 20}
                         own = data.postgres("CREATE TABLE fixture (id int); INSERT INTO fixture VALUES (1); SELECT * FROM fixture;", pg, credential, "swirl_demo_app_" + env)
