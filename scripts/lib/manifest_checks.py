@@ -3,6 +3,7 @@ probe, alert, lifecycle, vulnerability-exception, Prometheus, Argo CD and ingres
 
 import datetime
 from pathlib import Path
+import json
 import re
 import subprocess
 import tempfile
@@ -411,6 +412,23 @@ def runner_priority(resources):
                 named = re.findall(r'^\s*priority_class_name = "([^"]+)"', content, re.M)
                 require(named and set(named) <= classes,
                         f"ConfigMap {doc['metadata']['name']}: runners need priority_class_name of a rendered PriorityClass")
+
+
+# Client-side apply copies the whole object into its last-applied-configuration
+# annotation, and annotations are limited to 256 KiB: a larger object fails every
+# sync of the root Application, and every wave after it, until it is applied
+# server-side. The margin leaves room for the annotations Argo CD adds.
+APPLY_ANNOTATION_LIMIT = 200 * 1024
+
+
+def apply_size(resources):
+    """Objects too large for client-side apply ask Argo CD for server-side apply."""
+    for doc in resources:
+        options = (doc.get("metadata", {}).get("annotations") or {}).get("argocd.argoproj.io/sync-options", "")
+        size = len(json.dumps(doc, separators=(",", ":")))
+        require(size <= APPLY_ANNOTATION_LIMIT or "ServerSideApply=true" in options,
+                f"{doc['kind']}/{doc['metadata'].get('name')}: {size // 1024} KiB is too large for client-side apply; "
+                "annotate it argocd.argoproj.io/sync-options: ServerSideApply=true")
 
 
 def cronjob_schedule(resources):

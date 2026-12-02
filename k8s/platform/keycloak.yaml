@@ -48,6 +48,10 @@ metadata:
   namespace: infra
   labels:
     app: keycloak
+  annotations:
+    # About 500 KB: client-side apply would copy it into a last-applied annotation,
+    # limited to 256 KiB, and fail every sync of the root Application.
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 data:
   predictable-passwords.txt: |
     # swirl-cloud:file password-blacklist.txt

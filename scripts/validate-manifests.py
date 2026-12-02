@@ -21,7 +21,7 @@ from manifest_checks import (  # noqa: E402
     alert_policy, argocd_probe_policy, documents, embedded_syntax, events_collector, identity, images, index,
     ingress_policy, lifecycle_policies, portal_translation, prometheus_config, require, resource_wiring, run,
     runner_priority, soc_forwarding, vulnerability_exceptions, workload_policy, workload_priority,
-    cronjob_schedule)
+    cronjob_schedule, apply_size)
 from access_checks import access_groups  # noqa: E402
 
 GROUPS = ("base", "datastores", "platform", "corp", "addons")
@@ -111,6 +111,7 @@ def source_inputs():
     index(resources)
     alert_policy(resources)
     runner_priority(resources)
+    apply_size(resources)
     access_groups(resources)
     hosts = {rule["host"].removesuffix(".__PUBLIC_DOMAIN__") for doc in resources if doc["kind"] == "Ingress"
              for rule in doc["spec"].get("rules", []) if rule.get("host", "").endswith(".__PUBLIC_DOMAIN__")}

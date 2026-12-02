@@ -96,6 +96,13 @@ class WorkloadPolicy(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "CronJob/job: set " + ".*" + message):
                 checks.cronjob_schedule([cronjob(**spec)])
 
+    def test_objects_too_large_for_client_side_apply_ask_for_server_side_apply(self):
+        large = {"kind": "ConfigMap", "metadata": {"name": "list"}, "data": {"list.txt": "x" * (300 * 1024)}}
+        with self.assertRaisesRegex(ValueError, "ConfigMap/list: .*ServerSideApply=true"):
+            checks.apply_size([large])
+        large["metadata"]["annotations"] = {"argocd.argoproj.io/sync-options": "ServerSideApply=true"}
+        checks.apply_size([large, {"kind": "ConfigMap", "metadata": {"name": "small"}, "data": {"a": "b"}}])
+
     def test_runners_name_a_rendered_priority_class(self):
         classes = [{"kind": "PriorityClass", "metadata": {"name": "ci-jobs"}}]
         config = lambda text: {"kind": "ConfigMap", "metadata": {"name": "runner"}, "data": {"config.toml": text}}  # noqa: E731
