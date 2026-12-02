@@ -77,8 +77,9 @@ admission policy `swirl-cloud-platform-hosts`
 ([ingress-hosts.yaml](../k8s/base/ingress-hosts.yaml), **Deny**, every namespace
 but `infra` and `corp`) refuses an Ingress for a platform host, without a host,
 with a wildcard host or a default backend, and an IngressRoute that does not
-start with `Host(`one host`)` narrowed only by `&&` (`HostSNI` for TCP; UDP
-routes are refused). Version-2 environments also keep each Ingress to their own
+start with `Host(`one host`)` narrowed only by `&&` (a `||` only inside
+parentheses, which cannot widen the host; `HostSNI` for TCP; UDP routes are
+refused). Version-2 environments also keep each Ingress to their own
 hostnames ([deployment](deployment.md#pipelines-and-outputs)).
 
 Odoo is not behind Cloudflare Access: its login page, Live Chat endpoints and the

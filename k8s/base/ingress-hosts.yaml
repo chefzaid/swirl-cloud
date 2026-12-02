@@ -31,9 +31,12 @@ spec:
       expression: "object.kind == 'Ingress' && has(object.spec.rules) ? object.spec.rules : []"
     - name: routes
       expression: "object.kind != 'Ingress' && has(object.spec.routes) ? object.spec.routes : []"
-    # One lowercase host, then only && clauses: no | anywhere, so no || widening it.
-    - name: host
-      expression: "'`[a-z0-9]([a-z0-9.-]*[a-z0-9])?`\\\\)( *&& *[^|]+)?\\\\s*$'"
+    # One lowercase host, then only &&-joined matchers or one-level groups: a ||
+    # can only sit inside a group after the host, which never widens it
+    # (Traefik binds && tighter than ||).
+    - name: routeTail
+      expression: |-
+        '\\(`[a-z0-9]([a-z0-9.-]*[a-z0-9])?`\\)(?:\\s*&&\\s*(?:!?\\s*[A-Za-z]+\\((?:`[^`]*`|"[^"]*"|[^()`"])*\\)|!?\\s*\\((?:!?\\s*[A-Za-z]+\\((?:`[^`]*`|"[^"]*"|[^()`"])*\\)|[\\s&|!])+\\)))*\\s*$'
   validations:
     - expression: "object.kind != 'Ingress' || !has(object.spec.defaultBackend)"
       message: "Outside infra and corp an Ingress may not set a default backend, which answers for every host"
@@ -52,11 +55,11 @@ spec:
     - expression: >-
         object.kind == 'Ingress' || object.kind == 'IngressRouteUDP' ||
         variables.routes.all(r,
-          r.match.matches('^' + (object.kind == 'IngressRoute' ? 'Host' : 'HostSNI') + '\\(' + variables.host) &&
+          r.match.matches('^' + (object.kind == 'IngressRoute' ? 'Host' : 'HostSNI') + variables.routeTail) &&
           variables.reserved.all(h, !r.match.lowerAscii().contains('`' + h + '`')))
       message: >-
         Outside infra and corp each IngressRoute route starts with Host(`one.host`) (HostSNI for TCP), may
-        only narrow it with &&, has no ||, and is not a platform hostname
+        only narrow it with && (a || only inside parentheses), and is not a platform hostname
       reason: Forbidden
     - expression: "object.kind != 'IngressRouteUDP'"
       message: "Outside infra and corp UDP routes are refused: they cannot be limited to a host"

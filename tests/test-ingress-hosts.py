@@ -74,12 +74,19 @@ class PlatformHosts(unittest.TestCase):
 
     def test_ingress_routes_name_one_host_and_only_narrow_it(self):
         admitted = ["Host(`shop.swirlit.dev`)", "Host(`shop.swirlit.dev`) && PathPrefix(`/api`)",
-                    "Host(`shop.swirlit.dev`)&&Headers(`X-A`, `b`)", "Host(`shop.swirlit.dev`)\n"]  # a YAML block ends in a newline
+                    "Host(`shop.swirlit.dev`)&&Headers(`X-A`, `b`)", "Host(`shop.swirlit.dev`)\n",  # a YAML block ends in a newline
+                    # Thoughty's canary: a || inside parentheses after the host cannot widen it.
+                    "Host(`shop.swirlit.dev`) && (Path(`/api`) || PathPrefix(`/api/`)) && Header(`X-Canary`, `always`)",
+                    "Host(`shop.swirlit.dev`) && !PathPrefix(`/admin`)", "Host(`shop.swirlit.dev`) && PathRegexp(`^/(a|b)$`)"]
         refused = ["PathPrefix(`/`)", "Host(`keycloak.swirlit.dev`)", "Host(`keycloak.swirlit.dev`) && PathPrefix(`/auth`)",
                    "Host(`shop.swirlit.dev`) || Host(`keycloak.swirlit.dev`)", "Host(`shop.swirlit.dev`) || PathPrefix(`/`)",
                    "HostRegexp(`.+`)", "Host(`Keycloak.swirlit.dev`)", "Host(`shop.swirlit.dev`, `keycloak.swirlit.dev`)",
                    "PathPrefix(`/auth`) && Host(`keycloak.swirlit.dev`)", "!Host(`shop.swirlit.dev`)",
-                   "Host(`shop.swirlit.dev`) && Host(`grafana.swirlit.dev`)"]
+                   "Host(`shop.swirlit.dev`) && Host(`grafana.swirlit.dev`)",
+                   "Host(`shop.swirlit.dev`) && PathPrefix(`/a`) || PathPrefix(`/`)",
+                   "Host(`shop.swirlit.dev`) && (Path(`/a`)) || PathPrefix(`/`)",
+                   "Host(`shop.swirlit.dev`) && ((Path(`/a`)) || PathPrefix(`/`))",
+                   "Host(`shop.swirlit.dev`) && (Path(`/a`) || Host(`keycloak.swirlit.dev`))"]
         for match in admitted:
             with self.subTest(match=match):
                 self.assertTrue(self.allowed(route("IngressRoute", match)))
