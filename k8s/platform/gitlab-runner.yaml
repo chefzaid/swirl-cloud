@@ -262,6 +262,34 @@ subjects:
     namespace: gitlab-runners
 
 ---
+# verify:delivery-platform waits for Trivy Operator and its server, which moved
+# out of infra to trivy-system (2026-11-26); reading them is all the job does there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gitlab-delivery-platform-read
+  namespace: trivy-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gitlab-delivery-platform-read
+  namespace: trivy-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gitlab-delivery-platform-read
+subjects:
+  - kind: ServiceAccount
+    name: gitlab-ci-job
+    namespace: gitlab-runners
+
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
