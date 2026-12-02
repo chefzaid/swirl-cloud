@@ -47,10 +47,32 @@ def application_data():
     return module
 
 
-def names(application, adopt, environment=None):
+def claimed_applications(api):
+    """Every application with a folder under apps/ in Vault: onboarding and these
+    logins keep each one's credentials there."""
+    listing = api.request("GET", "/v1/secret/metadata/apps?list=true", missing=True)
+    keys = (listing or {}).get("data", {}).get("keys", [])
+    if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+        raise ServiceError("Vault returned a malformed list of applications")
+    return [key[:-1] for key in keys if key.endswith("/") and APPLICATION.fullmatch(key[:-1])]
+
+
+def holder(role, applications):
+    """The application a role is named after: the longest name whose base the role
+    equals or starts with, so swirl_website_user is swirl-website's, not swirl's."""
+    for application in sorted(set(applications), key=len, reverse=True):
+        base = application.replace("-", "_")
+        if role == base or role.startswith(base + "_"):
+            return application
+    return None
+
+
+def names(application, adopt, environment=None, claimed=()):
     """The login's name and the roles it may adopt, refused unless each is the
-    application's own: named after it, and not one of the platform's. An
-    environment's login may adopt only that environment's role."""
+    application's own: named after it, not one of the platform's, and not named
+    after another claimed application whose name extends this one's (swirl may not
+    adopt swirl_website_user). An environment's login may adopt only that
+    environment's role."""
     if not APPLICATION.fullmatch(application):
         raise ServiceError("Use the application's DNS label")
     if environment is not None and environment not in ENVIRONMENTS:
@@ -65,6 +87,9 @@ def names(application, adopt, environment=None):
         if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) or role in PLATFORM_ROLES or role == login or not own:
             allowed = owner if environment else f"{base} or {base}_..."
             raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")
+        other = holder(role, [*claimed, application])
+        if other != application:
+            raise ServiceError(f"--adopt-role {role}: named after the application {other}, not {application}")
     return login, list(dict.fromkeys(adopt))
 
 
@@ -102,7 +127,7 @@ def provide(api, data, application, adopt=(), environment=None):
     """Create or update the login and hand it the roles to adopt. data supplies
     postgres_target, postgres and credentials (configure-application-data.py).
     Returns the login's credential and the roles adopted."""
-    login, adopt = names(application, list(adopt), environment)
+    login, adopt = names(application, list(adopt), environment, claimed_applications(api))
     path = vault_path(application, environment)
     admin, _ = Services._kv_get(api, "infra/postgres")
     target = data.postgres_target()

@@ -10,7 +10,8 @@ and onboarding provides it after claiming the name, before anything else.
 A version-2 environment gets <application>_<environment>_provisioner, which may
 adopt only that environment's role, and a login whose password is not at the
 application's own path (the same name from another application) is never
-taken over."""
+taken over. A role named after another application whose name extends this
+one's (swirl_website_user for "swirl" beside "swirl-website") is that one's."""
 import importlib.util
 from pathlib import Path
 import sys
@@ -55,6 +56,23 @@ class Names(unittest.TestCase):
         with self.assertRaises(ServiceError):
             login.names("swirl-demo-app", [], "qa")
 
+    def test_a_role_named_after_a_longer_application_is_that_applications(self):
+        claimed = ["swirl", "swirl-website", "swirl-demo-app", "shop-int"]
+        self.assertEqual("swirl-website", login.holder("swirl_website_user", claimed))
+        self.assertEqual("swirl", login.holder("swirl_user", claimed))
+        self.assertIsNone(login.holder("indezy_user", claimed))
+        self.assertEqual(("swirl_provisioner", ["swirl_user", "swirl"]),
+                         login.names("swirl", ["swirl_user", "swirl"], claimed=claimed))
+        self.assertEqual(("swirl_website_provisioner", ["swirl_website_user"]),
+                         login.names("swirl-website", ["swirl_website_user"], claimed=claimed))
+        for application, role in (("swirl", "swirl_website_user"), ("swirl", "swirl_website"),
+                                  ("swirl", "swirl_demo_app_int"), ("swirl-demo", "swirl_demo_app_prod")):
+            with self.subTest(role=role), self.assertRaisesRegex(ServiceError, "named after the application"):
+                login.names(application, [role], claimed=claimed)
+        # A version-1 application "shop-int" holds shop_int, which version-2 "shop" would also name in int.
+        with self.assertRaisesRegex(ServiceError, "named after the application shop-int"):
+            login.names("shop", ["shop_int"], "int", claimed=claimed)
+
     def test_the_login_can_create_but_not_escalate_and_logs_no_password(self):
         sql = login.login_sql("shop_provisioner", "p" * 40, exists=False)
         self.assertTrue(sql.startswith("SET log_statement = 'none';"))
@@ -75,7 +93,7 @@ class Names(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_main(self, rows, argv=("--application", "shop", "--adopt-role", "shop_user"), stored=True):
+    def run_main(self, rows, argv=("--application", "shop", "--adopt-role", "shop_user"), stored=True, claimed=("shop",)):
         executed, written = [], []
         def postgres(sql, _target, credential, database="postgres"):
             executed.append((credential["username"], sql))
@@ -89,6 +107,9 @@ class Main(unittest.TestCase):
             return {**expected, "password": "s" * 40}
         data = SimpleNamespace(kubectl=None, postgres_target=lambda: "pod", postgres=postgres, credentials=credentials)
         vault = mock.MagicMock()
+        api = vault.__enter__.return_value
+        api.request.side_effect = lambda method, path, **_: (
+            {"data": {"keys": [name + "/" for name in claimed]}} if path == "/v1/secret/metadata/apps?list=true" else None)
         with mock.patch.object(login, "application_data", return_value=data), \
                 mock.patch.object(login.Services, "_vault", return_value=vault), \
                 mock.patch.object(login.Services, "_kv_get", side_effect=lambda _api, path: (
@@ -128,6 +149,14 @@ class Main(unittest.TestCase):
         executed, _ = self.run_main({"shop_int_provisioner": "shop_int_provisioner:false"},
                                     ("--application", "shop", "--environment", "int"))
         self.assertTrue(any("ALTER ROLE shop_int_provisioner LOGIN" in sql for _, sql in executed))
+
+    def test_another_applications_role_is_refused_before_anything_changes(self):
+        with self.assertRaisesRegex(ServiceError, "named after the application shop-users"):
+            self.run_main({"shop_users_db": "shop_users_db:false"},
+                          ("--application", "shop", "--adopt-role", "shop_users_db"), claimed=("shop", "shop-users"))
+        executed, _ = self.run_main({"shop_users_db": "shop_users_db:false"},
+                                    ("--application", "shop", "--adopt-role", "shop_users_db"))
+        self.assertTrue(any(sql.startswith("GRANT shop_users_db TO shop_provisioner") for _, sql in executed))
 
     def test_a_role_not_created_yet_is_left_to_the_setup_job(self):
         # A fresh installation: the application's Job creates the role, which the login then owns.
