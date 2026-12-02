@@ -329,6 +329,31 @@ Image settings must cover manifests and release helpers; hostname changes may to
 redirects, allowed origins and build-time URLs. Test a first render and a
 changed-context rerun against the real pipeline.
 
+## PostgreSQL provisioning login
+
+An application owns its database: its own setup Job creates the database and its
+role, so the application deploys the same way anywhere. On the shared server that
+Job signs in with a provisioning login instead of the platform's administrator,
+whose password the admission policy keeps out of `apps`:
+
+- `scripts/provision-postgres-login.py --application <name> [--adopt-role ROLE]`
+  (run by onboarding when the contract has `postgres`, or by an administrator)
+  creates `<name>_provisioner` with `CREATEDB` and `CREATEROLE` only, and stores
+  its password at `apps/<name>/postgres-admin`.
+- Since PostgreSQL 16 such a login manages only the roles it created or was given:
+  it cannot change another application's or the platform's roles, drop their
+  databases, create a superuser or grant itself a platform role.
+- Roles it creates are its own (`createrole_self_grant = 'set, inherit'`), so it
+  can create their database and grant on it. `--adopt-role` hands over a role the
+  administrator created earlier, so the Job can keep updating its password.
+- Its statements are not logged (they carry passwords); connections still are.
+- In `ALTER ROLE`, leave out `NOSUPERUSER`, `NOREPLICATION` and `NOBYPASSRLS`:
+  only a role holding those attributes may name them there (they are fine in
+  `CREATE ROLE`, and the login could not grant them anyway).
+
+The application's ExternalSecret reads `apps/<name>/postgres-admin` into the
+Secret its Job already uses (`username`, `password`).
+
 ## Fields
 
 | Field | Contract |
@@ -342,6 +367,7 @@ changed-context rerun against the real pipeline.
 | `vault` | Optional `path` + `fields`; each field has exactly one of `generate`, `value`, `input`. |
 | `keycloak` | Optional `{"realm":"{{KEYCLOAK_REALM}}","file":"infra/keycloak/production-client.json"}` for a production public OIDC/PKCE client; list the file in `files` to render it. |
 | `bootstrap` | Version 1 only. Optional YAML applied with the operator's credentials, so it only adds to `apps`: `Namespace` `apps` with no labels, `Role`, `RoleBinding`, `ExternalSecret`, nothing in `infra` or another namespace. A `Role` may only read `configmaps`, `pods`, `services`, `endpoints`, `endpointslices`, `deployments` and `statefulsets`, create or patch `events`, and hold `leases`. A `RoleBinding` binds a `Role` from the same files to service accounts in `apps`, or to the instance runner's `gitlab-runners/gitlab-ci-job` when the `Role` only reads (a pipeline watching its own rollout). The Argo CD repository credential is onboarding's own, so a bootstrap ExternalSecret in `infra` is refused with that reason. An `ExternalSecret` reads only `apps/<application>/...` through `vault-backend`. Each object is marked with its application, and one of the same name that belongs to another application is refused, not overwritten. Anything else (Secrets, workloads, RBAC, exec, tokens) is the platform operator's. |
+| `postgres` | Version 1 only. `{"adoptRoles": [...]}`: the application creates its own database and role with its own setup Job, signing in with its provisioning login `<application>_provisioner` (Vault `apps/<application>/postgres-admin`: `username`, `password`) instead of the platform's administrator. It may create databases and roles and manage only those it created or adopted; `adoptRoles` names existing roles of the application (`<application>` or `<application>_...`) to hand over, e.g. one the administrator created before. See [PostgreSQL provisioning login](#postgresql-provisioning-login). |
 | `dns` | Unique exact `hosts` in the public zone covering every rendered Ingress host; no wildcards. |
 | `pipeline` | `variables` include `APP_ONBOARDING: "true"`; `jobs` lists required automatic jobs. Reserved: `ONBOARDING_EXPECTED_SHA`, `ONBOARDING_RUN_ID`. |
 | `readiness` | `deployments` checked in `apps` after the Application is `Synced`/`Healthy`. |

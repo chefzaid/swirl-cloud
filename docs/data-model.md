@@ -28,6 +28,7 @@ flowchart LR
 | `secret/infra/gitlab` | `root_password`, runner, retention and `sonar_discovery_api_token` tokens | GitLab bootstrap, runner, retention and discovery jobs |
 | `secret/infra/application-redis` | Platform Redis administrator password | Platform only; never applications |
 | `secret/infra/smtp` | Platform mail relay: `enabled`, host, port, TLS mode, login, sender and alert recipients; seeded with mail off ([guide](guides/platform-mail.md)) | `platform-mail` Secrets in `infra` and `corp`, Alertmanager's rendered configuration, the outage watch Worker's secret |
+| `secret/apps/<app>/postgres-admin` | The application's PostgreSQL provisioning login (`username` `<app>_provisioner`, `password`): may create databases and roles and manage only its own | The application's database setup Job ([provisioning login](guides/application-onboarding.md#postgresql-provisioning-login)) |
 | `secret/apps/<app>/owner` | The GitLab project holding the application name (`gitlab_project`, `gitlab_project_path`), written at its first onboarding | Onboarding only: another project's onboarding under that name is refused |
 | `secret/apps/<app>/registry` | Verified `read_registry`/`read_repository` deploy token and the GitLab project that wrote it | Application pulls and Argo CD repository credentials |
 | `secret/apps/<app>/<env>/{database,redis,kafka}` | Environment-scoped data credentials | Environment secret store (`kubernetes-<env>` auth mount) |

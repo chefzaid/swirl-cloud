@@ -12,6 +12,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlparse, urlencode
@@ -94,7 +95,7 @@ def load_json(path):
 def validate_contract(root):
     contract = load_json(local_path(root, CONTRACT))
     allowed = {"version", "application", "inputs", "files", "replacements", "registry",
-               "vault", "keycloak", "dns", "bootstrap", "pipeline", "readiness", "deployment"}
+               "vault", "keycloak", "dns", "bootstrap", "postgres", "pipeline", "readiness", "deployment"}
     if contract.get("version") not in (1, 2) or set(contract) - allowed:
         raise OnboardingError("Unsupported onboarding contract version or fields")
     if contract["version"] == 2:
@@ -102,6 +103,16 @@ def validate_contract(root):
         validate_declaration(contract)
     elif "deployment" in contract:
         raise OnboardingError("Multiple deployment environments require contract version 2")
+    postgres = contract.get("postgres")
+    if postgres is not None:
+        # The application creates its own database and role; it asks only for a
+        # login that may do so (scripts/provision-postgres-login.py).
+        if contract["version"] != 1:
+            raise OnboardingError("postgres is for version 1; version 2 environments get their database from the inventory")
+        roles = postgres.get("adoptRoles", []) if isinstance(postgres, dict) else None
+        if (not isinstance(postgres, dict) or set(postgres) - {"adoptRoles"} or not isinstance(roles, list)
+                or not all(isinstance(role, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) for role in roles)):
+            raise OnboardingError("postgres may only list adoptRoles, the application's existing PostgreSQL roles")
     app_path = contract.get("application")
     if app_path not in ("infra/argocd/application.yaml", "argocd/application.yaml"):
         raise OnboardingError("Declare one supported Argo CD Application path")
@@ -637,6 +648,17 @@ class Onboarding:
     def bootstrap_resources(self, root, contract, application=None):
         return bootstrap_resources(root, contract, application)
 
+    def postgres_login(self, name, roles):
+        """The application's PostgreSQL provisioning login, after its name is
+        claimed and before its setup Job first runs."""
+        command = [sys.executable, str(Path(__file__).resolve().parents[1] / "provision-postgres-login.py"),
+                   "--application", name, *(argument for role in roles for argument in ("--adopt-role", role))]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        if result.returncode:
+            raise OnboardingError("The PostgreSQL provisioning login failed: "
+                                  + (result.stderr.strip().splitlines() or ["unknown error"])[-1][:300])
+        print(result.stdout.strip(), flush=True)
+
     def check_name_claim(self, name, context, project):
         """Refuse an application name whose Argo CD Application, bare or for any
         registered environment, deploys another repository."""
@@ -877,6 +899,8 @@ class Onboarding:
             services = self.environments.services(secrets) if self.environments else Services(self.api, self.kubectl, context, secrets)
             services.preflight(resolved, checkout.root)
             services.claim_name()
+            if contract.get("postgres") is not None:
+                self.postgres_login(context["APPLICATION_NAME"], contract["postgres"].get("adoptRoles", []))
             project_id = project["id"]
             previous_builds = project.get("builds_access_level", "enabled")
             self.api.call("PUT", f"projects/{project_id}", {"builds_access_level": "enabled"})
