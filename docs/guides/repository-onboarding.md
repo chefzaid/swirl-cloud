@@ -107,7 +107,7 @@ sources are unsupported.
 | Credential | Scope and handling |
 |---|---|
 | GitHub PAT | Encrypted Actions secret `REPOSITORY_SYNC_ADMIN_TOKEN` and GitLab webhook Authorization header; rerun with a replacement before expiry. |
-| GitLab sync project token | `write_repository` and `self_rotate`; the monthly GitHub workflow rotates it near expiry. |
+| GitLab sync user and token | The user `<repository>-sync`: Maintainer of its project and Guest of the top-level group, so pipelines of synced pushes pull base images through the group's Dependency Proxy (which refuses project bots, and GitLab refuses to add a project bot to a group); its mail is off. Its personal token has `write_repository` and `self_rotate`; the monthly GitHub workflow rotates it near expiry. A project bot's sync token from before is revoked at the next run. |
 | GitLab setup administrator token | Issued locally through `gitlab-rails` and revoked on exit. An explicit `GITLAB_ADMIN_TOKEN` with `api` scope is accepted and kept. |
 | App registry deploy token | `read_registry` and `read_repository` at the app-declared Vault path; valid credentials are reused. |
 | Argo CD repository access | ExternalSecret `infra/repository-<hash>` projects the registry/repository credential from Vault; nothing goes into Git. |

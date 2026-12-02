@@ -57,6 +57,10 @@ source "$GITLAB_TOKEN_LIBRARY"
 # Install cleanup before acquiring credentials, including on prompt failure.
 work_dir="$(mktemp -d "/tmp/$REPOSITORY_NAME-repository-sync.XXXXXX")"
 cleanup() {
+  # A setup token for the sync user that an error left behind.
+  if [[ -n "${impersonation_id:-}" ]]; then
+    gitlab_api DELETE "users/$sync_user_id/impersonation_tokens/$impersonation_id" >/dev/null 2>&1 || true
+  fi
   rm -r -- "$work_dir"
   gitlab_revoke_ephemeral_admin_token
   unset GITHUB_ADMIN_TOKEN sync_token 2>/dev/null || true
@@ -183,7 +187,74 @@ put_github_variable GITLAB_REPOSITORY "$GITLAB_URL/$GITLAB_PROJECT_PATH.git"
 put_github_variable REPOSITORY_SYNC_EMAIL "$repository_sync_email"
 info "Configured repository-specific GitLab connection variables in GitHub Actions"
 
-gitlab_api GET "projects/$project_id/access_tokens?per_page=100" > "$work_dir/gitlab-access-tokens.json"
+# The sync runs as an ordinary GitLab user, Maintainer of this project like the
+# project bot it replaces and Guest of the project's top-level group: GitLab
+# refuses to add a project bot to a group, and the group's Dependency Proxy
+# answers only group members, so a bot's pipelines pulled their base images
+# from Docker Hub anonymously and failed at its rate limit.
+sync_username="${SYNC_USERNAME:-$REPOSITORY_NAME-sync}"
+sync_user_name="$REPOSITORY_NAME repository sync"
+[[ "$sync_username" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$ ]] || fail "SYNC_USERNAME is not a GitLab username"
+gitlab_api GET "users?username=$(jq -rn --arg value "$sync_username" '$value|@uri')" > "$work_dir/sync-user.json"
+sync_user_id="$(jq -r '.[0].id // empty' "$work_dir/sync-user.json")"
+if [[ -n "$sync_user_id" ]]; then
+  # Never take over someone's account that happens to have the name.
+  jq -e --arg name "$sync_user_name" '.[0].name == $name and (.[0].bot // false) == false' \
+    "$work_dir/sync-user.json" >/dev/null || fail "GitLab user $sync_username exists but is not this repository's sync user"
+else
+  info "Creating the GitLab repository-sync user $sync_username"
+  sync_user_id="$(gitlab_api POST users \
+    --form-string "username=$sync_username" \
+    --form-string "name=$sync_user_name" \
+    --form-string "email=${repository_sync_email/@/+$REPOSITORY_NAME@}" \
+    --form-string 'force_random_password=true' \
+    --form-string 'skip_confirmation=true' \
+    --form-string 'projects_limit=0' \
+    --form-string 'can_create_group=false' | jq -er '.id')"
+fi
+
+ensure_membership() {
+  local scope="$1" level="$2" status
+  status="$(curl --config "$gitlab_config" --request GET --output "$work_dir/membership.json" \
+    --write-out '%{http_code}' "$GITLAB_API_BASE_URL/api/v4/$scope/members/$sync_user_id")"
+  case "$status" in
+    200)
+      [[ "$(jq -r '.access_level' "$work_dir/membership.json")" == "$level" ]] ||
+        gitlab_api PUT "$scope/members/$sync_user_id" --form-string "access_level=$level" >/dev/null
+      ;;
+    404)
+      gitlab_api POST "$scope/members" --form-string "user_id=$sync_user_id" \
+        --form-string "access_level=$level" >/dev/null
+      ;;
+    *) fail "GitLab returned HTTP $status while reading a membership of $sync_username" ;;
+  esac
+}
+ensure_membership "projects/$project_id" 40
+if [[ "$(jq -r '.namespace.kind // empty' "$work_dir/project.json")" == group ]]; then
+  top_group="$(jq -er '.namespace.full_path' "$work_dir/project.json")"
+  ensure_membership "groups/$(jq -rn --arg value "${top_group%%/*}" '$value|@uri')" 10
+fi
+
+# A bot gets no mail; this user would get every failed pipeline of a synced
+# push. Only the user may change its notification level, so a token that acts
+# as it does so and is revoked at once.
+gitlab_api POST "users/$sync_user_id/impersonation_tokens" \
+  --form-string 'name=repository-sync-setup' \
+  --form-string "expires_at=$(date -u -d '+1 day' +%F)" \
+  --form-string 'scopes[]=api' > "$work_dir/impersonation.json"
+impersonation_id="$(jq -er '.id' "$work_dir/impersonation.json")"
+printf 'silent\nshow-error\nheader = "PRIVATE-TOKEN: %s"\n' "$(jq -er '.token' "$work_dir/impersonation.json")" \
+  > "$work_dir/sync-user-curl.conf"
+rm -- "$work_dir/impersonation.json"
+curl --config "$work_dir/sync-user-curl.conf" --fail-with-body --request PUT \
+  "$GITLAB_API_BASE_URL/api/v4/notification_settings" --form-string 'level=disabled' >/dev/null
+gitlab_api DELETE "users/$sync_user_id/impersonation_tokens/$impersonation_id" >/dev/null
+impersonation_id=""
+rm -- "$work_dir/sync-user-curl.conf"
+
+gitlab_api GET "personal_access_tokens?user_id=$sync_user_id&state=active&per_page=100" > "$work_dir/gitlab-access-tokens.json"
+# Project bot tokens from before sync users; they go when the user's token is issued.
+gitlab_api GET "projects/$project_id/access_tokens?per_page=100" > "$work_dir/gitlab-bot-tokens.json"
 rotation_date="$(date -u -d "+$SYNC_TOKEN_ROTATION_DAYS days" +%F)"
 managed_token_id="$(jq -r --arg name "$SYNC_TOKEN_NAME" --arg rotation_date "$rotation_date" '
   .[]
@@ -205,15 +276,26 @@ if [[ "$ROTATE_SYNC_TOKEN" == "true" || -z "$managed_token_id" ||
   )
   for old_token_id in "${old_token_ids[@]}"; do
     info "Revoking superseded GitLab repository-sync token $old_token_id"
-    gitlab_api DELETE "projects/$project_id/access_tokens/$old_token_id" >/dev/null
+    gitlab_api DELETE "personal_access_tokens/$old_token_id" >/dev/null
+  done
+  mapfile -t bot_token_ids < <(
+    jq -r --arg name "$SYNC_TOKEN_NAME" '.[] | select(.name == $name and .active == true and .revoked == false) | .id' \
+      "$work_dir/gitlab-bot-tokens.json"
+  )
+  for bot_token_id in "${bot_token_ids[@]}"; do
+    info "Revoking the project bot's repository-sync token $bot_token_id"
+    gitlab_api DELETE "projects/$project_id/access_tokens/$bot_token_id" >/dev/null
   done
 
   token_expires_at="$(date -u -d "+$SYNC_TOKEN_LIFETIME_DAYS days" +%F)"
   info "Creating a least-privilege GitLab repository-sync token"
-  gitlab_api POST "projects/$project_id/access_tokens"     --form-string "name=$SYNC_TOKEN_NAME"     --form-string "expires_at=$token_expires_at"     --form-string 'access_level=40'     --form-string 'scopes[]=write_repository'     --form-string 'scopes[]=self_rotate'     > "$work_dir/gitlab-sync-token.json"
+  gitlab_api POST "users/$sync_user_id/personal_access_tokens" \
+    --form-string "name=$SYNC_TOKEN_NAME" \
+    --form-string "expires_at=$token_expires_at" \
+    --form-string 'scopes[]=write_repository' \
+    --form-string 'scopes[]=self_rotate' \
+    > "$work_dir/gitlab-sync-token.json"
   sync_token="$(jq -er '.token' "$work_dir/gitlab-sync-token.json")"
-  sync_user_id="$(jq -er '.user_id' "$work_dir/gitlab-sync-token.json")"
-  sync_username="$(gitlab_api GET "users/$sync_user_id" | jq -er '.username')"
 
   github_key_id="$(jq -er '.key_id' "$work_dir/github-public-key.json")"
   github_public_key="$(jq -er '.key' "$work_dir/github-public-key.json")"

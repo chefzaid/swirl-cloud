@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """configure-repository-sync.sh against a fake GitLab and GitHub, with the real
-curl and libsodium: the first run creates a least-privilege project token,
-stores it (and the GitHub token) as sealed GitHub Actions secrets that open to
+curl and libsodium: the first run creates the repository's sync user (an
+ordinary user, Maintainer of the project and Guest of its top-level group, so
+its pipelines may pull through the group's Dependency Proxy, which refuses
+project bots; its mail is off) and a least-privilege token for it, stores that
+(and the GitHub token) as sealed GitHub Actions secrets that open to
 the exact values, creates the dispatch webhook with its Authorization header,
 starts the first reconciliation and sets GitLab's default branch; a rerun keeps
 a current token and updates the variables and webhook in place; a rotation
-revokes the old token first; a cancelled sync run is retried and a failed one
+revokes the old token first; a project bot's token from before is revoked
+when the user's is issued, and an account of that name that is not the sync
+user is refused; a cancelled sync run is retried and a failed one
 stops the run. No token ever reaches curl's arguments, and the temporary
 directory with the curl configurations is removed."""
 import base64
@@ -29,6 +34,7 @@ SODIUM = ctypes.util.find_library("sodium")
 GITHUB_TOKEN = "github_pat_SECRET-gh"
 GITLAB_TOKEN = "glpat-SECRET-admin"
 SYNC_TOKEN = "glpat-SECRET-sync"
+SETUP_TOKEN = "glpat-SECRET-impersonation"
 
 
 def keypair():
@@ -90,36 +96,59 @@ class Fake(BaseHTTPRequestHandler):
         data = self.fields(self.body())
         state["requests"].append((self.command, path, data))
         if path.startswith("/api/v4/"):
+            if path == "/api/v4/notification_settings" and self.headers.get("PRIVATE-TOKEN") == SETUP_TOKEN:
+                state["notifications"] = data["level"]
+                return self.reply(200, {"level": data["level"]})
             if self.headers.get("PRIVATE-TOKEN") != GITLAB_TOKEN:
                 return self.reply(401)
-            return self.gitlab(state, self.command, path[len("/api/v4/"):], data)
+            return self.gitlab(state, self.command, path[len("/api/v4/"):], query, data)
         if self.headers.get("Authorization") != f"Bearer {GITHUB_TOKEN}":
             return self.reply(401)
         return self.github(state, self.command, path[len("/gh/"):], query, data)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
 
-    def gitlab(self, state, method, path, data):
+    def gitlab(self, state, method, path, query, data):
         if path == "projects/group%2Fapp" and method == "GET":
-            return self.reply(200, {"id": 7})
+            return self.reply(200, {"id": 7, "namespace": {"kind": "group", "full_path": "group/sub"}})
         if path == "projects/7" and method == "PUT":
             state["default_branch"] = data["default_branch"]
             return self.reply(200, {})
-        if path == "projects/7/access_tokens" and method == "GET":
-            return self.reply(200, state["tokens"])
-        if path == "projects/7/access_tokens" and method == "POST":
+        if path == "users" and method == "GET":
+            return self.reply(200, [user for user in state["users"] if user["username"] == query["username"][0]])
+        if path == "users" and method == "POST":
+            user = {"id": 55, "username": data["username"], "name": data["name"], "bot": False, "fields": data}
+            state["users"].append(user)
+            return self.reply(201, user)
+        for scope in ("projects/7", "groups/group"):
+            if path == f"{scope}/members/55" and method == "GET":
+                return self.reply(200, {"access_level": state["members"][scope]}) if scope in state["members"] else self.reply(404)
+            if path in (f"{scope}/members", f"{scope}/members/55") and method in ("POST", "PUT"):
+                state["members"][scope] = int(data["access_level"])
+                return self.reply(201, {})
+        if path == "users/55/impersonation_tokens" and method == "POST":
+            assert data["scopes[]"] == ["api"]
+            state["setup_tokens"] += 1
+            return self.reply(201, {"id": 3, "token": SETUP_TOKEN})
+        if path == "users/55/impersonation_tokens/3" and method == "DELETE":
+            state["setup_tokens"] -= 1
+            return self.reply(204)
+        if path == "personal_access_tokens" and method == "GET":
+            assert query["user_id"] == ["55"] and query["state"] == ["active"]
+            return self.reply(200, [token for token in state["tokens"] if token["active"]])
+        if path == "users/55/personal_access_tokens" and method == "POST":
             token = {"id": 100 + len(state["tokens"]), "name": data["name"], "active": True, "revoked": False,
-                     "scopes": data["scopes[]"], "expires_at": data["expires_at"], "access_level": data["access_level"],
-                     "user_id": 55}
+                     "scopes": data["scopes[]"], "expires_at": data["expires_at"], "user_id": 55}
             state["tokens"].append(token)
             return self.reply(201, dict(token, token=SYNC_TOKEN))
-        if path.startswith("projects/7/access_tokens/") and method == "DELETE":
-            for token in state["tokens"]:
-                if str(token["id"]) == path.rsplit("/", 1)[1]:
-                    token.update(active=False, revoked=True)
-            return self.reply(204)
-        if path == "users/55":
-            return self.reply(200, {"username": "project_7_bot"})
+        for prefix, tokens in (("personal_access_tokens/", state["tokens"]), ("projects/7/access_tokens/", state["bot_tokens"])):
+            if path.startswith(prefix) and method == "DELETE":
+                for token in tokens:
+                    if str(token["id"]) == path.rsplit("/", 1)[1]:
+                        token.update(active=False, revoked=True)
+                return self.reply(204)
+        if path == "projects/7/access_tokens" and method == "GET":
+            return self.reply(200, state["bot_tokens"])
         if path == "projects/7/hooks" and method == "GET":
             return self.reply(200, list(state["hooks"].values()))
         if path == "projects/7/hooks" and method == "POST":
@@ -190,7 +219,8 @@ class RepositorySync(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         public, secret = keypair()
         self.secret_key = secret
-        self.server.state = {"requests": [], "tokens": [], "secrets": {}, "variables": {}, "patched": [], "hooks": {},
+        self.server.state = {"requests": [], "tokens": [], "bot_tokens": [], "users": [], "members": {}, "setup_tokens": 0,
+                             "secrets": {}, "variables": {}, "patched": [], "hooks": {},
                              "runs": [{"id": 400, "conclusion": "success"}], "conclusions": [], "public": public}
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -222,7 +252,7 @@ class RepositorySync(unittest.TestCase):
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         self.assertEqual(list(Path("/tmp").glob(f"{self.name}-repository-sync.*")), [], "the work directory is left behind")
         argv = (self.directory / "argv").read_text() if (self.directory / "argv").exists() else ""
-        for token in (GITHUB_TOKEN, GITLAB_TOKEN, SYNC_TOKEN):
+        for token in (GITHUB_TOKEN, GITLAB_TOKEN, SYNC_TOKEN, SETUP_TOKEN):
             self.assertFalse(token in argv, f"{token} reached curl's arguments")
         return result
 
@@ -232,17 +262,26 @@ class RepositorySync(unittest.TestCase):
     def writes(self, method, prefix):
         return [request for request in self.state["requests"] if request[0] == method and request[1].startswith(prefix)]
 
+    def created_users(self):
+        return [request for request in self.state["requests"] if request[:2] == ("POST", "/api/v4/users")]
+
     def test_first_run_then_rerun_then_rotation(self):
         self.state["conclusions"] = ["success"]
         result = self.run_sync()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        created = self.writes("POST", "/api/v4/projects/7/access_tokens")
+        # An ordinary user, not a project bot: Maintainer of the project, Guest of
+        # its top-level group (whose Dependency Proxy answers members only), no mail.
+        [user] = self.state["users"]
+        self.assertEqual((user["username"], user["name"], user["fields"]["email"], user["fields"]["projects_limit"]),
+                         (f"{self.name}-sync", f"{self.name} repository sync", f"repository-sync+{self.name}@example.test", "0"))
+        self.assertEqual(self.state["members"], {"projects/7": 40, "groups/group": 10})
+        self.assertEqual((self.state["notifications"], self.state["setup_tokens"]), ("disabled", 0))
+        created = self.writes("POST", "/api/v4/users/55/personal_access_tokens")
         self.assertEqual(len(created), 1)
         fields = created[0][2]
-        self.assertEqual((fields["name"], fields["access_level"], fields["scopes[]"]),
-                         ("github-actions-sync", "40", ["write_repository", "self_rotate"]))
+        self.assertEqual((fields["name"], fields["scopes[]"]), ("github-actions-sync", ["write_repository", "self_rotate"]))
         self.assertEqual(self.opened("GITLAB_SYNC_TOKEN"), SYNC_TOKEN)
-        self.assertEqual(self.opened("GITLAB_SYNC_USERNAME"), "project_7_bot")
+        self.assertEqual(self.opened("GITLAB_SYNC_USERNAME"), f"{self.name}-sync")
         self.assertEqual(self.opened("REPOSITORY_SYNC_ADMIN_TOKEN"), GITHUB_TOKEN)
         self.assertEqual(self.state["variables"], {
             "GITLAB_API_URL": "https://gitlab.example.test/api/v4", "GITLAB_HOST": "gitlab.example.test",
@@ -266,7 +305,8 @@ class RepositorySync(unittest.TestCase):
         result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false", TEST_REPOSITORY_SYNC_WEBHOOK="true")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("token and GitHub Actions secrets are current", result.stdout)
-        self.assertEqual(self.writes("POST", "/api/v4/projects/7/access_tokens") + self.writes("DELETE", "/api/v4"), [])
+        self.assertEqual(self.created_users() + self.writes("DELETE", "/api/v4/personal_access_tokens")
+                         + self.writes("POST", "/api/v4/projects/7/members") + self.writes("POST", "/api/v4/groups"), [])
         self.assertEqual(sorted(self.state["patched"]), sorted(self.state["variables"]))
         self.assertEqual(self.writes("POST", "/api/v4/projects/7/hooks"), self.writes("POST", "/api/v4/projects/7/hooks/9/test"))
         self.assertEqual(len(self.writes("PUT", "/api/v4/projects/7/hooks/9")), 4)
@@ -278,26 +318,53 @@ class RepositorySync(unittest.TestCase):
         self.state["requests"].clear()
         result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false", ROTATE_SYNC_TOKEN="true")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        order = [(method, path) for method, path, _ in self.state["requests"] if "/access_tokens" in path and method != "GET"]
-        self.assertEqual(order, [("DELETE", "/api/v4/projects/7/access_tokens/100"), ("POST", "/api/v4/projects/7/access_tokens")])
+        order = [(method, path) for method, path, _ in self.state["requests"] if "access_tokens" in path and method != "GET"]
+        self.assertEqual(order, [("DELETE", "/api/v4/personal_access_tokens/100"), ("POST", "/api/v4/users/55/personal_access_tokens")])
         self.assertEqual([token["revoked"] for token in self.state["tokens"]], [True, False])
 
+    def sync_user(self):
+        self.state["users"] = [{"id": 55, "username": f"{self.name}-sync", "name": f"{self.name} repository sync", "bot": False}]
+        self.state["members"] = {"projects/7": 40, "groups/group": 10}
+
     def test_a_missing_secret_replaces_the_token(self):
+        self.sync_user()
         self.state["tokens"] = [{"id": 1, "name": "github-actions-sync", "active": True, "revoked": False, "user_id": 55,
                                  "scopes": ["write_repository", "self_rotate"], "expires_at": "2999-01-01"}]
         self.state["secrets"] = {"GITLAB_SYNC_USERNAME": "x", "REPOSITORY_SYNC_ADMIN_TOKEN": "x"}
         result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(len(self.writes("DELETE", "/api/v4/projects/7/access_tokens/1")), 1)
+        self.assertEqual(len(self.writes("DELETE", "/api/v4/personal_access_tokens/1")), 1)
+        self.assertEqual(self.created_users(), [])
         self.assertEqual(self.opened("GITLAB_SYNC_TOKEN"), SYNC_TOKEN)
 
     def test_a_token_near_expiry_is_replaced(self):
+        self.sync_user()
         self.state["tokens"] = [{"id": 1, "name": "github-actions-sync", "active": True, "revoked": False, "user_id": 55,
                                  "scopes": ["write_repository", "self_rotate"], "expires_at": "2000-01-01"}]
         self.state["secrets"] = dict.fromkeys(("GITLAB_SYNC_USERNAME", "GITLAB_SYNC_TOKEN", "REPOSITORY_SYNC_ADMIN_TOKEN"), "x")
         result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(len(self.writes("POST", "/api/v4/projects/7/access_tokens")), 1)
+        self.assertEqual(len(self.writes("POST", "/api/v4/users/55/personal_access_tokens")), 1)
+
+    def test_a_project_bot_sync_moves_to_a_sync_user(self):
+        # Before sync users, a project bot's token synchronized the repository.
+        self.state["bot_tokens"] = [{"id": 1, "name": "github-actions-sync", "active": True, "revoked": False, "user_id": 20,
+                                     "scopes": ["write_repository", "self_rotate"], "expires_at": "2999-01-01"}]
+        self.state["secrets"] = dict.fromkeys(("GITLAB_SYNC_USERNAME", "GITLAB_SYNC_TOKEN", "REPOSITORY_SYNC_ADMIN_TOKEN"), "x")
+        self.state["members"] = {"groups/group": 30}
+        result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        order = [(method, path) for method, path, _ in self.state["requests"] if "access_tokens" in path and method != "GET"]
+        self.assertEqual(order, [("DELETE", "/api/v4/projects/7/access_tokens/1"), ("POST", "/api/v4/users/55/personal_access_tokens")])
+        self.assertEqual(self.state["members"], {"projects/7": 40, "groups/group": 10})
+        self.assertEqual(self.opened("GITLAB_SYNC_USERNAME"), f"{self.name}-sync")
+
+    def test_someone_elses_account_of_that_name_is_not_used(self):
+        self.state["users"] = [{"id": 55, "username": f"{self.name}-sync", "name": "A person", "bot": False}]
+        result = self.run_sync(INITIALIZE_REPOSITORY_SYNC="false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not this repository's sync user", result.stderr)
+        self.assertEqual([request for request in self.state["requests"] if request[0] != "GET" and "/api/v4/" in request[1]], [])
 
     def test_a_cancelled_run_is_retried(self):
         self.state["conclusions"] = ["cancelled", "success"]
