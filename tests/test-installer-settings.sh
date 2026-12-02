@@ -46,7 +46,7 @@ output="$(case_run 'AUTO_APPROVE=true CONFIGURE_OFFSITE_BACKUPS= BACKUP_S3_ENDPO
     configure_backup_destination; echo "OFFSITE $CONFIGURE_OFFSITE_BACKUPS"')"
 [[ "$output" == *"WARN Backups will remain local"* && "$output" == *"OFFSITE false"* ]] || fail "Local-only backups: $output"
 
-output="$(case_run "$S3 configure_backup_destination; echo \"OFFSITE \$CONFIGURE_OFFSITE_BACKUPS \$BACKUP_STORAGE\"")"
+output="$(case_run "$S3; configure_backup_destination; echo \"OFFSITE \$CONFIGURE_OFFSITE_BACKUPS \$BACKUP_STORAGE\"")"
 [[ "$output" == "OFFSITE true s3" ]] || fail "S3 settings do not turn off-node backups on: $output"
 
 expect_error "must use HTTPS" "$S3 BACKUP_S3_ENDPOINT=http://s3.example.com; configure_backup_destination"
