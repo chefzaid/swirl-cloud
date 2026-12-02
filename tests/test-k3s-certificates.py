@@ -39,7 +39,12 @@ def certificate(directory, name, days, ca=False, chain_with=None):
 @unittest.skipUnless(shutil.which("node") and shutil.which("openssl"), "node and openssl are needed")
 class Check(unittest.TestCase):
     def run_check(self, base, textfile):
-        result = subprocess.run(["node", str(SCRIPT)], env=dict(os.environ, K3S_DATA_DIR=str(base), TEXTFILE_DIR=str(textfile),
+        # As the pod runs it: through the symlink a ConfigMap volume mounts.
+        mount = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (mount / "..data").mkdir()
+        (mount / "..data/check.mjs").write_text(SCRIPT.read_text())
+        (mount / "check.mjs").symlink_to("..data/check.mjs")
+        result = subprocess.run(["node", str(mount / "check.mjs")], env=dict(os.environ, K3S_DATA_DIR=str(base), TEXTFILE_DIR=str(textfile),
                                 CHECK_ONCE="true"), capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         output = textfile / "swirl_cloud_k3s_certificates.prom"
@@ -88,8 +93,12 @@ class Manifest(unittest.TestCase):
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["tolerations"], [{"operator": "Exists"}])
         mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
-        self.assertTrue(mounts["k3s"]["readOnly"])
-        self.assertEqual(next(v for v in pod["volumes"] if v["name"] == "k3s")["hostPath"]["path"], "/var/lib/rancher/k3s")
+        host = {v["name"]: v["hostPath"]["path"] for v in pod["volumes"] if "hostPath" in v}
+        # Only the certificate directories: never the datastore or the cluster token.
+        self.assertEqual({name: path for name, path in host.items() if path.startswith("/var/lib/rancher")},
+                         {"k3s-server-tls": "/var/lib/rancher/k3s/server/tls", "k3s-agent": "/var/lib/rancher/k3s/agent"})
+        self.assertTrue(mounts["k3s-server-tls"]["readOnly"] and mounts["k3s-agent"]["readOnly"])
+        self.assertEqual((mounts["k3s-server-tls"]["mountPath"], mounts["k3s-agent"]["mountPath"]), ("/k3s/server/tls", "/k3s/agent"))
         config = next(d for d in documents if d["kind"] == "ConfigMap")
         self.assertEqual(config["data"]["check.mjs"].strip(), "# swirl-cloud:file k3s-certificates.mjs")
         self.assertNotIn(".key", SCRIPT.read_text())  # it opens .crt files only

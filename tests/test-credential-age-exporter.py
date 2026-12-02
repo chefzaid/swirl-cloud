@@ -9,10 +9,13 @@ import json
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
+import urllib.request
 
 import yaml
 
@@ -67,6 +70,37 @@ class Exporter(unittest.TestCase):
                                 capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(0, result.returncode, result.stderr)
         return result, json.loads((directory / "calls.json").read_text())
+
+    def test_the_pod_command_serves_metrics_through_the_configmap_symlink(self):
+        # The pod runs node /opt/credential-age/exporter.mjs, a symlink into ..data/.
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (directory / "mock.mjs").write_text(MOCK)
+        (directory / "fixture.json").write_text(json.dumps(FIXTURE))
+        (directory / "token").write_text("sa-jwt\n")
+        (directory / "..data").mkdir()
+        (directory / "..data/exporter.mjs").write_text((ROOT / "k8s/files/credential-age-exporter.mjs").read_text())
+        (directory / "exporter.mjs").symlink_to("..data/exporter.mjs")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        env = {"PATH": "/usr/bin:/bin", "FIXTURE": str(directory / "fixture.json"), "RESULT": str(directory / "calls.json"),
+               "VAULT_ADDR": "http://vault:8200", "SERVICE_ACCOUNT_TOKEN": str(directory / "token"), "METRICS_PORT": str(port)}
+        process = subprocess.Popen([shutil.which("node"), "--import", str(directory / "mock.mjs"), str(directory / "exporter.mjs")],
+                                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as response:
+                        self.assertEqual(b"ok\n", response.read())
+                        break
+                except OSError:
+                    self.assertIsNone(process.poll(), "the exporter exited instead of serving")
+                    time.sleep(0.1)
+            else:
+                self.fail("the exporter did not serve /healthz")
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
 
     def metric(self, text, name, path=None):
         selector = re.escape(name) + (r'\{path="' + re.escape(path) + r'"\}' if path else "")

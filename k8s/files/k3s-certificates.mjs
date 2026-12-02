@@ -4,7 +4,8 @@
 // whose K3s runs for a year without a restart loses its API certificates.
 // Reads the leaf (first) certificate of each .crt file; never reads a key.
 import { X509Certificate } from "node:crypto";
-import { chmodSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const root = process.env.K3S_DATA_DIR || "/k3s";
 const textfile = process.env.TEXTFILE_DIR || "/textfile";
@@ -54,7 +55,9 @@ function write() {
   renameSync(temporary, output);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run as the pod's command. The ConfigMap mounts the script through a symlink and
+// Node names the module by its real path, so compare real paths.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   write();
   if (process.env.CHECK_ONCE !== "true") setInterval(write, Number(process.env.CHECK_INTERVAL_SECONDS || 3600) * 1000);
 }

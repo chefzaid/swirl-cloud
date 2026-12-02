@@ -69,8 +69,13 @@ spec:
             - name: script
               mountPath: /opt/k3s-certificates
               readOnly: true
-            - name: k3s
-              mountPath: /k3s
+            # Only the two directories it reads: not the datastore, the token or
+            # the rest of K3s's state.
+            - name: k3s-server-tls
+              mountPath: /k3s/server/tls
+              readOnly: true
+            - name: k3s-agent
+              mountPath: /k3s/agent
               readOnly: true
             - name: textfile
               mountPath: /textfile
@@ -78,9 +83,14 @@ spec:
         - name: script
           configMap:
             name: k3s-certificates
-        - name: k3s
+        # A worker has no server/tls: an empty one is created, and the check skips it.
+        - name: k3s-server-tls
           hostPath:
-            path: /var/lib/rancher/k3s
+            path: /var/lib/rancher/k3s/server/tls
+            type: DirectoryOrCreate
+        - name: k3s-agent
+          hostPath:
+            path: /var/lib/rancher/k3s/agent
             type: Directory
         - name: textfile
           hostPath:

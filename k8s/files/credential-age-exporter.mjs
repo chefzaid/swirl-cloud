@@ -5,8 +5,9 @@
 // KV secret was last written. There is no age limit, so no alert; Grafana and
 // ./install.sh --credential-age show the ages. Never reads or logs a value.
 import { createServer } from "node:http";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const vault = (process.env.VAULT_ADDR || "http://127.0.0.1:8200").replace(/\/$/, "");
 const mount = process.env.KV_MOUNT || "secret";
@@ -98,7 +99,9 @@ export async function refresh() {
 
 if (process.env.EXPORTER_ONCE === "true") {
   process.stdout.write(render(await refresh()));
-} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run as the pod's command. The ConfigMap mounts the script through a symlink and
+// Node names the module by its real path, so compare real paths.
+} else if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   createServer((request, response) => {
     if (request.url === "/healthz") return response.end("ok\n");
     if (request.url !== "/metrics") { response.statusCode = 404; return response.end(); }
