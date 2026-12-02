@@ -222,9 +222,11 @@ EOF
 }
 
 # node-exporter reads host metrics (such as the Lynis run) from here; the
-# directory exists on every node so the collector never errors.
+# directory exists on every node so the collector never errors. Both levels are
+# named: install -d gives a missing parent the installer's umask 077 (0700), which
+# node-exporter (UID 65534) cannot traverse, and a rerun repairs an existing one.
 configure_metrics_textfile_directory() {
-  sudo install -d -o root -g root -m 0755 /var/lib/node_exporter/textfile_collector
+  sudo install -d -o root -g root -m 0755 /var/lib/node_exporter /var/lib/node_exporter/textfile_collector
 }
 
 # Unattended upgrades never reboot. Export the pending-reboot flag so

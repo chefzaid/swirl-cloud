@@ -67,4 +67,10 @@ for unit in 'bad"unit' 'a/b' '../x' 'x y'; do
 done
 [[ "$(find "$METRICS_DIR" -name 'swirl_cloud_unit_*' | wc -l)" == 2 ]] || fail 'An unsafe unit name writes a metrics file'
 
+# node-exporter (UID 65534) traverses every level: the installer's umask 077 would
+# otherwise leave /var/lib/node_exporter 0700 and hide every textfile metric.
+calls="$(bash -c 'sudo() { printf "%s\n" "$*"; }; source "$1/lib/host-baseline.sh"; configure_metrics_textfile_directory' _ "$SCRIPT_DIR")"
+[[ "$calls" == "install -d -o root -g root -m 0755 /var/lib/node_exporter /var/lib/node_exporter/textfile_collector" ]] \
+  || fail "The textfile directory's parent is not made traversable: $calls"
+
 printf '[PASS] Host metrics scripts\n'
