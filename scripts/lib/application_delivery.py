@@ -90,15 +90,16 @@ class ApplicationDelivery:
 
     def foundation(self):
         """This project's runner namespace: the shared runner namespace's Pod Security
-        levels and ingress rules (only Prometheus connects), and a manager account
-        whose rights end at this namespace."""
+        levels, hostPath ban and ingress rules (only Prometheus connects), and a
+        manager account whose rights end at this namespace."""
         baseline = list(yaml.safe_load_all((ROOT / "k8s/platform/gitlab-runner.yaml").read_text()))
         rules = next(item for item in baseline if item["kind"] == "Role" and item["metadata"]["name"] == "gitlab-runner-manager")["rules"]
         shared = next(item for item in yaml.safe_load_all((ROOT / "k8s/base/security-baseline.yaml").read_text())
                       if item and item["kind"] == "Namespace" and item["metadata"]["name"] == NAMESPACE)
         namespace = resource("Namespace", self.namespace)
-        namespace["metadata"]["labels"].update({key: value for key, value in shared["metadata"]["labels"].items()
-                                                if key.startswith("pod-security.kubernetes.io/")})
+        namespace["metadata"]["labels"].update({key.replace("__PUBLIC_DOMAIN__", self.context["PUBLIC_DOMAIN"]): value
+                                                for key, value in shared["metadata"]["labels"].items()
+                                                if key.startswith(("pod-security.kubernetes.io/", "security.__PUBLIC_DOMAIN__/"))})
         prometheus = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
                       "podSelector": {"matchLabels": {"app": "prometheus"}}}
         rbac = "rbac.authorization.k8s.io/v1"

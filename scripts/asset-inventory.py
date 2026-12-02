@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL_SERVICES = ROOT / "docs/guides/external-services.md"
 OWNER, DATA_CLASS, CRITICALITY = "swirl-cloud.io/owner", "swirl-cloud.io/data-classification", "swirl-cloud.io/criticality"
 PLATFORM_NAMESPACES = {"infra", "kube-system", "longhorn-system", "host-agents", "gitlab-runners", "cnpg-system"}
+# Each version-2 project's runners (scripts/lib/application_delivery.py).
+PROJECT_RUNNERS = re.compile(r"gitlab-runners-[1-9][0-9]*")
 WORKLOAD_KINDS = "deployments,statefulsets,daemonsets,cronjobs"
 COLUMNS = {
     "servers": ["name", "roles", "cpu", "memory_gib", "architecture", "os", "kernel", "kubelet", "internal_ip",
@@ -54,8 +56,12 @@ def memory_gib(quantity):
     return f"{float(match[1]) * units.get(match[2] or '', 1) / 2 ** 30:.1f}"
 
 
+def platform_namespace(namespace):
+    return namespace in PLATFORM_NAMESPACES or bool(PROJECT_RUNNERS.fullmatch(namespace))
+
+
 def environment_criticality(namespace):
-    if namespace in PLATFORM_NAMESPACES or namespace in {"corp", "apps"} or namespace.endswith("-prod"):
+    if platform_namespace(namespace) or namespace in {"corp", "apps"} or namespace.endswith("-prod"):
         return "high"
     if namespace.endswith("-uat"):
         return "medium"
@@ -65,7 +71,7 @@ def environment_criticality(namespace):
 
 
 def classify(namespace, labels):
-    owner = labels.get(OWNER) or labels.get("app.kubernetes.io/part-of") or ("platform" if namespace in PLATFORM_NAMESPACES else "")
+    owner = labels.get(OWNER) or labels.get("app.kubernetes.io/part-of") or ("platform" if platform_namespace(namespace) else "")
     derived = environment_criticality(namespace)
     criticality = labels.get(CRITICALITY) or (f"{derived} (derived)" if derived else "")
     return owner or "not set", labels.get(DATA_CLASS) or "not set", criticality or "not set"

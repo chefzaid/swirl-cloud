@@ -89,6 +89,9 @@ class AssetInventoryTest(unittest.TestCase):
         self.assertEqual(("medium", "personal"), (rows["db"]["criticality"], rows["db"]["data_classification"]))
         self.assertEqual("2Gi", data["data_stores"][0]["capacity"])
         self.assertIn("TODO §37", data["staff_devices"])
+        # A version-2 project's own runner namespace is the platform's, like gitlab-runners.
+        self.assertEqual(("platform", "not set", "high (derived)"), inventory.classify("gitlab-runners-12", {}))
+        self.assertEqual(("not set", "not set", "not set"), inventory.classify("gitlab-runners-x", {}))
 
     def test_every_listed_outside_service_is_inventoried(self):
         guide = inventory.EXTERNAL_SERVICES.read_text()

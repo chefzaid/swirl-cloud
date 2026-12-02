@@ -625,6 +625,8 @@ class DeliveryBoundaryTests(unittest.TestCase):
         foundation = {(item["kind"], item["metadata"]["name"]): item for item in manager.foundation()}
         namespace = foundation[("Namespace", "gitlab-runners-7")]
         self.assertEqual("baseline", namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"])
+        # The shared runner namespace's hostPath ban (deny-hostpath-on-isolated-namespaces) holds here too.
+        self.assertEqual("true", namespace["metadata"]["labels"]["security.example.com/deny-hostpath"])
         self.assertNotIn("namespace", namespace["metadata"])
         self.assertEqual({"podSelector": {}, "policyTypes": ["Ingress"]}, foundation[("NetworkPolicy", "default-deny-ingress")]["spec"])
         self.assertEqual([{"kubernetes.io/metadata.name": "infra"}],
