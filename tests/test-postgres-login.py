@@ -129,8 +129,15 @@ class Main(unittest.TestCase):
                                     ("--application", "shop", "--environment", "int"))
         self.assertTrue(any("ALTER ROLE shop_int_provisioner LOGIN" in sql for _, sql in executed))
 
+    def test_a_role_not_created_yet_is_left_to_the_setup_job(self):
+        # A fresh installation: the application's Job creates the role, which the login then owns.
+        executed, written = self.run_main({})
+        self.assertEqual(["apps/shop/postgres-admin"], written)
+        self.assertFalse(any(sql.startswith("GRANT") for _, sql in executed))
+        self.assertTrue(any("CREATE ROLE shop_provisioner" in sql for _, sql in executed))
+
     def test_nothing_changes_for_an_elevated_role_or_login(self):
-        for rows in ({"shop_user": "shop_user:true"}, {"shop_user": ""},
+        for rows in ({"shop_user": "shop_user:true"},
                      {"shop_provisioner": "shop_provisioner:true", "shop_user": "shop_user:false"}):
             with self.subTest(rows=rows), self.assertRaises(ServiceError):
                 self.run_main(rows)

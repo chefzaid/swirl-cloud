@@ -134,6 +134,16 @@ spec:
         object.metadata.name == 'kibana-bootstrap-credentials' && size(variables.dataFrom) == 0 && size(variables.data) == 2 &&
         variables.data.all(d, !has(d.sourceRef) && d.remoteRef.key == 'infra/elasticsearch' &&
           has(d.remoteRef.property) && d.remoteRef.property in ['kibana_bootstrap_username', 'kibana_bootstrap_password'])
+    # Owner's decision (2026-11-20): Indezy's emails reuse the platform relay's
+    # Resend key (infra/smtp password) until applications get their own mail
+    # credentials (TODO.md, Needs Input, mail relay in the onboarding contract).
+    # Only Indezy's Argo CD Application, for that one property.
+    - name: indezyRelayKey
+      expression: >-
+        variables.tracking.startsWith('indezy:') && object.metadata.name == 'indezy-mail' &&
+        size(variables.dataFrom) == 0 && size(variables.data) == 1 &&
+        variables.data.all(d, !has(d.sourceRef) && d.remoteRef.key == 'infra/smtp' &&
+          has(d.remoteRef.property) && d.remoteRef.property == 'password')
   validations:
     - expression: >-
         variables.data.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend') &&
@@ -141,7 +151,7 @@ spec:
       message: "ExternalSecrets in apps may not route an entry to the platform store vault-backend"
       reason: Forbidden
     - expression: >-
-        !variables.onPlatformStore || variables.kibanaBootstrap ||
+        !variables.onPlatformStore || variables.kibanaBootstrap || variables.indezyRelayKey ||
         (variables.data.all(d, has(d.sourceRef) ||
            (has(d.remoteRef) && d.remoteRef.key.matches(variables.applicationPath) && !d.remoteRef.key.contains('..'))) &&
          variables.dataFrom.all(d, has(d.sourceRef) ||
@@ -151,7 +161,7 @@ spec:
         platform credentials under infra/ and searches across the store are refused
       reason: Forbidden
     - expression: >-
-        !variables.onPlatformStore || variables.kibanaBootstrap ||
+        !variables.onPlatformStore || variables.kibanaBootstrap || variables.indezyRelayKey ||
         (variables.owner.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$') &&
          variables.data.all(d, has(d.sourceRef) || d.remoteRef.key.startsWith('apps/' + variables.owner + '/')) &&
          variables.dataFrom.all(d, has(d.sourceRef) || d.extract.key.startsWith('apps/' + variables.owner + '/')))

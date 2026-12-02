@@ -134,6 +134,17 @@ class Policy(unittest.TestCase):
         extracted["spec"]["dataFrom"] = [{"extract": {"key": "infra/elasticsearch"}}]
         self.assertRefused(extracted, "application paths")
 
+    def test_indezy_reads_only_the_relay_key_by_the_owners_decision(self):
+        relay = [entry("infra/smtp", "password")]
+        self.assertAdmitted(external_secret(relay, name="indezy-mail", owner="indezy"))
+        self.assertRefused(external_secret(relay, name="indezy-mail", owner="shop"), "application paths")
+        self.assertRefused(external_secret(relay, name="indezy-mail", owner=None), "application paths")
+        self.assertRefused(external_secret(relay, name="indezy-relay", owner="indezy"), "application paths")
+        self.assertRefused(external_secret([entry("infra/smtp", "username")], name="indezy-mail", owner="indezy"), "application paths")
+        self.assertRefused(external_secret(relay + [entry("infra/postgres")], name="indezy-mail", owner="indezy"), "application paths")
+        self.assertRefused(external_secret(data_from=[{"extract": {"key": "infra/smtp"}}], name="indezy-mail", owner="indezy"),
+                           "application paths")
+
     def test_no_other_platform_external_secret_in_apps_reads_infra(self):
         for path in sorted((ROOT / "k8s").rglob("*.yaml")):
             if "templates" in path.parts or "charts" in path.parts:

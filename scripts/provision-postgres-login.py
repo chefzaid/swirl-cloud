@@ -114,13 +114,19 @@ def provide(api, data, application, adopt=(), environment=None):
     # from another application or environment): never take it over.
     if current and not Services._kv_get(api, path)[0]:
         raise ServiceError(f"{login} exists but {path} holds no credential for it; migrate it explicitly")
+    present = []
     for role in adopt:
         row = data.postgres(
             f"SELECT rolname || ':' || (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin "
             f"OR EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid OR (roleid = pg_roles.oid AND member <> "
             f"COALESCE((SELECT oid FROM pg_roles WHERE rolname = '{login}'), 0))))::text "
             f"FROM pg_roles WHERE rolname='{role}';\n", target, admin)
-        adoptable(row, role)
+        # A role not created yet (a fresh installation) is the setup Job's to
+        # create, and then the login's own: nothing to hand over.
+        if row:
+            adoptable(row, role)
+            present.append(role)
+    adopt = present
     value = data.credentials(api, path, {"username": login})
     data.postgres(login_sql(login, value["password"], bool(current)), target, admin)
     for role in adopt:
