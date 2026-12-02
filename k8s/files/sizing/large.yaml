@@ -14,6 +14,11 @@ values:
   trivy-operator:
     operator:
       scanJobsConcurrentLimit: 4
+    # With four concurrent scans the operator sat at 0.85-1 GiB and was OOM-killed
+    # about hourly at a 1 GiB limit (133 restarts, 2026-11-26 to 12-02).
+    resources:
+      requests: {memory: 1Gi}
+      limits: {memory: 4Gi}
 node:
   # The platform alone runs about 100 pods, so CI jobs found the node full at 110.
   kubeletMaxPods: 200
