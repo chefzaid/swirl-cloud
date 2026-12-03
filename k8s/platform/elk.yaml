@@ -251,7 +251,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: elasticsearch
-        image: docker.elastic.co/elasticsearch/elasticsearch-wolfi:9.5.6@sha256:592bd996ac90ef6386646821ae38970c31fb82c670b31b5f181520f82d27dd9b
+        image: docker.elastic.co/elasticsearch/elasticsearch-wolfi:9.5.7@sha256:02f74ba67d8f2a05243260245415bd7042e9ba188b20e39904e26a1eea307c0f
         ports:
         - containerPort: 9200
         - containerPort: 9300
@@ -1142,7 +1142,7 @@ spec:
           readOnly: true
       containers:
       - name: logstash
-        image: docker.elastic.co/logstash/logstash-wolfi:9.5.6@sha256:25d0d0f78d23cc7e7c359480bd91193ebca8ddf13140402ab6ad2df2fcd1f1f4
+        image: docker.elastic.co/logstash/logstash-wolfi:9.5.7@sha256:b83afd9e4e19c17bb21575bf222eac81f20596604dd0c4019d63e1c724a66451
         ports:
         - containerPort: 5000
           name: tcp-input
@@ -1388,7 +1388,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: kibana
-        image: docker.elastic.co/kibana/kibana-wolfi:9.5.6@sha256:fcc4fd28898aec394dc45c568ba811e34c132f5a0ebadfa8f8d1d412f55e00c3
+        image: docker.elastic.co/kibana/kibana-wolfi:9.5.7@sha256:ea5eae7784cd5b798b4543857fd8bff6d2a88b7c01d66f1bca006c0f183c3e8b
         args:
         - /usr/local/bin/kibana-docker
         - --xpack.cloud_connect.enabled=false
