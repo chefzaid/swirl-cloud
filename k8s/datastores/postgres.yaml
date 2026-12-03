@@ -86,6 +86,9 @@ spec:
       containers:
       - name: postgres
         image: docker.io/library/postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f
+        # pg_stat_statements (per-database statement time, TODO §46) loads only at
+        # server start; sizing profiles that replace these args keep it.
+        args: [postgres, -c, shared_preload_libraries=pg_stat_statements]
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -150,6 +153,8 @@ spec:
             memory: 1Gi
       - name: postgres-exporter
         image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1@sha256:ac5ec343104fae0e2d84a27bb8d69b38430a11910c5382cad85d478d2bab713e
+        # Statement time and calls per database and role; query text stays out of labels.
+        args: [--collector.stat_statements]
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -273,6 +278,10 @@ spec:
           ALTER SYSTEM SET log_parameter_max_length = 0;
           SELECT pg_reload_conf();
           SQL
+          # Statement statistics for the exporter, once the server loads the library.
+          if psql -X -qAt -c 'SHOW shared_preload_libraries' | grep -qw pg_stat_statements; then
+            psql -X -q --set=ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          fi
           psql -X -qAt -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('log_connections', 'log_disconnections', 'log_statement', 'log_min_duration_statement', 'log_parameter_max_length') ORDER BY name"
         resources:
           requests:

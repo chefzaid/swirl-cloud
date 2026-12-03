@@ -57,8 +57,11 @@ manifests:
       containers:
         postgres:
           # The image's command is "postgres"; these are its settings for about 8 GiB.
+          # The platform's and applications' pools peaked at 95 of the default 100
+          # connections (2026-12-03), so the server allows 200.
           args: [postgres, -c, shared_buffers=2GB, -c, effective_cache_size=6GB, -c, work_mem=16MB,
-                 -c, maintenance_work_mem=256MB]
+                 -c, maintenance_work_mem=256MB, -c, max_connections=200,
+                 -c, shared_preload_libraries=pg_stat_statements]
           resources:
             requests: {cpu: 500m, memory: 2Gi}
             limits: {cpu: "4", memory: 8Gi}
