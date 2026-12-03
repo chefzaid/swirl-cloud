@@ -166,10 +166,16 @@ class ApplicationClusterSafety(unittest.TestCase):
             return {"kind": "ExternalSecret", "metadata": {"name": "x", "annotations": annotations}, "spec": spec}
 
         def applies(obj):
-            return evaluate(Parser(policy["spec"]["matchConditions"][0]["expression"]).parse(), {"object": obj, "variables": {}})
+            return all(evaluate(Parser(condition["expression"]).parse(), {"object": obj, "variables": {}})
+                       for condition in policy["spec"]["matchConditions"])
 
         own = secret("apps/shop/prod/database", "apps/shop/registry")
         self.assertTrue(applies(own))
+        # A refused ExternalSecret can still be deleted: dropping its finalizer is never judged.
+        deleting = secret("infra/postgres")
+        deleting["metadata"]["deletionTimestamp"] = "2026-12-03T09:25:03Z"
+        self.assertTrue(applies(secret("infra/postgres")))
+        self.assertFalse(applies(deleting))
         self.assertTrue(admit(policy, own)[0])
         self.assertTrue(admit(policy, secret(data_from=[{"extract": {"key": "apps/shop/prod/redis"}}]))[0])
         self.assertTrue(admit(policy, secret("apps/shop-admin/prod/database", owner="shop-admin-prod"))[0])

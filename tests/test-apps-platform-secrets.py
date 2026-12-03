@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cel_subset import admit  # noqa: E402
+from cel_subset import admit, matches  # noqa: E402
 
 DOCUMENTS = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/vault.yaml").read_text()) if isinstance(d, dict)]
 
@@ -63,7 +63,9 @@ class Policy(unittest.TestCase):
         rule = POLICY["spec"]["matchConstraints"]["resourceRules"][0]
         self.assertEqual((rule["apiGroups"], rule["resources"], sorted(rule["operations"])),
                          (["external-secrets.io"], ["externalsecrets"], ["CREATE", "UPDATE"]))
-        self.assertNotIn("matchConditions", POLICY["spec"])  # whoever writes it, Argo CD included
+        # Whoever writes it, Argo CD included: the one condition skips only deletions.
+        self.assertEqual([{"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}],
+                         POLICY["spec"]["matchConditions"])
         store = find("ClusterSecretStore", "vault-backend")
         self.assertIn("apps", store["spec"]["conditions"][0]["namespaces"])
 
@@ -117,6 +119,16 @@ class Policy(unittest.TestCase):
         self.assertAdmitted(external_secret(data_from=[{"find": {"name": {"regexp": ".*"}}}], store=own))
         generated = {"generatorRef": {"apiVersion": "generators.external-secrets.io/v1alpha1", "kind": "Password", "name": "p"}}
         self.assertAdmitted(external_secret(data_from=[{"sourceRef": generated}]))
+
+    def test_a_refused_external_secret_can_still_be_deleted(self):
+        # External Secrets removes its finalizer with an UPDATE once deletion starts;
+        # refusing it left apps/kibana-bootstrap-credentials undeletable (2026-12-03).
+        refused = external_secret([entry("infra/postgres")])
+        self.assertTrue(matches(POLICY, refused))
+        self.assertRefused(refused, "application paths")
+        deleting = copy.deepcopy(refused)
+        deleting["metadata"]["deletionTimestamp"] = "2026-12-03T09:25:03Z"
+        self.assertFalse(matches(POLICY, deleting))
 
     def test_the_kibana_administrator_password_is_not_readable_from_apps(self):
         # Applications' Kibana saved objects are imported from infra; nothing in

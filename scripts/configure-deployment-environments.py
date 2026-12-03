@@ -583,7 +583,9 @@ def secret_boundary(context):
     return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
         "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["external-secrets.io"], "apiVersions": ["*"],
             "operations": ["CREATE", "UPDATE"], "resources": ["externalsecrets"]}]},
-        "matchConditions": [{"name": "environment-store", "expression": uses_store}],
+        # Deleting an ExternalSecret only drops its finalizer: never refused.
+        "matchConditions": [{"name": "environment-store", "expression": uses_store},
+                            {"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}],
         "variables": variables, "validations": validations}),
         object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
             "policyName": name, "validationActions": ["Deny"],

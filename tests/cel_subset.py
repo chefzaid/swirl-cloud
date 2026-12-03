@@ -240,6 +240,14 @@ def truth(value):
     return value
 
 
+def matches(policy, obj, old=None, request=None):
+    """Whether the policy applies at all: every matchCondition holds (admit
+    evaluates only the validations)."""
+    scope = {"object": obj, "oldObject": old, "request": request or {}, "variables": {}}
+    return all(truth(evaluate(Parser(condition["expression"]).parse(), scope))
+               for condition in policy["spec"].get("matchConditions", []))
+
+
 def admit(policy, obj, old=None, request=None):
     """(allowed, message): the policy's validations in order, as Kubernetes runs
     them with failurePolicy Fail (an evaluation error refuses)."""

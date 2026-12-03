@@ -108,6 +108,11 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["externalsecrets"]
+  # An ExternalSecret being deleted fetches nothing; External Secrets must still
+  # drop its finalizer, or a refused one could never be deleted.
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
   variables:
     - name: data
       expression: "has(object.spec.data) ? object.spec.data : []"
