@@ -228,9 +228,20 @@ Clone a generated dashboard before customizing it; managed objects are
 overwritten. Removed workloads keep their dashboards and logs under normal
 retention, and a returning application reuses its IDs.
 
-The sidecar has read-only workload access in managed namespaces and uses the
-Vault-backed `kibana-bootstrap-credentials` Secret. It cannot read app Secrets
-or change workloads.
+An application ships its own Kibana saved objects (dashboards, searches,
+visualizations, lens) as `.ndjson` keys of a ConfigMap labeled
+`swirl-cloud.io/kibana-saved-objects: "true"` in its namespace; it needs no Kibana
+credential. Discovery imports only objects whose ID is the Argo CD application's
+name or starts with `<name>-` (for example `indezy-logs`, or
+`swirl-demo-app-int-logs` in `apps-int`), never the platform's own or generated
+objects, and only from a ConfigMap Argo CD deployed. It reimports a changed
+ConfigMap within a minute; anything it left out is logged as `not imported`.
+Reference the platform's index pattern `kubernetes-container-logs` instead of
+shipping it.
+
+The sidecar has read-only workload and ConfigMap access in managed namespaces
+and uses the Vault-backed `kibana-bootstrap-credentials` Secret in `infra`. It
+cannot read app Secrets or change workloads.
 
 ```bash
 kubectl -n infra logs deployment/grafana -c application-discovery --tail=30

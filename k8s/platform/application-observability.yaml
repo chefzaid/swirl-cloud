@@ -10,7 +10,9 @@ rules:
     resources: [cronjobs, jobs]
     verbs: [list]
   - apiGroups: [""]
-    resources: [pods]
+    # ConfigMaps: an application's own Kibana saved objects, labelled
+    # swirl-cloud.io/kibana-saved-objects (see applicationSavedObjects below).
+    resources: [pods, configmaps]
     verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -191,6 +193,44 @@ data:
       };
     }
 
+    // An application ships its own Kibana saved objects as a ConfigMap with this
+    // label, so it needs no Kibana credential: discovery imports, with its own,
+    // only the objects named after the Argo CD application that deployed it.
+    export const SAVED_OBJECTS_LABEL = 'swirl-cloud.io/kibana-saved-objects';
+    const APPLICATION_OBJECT_TYPES = new Set(['dashboard', 'search', 'visualization', 'lens']);
+    // Saved objects the platform imports itself (observability-discovery.yaml) and
+    // the ones discovery generates: never an application's to overwrite.
+    export const PLATFORM_OBJECT_IDS = new Set([
+      'applications-namespace-logs', 'kubernetes-container-logs', 'kubernetes-events', 'lynis-audits',
+      'lynis-findings', 'lynis-findings-by-type', 'lynis-hardening-index-trend', 'lynis-security-audits',
+    ]);
+    const GENERATED_OBJECT = /^apps-[0-9a-f]{20}-logs/;
+
+    export function applicationSavedObjects(configMap) {
+      const { namespace, name, annotations = {} } = configMap.metadata;
+      // Argo CD writes this annotation itself when it applies the ConfigMap.
+      const tracking = /^([a-z0-9][a-z0-9-]*):\/ConfigMap:([^/]+)\/(.+)$/.exec(annotations['argocd.argoproj.io/tracking-id'] || '');
+      if (!tracking || tracking[2] !== namespace || tracking[3] !== name) {
+        return { owner: null, objects: [], skipped: ['not deployed by an Argo CD application'] };
+      }
+      const owner = tracking[1];
+      const objects = [];
+      const skipped = [];
+      for (const [key, text] of Object.entries(configMap.data || {})) {
+        if (!key.endsWith('.ndjson')) continue;
+        for (const line of text.split('\n')) {
+          if (!line.trim()) continue;
+          let object;
+          try { object = JSON.parse(line); } catch { skipped.push(`${key}: invalid JSON`); continue; }
+          const id = object?.id;
+          if (typeof id === 'string' && APPLICATION_OBJECT_TYPES.has(object.type) && (id === owner || id.startsWith(`${owner}-`))
+              && !PLATFORM_OBJECT_IDS.has(id) && !GENERATED_OBJECT.test(id)) objects.push(object);
+          else skipped.push(`${object?.type}/${id}`);
+        }
+      }
+      return { owner, objects, skipped };
+    }
+
     export function kibanaObjects(application) {
       const id = `${application.uid}-logs`;
       const indexReference = 'kibanaSavedObjectMeta.searchSourceJSON.index';
@@ -283,7 +323,7 @@ data:
         const items = [];
         let continuation = '';
         for (let page = 0; page < 1000; page++) {
-          const result = await this.call('GET', `${path}?limit=500&continue=${encodeURIComponent(continuation)}`);
+          const result = await this.call('GET', `${path}${path.includes('?') ? '&' : '?'}limit=500&continue=${encodeURIComponent(continuation)}`);
           if (!Array.isArray(result.items)) throw new Error(`Invalid workload list: ${path}`);
           const kind = result.kind?.replace(/List$/, '');
           if (!kind) throw new Error(`Missing workload kind: ${path}`);
@@ -354,6 +394,26 @@ data:
           await kibana.importObjects(objects);
           imported.set(application.uid, { fingerprint, at: now });
         } catch (error) { errors.push(`${application.name}: ${error.message}`); }
+      }
+      let configMaps = [];
+      try {
+        const selector = encodeURIComponent(`${SAVED_OBJECTS_LABEL}=true`);
+        configMaps = (await Promise.all(namespaces.map(namespace =>
+          kubernetes.list(`/api/v1/namespaces/${namespace}/configmaps?labelSelector=${selector}`)))).flat();
+      } catch (error) { errors.push(`saved objects: ${error.message}`); }
+      for (const configMap of configMaps) {
+        const where = `${configMap.metadata.namespace}/${configMap.metadata.name}`;
+        const { objects, skipped } = applicationSavedObjects(configMap);
+        if (skipped.length) errors.push(`${where}: not imported: ${skipped.join(', ')}`);
+        if (!objects.length) continue;
+        const key = `configmap:${where}`;
+        const fingerprint = hash(JSON.stringify(objects));
+        const previous = imported.get(key);
+        if (previous?.fingerprint === fingerprint && now - previous.at < 300000) continue;
+        try {
+          await kibana.importObjects(objects);
+          imported.set(key, { fingerprint, at: now });
+        } catch (error) { errors.push(`${where}: ${error.message}`); }
       }
       return { applications, errors };
     }
