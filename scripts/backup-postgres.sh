@@ -107,5 +107,12 @@ if [[ -n "${RESTIC_REPOSITORY:-}" ]]; then
   restic backup --tag swirl-cloud-postgres "$DUMP" "$DUMP.sha256"
   # The nightly run prunes; forgetting here only drops the references.
   restic forget --tag swirl-cloud-postgres --group-by host,tags --keep-last "$POSTGRES_DUMP_KEEP"
+  if [[ "${BACKUP_KEEP_LOCAL:-true}" == false ]]; then
+    # As for the nightly archives, the off-node copy is the backup and none stays
+    # on this server; a failed upload above leaves the dumps for a later run.
+    find "$DUMP_DIR" -maxdepth 1 -type f \( -name 'postgresql-*.sql.gz' -o -name 'postgresql-*.sql.gz.sha256' \) -delete
+    echo "Dumped the platform PostgreSQL off-node ($(basename "$DUMP")); no copy is kept on this server."
+    exit 0
+  fi
 fi
 echo "Dumped the platform PostgreSQL to $DUMP"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Guard the six-hourly PostgreSQL dump without a cluster: a complete dump is kept
-# root-only with its checksum and uploaded to the off-node repository, the
+# root-only with its checksum and uploaded to the off-node repository (and not
+# kept here when BACKUP_KEEP_LOCAL=false), the
 # credentials reach pg_dumpall on standard input only, an incomplete dump is
 # discarded, only the newest dumps are kept, a full disk stops the run before it
 # writes, and the timer gives a dump every six hours with the nightly archive.
@@ -67,6 +68,17 @@ grep -Fq "| stdin=postgres s3cr3t " "$LOG" || fail 'The credentials are not pass
 grep -q "^restic backup --tag swirl-cloud-postgres .*postgresql-.*\.sql\.gz .*\.sha256$" "$LOG" || fail 'The dump is not uploaded'
 grep -Fq "restic forget --tag swirl-cloud-postgres --group-by host,tags --keep-last 8" "$LOG" || fail 'Old uploads are not forgotten'
 ! grep -q 'restic prune' "$LOG" || fail 'The six-hourly dump prunes the repository'
+
+# With BACKUP_KEEP_LOCAL=false the off-node copy is the backup: none stays here.
+keep_local="$STATE/keep-local"
+mkdir -p "$keep_local"
+output="$(env PATH="$BIN:$PATH" EUID=0 BACKUP_ENVIRONMENT_FILE=/nonexistent BACKUP_DIR="$keep_local" BACKUP_KEEP_LOCAL=false \
+    RESTIC_REPOSITORY=s3:https://s3.example.com/backups bash "$STATE/backup-postgres.sh" 2>&1)" || fail "A dump without local copies fails: $output"
+[[ -z "$(find "$keep_local/postgres" -type f)" ]] || fail 'BACKUP_KEEP_LOCAL=false leaves a dump on this server'
+[[ "$output" == *"no copy is kept on this server"* ]] || fail "Unexpected result without local copies: $output"
+# Without an off-node repository the dump stays, whatever BACKUP_KEEP_LOCAL says.
+dump BACKUP_KEEP_LOCAL=false BACKUP_DIR="$keep_local" >/dev/null || fail 'A local-only dump fails'
+[[ "$(find "$keep_local/postgres" -name 'postgresql-*.sql.gz' | wc -l)" == 1 ]] || fail 'A dump with nowhere else to go is deleted'
 
 # Only the newest dumps are kept locally.
 for n in 1 2 3 4 5 6 7 8 9; do
