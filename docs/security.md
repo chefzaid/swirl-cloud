@@ -621,6 +621,14 @@ security updates: OpenSSL 3.0.22, Perl `5.36.0-7+deb12u4`, PCRE2 and `tzdata`.
 The PostgreSQL packages and glibc are unchanged, so no reindex is needed. It has
 not been rescanned: recheck these findings on the new digest before 2026-11-04.
 
+Rescan of 2026-12-03, from Trivy Operator's reports on the running digests: of the
+13 exceptions that expired on 2026-11-04, nine no longer match an open finding
+(the three Perl CVEs in both images, SQLite and libxml2 in DBGate 7.3.6, and
+Argo CD's Go `crypto/tls`, gone with v3.6) and are removed. Four remain, still
+without a Debian fix, and are renewed until 2027-03-03 on the grounds in the table
+above: zlib minizip, SQLite and libxml2 in `postgres:18.7-bookworm` (the `corp`
+instance), and zlib minizip in DBGate 7.3.6.
+
 ### Exposed-secret findings
 
 Triage of 2026-10-05. None is a usable credential; each is accepted until
