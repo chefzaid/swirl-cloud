@@ -118,21 +118,17 @@ class Policy(unittest.TestCase):
         generated = {"generatorRef": {"apiVersion": "generators.external-secrets.io/v1alpha1", "kind": "Password", "name": "p"}}
         self.assertAdmitted(external_secret(data_from=[{"sourceRef": generated}]))
 
-    def test_the_platforms_own_external_secret_in_apps_is_admitted_as_declared_only(self):
-        kibana = find("ExternalSecret", "kibana-bootstrap-credentials", "apps")
-        self.assertAdmitted(kibana)
-        widened = copy.deepcopy(kibana)
-        widened["spec"]["data"].append(entry("infra/postgres"))
-        self.assertRefused(widened, "application paths")
-        swapped = copy.deepcopy(kibana)
-        swapped["spec"]["data"][0]["remoteRef"] = {"key": "infra/elasticsearch", "property": "elastic_password"}
-        self.assertRefused(swapped, "application paths")
-        renamed = copy.deepcopy(kibana)
-        renamed["metadata"]["name"] = "shop-kibana"
-        self.assertRefused(renamed, "application paths")
-        extracted = copy.deepcopy(kibana)
-        extracted["spec"]["dataFrom"] = [{"extract": {"key": "infra/elasticsearch"}}]
-        self.assertRefused(extracted, "application paths")
+    def test_the_kibana_administrator_password_is_not_readable_from_apps(self):
+        # Applications' Kibana saved objects are imported from infra; nothing in
+        # apps may copy the kibana_admin account's password, under any name.
+        self.assertFalse([document for document in DOCUMENTS if document.get("kind") == "ExternalSecret"
+                          and document["metadata"].get("namespace") == "apps"])
+        for name in ("kibana-bootstrap-credentials", "shop-kibana"):
+            with self.subTest(name=name):
+                copied = external_secret([{"secretKey": "KIBANA_BOOTSTRAP_PASSWORD",
+                                           "remoteRef": {"key": "infra/elasticsearch", "property": "kibana_bootstrap_password"}}])
+                copied["metadata"]["name"] = name
+                self.assertRefused(copied, "application paths")
 
     def test_indezy_reads_only_the_relay_key_by_the_owners_decision(self):
         relay = [entry("infra/smtp", "password")]
