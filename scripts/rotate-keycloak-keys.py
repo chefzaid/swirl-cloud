@@ -110,6 +110,41 @@ def realm_components(realm):
     return realm_id, components
 
 
+def print_status(realm, components):
+    print(f"Realm {realm}:")
+    for c in sorted(components, key=lambda c: (c.get("providerId", ""), -int(first(c.get("config", {}), "priority", "0")))):
+        config = c.get("config", {})
+        state = "active" if first(config, "active", "true") == "true" else "passive"
+        managed = "" if kind(c) else "  (not managed here)"
+        print(f"  {c.get('name', ''):32} {c.get('providerId', ''):22} priority {first(config, 'priority', '0'):>6}  {state}{managed}")
+
+
+def rotate_realm(realm, realm_id, components, now, dry_run):
+    additions, passive = plan_rotation(components, realm_id, now.strftime("%Y%m%d"))
+    names = {c.get("name") for c in components}
+    if any(component["name"] in names for component in additions):
+        raise SystemExit(f"{realm}: keys were already rotated today; retire or wait until tomorrow.")
+    for component in additions:
+        print(f"{realm}: add {component['name']} (priority {component['config']['priority'][0]})")
+        if not dry_run:
+            kcadm("create", "components", "-r", realm, "-f", "-", stdin=json.dumps(component))
+    for component in passive:
+        print(f"{realm}: make {component.get('name', component['id'])} passive")
+        if not dry_run:
+            config = {**component.get("config", {}), "active": ["false"]}
+            kcadm("update", f"components/{component['id']}", "-r", realm, "-f", "-", stdin=json.dumps({**component, "config": config}))
+
+
+def retire_realm(realm, components, now, after_days, dry_run):
+    retire = plan_retirement(components, now, after_days)
+    if not retire:
+        print(f"{realm}: no passive key older than {after_days} days.")
+    for component in retire:
+        print(f"{realm}: delete {component.get('name', component['id'])}")
+        if not dry_run:
+            kcadm("delete", f"components/{component['id']}", "-r", realm)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("status", "rotate", "retire"))
@@ -124,34 +159,11 @@ def main():
     for realm in realms:
         realm_id, components = realm_components(realm)
         if args.command == "status":
-            print(f"Realm {realm}:")
-            for c in sorted(components, key=lambda c: (c.get("providerId", ""), -int(first(c.get("config", {}), "priority", "0")))):
-                config = c.get("config", {})
-                state = "active" if first(config, "active", "true") == "true" else "passive"
-                managed = "" if kind(c) else "  (not managed here)"
-                print(f"  {c.get('name', ''):32} {c.get('providerId', ''):22} priority {first(config, 'priority', '0'):>6}  {state}{managed}")
+            print_status(realm, components)
         elif args.command == "rotate":
-            additions, passive = plan_rotation(components, realm_id, now.strftime("%Y%m%d"))
-            names = {c.get("name") for c in components}
-            if any(component["name"] in names for component in additions):
-                raise SystemExit(f"{realm}: keys were already rotated today; retire or wait until tomorrow.")
-            for component in additions:
-                print(f"{realm}: add {component['name']} (priority {component['config']['priority'][0]})")
-                if not args.dry_run:
-                    kcadm("create", "components", "-r", realm, "-f", "-", stdin=json.dumps(component))
-            for component in passive:
-                print(f"{realm}: make {component.get('name', component['id'])} passive")
-                if not args.dry_run:
-                    config = {**component.get("config", {}), "active": ["false"]}
-                    kcadm("update", f"components/{component['id']}", "-r", realm, "-f", "-", stdin=json.dumps({**component, "config": config}))
+            rotate_realm(realm, realm_id, components, now, args.dry_run)
         else:
-            retire = plan_retirement(components, now, args.after_days)
-            if not retire:
-                print(f"{realm}: no passive key older than {args.after_days} days.")
-            for component in retire:
-                print(f"{realm}: delete {component.get('name', component['id'])}")
-                if not args.dry_run:
-                    kcadm("delete", f"components/{component['id']}", "-r", realm)
+            retire_realm(realm, components, now, args.after_days, args.dry_run)
     if args.command == "rotate" and not args.dry_run and not args.realm:
         record_duty(f"realm keys rotated in {', '.join(realms)}")
     return 0

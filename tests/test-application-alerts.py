@@ -59,8 +59,9 @@ class Check(unittest.TestCase):
                  '{__name__=~"vault.*",namespace="apps"} > 0': "__name__", 'vector(1)': "reads no series",
                  'rate(x{namespace="apps"}[5m] > 1': "unbalanced"}
         for expr, reason in cases.items():
+            text = rule(expr)
             with self.subTest(expr), self.assertRaisesRegex(alerts.AlertRulesError, reason):
-                alerts.validate(rule(expr), "shop", {"apps"})
+                alerts.validate(text, "shop", {"apps"})
 
     def test_rule_shape_is_enforced(self):
         scoped = 'up{namespace="apps"} == 0'
@@ -76,9 +77,9 @@ class Check(unittest.TestCase):
         for text, reason in cases:
             with self.subTest(reason), self.assertRaisesRegex(alerts.AlertRulesError, reason):
                 alerts.validate(text, "shop", {"apps"})
-        twice = {"groups": [{"name": "a", "rules": [yaml.safe_load(rule(scoped))["groups"][0]["rules"][0]] * 2}]}
+        twice = yaml.safe_dump({"groups": [{"name": "a", "rules": [yaml.safe_load(rule(scoped))["groups"][0]["rules"][0]] * 2}]})
         with self.assertRaisesRegex(alerts.AlertRulesError, "unique"):
-            alerts.validate(yaml.safe_dump(twice), "shop", {"apps"})
+            alerts.validate(twice, "shop", {"apps"})
 
 
     def test_templates_and_comments_cannot_read_other_series(self):
@@ -91,16 +92,16 @@ class Check(unittest.TestCase):
                                 "shop", {"apps"})
         for description in ('{{ range query "kube_secret_info" }}{{ .Labels.secret }} {{ end }}',
                             '{{ with query "up" }}{{ . }}{{ end }}', '{{ $value | printf "%s" }}', '{{- $value }}', '{{ template "x" }}'):
+            text = rule(scoped, annotations={"summary": "s", "description": description, "runbook_url": runbook})
             with self.subTest(description), self.assertRaisesRegex(alerts.AlertRulesError, "may template only"):
-                alerts.validate(rule(scoped, annotations={"summary": "s", "description": description, "runbook_url": runbook}),
-                                "shop", {"apps"})
+                alerts.validate(text, "shop", {"apps"})
+        text = rule(scoped, labels={"severity": "warning", "owner": "application", "team": '{{ range query "up" }}x{{ end }}'})
         with self.assertRaisesRegex(alerts.AlertRulesError, "may template only"):
-            alerts.validate(rule(scoped, labels={"severity": "warning", "owner": "application",
-                                                 "team": '{{ range query "up" }}x{{ end }}'}), "shop", {"apps"})
+            alerts.validate(text, "shop", {"apps"})
         # A comment hid the rest of the expression from the selector scan.
-        hidden = 'up{namespace="apps"} # \'\n or on() kube_secret_info\n# \''
+        hidden = rule('up{namespace="apps"} # \'\n or on() kube_secret_info\n# \'')
         with self.assertRaisesRegex(alerts.AlertRulesError, "comments"):
-            alerts.validate(rule(hidden), "shop", {"apps"})
+            alerts.validate(hidden, "shop", {"apps"})
         alerts.validate(rule('x{namespace="apps",path="/a#b"} > 0'), "shop", {"apps"})
 
 

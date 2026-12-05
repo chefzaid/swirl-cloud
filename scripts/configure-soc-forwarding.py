@@ -62,9 +62,8 @@ def check_receiver(values, timeout=10):
                                          if values["SOC_SYSLOG_CA"] else None)
     try:
         with socket.create_connection((values["SOC_SYSLOG_HOST"], int(values["SOC_SYSLOG_PORT"])), timeout=timeout) as raw:
-            with context.wrap_socket(raw, server_hostname=values["SOC_SYSLOG_HOST"]):
-                pass
-    except (OSError, ssl.SSLError) as error:
+            context.wrap_socket(raw, server_hostname=values["SOC_SYSLOG_HOST"]).close()
+    except OSError as error:  # ssl.SSLError is an OSError.
         raise SocError(f"{values['SOC_SYSLOG_HOST']}:{values['SOC_SYSLOG_PORT']} refused a verified TLS connection: {error}")
 
 

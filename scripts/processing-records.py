@@ -74,6 +74,11 @@ def kubectl_json(*args):
     return json.loads(result.stdout)
 
 
+def labels_matching(table, texts):
+    """The labels of the (pattern, label) table that any of the texts matches."""
+    return {label for text in texts for pattern, label in table if re.search(pattern, text, re.I)}
+
+
 def application(app):
     name = app["metadata"]["name"]
     resources = app.get("status", {}).get("resources", [])
@@ -98,13 +103,9 @@ def application(app):
             spec = kubectl_json("get", "externalsecret", rname, "-n", namespace)["spec"]
             names = [f"{d['remoteRef']['key']}:{d['remoteRef'].get('property', '')}" for d in spec.get("data", [])]
             names += [d.get("extract", {}).get("key", "") for d in spec.get("dataFrom", [])]
-            for text in filter(None, names):
-                for pattern, service in SERVICES:
-                    if re.search(pattern, text, re.I):
-                        services.add(service)
-                for pattern, processor in PROCESSORS:
-                    if re.search(pattern, text, re.I):
-                        processors.add(processor)
+            texts = list(filter(None, names))
+            services |= labels_matching(SERVICES, texts)
+            processors |= labels_matching(PROCESSORS, texts)
     return {"name": name, "namespaces": namespaces, "owners": sorted(o for o in owners if o) or ["not labelled"],
             "classification": sorted(c for c in classes if c) or ["not labelled"], "hosts": sorted(hosts),
             "volumes": volumes, "services": sorted(services), "processors": sorted(processors)}

@@ -70,7 +70,10 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", action="store_true")
     parser.add_argument("--json", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    values = json.loads(args.json) if args.json else (discover() if args.discover else {})
+    if args.json:
+        values = json.loads(args.json)
+    else:
+        values = discover() if args.discover else {}
     values.update({key: os.environ[key] for key in FIELDS if os.environ.get(key)})
     if not os.environ.get("TLS_SECRET_NAME") and os.environ.get("CLOUDFLARE_TLS_SECRET_NAME"):
         values["TLS_SECRET_NAME"] = os.environ["CLOUDFLARE_TLS_SECRET_NAME"]

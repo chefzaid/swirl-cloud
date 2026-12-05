@@ -60,10 +60,12 @@ class Bootstrap(unittest.TestCase):
     def test_nothing_goes_to_infra_or_another_namespace(self):
         for kind in (ROLE, SECRET):
             for namespace in ("infra", "kube-system", "corp"):
+                resource = changed(kind, ["metadata", "namespace"], namespace)
                 with self.subTest(kind=kind["kind"], namespace=namespace), self.assertRaisesRegex(OnboardingError, "stay in apps"):
-                    load(changed(kind, ["metadata", "namespace"], namespace))
+                    load(resource)
+        binding = changed(BINDING, ["metadata", "namespace"], "infra")
         with self.assertRaisesRegex(OnboardingError, "stay in apps"):
-            load(ROLE, changed(BINDING, ["metadata", "namespace"], "infra"))
+            load(ROLE, binding)
 
     def test_other_kinds_and_api_groups_are_refused(self):
         for resource in ({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "x"}},
@@ -72,10 +74,12 @@ class Bootstrap(unittest.TestCase):
                          ["not", "a", "resource"]):
             with self.subTest(resource=resource), self.assertRaisesRegex(OnboardingError, "may only contain"):
                 load(resource)
+        role = changed(ROLE, ["apiVersion"], "example.com/v1")
         with self.assertRaisesRegex(OnboardingError, "must use rbac.authorization.k8s.io/v1"):
-            load(changed(ROLE, ["apiVersion"], "example.com/v1"))
+            load(role)
+        role = changed(ROLE, ["metadata", "name"], "../x")
         with self.assertRaisesRegex(OnboardingError, "valid metadata.name"):
-            load(changed(ROLE, ["metadata", "name"], "../x"))
+            load(role)
 
     def test_the_namespace_is_apps_without_labels(self):
         for resource in (changed(NAMESPACE, ["metadata", "name"], "infra"),
@@ -102,18 +106,21 @@ class Bootstrap(unittest.TestCase):
                       [{"apiGroups": [""], "resources": [], "verbs": ["get"]}],
                       [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"], "nonResourceURLs": ["/metrics"]}],
                       [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"], "resourceNames": "x"}]):
+            role = changed(ROLE, ["rules"], rules)
             with self.subTest(rules=rules), self.assertRaises(OnboardingError):
-                load(changed(ROLE, ["rules"], rules))
+                load(role)
+        role = changed(ROLE, ["aggregationRule"], {"clusterRoleSelectors": []})
         with self.assertRaisesRegex(OnboardingError, "only list rules"):
-            load(changed(ROLE, ["aggregationRule"], {"clusterRoleSelectors": []}))
+            load(role)
 
     def test_a_binding_grants_only_a_role_of_the_same_bootstrap(self):
         for ref in ({"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin"},
                     {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"},
                     {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "platform-role"},
                     {"kind": "Role", "name": "shop-reader"}):
+            binding = changed(BINDING, ["roleRef"], ref)
             with self.subTest(ref=ref), self.assertRaisesRegex(OnboardingError, "declared in the same bootstrap"):
-                load(ROLE, changed(BINDING, ["roleRef"], ref))
+                load(ROLE, binding)
         with self.assertRaisesRegex(OnboardingError, "declared in the same bootstrap"):
             load(BINDING)
 
@@ -123,8 +130,9 @@ class Bootstrap(unittest.TestCase):
                          [{"kind": "User", "name": "alice"}],
                          [{"kind": "ServiceAccount", "name": "argocd-server", "namespace": "infra"}],
                          [{"kind": "ServiceAccount", "name": "Bad Name", "namespace": "apps"}], [], None):
+            binding = changed(BINDING, ["subjects"], subjects)
             with self.subTest(subjects=subjects), self.assertRaises(OnboardingError):
-                load(ROLE, changed(BINDING, ["subjects"], subjects))
+                load(ROLE, binding)
 
     def test_a_pipeline_may_watch_its_own_rollout(self):
         """The Swirl Website's pipeline reads its own Deployment through the instance
@@ -135,17 +143,21 @@ class Bootstrap(unittest.TestCase):
         ci = {"kind": "ServiceAccount", "name": "gitlab-ci-job", "namespace": "gitlab-runners"}
         bind = changed(changed(BINDING, ["roleRef", "name"], "web-observer"), ["subjects"], [ci])
         self.assertEqual(["Role", "RoleBinding"], [r["kind"] for r in load(watch, bind)])
+        binding = changed(BINDING, ["subjects"], [ci])
         with self.assertRaisesRegex(OnboardingError, "only be bound to a Role that reads"):
-            load(ROLE, changed(BINDING, ["subjects"], [ci]))  # ROLE may update leases
+            load(ROLE, binding)  # ROLE may update leases
         for subject in ({**ci, "name": "gitlab-runner-manager"}, {**ci, "namespace": "gitlab-runners-7"}):
+            binding = changed(bind, ["subjects"], [subject])
             with self.subTest(subject=subject), self.assertRaisesRegex(OnboardingError, "service accounts in apps"):
-                load(watch, changed(bind, ["subjects"], [subject]))
+                load(watch, binding)
+        role = changed(watch, ["rules", 0, "verbs"], ["patch"])
         with self.assertRaisesRegex(OnboardingError, "may not grant"):
-            load(changed(watch, ["rules", 0, "verbs"], ["patch"]))
+            load(role)
 
     def test_a_repository_credential_in_infra_points_at_onboarding(self):
+        secret = changed(SECRET, ["metadata", "namespace"], "infra")
         with self.assertRaisesRegex(OnboardingError, "creates the Argo CD repository credential itself"):
-            load(changed(SECRET, ["metadata", "namespace"], "infra"))
+            load(secret)
 
     def test_invalid_yaml_is_a_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:

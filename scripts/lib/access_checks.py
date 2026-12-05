@@ -22,26 +22,7 @@ def access_groups(resources):
     known = set(created[1].split()) | {ADMINISTRATORS}
     require(all(name == ADMINISTRATORS or name in PROFILES or name.startswith("access-") for name in known),
             "keycloak-sso-reconciler: access groups are named access-<service>")
-
-    def admitted(address, label):
-        groups = set(",".join(parse_qs(urlparse(address).query).get("allowed_groups", [])).split(",")) - {""}
-        require(ADMINISTRATORS in groups, f"{label}: the address must name allowed_groups including {ADMINISTRATORS}")
-        require(groups <= known, f"{label}: groups the reconciler does not create: {', '.join(sorted(groups - known))}")
-
-    middlewares = set()
-    for doc in resources:
-        name = doc["metadata"].get("name")
-        if doc["kind"] == "Middleware" and "oauth2-proxy" in (doc["spec"].get("forwardAuth") or {}).get("address", ""):
-            admitted(doc["spec"]["forwardAuth"]["address"], f"Middleware/{name}")
-            middlewares.add(f"{doc['metadata']['namespace']}-{name}@kubernetescrd")
-        elif doc["kind"] == "Deployment" and name == "oauth2-proxy":
-            arguments = doc["spec"]["template"]["spec"]["containers"][0]["args"]
-            require(not any(argument.startswith("--allowed-group") for argument in arguments),
-                    "oauth2-proxy: a global --allowed-group would refuse every other access group")
-        elif doc["kind"] == "ConfigMap":
-            for key, content in (doc.get("data") or {}).items():
-                for address in re.findall(r"http://oauth2-proxy[^\s;\"']*/oauth2/auth[^\s;\"']*", str(content)):
-                    admitted(address, f"ConfigMap/{name}/{key}")
+    middlewares = sign_in_middlewares(resources, known)
     require(middlewares, "no OAuth2 Proxy middleware found; update the access check")
     portal_rules(resources, known)
     for doc in resources:
@@ -51,6 +32,36 @@ def access_groups(resources):
         used = [name for name in chain.split(",") if re.match(r"infra-platform-(sso|access-)", name)]
         require(set(used) <= middlewares, f"Ingress/{doc['metadata']['name']}: unknown sign-in middleware {used}")
         require(len(used) <= 1, f"Ingress/{doc['metadata']['name']}: one sign-in middleware decides access, not {used}")
+
+
+def require_admitted(address, label, known):
+    groups = set(",".join(parse_qs(urlparse(address).query).get("allowed_groups", [])).split(",")) - {""}
+    require(ADMINISTRATORS in groups, f"{label}: the address must name allowed_groups including {ADMINISTRATORS}")
+    require(groups <= known, f"{label}: groups the reconciler does not create: {', '.join(sorted(groups - known))}")
+
+
+def sign_in_middlewares(resources, known):
+    """The OAuth2 Proxy middlewares, by the name Ingresses use, once every OAuth2 Proxy address is checked."""
+    middlewares = set()
+    for doc in resources:
+        name = doc["metadata"].get("name")
+        if doc["kind"] == "Middleware" and "oauth2-proxy" in (doc["spec"].get("forwardAuth") or {}).get("address", ""):
+            require_admitted(doc["spec"]["forwardAuth"]["address"], f"Middleware/{name}", known)
+            middlewares.add(f"{doc['metadata']['namespace']}-{name}@kubernetescrd")
+        elif doc["kind"] == "Deployment" and name == "oauth2-proxy":
+            arguments = doc["spec"]["template"]["spec"]["containers"][0]["args"]
+            require(not any(argument.startswith("--allowed-group") for argument in arguments),
+                    "oauth2-proxy: a global --allowed-group would refuse every other access group")
+        elif doc["kind"] == "ConfigMap":
+            check_configmap_addresses(doc, name, known)
+    return middlewares
+
+
+def check_configmap_addresses(doc, name, known):
+    """OAuth2 Proxy addresses in a ConfigMap's files, such as an nginx proxy's auth location."""
+    for key, content in (doc.get("data") or {}).items():
+        for address in re.findall(r"http://oauth2-proxy[^\s;\"']*/oauth2/auth[^\s;\"']*", str(content)):
+            require_admitted(address, f"ConfigMap/{name}/{key}", known)
 
 
 def portal_rules(resources, known):

@@ -132,7 +132,7 @@ class Hardening(unittest.TestCase):
                    for path in (ROOT / "k8s" / directory).glob("*.yaml")
                    for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")) if isinstance(document, dict)
                    and document.get("kind") == "PriorityClass"}
-        self.assertTrue({"platform-critical", "platform-standard", "platform-background"} <= defined, defined)
+        self.assertLessEqual({"platform-critical", "platform-standard", "platform-background"}, defined, defined)
         wrong = [(path, workload, pod.get("priorityClassName")) for path, workload, pod in pods()
                  if pod.get("priorityClassName") not in defined]
         self.assertEqual([], wrong, "set priorityClassName to one of the platform's classes")

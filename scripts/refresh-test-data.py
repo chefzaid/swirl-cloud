@@ -128,22 +128,9 @@ def refresh_sql(role, database, dump, anonymize, key=None):
         ""])
 
 
-def main(argv=None, run=subprocess.run):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", "--inventory", dest="config", required=True)
-    parser.add_argument("--application", required=True)
-    source_file = parser.add_mutually_exclusive_group(required=True)
-    source_file.add_argument("--anonymize", type=Path, help="the application's anonymisation SQL")
-    source_file.add_argument("--repository", type=Path,
-                             help="the application's checkout: the file its contract names (deployment.anonymize)")
-    parser.add_argument("--from", dest="source", default="prod", choices=("prod",))
-    parser.add_argument("--to", dest="target", default="uat", choices=("int", "uat"))
-    parser.add_argument("--from-database", help="the production database, when it is not <app>_prod (an adopted one)")
-    parser.add_argument("--confirm", help="<application>-<environment>, to confirm without a prompt")
-    args = parser.parse_args(argv)
-    spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
-    data = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(data)
+def read_anonymization(args):
+    """The anonymisation SQL: --anonymize, or the file the application's checkout declares,
+    which must then publish this application's environment."""
     if args.repository:
         try:
             contract = json.loads((args.repository / "infra/onboarding.json").read_text())
@@ -170,12 +157,10 @@ def main(argv=None, run=subprocess.run):
         if name != expected_name:
             raise SystemExit(f"The repository does not publish {expected_name} (infra/argocd/{args.target}.yaml); "
                              f"pass the checkout of {args.application}")
-    inventory = data.load_inventory(args.config, allow_partial=True)
-    for environment in (args.source, args.target):
-        if environment not in inventory["environments"]:
-            raise SystemExit(f"{environment} is not a registered environment")
-    source = data.identity(args.application, args.source, args.from_database)
-    target = data.identity(args.application, args.target)
+    return anonymize
+
+
+def confirm(args, source, target):
     expected = f"{args.application}-{args.target}"
     confirmation = args.confirm
     if confirmation is None and sys.stdin.isatty():
@@ -183,6 +168,32 @@ def main(argv=None, run=subprocess.run):
                              f"{source['database']}. Type {expected} to continue: ").strip()
     if confirmation != expected:
         raise SystemExit(f"Not confirmed (type or pass --confirm {expected}); nothing was changed")
+
+
+def main(argv=None, run=subprocess.run):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", "--inventory", dest="config", required=True)
+    parser.add_argument("--application", required=True)
+    source_file = parser.add_mutually_exclusive_group(required=True)
+    source_file.add_argument("--anonymize", type=Path, help="the application's anonymisation SQL")
+    source_file.add_argument("--repository", type=Path,
+                             help="the application's checkout: the file its contract names (deployment.anonymize)")
+    parser.add_argument("--from", dest="source", default="prod", choices=("prod",))
+    parser.add_argument("--to", dest="target", default="uat", choices=("int", "uat"))
+    parser.add_argument("--from-database", help="the production database, when it is not <app>_prod (an adopted one)")
+    parser.add_argument("--confirm", help="<application>-<environment>, to confirm without a prompt")
+    args = parser.parse_args(argv)
+    spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
+    data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data)
+    anonymize = read_anonymization(args)
+    inventory = data.load_inventory(args.config, allow_partial=True)
+    for environment in (args.source, args.target):
+        if environment not in inventory["environments"]:
+            raise SystemExit(f"{environment} is not a registered environment")
+    source = data.identity(args.application, args.source, args.from_database)
+    target = data.identity(args.application, args.target)
+    confirm(args, source, target)
     services = data.Services(None, data.kubectl, {"APPLICATION_NAME": args.application,
                              "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:

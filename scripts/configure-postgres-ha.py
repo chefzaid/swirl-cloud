@@ -27,6 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CLUSTER = "postgres-ha"
 NAMESPACE = "infra"
 SELECTOR = {"cnpg.io/cluster": CLUSTER, "cnpg.io/instanceRole": "primary"}
+CLUSTER_RESOURCE = "clusters.postgresql.cnpg.io"
+STAGED_VALUES = "staged-values.yaml"
+ACTIVE_VALUES = "active-values.yaml"
+SOURCE_INVENTORY = "source-inventory.json"
+TEMPLATE_DATABASE = "--dbname=template1"
 RESERVED_ROLES = {"postgres", "streaming_replica", "cnpg_pooler_pgbouncer", "cnpg_metrics_exporter"}
 FENCE = "host all all all reject\nhost replication all all reject\n"
 FORMAT_SQL = "SET TIME ZONE 'UTC'; SET DateStyle='ISO, YMD'; SET intervalstyle='postgres'; SET bytea_output='hex'; SET extra_float_digits=3;\n"
@@ -65,14 +70,18 @@ def restore_grantors(sql, source_bootstrap):
     # PostgreSQL 16+ checks GRANTED BY against the executing role, so each membership
     # is restored as its original grantor, then as the operator superuser again.
     # Identifiers keep pg_dumpall's quoting; preflight rejects names with newlines.
+    # Whole lines are matched and split at the last GRANTED BY in Python: two
+    # unbounded groups around it would backtrack quadratically.
     def replace(match):
-        grantor = match[2]
+        granted, separator, grantor = match[1].rpartition(" GRANTED BY ")
+        if not separator:
+            return match[0]
         decoded = grantor[1:-1].replace('""', '"') if grantor.startswith('"') else grantor
         if decoded == source_bootstrap:
             grantor = "postgres"
-        return ("SET SESSION AUTHORIZATION " + grantor + ";\nGRANT " + match[1] +
+        return ("SET SESSION AUTHORIZATION " + grantor + ";\nGRANT " + granted +
                 " GRANTED BY " + grantor + ";\nRESET SESSION AUTHORIZATION;")
-    return re.sub(r"^GRANT (.*) GRANTED BY (.*);$", replace, sql, flags=re.MULTILINE)
+    return re.sub(r"^GRANT (.*);$", replace, sql, flags=re.MULTILINE)
 
 
 class Migration:
@@ -187,7 +196,7 @@ class Migration:
                     "Wait for in-progress Argo operations to finish")
 
     def primary(self):
-        cluster = self.get("clusters.postgresql.cnpg.io", CLUSTER)
+        cluster = self.get(CLUSTER_RESOURCE, CLUSTER)
         require(cluster and cluster["metadata"]["uid"] == self.state.get("clusterUid"),
                 "Target Cluster identity changed or was not prepared by this state directory")
         require(cluster.get("status", {}).get("readyInstances") == 3, "All three PostgreSQL instances must be Ready")
@@ -224,8 +233,8 @@ class Migration:
 
     def prepare(self):
         require(not self.state, "Use a new private state directory for preparation")
-        if self.get("customresourcedefinition", "clusters.postgresql.cnpg.io", namespace=None):
-            require(not self.get("clusters.postgresql.cnpg.io", CLUSTER), "Target Cluster already exists; do not overwrite or reuse data")
+        if self.get("customresourcedefinition", CLUSTER_RESOURCE, namespace=None):
+            require(not self.get(CLUSTER_RESOURCE, CLUSTER), "Target Cluster already exists; do not overwrite or reuse data")
         secret = self.get("secret", "postgres-secret")
         require(secret, "Provision existing postgres-secret through Vault/External Secrets first")
         owner = base64.b64decode(secret["data"]["POSTGRES_USER"]).decode()
@@ -241,12 +250,12 @@ class Migration:
                     "password": secret["data"]["POSTGRES_PASSWORD"]}})
         profile = yaml.safe_load((ROOT / "config/postgres-ha-values.yaml").read_text())
         profile["postgresHa"].update(bootstrapOwner=owner, bootstrapDatabase=database)
-        path = self.write("staged-values.yaml", yaml.safe_dump(profile).encode())
+        path = self.write(STAGED_VALUES, yaml.safe_dump(profile).encode())
         rendered = self.run(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "-f", str(path),
                              "--set", "publicDomain=example.invalid,internalDnsZone=internal.example.invalid,gitopsRepositoryURL=https://example.invalid/repo.git,cloudflareAccessTeamName=example",
                              "--show-only", "templates/postgres-ha.yaml"])
         self.kube("apply", "-f", "-", data=rendered)
-        cluster = self.get("clusters.postgresql.cnpg.io", CLUSTER)
+        cluster = self.get(CLUSTER_RESOURCE, CLUSTER)
         self.record(phase="prepared", clusterUid=cluster["metadata"]["uid"], bootstrapOwner=owner, bootstrapDatabase=database)
         self.publish("prepared", profile["postgresHa"])
         self.kube("wait", "-n", NAMESPACE, "--for=condition=Ready", "cluster.postgresql.cnpg.io/" + CLUSTER, "--timeout=20m")
@@ -313,7 +322,7 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         return {"rows": rows, "sha256": digest.hexdigest()}
 
     def verify(self, target):
-        expected = json.loads((self.directory / "source-inventory.json").read_text())
+        expected = json.loads((self.directory / SOURCE_INVENTORY).read_text())
         actual = self.inventory(target)
         expected_roles = {role["rolname"] for role in expected["roles"]}
         require(all(role["rolname"] in expected_roles | RESERVED_ROLES for role in actual["roles"]),
@@ -347,8 +356,8 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
                 "Existing replication slots require a separate migration plan")
         require(self.sql(source, "postgres", "SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global');", True) == "0",
                 "Custom tablespaces require a separate migration plan")
-        source_template = self.tool(source, ["pg_dump", "--schema-only", "--dbname=template1"], source=True)
-        target_template = self.tool(target, ["pg_dump", "--schema-only", "--dbname=template1"])
+        source_template = self.tool(source, ["pg_dump", "--schema-only", TEMPLATE_DATABASE], source=True)
+        target_template = self.tool(target, ["pg_dump", "--schema-only", TEMPLATE_DATABASE])
         require(normalize_schema(source_template) == normalize_schema(target_template),
                 "Custom template database objects require a separate migration plan")
         source_version = int(self.sql(source, "postgres", "SHOW server_version_num;", True))
@@ -391,7 +400,7 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
                 "Source still has client connections after fencing")
         self.record(phase="fenced")
         inventory = self.inventory(source, True)
-        self.write("source-inventory.json", inventory)
+        self.write(SOURCE_INVENTORY, inventory)
         globals_sql = self.tool(source, ["pg_dumpall", "--globals-only"], source=True)
         self.write("globals.sql", globals_sql)
         dumps = []
@@ -415,11 +424,11 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
             database = entry["database"]
             self.sql(target, "template1", "DROP DATABASE IF EXISTS " + ident(database) + " WITH (FORCE);")
             with (self.directory / entry["file"]).open("rb") as dump:
-                self.tool(target, ["pg_restore", "--exit-on-error", "--create", "--dbname=template1"], input_file=dump)
+                self.tool(target, ["pg_restore", "--exit-on-error", "--create", TEMPLATE_DATABASE], input_file=dump)
         self.verify(target)
-        profile = yaml.safe_load((self.directory / "staged-values.yaml").read_text())
+        profile = yaml.safe_load((self.directory / STAGED_VALUES).read_text())
         profile["postgresHa"]["active"] = True
-        self.write("active-values.yaml", yaml.safe_dump(profile).encode())
+        self.write(ACTIVE_VALUES, yaml.safe_dump(profile).encode())
         print("Import verified. Original database remains fenced, original PVC retained. Review active-values.yaml before cutover.")
 
     def fresh(self):
@@ -428,11 +437,11 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
                 "Fresh mode refuses an existing database/PVC; use explicit migration")
         target = self.primary()
         self.sql(target, "postgres", "ALTER ROLE " + ident(self.state["bootstrapOwner"]) + " SUPERUSER;\nCREATE DATABASE keycloak;")
-        self.write("source-inventory.json", self.inventory(target))
+        self.write(SOURCE_INVENTORY, self.inventory(target))
         self.record(phase="verified", fresh=True)
-        profile = yaml.safe_load((self.directory / "staged-values.yaml").read_text())
+        profile = yaml.safe_load((self.directory / STAGED_VALUES).read_text())
         profile["postgresHa"]["active"] = True
-        self.write("active-values.yaml", yaml.safe_dump(profile).encode())
+        self.write(ACTIVE_VALUES, yaml.safe_dump(profile).encode())
         print("Fresh HA database verified. Activate the reviewed profile before starting dependent applications.")
 
     def cutover(self):
@@ -440,14 +449,14 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         self.maintenance()
         require(self.args.desired_values, "--desired-values must name the reviewed persistent active Helm profile")
         desired = yaml.safe_load(Path(self.args.desired_values).read_text())["postgresHa"]
-        expected = yaml.safe_load((self.directory / "active-values.yaml").read_text())["postgresHa"]
+        expected = yaml.safe_load((self.directory / ACTIVE_VALUES).read_text())["postgresHa"]
         require(desired == expected, "Desired active profile differs from the verified migration profile")
         target = self.primary()
         self.verify(target)
         service = self.get("service", "postgres")
         if not self.state.get("fresh"):
             source = self.legacy()
-            require(self.inventory(source, True) == json.loads((self.directory / "source-inventory.json").read_text()),
+            require(self.inventory(source, True) == json.loads((self.directory / SOURCE_INVENTORY).read_text()),
                     "Original database changed since verification; do not cut over")
             self.record(phase="cutover-started")
             self.publish("cutover-started", desired)

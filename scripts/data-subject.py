@@ -41,7 +41,7 @@ from elastic_shell import ES_CURL  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = re.compile(r"(?i)password|token|secret|hash|salt|private|credential_?data|(^|_)key($|_)|otp|akey|security_stamp")
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+EMAIL = re.compile(r"[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+")
 LOG = ("infra", "swirl-cloud-data-subject-requests", "requests.json")
 LIMIT = 10000
 
@@ -166,7 +166,7 @@ SQL = {
 }
 
 
-def collect(email, sources=None):
+def collect(email):
     """{source: data or {"error": text}} for every source; a failing source never stops the others."""
     realm = None
     found = {}
@@ -252,6 +252,23 @@ def write_export(directory, email, found, reference, now):
     os.chmod(directory / "SUMMARY.md", 0o600)
 
 
+def print_requests():
+    entries = configmap_log()
+    if not entries:
+        print("No requests recorded.")
+    for entry in entries:
+        print(f"{entry['at'][:10]}  {entry['action']:7} {entry.get('reference') or '-':12} due {entry['due']}  "
+              f"{', '.join(entry['collected'])}" + (f"  (not collected: {', '.join(entry['failed'])})" if entry["failed"] else ""))
+    return 0
+
+
+def record_request(entry):
+    try:
+        save_log(configmap_log() + [entry])
+    except RuntimeError as error:
+        print(f"[WARN] The request was not recorded: {error}", file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -266,13 +283,7 @@ def main():
     commands.add_parser("list")
     args = parser.parse_args()
     if args.command == "list":
-        entries = configmap_log()
-        if not entries:
-            print("No requests recorded.")
-        for entry in entries:
-            print(f"{entry['at'][:10]}  {entry['action']:7} {entry.get('reference') or '-':12} due {entry['due']}  "
-                  f"{', '.join(entry['collected'])}" + (f"  (not collected: {', '.join(entry['failed'])})" if entry["failed"] else ""))
-        return 0
+        return print_requests()
     if not EMAIL.fullmatch(args.subject):
         parser.error("--subject must be an email address")
     now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -281,11 +292,8 @@ def main():
         if not args.plan:
             parser.error("erase needs --plan: it lists the steps, which are done by hand")
         print(erasure_plan(args.subject, found, now), end="")
-        try:
-            save_log(configmap_log() + [{"at": now.isoformat(), "action": "erase-plan", "reference": args.reference,
-                                         "due": f"{now + timedelta(days=30):%Y-%m-%d}", "collected": sorted(found), "failed": []}])
-        except RuntimeError as error:
-            print(f"[WARN] The request was not recorded: {error}", file=sys.stderr)
+        record_request({"at": now.isoformat(), "action": "erase-plan", "reference": args.reference,
+                        "due": f"{now + timedelta(days=30):%Y-%m-%d}", "collected": sorted(found), "failed": []})
         return 0
     directory = Path(args.output_dir) / f"data-subject-{now:%Y%m%d-%H%M%S}"
     write_export(directory, args.subject, found, args.reference, now)
@@ -295,10 +303,7 @@ def main():
              "subject": hashlib.sha256((identity().get("PUBLIC_DOMAIN", "") + args.subject.lower()).encode()).hexdigest()[:16]
              if "keycloak" not in failed else "",
              "collected": sorted(set(found) - set(failed)), "failed": failed}
-    try:
-        save_log(configmap_log() + [entry])
-    except RuntimeError as error:
-        print(f"[WARN] The request was not recorded: {error}", file=sys.stderr)
+    record_request(entry)
     print(f"Wrote {directory} ({len(found) - len(failed)} of {len(found)} sources).")
     for source in failed:
         print(f"  not collected: {source}: {found[source]['error']}")

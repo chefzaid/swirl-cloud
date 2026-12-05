@@ -77,8 +77,8 @@ class CallbackModule(CallbackBase):
         root = Path(playbook._basedir).resolve().parent
         settings = {}
         try:
-            settings = dict(line.split("=", 1) for line in (root / "config/platform.env").read_text().splitlines()
-                            if "=" in line and not line.startswith("#"))
+            settings = {key: value for line in (root / "config/platform.env").read_text().splitlines()
+                        if "=" in line and not line.startswith("#") for key, value in [line.split("=", 1)]}
         except OSError:
             pass
         try:
@@ -111,5 +111,10 @@ class CallbackModule(CallbackBase):
         hosts = stats.processed.keys()
         failed = any(stats.summarize(host)["failures"] for host in hosts)
         unreachable = any(stats.summarize(host)["unreachable"] for host in hosts)
-        result, code = ("failed", 2) if failed else ("failed", 4) if unreachable else ("success", 0)
+        if failed:
+            result, code = "failed", 2
+        elif unreachable:
+            result, code = "failed", 4
+        else:
+            result, code = "success", 0
         self.write(event="finish", result=result, exit_code=str(code), seconds=str(int(time.time()) - self.started))

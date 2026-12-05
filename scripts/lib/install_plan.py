@@ -60,39 +60,125 @@ def selected(values, name):
     return flag(values, name, "true")
 
 
+def prerequisites_row(values):
+    tools = [tool for tool in ("ansible", "jq", "kubectl", "helm", "shellcheck", "sqlite3") if not shutil.which(tool)]
+    return ("System prerequisites", INSTALLED if not tools else MISSING,
+            "all tools present" if not tools else "missing: " + ", ".join(tools),
+            "update" if selected(values, "INSTALL_PREREQS") else "keep")
+
+
+def cluster_nodes(values):
+    """(the nodes' kubelet versions, the row comparing registered with planned nodes)."""
+    code, output = run("kubectl", "--request-timeout=15s", "get", "nodes", "-o", "json")
+    nodes = json.loads(output)["items"] if code == 0 else []
+    versions = sorted({n["status"]["nodeInfo"]["kubeletVersion"] for n in nodes})
+    control = sum(1 for n in nodes if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels", {}))
+    planned_control = int(values.get("CONTROL_PLANE_COUNT") or max(control, 1))
+    planned_total = int(values.get("CLUSTER_NODE_COUNT") or max(len(nodes), planned_control))
+    add = max(planned_total - len(nodes), 0)
+    return ", ".join(versions), ("Cluster nodes", INSTALLED if add == 0 else MISSING,
+                                 f"{len(nodes)} registered ({control} control plane); planned {planned_total} ({planned_control})",
+                                 f"enroll {add} node(s)" if add else "keep")
+
+
+def k3s_row(values, k3s, version, pinned):
+    if not k3s:
+        return ("K3s control plane", MISSING, "not installed on this host", "install")
+    state = INSTALLED if not pinned or version in ("", pinned) else DRIFT
+    detail = f"{version or 'running'}" + ("" if state == INSTALLED else f"; pinned {pinned} (reruns do not upgrade K3s)")
+    return ("K3s control plane", state, detail,
+            "reinstall" if values.get("INSTALL_K3S", "").lower() in ("true", "yes", "1", "y") else "keep")
+
+
+def release_row(contract, name, pin, current, want, reachable):
+    """A Helm release against its pinned chart version."""
+    if not current:
+        return (name, MISSING if reachable else SKIPPED, "not installed" if reachable else "cluster not reachable",
+                "install" if want else "skip")
+    chart_version = current["chart"].rsplit("-", 1)[-1]
+    if current.get("status") != "deployed":
+        state, detail = FAILED, f"Helm release {current.get('status')}"
+    elif chart_version != contract.get(pin, chart_version):
+        state, detail = DRIFT, f"chart {chart_version}; pinned {contract.get(pin)}"
+    else:
+        state, detail = INSTALLED, f"chart {chart_version}"
+    if not want:
+        action = "skip"
+    else:
+        action = "upgrade" if state == DRIFT else "reconcile"
+    return (name, state, detail, action)
+
+
+def workloads_row(values, reachable, name, component, apps, namespace):
+    """A group of workloads, by the readiness of each app's pods."""
+    if component is None and (values.get("INSTALL_SCOPE") or "apps") != "apps":
+        return (name, SKIPPED, "scope infra", "skip")
+    if not reachable:
+        return (name, SKIPPED, "cluster not reachable", "install")
+    status = {app: app_ready(namespace, app) for app in filter(None, apps.split(","))}
+    missing = [app for app, ready in status.items() if ready is False]
+    if not missing:
+        state = INSTALLED
+    else:
+        state = MISSING if len(missing) == len(status) else FAILED
+    detail = f"{len(status) - len(missing)}/{len(status)} ready" + (": not ready " + ", ".join(missing) if missing and state == FAILED else "")
+    return (name, state, detail, "reconcile" if component is None or selected(values, component) else "skip")
+
+
+def audit_row(root):
+    audit = run(str(Path(root) / "scripts/configure-k3s-audit.sh"), "--check")[1].strip() or "unknown"
+    return ("API audit logging", {"active": INSTALLED, "missing": MISSING}.get(audit, DRIFT),
+            {"active": "writing /var/log/kubernetes/audit/audit.log",
+             "pending-restart": "configured; starts at the next K3s restart",
+             "configured": "configured; not writing yet",
+             "missing": "not configured"}.get(audit, "state unknown (needs passwordless sudo to read)"),
+            "configure (restart from Maintenance)" if audit != "active" else "keep")
+
+
+def cloudflare_row(values):
+    exposure = values.get("SERVER_EXPOSURE") or "internet"
+    cloudflare = flag(values, "CONFIGURE_CLOUDFLARE", "true" if exposure == "internet" else "false")
+    return ("Cloudflare DNS, TLS, Access", INSTALLED if cloudflare else SKIPPED,
+            "reconciled on every run" if cloudflare else "local exposure or disabled", "reconcile" if cloudflare else "skip")
+
+
+def backups_row(values):
+    timer = run("systemctl", "is-enabled", "swirl-cloud-k3s-backup.timer")[1].strip() == "enabled"
+    offsite = flag(values, "CONFIGURE_OFFSITE_BACKUPS")
+    return ("Backups", INSTALLED if timer else MISSING, ("nightly timer enabled" if timer else "no nightly timer") +
+            ("; off-node S3 selected" if offsite else "; local only"), "reconcile")
+
+
+def identity_row(root, values):
+    """The recorded installation identity against the input values: a rename is a migration."""
+    code, output = run("python3", str(Path(root) / "scripts/platform-identity.py"), "--discover", timeout=60)
+    try:
+        installed = json.loads(output) if code == 0 else {}
+    except ValueError:
+        installed = {}
+    changed = sorted(k for k, v in installed.items() if values.get(k) and values[k] != v)
+    if changed:
+        return ("Installation identity", DRIFT, "differs: " + ", ".join(changed) + " - renames are migrations, not reruns", "review first")
+    if not installed:
+        return ("Installation identity", MISSING, "not recorded yet", "keep")
+    return ("Installation identity", INSTALLED, "matches the input file" if values else "recorded; no input values to compare", "keep")
+
+
 def plan(root, values, state_dir):
     contract = platform_contract(root)
     rows = []
     reachable = cluster_reachable()
     releases = helm_releases() if reachable and shutil.which("helm") else {}
 
-    tools = [tool for tool in ("ansible", "jq", "kubectl", "helm", "shellcheck", "sqlite3") if not shutil.which(tool)]
-    rows.append(("System prerequisites", INSTALLED if not tools else MISSING,
-                 "all tools present" if not tools else "missing: " + ", ".join(tools),
-                 "update" if selected(values, "INSTALL_PREREQS") else "keep"))
+    rows.append(prerequisites_row(values))
 
     k3s = run("systemctl", "is-active", "k3s")[1].strip() == "active"
     pinned = contract.get("DEFAULT_K3S_INSTALL_VERSION", "")
     version = ""
     if reachable:
-        code, output = run("kubectl", "--request-timeout=15s", "get", "nodes", "-o", "json")
-        nodes = json.loads(output)["items"] if code == 0 else []
-        versions = sorted({n["status"]["nodeInfo"]["kubeletVersion"] for n in nodes})
-        version = ", ".join(versions)
-        control = sum(1 for n in nodes if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels", {}))
-        planned_control = int(values.get("CONTROL_PLANE_COUNT") or max(control, 1))
-        planned_total = int(values.get("CLUSTER_NODE_COUNT") or max(len(nodes), planned_control))
-        add = max(planned_total - len(nodes), 0)
-        rows.append(("Cluster nodes", INSTALLED if add == 0 else MISSING,
-                     f"{len(nodes)} registered ({control} control plane); planned {planned_total} ({planned_control})",
-                     f"enroll {add} node(s)" if add else "keep"))
-    if k3s:
-        state = INSTALLED if not pinned or version in ("", pinned) else DRIFT
-        detail = f"{version or 'running'}" + ("" if state == INSTALLED else f"; pinned {pinned} (reruns do not upgrade K3s)")
-        rows.insert(1, ("K3s control plane", state, detail,
-                        "reinstall" if values.get("INSTALL_K3S", "").lower() in ("true", "yes", "1", "y") else "keep"))
-    else:
-        rows.insert(1, ("K3s control plane", MISSING, "not installed on this host", "install"))
+        version, nodes = cluster_nodes(values)
+        rows.append(nodes)
+    rows.insert(1, k3s_row(values, k3s, version, pinned))
 
     for name, component, pin, release, namespace in (
             ("Longhorn storage", "INSTALL_LONGHORN", "DEFAULT_LONGHORN_CHART_VERSION", "longhorn", "longhorn-system"),
@@ -100,68 +186,22 @@ def plan(root, values, state_dir):
             ("Vault", "INSTALL_VAULT_STACK", "DEFAULT_VAULT_CHART_VERSION", "vault", "infra"),
             ("External Secrets", "INSTALL_VAULT_STACK", "DEFAULT_EXTERNAL_SECRETS_CHART_VERSION", "external-secrets", "infra"),
             ("Argo CD", "INSTALL_ARGOCD", "DEFAULT_ARGOCD_CHART_VERSION", "argocd", "infra")):
-        current = releases.get(release)
-        want = selected(values, component)
-        if not current:
-            rows.append((name, MISSING if reachable else SKIPPED, "not installed" if reachable else "cluster not reachable",
-                         "install" if want else "skip"))
-            continue
-        chart_version = current["chart"].rsplit("-", 1)[-1]
-        if current.get("status") != "deployed":
-            state, detail = FAILED, f"Helm release {current.get('status')}"
-        elif chart_version != contract.get(pin, chart_version):
-            state, detail = DRIFT, f"chart {chart_version}; pinned {contract.get(pin)}"
-        else:
-            state, detail = INSTALLED, f"chart {chart_version}"
-        rows.append((name, state, detail, ("upgrade" if state == DRIFT else "reconcile") if want else "skip"))
+        rows.append(release_row(contract, name, pin, releases.get(release), selected(values, component), reachable))
 
     for name, component, apps, namespace in (
             ("Data stores", "DEPLOY_DATA_STORES", contract.get("DATASTORE_WAIT_APPS", ""), "infra"),
             ("Platform services", "DEPLOY_PLATFORM_SERVICES", contract.get("PLATFORM_WAIT_APPS", ""), "infra"),
             ("Odoo", None, "odoo", "corp")):
-        if component is None and (values.get("INSTALL_SCOPE") or "apps") != "apps":
-            rows.append((name, SKIPPED, "scope infra", "skip"))
-            continue
-        if not reachable:
-            rows.append((name, SKIPPED, "cluster not reachable", "install"))
-            continue
-        status = {app: app_ready(namespace, app) for app in filter(None, apps.split(","))}
-        missing = [app for app, ready in status.items() if ready is False]
-        state = INSTALLED if not missing else MISSING if len(missing) == len(status) else FAILED
-        detail = f"{len(status) - len(missing)}/{len(status)} ready" + (": not ready " + ", ".join(missing) if missing and state == FAILED else "")
-        rows.append((name, state, detail, "reconcile" if component is None or selected(values, component) else "skip"))
+        rows.append(workloads_row(values, reachable, name, component, apps, namespace))
 
     if k3s:
-        code, output = run(str(Path(root) / "scripts/configure-k3s-audit.sh"), "--check")
-        audit = output.strip() or "unknown"
-        rows.append(("API audit logging", {"active": INSTALLED, "missing": MISSING}.get(audit, DRIFT),
-                     {"active": "writing /var/log/kubernetes/audit/audit.log",
-                      "pending-restart": "configured; starts at the next K3s restart",
-                      "configured": "configured; not writing yet",
-                      "missing": "not configured"}.get(audit, "state unknown (needs passwordless sudo to read)"),
-                     "configure (restart from Maintenance)" if audit != "active" else "keep"))
+        rows.append(audit_row(root))
 
-    exposure = values.get("SERVER_EXPOSURE") or "internet"
-    cloudflare = flag(values, "CONFIGURE_CLOUDFLARE", "true" if exposure == "internet" else "false")
-    rows.append(("Cloudflare DNS, TLS, Access", INSTALLED if cloudflare else SKIPPED,
-                 "reconciled on every run" if cloudflare else "local exposure or disabled", "reconcile" if cloudflare else "skip"))
-    timer = run("systemctl", "is-enabled", "swirl-cloud-k3s-backup.timer")[1].strip() == "enabled"
-    offsite = flag(values, "CONFIGURE_OFFSITE_BACKUPS")
-    rows.append(("Backups", INSTALLED if timer else MISSING, ("nightly timer enabled" if timer else "no nightly timer") +
-                 ("; off-node S3 selected" if offsite else "; local only"), "reconcile"))
+    rows.append(cloudflare_row(values))
+    rows.append(backups_row(values))
 
     if reachable:
-        code, output = run("python3", str(Path(root) / "scripts/platform-identity.py"), "--discover", timeout=60)
-        try:
-            installed = json.loads(output) if code == 0 else {}
-        except ValueError:
-            installed = {}
-        changed = sorted(k for k, v in installed.items() if values.get(k) and values[k] != v)
-        rows.append(("Installation identity", DRIFT if changed else INSTALLED if installed else MISSING,
-                     ("differs: " + ", ".join(changed) + " - renames are migrations, not reruns") if changed else
-                     ("matches the input file" if values else "recorded; no input values to compare") if installed
-                     else "not recorded yet",
-                     "review first" if changed else "keep"))
+        rows.append(identity_row(root, values))
 
     last = Path(state_dir) / "last-run.json"
     if last.exists():

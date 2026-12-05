@@ -66,15 +66,15 @@ def tunnel_configuration(domain):
 def verify_origin(port, domain, ca_file):
     """Match cloudflared's CA/SNI/Host verification over a local port-forward."""
     context = ssl.create_default_context(cafile=str(ca_file))
-    with socket.create_connection(('127.0.0.1', port), timeout=5) as connection:
-        with context.wrap_socket(connection, server_hostname=domain) as tls:
-            tls.sendall(f'GET /__bm_tunnel_origin_probe__ HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n'.encode())
-            response = http.client.HTTPResponse(tls)
-            response.begin()
-            # A catch-all 404 or a sign-in redirect is fine: this only checks the
-            # verified TLS listener.
-            if not 200 <= response.status < 500:
-                raise RuntimeError(f'Origin returned HTTP {response.status}')
+    with socket.create_connection(('127.0.0.1', port), timeout=5) as connection, \
+            context.wrap_socket(connection, server_hostname=domain) as tls:
+        tls.sendall(f'GET /__bm_tunnel_origin_probe__ HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n'.encode())
+        response = http.client.HTTPResponse(tls)
+        response.begin()
+        # A catch-all 404 or a sign-in redirect is fine: this only checks the
+        # verified TLS listener.
+        if not 200 <= response.status < 500:
+            raise RuntimeError(f'Origin returned HTTP {response.status}')
 
 
 def forward_origin(namespace, pod):

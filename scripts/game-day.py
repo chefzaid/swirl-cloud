@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -43,8 +43,56 @@ def probe(url):
             return response.status < 500
     except HTTPError as error:
         return error.code < 500
-    except (URLError, TimeoutError, OSError):
+    except OSError:  # URLError and TimeoutError included.
         return False
+
+
+def refuse_production(args):
+    labels = kubectl_json("get", "namespace", args.namespace)["metadata"].get("labels", {})
+    environment = labels.get("swirl-cloud.io/application-environment")
+    if environment == "prod" or (environment is None and not args.force):
+        raise SystemExit(f"Refusing {args.namespace}: environment is {environment or 'unlabelled'}; game days run outside prod.")
+
+
+def drill(args, deployment):
+    """Delete one running pod of the Deployment and time its recovery."""
+    name = deployment["metadata"]["name"]
+    selector = ",".join(f"{k}={v}" for k, v in deployment["spec"]["selector"].get("matchLabels", {}).items())
+    pods = [p for p in kubectl_json("get", "pods", "-n", args.namespace, "-l", selector)["items"]
+            if p["status"].get("phase") == "Running"]
+    if not pods:
+        return {"deployment": name, "outcome": "skipped: no running pod"}
+    victim = pods[0]["metadata"]["name"]
+    print(f"Deleting {args.namespace}/{victim} ...", flush=True)
+    begin = time.monotonic()
+    subprocess.run(["kubectl", "-n", args.namespace, "delete", "pod", victim, "--wait=false"], capture_output=True, check=True)
+    time.sleep(2)
+    wait = subprocess.run(["kubectl", "-n", args.namespace, "rollout", "status", f"deployment/{name}",
+                           f"--timeout={args.timeout}s"], capture_output=True, text=True)
+    seconds = round(time.monotonic() - begin, 1)
+    outcome = "recovered" if wait.returncode == 0 else "not recovered"
+    print(f"  {name}: {outcome} in {seconds} s", flush=True)
+    return {"deployment": name, "pod": victim, "recovery_seconds": seconds, "outcome": outcome}
+
+
+def record_drill(args, summary, started):
+    """Store the drill in the platform reports and, if it passed, in the control calendar."""
+    results, availability = summary["results"], summary["endpoint_availability"]
+    document = {**summary, "ratio": availability, "scope": "pod-loss",
+                "value": max((r.get("recovery_seconds", 0) for r in results), default=0)}
+    index = f"platform-reports-{started:%Y.%m}"
+    script = ES_CURL + ('es_curl -sS -X POST -H "Content-Type: application/json" '
+              f'--data-binary @- "localhost:9200/{index}/_doc"')
+    stored = subprocess.run(["kubectl", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
+                            input=json.dumps(document), capture_output=True, text=True)
+    print("Recorded in the platform reports." if '"result":"created"' in stored.stdout else f"Not recorded: {stored.stdout[:200]}")
+    if summary["passed"]:
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+        import duties
+        try:
+            duties.record("game-day", f"pod-loss drill in {args.namespace}")
+        except (RuntimeError, ValueError) as error:
+            print(f"[WARN] Not recorded in the control calendar: {error}", file=sys.stderr)
 
 
 def main():
@@ -54,10 +102,7 @@ def main():
     parser.add_argument("--record", action="store_true", help="store the results in the platform reports")
     parser.add_argument("--force", action="store_true", help="allow a namespace without an environment label")
     args = parser.parse_args()
-    labels = kubectl_json("get", "namespace", args.namespace)["metadata"].get("labels", {})
-    environment = labels.get("swirl-cloud.io/application-environment")
-    if environment == "prod" or (environment is None and not args.force):
-        raise SystemExit(f"Refusing {args.namespace}: environment is {environment or 'unlabelled'}; game days run outside prod.")
+    refuse_production(args)
     hosts = sorted({rule["host"] for ingress in kubectl_json("get", "ingress", "-n", args.namespace)["items"]
                     for rule in ingress["spec"].get("rules", []) if rule.get("host")})
     started = datetime.now(timezone.utc).replace(microsecond=0)
@@ -70,26 +115,7 @@ def main():
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
-    results = []
-    for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]:
-        name = deployment["metadata"]["name"]
-        selector = ",".join(f"{k}={v}" for k, v in deployment["spec"]["selector"].get("matchLabels", {}).items())
-        pods = [p for p in kubectl_json("get", "pods", "-n", args.namespace, "-l", selector)["items"]
-                if p["status"].get("phase") == "Running"]
-        if not pods:
-            results.append({"deployment": name, "outcome": "skipped: no running pod"})
-            continue
-        victim = pods[0]["metadata"]["name"]
-        print(f"Deleting {args.namespace}/{victim} ...", flush=True)
-        begin = time.monotonic()
-        subprocess.run(["kubectl", "-n", args.namespace, "delete", "pod", victim, "--wait=false"], capture_output=True, check=True)
-        time.sleep(2)
-        wait = subprocess.run(["kubectl", "-n", args.namespace, "rollout", "status", f"deployment/{name}",
-                               f"--timeout={args.timeout}s"], capture_output=True, text=True)
-        seconds = round(time.monotonic() - begin, 1)
-        outcome = "recovered" if wait.returncode == 0 else "not recovered"
-        results.append({"deployment": name, "pod": victim, "recovery_seconds": seconds, "outcome": outcome})
-        print(f"  {name}: {outcome} in {seconds} s", flush=True)
+    results = [drill(args, deployment) for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
     time.sleep(6)
     stop.set()
     watcher.join()
@@ -101,21 +127,7 @@ def main():
           f"{'n/a' if availability is None else f'{availability:.1%}'} over {len(samples)} probes of {', '.join(hosts) or 'no endpoint'}")
     print("Drill passed." if summary["passed"] else "Drill FAILED: a deployment did not recover in time.")
     if args.record:
-        document = {**summary, "ratio": availability, "scope": "pod-loss",
-                    "value": max((r.get("recovery_seconds", 0) for r in results), default=0)}
-        index = f"platform-reports-{started:%Y.%m}"
-        script = ES_CURL + ('es_curl -sS -X POST -H "Content-Type: application/json" '
-                  f'--data-binary @- "localhost:9200/{index}/_doc"')
-        stored = subprocess.run(["kubectl", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
-                                input=json.dumps(document), capture_output=True, text=True)
-        print("Recorded in the platform reports." if '"result":"created"' in stored.stdout else f"Not recorded: {stored.stdout[:200]}")
-        if summary["passed"]:
-            sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-            import duties
-            try:
-                duties.record("game-day", f"pod-loss drill in {args.namespace}")
-            except (RuntimeError, ValueError) as error:
-                print(f"[WARN] Not recorded in the control calendar: {error}", file=sys.stderr)
+        record_drill(args, summary, started)
     return 0 if summary["passed"] else 1
 
 

@@ -20,6 +20,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMESPACE = "infra"
+ARGO_APPLICATIONS = "applications.argoproj.io"
 CONTROLLERS = {3000, 3001, 3002}
 BROKERS = {1, 2, 3}
 PHASES = {name: index for index, name in enumerate(["prepared", "fresh-started", "dynamic-started", "dynamic", "expanded-started", "expanded", "replicating", "activating", "active"])}
@@ -175,8 +176,11 @@ class Migration:
         return self.run([*self.kubectl, *args], data=data)
 
     def get(self, kind, name=None, namespace=NAMESPACE, all_namespaces=False):
-        output = self.kube("get", kind, *([name] if name else []), "-o", "json", "--ignore-not-found",
-                           *(["-A"] if all_namespaces else ["-n", namespace] if namespace else []))
+        if all_namespaces:
+            scope = ["-A"]
+        else:
+            scope = ["-n", namespace] if namespace else []
+        output = self.kube("get", kind, *([name] if name else []), "-o", "json", "--ignore-not-found", *scope)
         return json.loads(output) if output.strip() else None
 
     def apply(self, resource):
@@ -273,7 +277,7 @@ class Migration:
         if mutation:
             require(self.args.maintenance and self.args.backup_confirmed,
                     "--maintenance and --backup-confirmed are required: stop clients and verify a recoverable data backup")
-            for app in self.get("applications.argoproj.io", namespace=None, all_namespaces=True)["items"]:
+            for app in self.get(ARGO_APPLICATIONS, namespace=None, all_namespaces=True)["items"]:
                 automated = app["spec"].get("syncPolicy", {}).get("automated")
                 require(automated is None or automated.get("enabled") is False, "Pause automatic sync on all Argo Applications")
                 require(not app.get("operation") and app.get("status", {}).get("operationState", {}).get("phase") not in {"Running", "Terminating"},
@@ -290,7 +294,7 @@ class Migration:
             if not self.state.get("kafkaHa"):
                 require(sts["spec"]["replicas"] == 1, "Initial migration requires the original one-controller, one-broker deployment")
             properties = self.tool(f"{role}-0", ["cat", f"/var/lib/kafka/data/{directory}/meta.properties"])
-            props = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line and not line.startswith("#"))
+            props = {key: value for key, value in (line.split("=", 1) for line in properties.splitlines() if "=" in line and not line.startswith("#"))}
             require(props.get("node.id") == str(node_id), "Original Kafka node identity differs")
             ids[role] = {"statefulSetUid": sts["metadata"]["uid"], "pvcUid": pvc["metadata"]["uid"], "clusterId": props.get("cluster.id")}
         require(ids["kafka"]["clusterId"] == ids["kafka-controller"]["clusterId"], "Original Kafka storage cluster identities differ")
@@ -307,7 +311,7 @@ class Migration:
         require(voter_ids(status) == {3000} and status["ClusterId"] == original["kafka"]["clusterId"], "Expected the original singleton Kafka quorum")
         require(all(set(p["replicas"]) == {1} and set(p["isr"]) == {1} for p in self.topics()), "Original partitions must be healthy on broker 1")
         self.write("original-resources.json", {kind: self.get(kind) for kind in ["statefulsets", "services", "persistentvolumeclaims"]})
-        self.write("original-applications.json", self.get("applications.argoproj.io", namespace=None, all_namespaces=True))
+        self.write("original-applications.json", self.get(ARGO_APPLICATIONS, namespace=None, all_namespaces=True))
         self.write("original-topics.json", self.topics())
         self.write("original-features.txt", self.admin("kafka-features", "describe").encode())
         self.record(kubernetesUid=cluster_uid, migrationId=str(uuid.uuid4()), original=original, clusterId=status["ClusterId"], phase="prepared")
@@ -346,7 +350,7 @@ class Migration:
         self.validate_images(resources)
         self.checkpoint()
         # Merge only this service's map; keep every other Argo field, including HA mode.
-        for app in self.get("applications.argoproj.io", namespace=None, all_namespaces=True)["items"]:
+        for app in self.get(ARGO_APPLICATIONS, namespace=None, all_namespaces=True)["items"]:
             if app["metadata"]["name"] == "swirl-cloud" and app["metadata"]["namespace"] == NAMESPACE:
                 self.kube("patch", "application.argoproj.io", "swirl-cloud", "-n", app["metadata"]["namespace"], "--type", "merge",
                           "-p", json.dumps({"spec": {"source": {"helm": {"valuesObject": {"kafkaHa": ha}}}}}))
@@ -372,9 +376,9 @@ class Migration:
         if self.state["phase"] in {"prepared", "dynamic-started"}:
             self.publish("dynamic-started", profile(cluster_id, "dynamic"))
             features = self.admin("kafka-features", "describe")
-            if not re.search(r"Feature:\s+kraft.version\s+.*FinalizedVersionLevel:\s+1\b", features):
+            if not re.search(r"Feature:\s+kraft.version\s+(?:\S.*)?FinalizedVersionLevel:\s+1\b", features):
                 self.admin("kafka-features", "upgrade", "--feature", "kraft.version=1")
-            require(re.search(r"Feature:\s+kraft.version\s+.*FinalizedVersionLevel:\s+1\b", self.admin("kafka-features", "describe")),
+            require(re.search(r"Feature:\s+kraft.version\s+(?:\S.*)?FinalizedVersionLevel:\s+1\b", self.admin("kafka-features", "describe")),
                     "Native KRaft feature upgrade did not complete")
             self.apply_profile(profile(cluster_id, "dynamic"))
             self.publish("dynamic", profile(cluster_id, "dynamic"))
@@ -388,11 +392,11 @@ class Migration:
             for ordinal in [1, 2]:
                 node_id = 3000 + ordinal
                 if node_id not in voter_ids(self.status()):
-                    self.wait(lambda: caught_up(self.admin("kafka-metadata-quorum", "describe", "--replication"), node_id),
+                    self.wait(lambda node_id=node_id: caught_up(self.admin("kafka-metadata-quorum", "describe", "--replication"), node_id),
                               "New controller did not catch up as an observer")
                     self.tool(f"kafka-controller-{ordinal}", ["kafka-metadata-quorum", "--command-config", "/etc/kafka/kafka.properties",
                               "--bootstrap-controller", "kafka-controller-0.kafka-controller.infra.svc.cluster.local:9093", "add-controller"])
-                    self.wait(lambda: node_id in voter_ids(self.status()), "New controller was not admitted to the voter set")
+                    self.wait(lambda node_id=node_id: node_id in voter_ids(self.status()), "New controller was not admitted to the voter set")
             require(voter_ids(self.status()) == CONTROLLERS, "Unexpected controller membership")
             self.publish("expanded", profile(cluster_id, "expanded"))
         if self.state["phase"] == "activating":
@@ -415,7 +419,7 @@ class Migration:
             # cannot weaken the durability policy.
             config = "min.insync.replicas=2,unclean.leader.election.enable=false"
             features = self.admin("kafka-features", "describe")
-            elr_enabled = bool(re.search(r"Feature:\s+eligible.leader.replicas.version\s+.*FinalizedVersionLevel:\s+1\b", features))
+            elr_enabled = bool(re.search(r"Feature:\s+eligible.leader.replicas.version\s+(?:\S.*)?FinalizedVersionLevel:\s+1\b", features))
             for command in write_policy_commands(elr_enabled):
                 self.admin(*command)
             for topic in sorted({p["topic"] for p in self.topics()}):
@@ -463,17 +467,7 @@ class Migration:
             require(stored["data"].get("kubernetesUid") == uid, "Kafka checkpoint belongs to another cluster")
             expected = json.loads(stored["data"]["kafkaHa"])
         require(expected == profile(expected.get("clusterId", ""), "active"), "Kafka active profile is incomplete or permits formatting")
-        for role in ["kafka", "kafka-controller"]:
-            pods = self.ready_pods(role, 3)
-            for pod in pods:
-                container = pod["spec"]["containers"][0]
-                values = {v["name"]: v.get("value") for v in container.get("env", [])}
-                require(values.get("CLUSTER_ID") == expected["clusterId"] and values.get("BM_KAFKA_ALLOW_INITIAL_FORMAT") == "false"
-                        and "KAFKA_CONTROLLER_QUORUM_VOTERS" not in values, "Kafka pod does not use the safe dynamic profile")
-                if role == "kafka":
-                    for key, value in {"KAFKA_DEFAULT_REPLICATION_FACTOR": "3", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "3",
-                                       "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR": "3", "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR": "2"}.items():
-                        require(values.get(key) == value, "Kafka future-topic/transaction replication policy differs")
+        self.verify_pod_profiles(expected)
         current = self.status()
         require(current["ClusterId"] == expected["clusterId"] and voter_ids(current) == CONTROLLERS and current["LeaderId"] in CONTROLLERS,
                 "Kafka does not have the expected three-member controller quorum")
@@ -490,6 +484,19 @@ class Migration:
                 require(effective_config(configs, "min.insync.replicas") == "2" and
                         effective_config(configs, "unclean.leader.election.enable") == "false", "Kafka effective write/election policy differs")
         print("Kafka HA verified: three controllers and brokers on distinct hosts, full topic replication, min ISR 2.")
+
+    def verify_pod_profiles(self, expected):
+        for role in ["kafka", "kafka-controller"]:
+            pods = self.ready_pods(role, 3)
+            for pod in pods:
+                container = pod["spec"]["containers"][0]
+                values = {v["name"]: v.get("value") for v in container.get("env", [])}
+                require(values.get("CLUSTER_ID") == expected["clusterId"] and values.get("BM_KAFKA_ALLOW_INITIAL_FORMAT") == "false"
+                        and "KAFKA_CONTROLLER_QUORUM_VOTERS" not in values, "Kafka pod does not use the safe dynamic profile")
+                if role == "kafka":
+                    for key, value in {"KAFKA_DEFAULT_REPLICATION_FACTOR": "3", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "3",
+                                       "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR": "3", "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR": "2"}.items():
+                        require(values.get(key) == value, "Kafka future-topic/transaction replication policy differs")
 
 
 def main():

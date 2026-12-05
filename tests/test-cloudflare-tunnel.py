@@ -161,38 +161,45 @@ class PrepareTunnel(unittest.TestCase):
 
     def test_duplicate_tunnels_stop_before_any_change(self):
         cloudflare = FakeCloudflare(tunnels=[{"id": "1", "config_src": "cloudflare"}, {"id": "2", "config_src": "cloudflare"}])
+        kube = Kubectl([node("a"), node("b"), node("c")])
         with self.assertRaisesRegex(RuntimeError, "Multiple managed tunnels"):
-            run_main(cloudflare, Kubectl([node("a"), node("b"), node("c")]))
+            run_main(cloudflare, kube)
         self.assertEqual({"GET"}, {method for method, _, _ in cloudflare.calls})
 
     def test_another_accounts_zone_is_refused(self):
         cloudflare = FakeCloudflare()
+        kube = Kubectl([node("a"), node("b"), node("c")])
         with self.assertRaisesRegex(RuntimeError, "does not own the selected zone"):
-            run_main(cloudflare, Kubectl([node("a"), node("b"), node("c")]), env={"CLOUDFLARE_ACCOUNT_ID": "acct-2"})
+            run_main(cloudflare, kube, env={"CLOUDFLARE_ACCOUNT_ID": "acct-2"})
         self.assertEqual([("GET", "/zones")], [(m, p) for m, p, _ in cloudflare.calls])
 
     def test_a_missing_zone_points_to_the_zone_setup(self):
+        cloudflare = FakeCloudflare(zones=[])
+        kube = Kubectl([node("a"), node("b"), node("c")])
         with self.assertRaisesRegex(RuntimeError, "configure-cloudflare.sh"):
-            run_main(FakeCloudflare(zones=[]), Kubectl([node("a"), node("b"), node("c")]))
+            run_main(cloudflare, kube)
 
     def test_an_empty_tunnel_token_is_not_stored(self):
+        cloudflare = FakeCloudflare(token="")
         kube = Kubectl([node("a"), node("b"), node("c")])
         with self.assertRaisesRegex(RuntimeError, "no tunnel token"):
-            run_main(FakeCloudflare(token=""), kube)
+            run_main(cloudflare, kube)
         self.assertEqual([], kube.applied)
 
     def test_the_domain_and_token_are_required(self):
         for argv, env in ((("--domain", "not a domain"), {}), (("--domain", DOMAIN), {"CLOUDFLARE_API_TOKEN": ""})):
+            cloudflare, kube = FakeCloudflare(), Kubectl([])
             with self.subTest(argv=argv), mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
-                run_main(FakeCloudflare(), Kubectl([]), env=env, argv=argv)
+                run_main(cloudflare, kube, env=env, argv=argv)
 
 
 class CloudflareRequests(unittest.TestCase):
     def test_http_errors_name_the_permissions_not_the_token(self):
         error = urllib.error.HTTPError(tunnel.API + "/zones", 403, "Forbidden", {}, io.BytesIO(b"{}"))
+        client = tunnel.Cloudflare(TOKEN)
         with mock.patch.object(tunnel.urllib.request, "urlopen", side_effect=error):
             with self.assertRaises(RuntimeError) as raised:
-                tunnel.Cloudflare(TOKEN).request("GET", "/zones")
+                client.request("GET", "/zones")
         self.assertIn("HTTP 403", str(raised.exception))
         self.assertIn("Tunnel Edit", str(raised.exception))
         self.assertNotIn(TOKEN, str(raised.exception))
@@ -200,9 +207,10 @@ class CloudflareRequests(unittest.TestCase):
     def test_an_unsuccessful_answer_is_an_error(self):
         response = mock.MagicMock()
         response.__enter__.return_value = io.BytesIO(json.dumps({"success": False, "errors": [{"message": "x"}]}).encode())
+        client = tunnel.Cloudflare(TOKEN)
         with mock.patch.object(tunnel.urllib.request, "urlopen", return_value=response):
             with self.assertRaisesRegex(RuntimeError, "token permissions"):
-                tunnel.Cloudflare(TOKEN).request("GET", "/zones")
+                client.request("GET", "/zones")
 
     def test_the_token_goes_in_the_authorization_header(self):
         seen = {}

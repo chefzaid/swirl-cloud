@@ -109,8 +109,8 @@ class Availability(unittest.TestCase):
             policy.main()
         report = json.loads(out.getvalue())
         by_namespace = {r["namespace"]: r["violations"] for r in report["results"]}
-        self.assertEqual(by_namespace["apps-int"], [])
-        self.assertEqual(len(by_namespace["apps"]), 1)
+        self.assertEqual([], by_namespace["apps-int"])
+        self.assertEqual(1, len(by_namespace["apps"]))
 
 
 if __name__ == "__main__":

@@ -253,7 +253,7 @@ class RepositorySync(unittest.TestCase):
         self.assertEqual(list(Path("/tmp").glob(f"{self.name}-repository-sync.*")), [], "the work directory is left behind")
         argv = (self.directory / "argv").read_text() if (self.directory / "argv").exists() else ""
         for token in (GITHUB_TOKEN, GITLAB_TOKEN, SYNC_TOKEN, SETUP_TOKEN):
-            self.assertFalse(token in argv, f"{token} reached curl's arguments")
+            self.assertNotIn(token, argv, f"{token} reached curl's arguments")
         return result
 
     def opened(self, name):

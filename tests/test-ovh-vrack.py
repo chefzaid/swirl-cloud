@@ -118,7 +118,7 @@ class Account(unittest.TestCase):
         self.assertEqual(set(Path("/tmp").glob("swirl-cloud-vrack.*")), before, "the temporary directory is left behind")
         argv = (self.directory / "argv").read_text() if (self.directory / "argv").exists() else ""
         for secret in (AS, CK, AK):
-            self.assertFalse(secret in argv, f"{secret} reached curl's arguments")
+            self.assertNotIn(secret, argv, f"{secret} reached curl's arguments")
         self.assertEqual(self.state["bad_signatures"], 0, "a request was not signed correctly")
         return result
 

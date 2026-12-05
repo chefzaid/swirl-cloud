@@ -38,27 +38,23 @@ const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 // Every key under the mount, depth first, through metadata LIST only.
 export async function walk(token, prefix = "") {
   const listing = await call(`${mount}/metadata/${encodePath(prefix)}?list=true`, { token });
-  const found = [];
-  for (const key of listing?.data?.keys ?? []) {
-    if (key.endsWith("/")) found.push(...await walk(token, prefix + key));
-    else found.push(prefix + key);
-  }
-  return found;
+  const found = await Promise.all((listing?.data?.keys ?? []).map((key) =>
+    key.endsWith("/") ? walk(token, prefix + key) : [prefix + key]));
+  return found.flat();
 }
 
 export async function collect(token) {
-  const secrets = [];
-  for (const path of await walk(token)) {
+  const secrets = await Promise.all((await walk(token)).map(async (path) => {
     const metadata = (await call(`${mount}/metadata/${encodePath(path)}`, { token }))?.data;
-    if (!metadata) continue;
+    if (!metadata) return null;
     const written = Date.parse(metadata.updated_time || metadata.created_time);
-    secrets.push({ path: `${mount}/${path}`, version: Number(metadata.current_version) || 0,
-                   written: Number.isFinite(written) ? written / 1000 : null });
-  }
-  return secrets;
+    return { path: `${mount}/${path}`, version: Number(metadata.current_version) || 0,
+             written: Number.isFinite(written) ? written / 1000 : null };
+  }));
+  return secrets.filter(Boolean);
 }
 
-const label = (value) => String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+const label = (value) => String(value).replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`).replaceAll("\n", String.raw`\n`);
 
 export function render({ secrets, lastRun, lastSuccess, error }) {
   const lines = [

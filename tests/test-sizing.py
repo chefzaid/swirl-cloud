@@ -172,14 +172,14 @@ class VolumeCheck(unittest.TestCase):
 
     def test_a_rerun_on_the_installed_profile_shrinks_nothing(self):
         live = sizing.rendered_claims(ROOT, "large")
-        self.assertEqual("150Gi", live["infra/gitlab-data"])
-        self.assertEqual([], sizing.shrinking(sizing.rendered_claims(ROOT, "large"), live))
+        self.assertEqual(live["infra/gitlab-data"], "150Gi")
+        self.assertEqual(sizing.shrinking(sizing.rendered_claims(ROOT, "large"), live), [])
 
     def test_a_smaller_profile_is_refused(self):
         live = sizing.rendered_claims(ROOT, "large")
         problems = dict((name, (was, now)) for name, was, now in sizing.shrinking(sizing.rendered_claims(ROOT, "standard"), live))
-        self.assertEqual(("150Gi", "40Gi"), problems["infra/gitlab-data"])
-        self.assertEqual(("20Gi", "2Gi"), problems["infra/postgres-v18-pvc"])
+        self.assertEqual(problems["infra/gitlab-data"], ("150Gi", "40Gi"))
+        self.assertEqual(problems["infra/postgres-v18-pvc"], ("20Gi", "2Gi"))
 
     def test_every_profile_storage_entry_names_a_claim(self):
         claims = {name.split("/", 1)[1] for name in sizing.rendered_claims(ROOT, sizing.STANDARD)}
@@ -200,7 +200,7 @@ class VolumeCheck(unittest.TestCase):
                     unittest.mock.patch.dict(sizing.os.environ, environment, clear=True), \
                     unittest.mock.patch.object(sys, "argv", ["sizing.py", "check-volumes", "--root", str(ROOT), *argv]), \
                     unittest.mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err:
-                self.assertEqual(code, sizing.main())
+                self.assertEqual(sizing.main(), code)
                 if code:
                     self.assertIn("infra/gitlab-data is 150Gi; the selected profile renders 40Gi", err.getvalue())
 

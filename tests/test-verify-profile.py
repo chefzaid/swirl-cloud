@@ -42,7 +42,7 @@ class Checks(unittest.TestCase):
             rows = profile.kubernetes("readonly-test")
         self.assertEqual({"PASS"}, {r["result"] for r in rows})
         self.assertTrue(all("--as=oidc:readonly-test" in c and "--as-group=oidc:platform-readers" in c for c in calls))
-        with mock.patch.object(profile.subprocess, "run", lambda command, **kwargs: mock.Mock(stdout="yes\n", stderr="")):
+        with mock.patch.object(profile.subprocess, "run", return_value=mock.Mock(stdout="yes\n", stderr="")):
             failed = {r["check"] for r in profile.kubernetes("readonly-test") if r["result"] == "FAIL"}
         self.assertIn("read Secrets", failed)
         self.assertIn("exec into pods", failed)

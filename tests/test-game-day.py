@@ -63,8 +63,9 @@ class GameDay(unittest.TestCase):
             with self.subTest(environment), self.assertRaisesRegex(SystemExit, "game days run outside prod"):
                 self.drill(cluster, "--namespace", "apps")
             self.assertEqual([], cluster.deleted)
+        cluster = Cluster("prod")
         with self.assertRaisesRegex(SystemExit, "outside prod"):
-            self.drill(Cluster("prod"), "--namespace", "apps", "--force")
+            self.drill(cluster, "--namespace", "apps", "--force")
 
     def test_a_deployment_that_does_not_recover_fails_the_drill(self):
         cluster = Cluster("int", recovering=("web",))

@@ -149,12 +149,12 @@ class NoticeEmail(unittest.TestCase):
 
     def test_audience_follows_the_portal_rules(self):
         rules = json.loads((ROOT / "k8s/files/portal-access.json").read_text())
-        self.assertEqual(["*"], self.notice.audience("*"))
-        self.assertEqual(["*"], self.notice.audience(rules["open"][0]))
-        self.assertEqual(["access-mailpit", "platform-admins"], self.notice.audience("Mailpit"))
-        self.assertEqual(["access-grafana", "platform-readers", "platform-admins"], self.notice.audience("Grafana"))
-        self.assertEqual(["platform-readers", "platform-admins"], self.notice.audience("Kibana"))
-        self.assertEqual(["platform-admins"], self.notice.audience("Portainer"))
+        self.assertEqual(self.notice.audience("*"), ["*"])
+        self.assertEqual(self.notice.audience(rules["open"][0]), ["*"])
+        self.assertEqual(self.notice.audience("Mailpit"), ["access-mailpit", "platform-admins"])
+        self.assertEqual(self.notice.audience("Grafana"), ["access-grafana", "platform-readers", "platform-admins"])
+        self.assertEqual(self.notice.audience("Kibana"), ["platform-readers", "platform-admins"])
+        self.assertEqual(self.notice.audience("Portainer"), ["platform-admins"])
 
     def test_recipients_merge_groups_and_skip_disabled_accounts(self):
         from types import SimpleNamespace
@@ -163,7 +163,7 @@ class NoticeEmail(unittest.TestCase):
                    SimpleNamespace(stdout='[ {"email": "Ada@Example.com", "enabled": true}, {"email": "old@example.com", "enabled": false} ]\n'
                                           '[ {"email": "ada@example.com"}, {"email": "bob@example.com", "enabled": true}, {"enabled": true} ]')]
         with mock.patch.object(self.notice, "kubectl", side_effect=answers) as call:
-            self.assertEqual(["ada@example.com", "bob@example.com"], self.notice.recipients(["access-grafana", "platform-admins"]))
+            self.assertEqual(self.notice.recipients(["access-grafana", "platform-admins"]), ["ada@example.com", "bob@example.com"])
         self.assertIn("access-grafana", call.call_args_list[1].args)
 
     def test_message_keeps_recipients_in_bcc(self):
@@ -171,8 +171,8 @@ class NoticeEmail(unittest.TestCase):
         notice = {"service": "GitLab", "starts": "2026-11-20T22:00:00+00:00", "ends": "2026-11-20T23:00:00+00:00",
                   "en": "GitLab upgrade", "fr": "Mise à jour de GitLab"}
         mail = self.notice.message(notice, relay, ["ada@example.com", "bob@example.com"])
-        self.assertEqual("noreply@example.com", mail["To"])
-        self.assertEqual("ada@example.com, bob@example.com", mail["Bcc"])
+        self.assertEqual(mail["To"], "noreply@example.com")
+        self.assertEqual(mail["Bcc"], "ada@example.com, bob@example.com")
         self.assertIn("2026-11-20 22:00 - 2026-11-20 23:00 UTC", mail.get_content())
         self.assertIn("Mise à jour de GitLab", mail.get_content())
 

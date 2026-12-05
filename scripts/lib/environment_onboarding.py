@@ -124,6 +124,18 @@ def validate_declaration(contract):
         raise OnboardingError("Select the deployment environment in CI, not in onboarding variables")
 
 
+def check_saved_inventory(path, inventory):
+    """Refuse a saved inventory whose shared services or environment clusters differ from the registered ones."""
+    from repository_onboarding import load_json, OnboardingError
+    old = validate_inventory(load_json(path), allow_partial=True)
+    if old["platform"] != inventory["platform"]:
+        raise OnboardingError("Shared service inventory changed; migrate existing app settings explicitly")
+    for env, target in old["environments"].items():
+        new = inventory["environments"].get(env)
+        if not new or any(new[key] != target[key] for key in ("clusterName", "server", "namespace")):
+            raise OnboardingError("A saved environment changed cluster identity; migration must be explicit")
+
+
 class EnvironmentServices(Services):
     """Retain the existing registry/identity reconciler, with an environment-specific client."""
     def __init__(self, *args, target, **kwargs):
@@ -174,13 +186,7 @@ class EnvironmentOnboarding:
         inventory_path = contract["deployment"]["inventory"]
         path = local_path(checkout.root, inventory_path, existing=False)
         if path.exists():
-            old = validate_inventory(load_json(path), allow_partial=True)
-            if old["platform"] != self.inventory["platform"]:
-                raise OnboardingError("Shared service inventory changed; migrate existing app settings explicitly")
-            for env, target in old["environments"].items():
-                new = self.inventory["environments"].get(env)
-                if not new or any(new[key] != target[key] for key in ("clusterName", "server", "namespace")):
-                    raise OnboardingError("A saved environment changed cluster identity; migration must be explicit")
+            check_saved_inventory(path, self.inventory)
         self.paths = [inventory_path]
         template = yaml.safe_load((checkout.root / contract["application"]).read_text())
         profile = template["spec"]["source"]["path"]
@@ -275,7 +281,7 @@ class EnvironmentOnboarding:
         app["spec"]["source"]["path"] = "infra/environments/" + self.environment
         return app
 
-    def validate(self, checkout, contract, app):
+    def validate(self, checkout):
         from repository_onboarding import local_path, OnboardingError
         ci = local_path(checkout.root, ".gitlab-ci.yml").read_text()
         data = yaml.load(ci, Loader=yaml.BaseLoader)

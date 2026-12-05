@@ -155,7 +155,7 @@ def describe(grant):
     return f"{group_of(grant)} ({'administration' if kind == 'admin' else 'role'})"
 
 
-def main():
+def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     grant = commands.add_parser("grant", help="platform administration for up to 24 hours")
@@ -180,82 +180,112 @@ def main():
     target.add_argument("--group")
     target.add_argument("--guest", action="store_true")
     commands.add_parser("list")
+    return parser
+
+
+def grant_admin(parser, args, realm, now, operator):
+    if not 1 <= args.hours <= MAX_HOURS:
+        parser.error(f"--hours must be between 1 and {MAX_HOURS}")
+    if args.approved_by == args.user:
+        parser.error("the approver must be someone other than the user")
+    check_reason(parser, args.reason)
+    status = keycloak(realm, args.user, "status", ADMIN_GROUP)
+    if status == "no-user":
+        raise SystemExit(f"No user {args.user} in realm {realm}.")
+    existing = find_grant(args.user, "admin")
+    if status == "member=1" and not existing:
+        raise SystemExit(f"{args.user} is already a permanent platform administrator.")
+    if existing:
+        raise SystemExit(f"{args.user} already has an active grant; revoke it first to change it.")
+    expires = now + timedelta(hours=args.hours)
+    grant_id = record(now, expires, user=args.user, realm=realm, kind="admin", group=ADMIN_GROUP, reason=args.reason.strip(),
+                      requested_by=operator, approved_by=args.approved_by)
+    recorded_membership(realm, args.user, ADMIN_GROUP, grant_id, now, operator)
+    print(f"{args.user} is a platform administrator until {expires:%Y-%m-%d %H:%M} UTC (approved by {args.approved_by}).")
+
+
+def grant_role(parser, args, realm, now, operator):
+    if not ACCESS_GROUP.fullmatch(args.group):
+        parser.error("--group must be an access group such as access-gitlab; platform administration uses grant")
+    if args.approved_by == args.user:
+        parser.error("the approver must be someone other than the user")
+    check_reason(parser, args.reason)
+    expires = end_of_day(args.until, now.date())
+    status = keycloak(realm, args.user, "status", args.group)
+    if status in ("no-user", "no-group"):
+        raise SystemExit(f"No {'user ' + args.user if status == 'no-user' else 'group ' + args.group} in realm {realm}.")
+    existing = find_grant(args.user, "role", args.group)
+    if status == "member=1" and not existing:
+        raise SystemExit(f"{args.user} is already a permanent member of {args.group}.")
+    if existing:
+        raise SystemExit(f"{args.user} already has an active grant for {args.group}; revoke it first to change it.")
+    grant_id = record(now, expires, user=args.user, realm=realm, kind="role", group=args.group, reason=args.reason.strip(),
+                      requested_by=operator, approved_by=args.approved_by)
+    recorded_membership(realm, args.user, args.group, grant_id, now, operator)
+    print(f"{args.user} is in {args.group} until {expires - timedelta(days=1):%Y-%m-%d} (end of day UTC, approved by {args.approved_by}).")
+
+
+def grant_guest(parser, args, realm, now, operator):
+    if args.sponsor == args.user:
+        parser.error("the sponsor must be someone other than the guest")
+    check_reason(parser, args.reason)
+    expires = end_of_day(args.until, now.date())
+    for name in (args.user, args.sponsor):
+        if keycloak(realm, name, "exists") == "no-user":
+            raise SystemExit(f"No user {name} in realm {realm}.")
+    if find_grant(args.user, "guest"):
+        raise SystemExit(f"{args.user} already has an end date; revoke it first to change it.")
+    record(now, expires, user=args.user, realm=realm, kind="guest", sponsor=args.sponsor, reason=args.reason.strip(),
+           requested_by=operator, approved_by=args.sponsor)
+    print(f"{args.user}'s account ends on {expires - timedelta(days=1):%Y-%m-%d} (end of day UTC), sponsored by {args.sponsor}.")
+
+
+def revoke_grant(args, realm, now, operator):
+    if args.guest:
+        kind = "guest"
+    elif args.group:
+        kind = "role"
+    else:
+        kind = "admin"
+    grant = find_grant(args.user, kind, args.group)
+    if not grant:
+        raise SystemExit(f"{args.user} has no active {kind} grant; permanent memberships are changed in Keycloak.")
+    if kind == "guest":
+        keycloak(realm, args.user, "disable")
+    else:
+        keycloak(realm, args.user, "remove", group_of(grant["_source"]))
+    elasticsearch("POST", f"access-grants/_update/{quote(grant['_id'], safe='')}?refresh=true",
+                  {"doc": {"state": "revoked", "ended_at": now.isoformat(), "ended_by": operator}})
+    print(f"Ended {args.user}'s {describe(grant['_source'])}.")
+
+
+def list_grants():
+    hits = elasticsearch("POST", "access-grants/_search?ignore_unavailable=true",
+                         {"size": 50, "sort": [{"granted_at": "desc"}]}).get("hits", {}).get("hits", [])
+    if not hits:
+        print("No grants recorded.")
+    for hit in hits:
+        g = hit["_source"]
+        print(f"{g['state']:8} {g['user']:20} {g['granted_at'][:16]} -> {g['expires_at'][:16]}  {describe(g)}, "
+              f"approved by {g['approved_by']}: {g['reason']}")
+
+
+def main():
+    parser = arguments()
     args = parser.parse_args()
     realm = platform_realm()
     now = datetime.now(timezone.utc).replace(microsecond=0)
     operator = f"{getpass.getuser()}@{socket.gethostname()}"
     if args.command == "grant":
-        if not 1 <= args.hours <= MAX_HOURS:
-            parser.error(f"--hours must be between 1 and {MAX_HOURS}")
-        if args.approved_by == args.user:
-            parser.error("the approver must be someone other than the user")
-        check_reason(parser, args.reason)
-        status = keycloak(realm, args.user, "status", ADMIN_GROUP)
-        if status == "no-user":
-            raise SystemExit(f"No user {args.user} in realm {realm}.")
-        existing = find_grant(args.user, "admin")
-        if status == "member=1" and not existing:
-            raise SystemExit(f"{args.user} is already a permanent platform administrator.")
-        if existing:
-            raise SystemExit(f"{args.user} already has an active grant; revoke it first to change it.")
-        expires = now + timedelta(hours=args.hours)
-        grant_id = record(now, expires, user=args.user, realm=realm, kind="admin", group=ADMIN_GROUP, reason=args.reason.strip(),
-                          requested_by=operator, approved_by=args.approved_by)
-        recorded_membership(realm, args.user, ADMIN_GROUP, grant_id, now, operator)
-        print(f"{args.user} is a platform administrator until {expires:%Y-%m-%d %H:%M} UTC (approved by {args.approved_by}).")
+        grant_admin(parser, args, realm, now, operator)
     elif args.command == "grant-role":
-        if not ACCESS_GROUP.fullmatch(args.group):
-            parser.error("--group must be an access group such as access-gitlab; platform administration uses grant")
-        if args.approved_by == args.user:
-            parser.error("the approver must be someone other than the user")
-        check_reason(parser, args.reason)
-        expires = end_of_day(args.until, now.date())
-        status = keycloak(realm, args.user, "status", args.group)
-        if status in ("no-user", "no-group"):
-            raise SystemExit(f"No {'user ' + args.user if status == 'no-user' else 'group ' + args.group} in realm {realm}.")
-        existing = find_grant(args.user, "role", args.group)
-        if status == "member=1" and not existing:
-            raise SystemExit(f"{args.user} is already a permanent member of {args.group}.")
-        if existing:
-            raise SystemExit(f"{args.user} already has an active grant for {args.group}; revoke it first to change it.")
-        grant_id = record(now, expires, user=args.user, realm=realm, kind="role", group=args.group, reason=args.reason.strip(),
-                          requested_by=operator, approved_by=args.approved_by)
-        recorded_membership(realm, args.user, args.group, grant_id, now, operator)
-        print(f"{args.user} is in {args.group} until {expires - timedelta(days=1):%Y-%m-%d} (end of day UTC, approved by {args.approved_by}).")
+        grant_role(parser, args, realm, now, operator)
     elif args.command == "guest":
-        if args.sponsor == args.user:
-            parser.error("the sponsor must be someone other than the guest")
-        check_reason(parser, args.reason)
-        expires = end_of_day(args.until, now.date())
-        for name in (args.user, args.sponsor):
-            if keycloak(realm, name, "exists") == "no-user":
-                raise SystemExit(f"No user {name} in realm {realm}.")
-        if find_grant(args.user, "guest"):
-            raise SystemExit(f"{args.user} already has an end date; revoke it first to change it.")
-        record(now, expires, user=args.user, realm=realm, kind="guest", sponsor=args.sponsor, reason=args.reason.strip(),
-               requested_by=operator, approved_by=args.sponsor)
-        print(f"{args.user}'s account ends on {expires - timedelta(days=1):%Y-%m-%d} (end of day UTC), sponsored by {args.sponsor}.")
+        grant_guest(parser, args, realm, now, operator)
     elif args.command == "revoke":
-        kind = "guest" if args.guest else ("role" if args.group else "admin")
-        grant = find_grant(args.user, kind, args.group)
-        if not grant:
-            raise SystemExit(f"{args.user} has no active {kind} grant; permanent memberships are changed in Keycloak.")
-        if kind == "guest":
-            keycloak(realm, args.user, "disable")
-        else:
-            keycloak(realm, args.user, "remove", group_of(grant["_source"]))
-        elasticsearch("POST", f"access-grants/_update/{quote(grant['_id'], safe='')}?refresh=true",
-                      {"doc": {"state": "revoked", "ended_at": now.isoformat(), "ended_by": operator}})
-        print(f"Ended {args.user}'s {describe(grant['_source'])}.")
+        revoke_grant(args, realm, now, operator)
     else:
-        hits = elasticsearch("POST", "access-grants/_search?ignore_unavailable=true",
-                             {"size": 50, "sort": [{"granted_at": "desc"}]}).get("hits", {}).get("hits", [])
-        if not hits:
-            print("No grants recorded.")
-        for hit in hits:
-            g = hit["_source"]
-            print(f"{g['state']:8} {g['user']:20} {g['granted_at'][:16]} -> {g['expires_at'][:16]}  {describe(g)}, "
-                  f"approved by {g['approved_by']}: {g['reason']}")
+        list_grants()
     return 0
 
 

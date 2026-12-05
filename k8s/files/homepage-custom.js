@@ -45,26 +45,27 @@
   // Tiles are told apart by their group, as one application has a tile per environment.
   // The badge joins the tile's status tags; custom.css stacks it under the status.
   let versions = {};
+  function showTileVersion(tile, known) {
+    const tags = tile.querySelector(".service-tags");
+    const version = known[tile.dataset.name];
+    let badge = tags?.querySelector(".swirl-version");
+    tile.classList.toggle("swirl-has-version", Boolean(tags && version));
+    if (!tags || !version) { badge?.remove(); return; }
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.className = "shrink-0 flex items-center justify-center service-tag swirl-version";
+      badge.append(document.createElement("div"));
+      tags.append(badge);
+    }
+    if (badge.firstChild.textContent !== version) {
+      badge.firstChild.textContent = version;
+      badge.title = (language === "fr" ? "Version en service : " : "Running version: ") + version;
+    }
+  }
   function showVersions() {
     for (const group of document.querySelectorAll(".services-group")) {
       const known = versions[group.querySelector(".service-group-name")?.textContent?.trim()] || {};
-      for (const tile of group.querySelectorAll("li.service[data-name]")) {
-        const tags = tile.querySelector(".service-tags");
-        const version = known[tile.dataset.name];
-        let badge = tags?.querySelector(".swirl-version");
-        tile.classList.toggle("swirl-has-version", Boolean(tags && version));
-        if (!tags || !version) { badge?.remove(); continue; }
-        if (!badge) {
-          badge = document.createElement("div");
-          badge.className = "shrink-0 flex items-center justify-center service-tag swirl-version";
-          badge.append(document.createElement("div"));
-          tags.append(badge);
-        }
-        if (badge.firstChild.textContent !== version) {
-          badge.firstChild.textContent = version;
-          badge.title = (language === "fr" ? "Version en service : " : "Running version: ") + version;
-        }
-      }
+      for (const tile of group.querySelectorAll("li.service[data-name]")) showTileVersion(tile, known);
     }
   }
   function refreshVersions() {
@@ -77,6 +78,17 @@
   place();
   refreshVersions();
   setInterval(refreshVersions, 300000);
+
+  // A notice's subject (the setup checklist, the whole platform or one service) and time.
+  function noticeSubject(notice) {
+    if (notice.kind === "setup") return language === "fr" ? "Mise en service" : "Setup";
+    if (notice.service === "*") return language === "fr" ? "Plateforme" : "Platform";
+    return notice.service;
+  }
+  function noticeTime(notice, when) {
+    if (notice.kind === "setup") return `${language === "fr" ? "À faire, vérifié le" : "To do, checked"} ${when.format(new Date(notice.starts))}`;
+    return `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
+  }
 
   // Notices of maintenance and incidents (./install.sh --notice), from the portal
   // gate, which answers administrators only; everyone else sees them on the gate's page.
@@ -91,12 +103,9 @@
         const item = document.createElement("p");
         item.className = "swirl-notice" + (Date.parse(notice.starts) <= Date.now() ? " now" : "");
         const service = document.createElement("strong");
-        service.textContent = notice.kind === "setup" ? (language === "fr" ? "Mise en service" : "Setup")
-          : notice.service === "*" ? (language === "fr" ? "Plateforme" : "Platform") : notice.service;
+        service.textContent = noticeSubject(notice);
         const time = document.createElement("time");
-        time.textContent = notice.kind === "setup"
-          ? `${language === "fr" ? "À faire, vérifié le" : "To do, checked"} ${when.format(new Date(notice.starts))}`
-          : `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
+        time.textContent = noticeTime(notice, when);
         const text = document.createElement("span");
         text.textContent = (language === "fr" && notice.fr) || notice.en;
         item.append(service, time, text);

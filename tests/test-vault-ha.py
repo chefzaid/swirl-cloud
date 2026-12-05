@@ -97,7 +97,7 @@ else: raise AssertionError(args)
 '''
 
 
-class VaultFixture(unittest.TestCase):
+class VaultFixture:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='vault-ha-test-')
         self.addCleanup(self.temp.cleanup)
@@ -146,7 +146,7 @@ with (p/'calls').open('a') as f: f.write(json.dumps({'tool':'helm','args':sys.ar
     def verify(self): return self.shell(f'{ROOT}/scripts/configure-vault-ha.sh --verify')
 
 
-class VaultHATests(VaultFixture):
+class VaultHATests(VaultFixture, unittest.TestCase):
     def test_unseals_survivors_when_original_node_is_absent(self):
         del self.state['pods']['vault-0']
         for p in self.state['pods'].values(): p['sealed']=True
@@ -318,7 +318,7 @@ main
         self.assertFalse(any(c['args'][0]=='delete' for c in self.calls()))
 
 
-class RecoveryDistributionTests(VaultFixture):
+class RecoveryDistributionTests(VaultFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.state['nodes']=[]

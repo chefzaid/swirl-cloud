@@ -111,7 +111,7 @@ class SecretArguments(unittest.TestCase):
         offenders = [f"{path.name}:{number}" for path in sorted((ROOT / "scripts").rglob("*.sh"))
                      for number, line in enumerate(path.read_text().splitlines(), 1)
                      if pattern.search(line) and not any(name in line for name in allowed)]
-        self.assertEqual([], offenders)
+        self.assertEqual(offenders, [])
 
     def test_vault_writes_carry_their_values_on_stdin(self):
         source = (ROOT / "scripts/configure-vault.sh").read_text()
@@ -147,7 +147,7 @@ class SecretArguments(unittest.TestCase):
         for path in sorted([*(ROOT / "scripts").rglob("*.sh"), *(ROOT / "scripts").rglob("*.py")]):
             for number, line in enumerate(path.read_text().splitlines(), 1):
                 offenders += [f"{path.name}:{number} ({name})" for name, pattern in patterns.items() if pattern.search(line)]
-        self.assertEqual([], offenders)
+        self.assertEqual(offenders, [])
 
     def elk_scripts(self):
         """The probes' and the security bootstrap Job's shell scripts, as rendered."""
@@ -275,7 +275,7 @@ class SecretArguments(unittest.TestCase):
         offenders = [f"{path.relative_to(ROOT)}:{number} ({name})" for path in sorted(set(paths)) if "charts" not in path.parts
                      for number, line in enumerate(path.read_text().splitlines(), 1)
                      for name, pattern in patterns.items() if pattern.search(line)]
-        self.assertEqual([], offenders)
+        self.assertEqual(offenders, [])
 
     def test_no_kcadm_sign_in_passes_a_password_argument(self):
         offenders = []
@@ -286,7 +286,7 @@ class SecretArguments(unittest.TestCase):
             for match in re.finditer(r"config credentials[^\n]*(?:\\\n[^\n]*)*", text):
                 if "--password" in match[0]:
                     offenders.append(str(path.relative_to(ROOT)))
-        self.assertEqual([], offenders)
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

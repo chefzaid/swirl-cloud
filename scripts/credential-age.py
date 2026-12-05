@@ -21,6 +21,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN_FILE = "/var/lib/swirl-cloud/vault-bootstrap-token"
+NEVER_ROTATED = "never rotated"
+UTC_OFFSET = "+00:00"
 
 # Runs inside the Vault pod: walk each KV mount and print metadata as JSON
 # lines between markers. The token arrives on standard input.
@@ -57,7 +59,7 @@ def keycloak_keys(now, max_age_days, keys=None):
                 continue
             when = keys.rotated_on(component)
             rows.append({"path": f"keycloak {realm} {component.get('name', component.get('id'))}", "version": "-",
-                         "updated": when.isoformat(timespec="minutes") if when else "never rotated",
+                         "updated": when.isoformat(timespec="minutes") if when else NEVER_ROTATED,
                          "age_days": (now - when).days if when else None,
                          "overdue": bool(when) and (now - when).days > max_age_days})
     return rows
@@ -81,21 +83,18 @@ def cluster_keys(now, max_age_days, read=read_rotation):
     rows = []
     for name, label in CLUSTER_KEYS.items():
         try:
-            when = datetime.fromisoformat(read(name).replace("Z", "+00:00"))
+            when = datetime.fromisoformat(read(name).replace("Z", UTC_OFFSET))
         except ValueError:
             when = None
         rows.append({"path": label, "version": "-",
-                     "updated": when.isoformat(timespec="minutes") if when else "never rotated",
+                     "updated": when.isoformat(timespec="minutes") if when else NEVER_ROTATED,
                      "age_days": (now - when).days if when else None,
                      "overdue": bool(when) and (now - when).days > max_age_days})
     return rows
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--max-age-days", type=int, default=365)
-    parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
-    args = parser.parse_args()
+def vault_listing():
+    """The walk's output from an unsealed Vault pod, given the bootstrap token on standard input."""
     token = subprocess.run(["sudo", "-n", "cat", TOKEN_FILE], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if token.returncode or not token.stdout.strip():
         raise SystemExit(f"Cannot read {TOKEN_FILE} with passwordless sudo; run on a control plane.")
@@ -107,26 +106,56 @@ def main():
                              "--", "sh", "-c", WALK], input=token.stdout.strip() + "\n", capture_output=True, text=True, timeout=600)
     if result.returncode:
         raise SystemExit(result.stderr.strip() or "Vault metadata listing failed")
-    now = datetime.now(timezone.utc)
+    return result.stdout
+
+
+def secret_row(path, metadata, now, max_age_days):
+    """The row for one KV secret, from the metadata lines the walk printed after it."""
+    data = json.loads("\n".join(metadata) or "{}").get("data", {})
+    updated = data.get("updated_time") or data.get("created_time")
+    when = datetime.fromisoformat(updated.replace("Z", UTC_OFFSET)[:26] + UTC_OFFSET) if updated else None
+    return {"path": path, "version": data.get("current_version"), "updated": when.isoformat(timespec="minutes") if when else "",
+            "age_days": (now - when).days if when else None,
+            "overdue": bool(when) and (now - when).days > max_age_days}
+
+
+def vault_rows(listing, now, max_age_days):
+    """Rows for the secrets in the walk's output: a ##SECRET line, then that secret's metadata."""
     rows, path, buffer = [], None, []
-
-    def flush():
-        if not path:
-            return
-        data = json.loads("\n".join(buffer) or "{}").get("data", {})
-        updated = data.get("updated_time") or data.get("created_time")
-        when = datetime.fromisoformat(updated.replace("Z", "+00:00")[:26] + "+00:00") if updated else None
-        rows.append({"path": path, "version": data.get("current_version"), "updated": when.isoformat(timespec="minutes") if when else "",
-                     "age_days": (now - when).days if when else None,
-                     "overdue": bool(when) and (now - when).days > args.max_age_days})
-
-    for line in result.stdout.splitlines():
+    for line in listing.splitlines():
         if line.startswith("##SECRET "):
-            flush()
+            if path:
+                rows.append(secret_row(path, buffer, now, max_age_days))
             path, buffer = line.removeprefix("##SECRET "), []
         else:
             buffer.append(line)
-    flush()
+    if path:
+        rows.append(secret_row(path, buffer, now, max_age_days))
+    return rows
+
+
+def print_markdown(rows, header):
+    print(f"# Credential age\n\n{header}\n\n| Secret | Version | Last written (UTC) | Age (days) |\n|---|---|---|---|")
+    for r in rows:
+        print(f"| {r['path']}{' **(over limit)**' if r['overdue'] else ''} | {r['version']} | {r['updated']} | {r['age_days']} |")
+
+
+def print_text(rows, header):
+    print(header)
+    for r in rows:
+        age = f"{r['age_days']:>5}d" if r["age_days"] is not None else "    ?"
+        print(f"  {'OVER ' if r['overdue'] else '     '}{age}  v{r['version']:<3} {r['path']}"
+              + ("  (never rotated)" if r["updated"] == NEVER_ROTATED else ""))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--max-age-days", type=int, default=365)
+    parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
+    args = parser.parse_args()
+    listing = vault_listing()
+    now = datetime.now(timezone.utc)
+    rows = vault_rows(listing, now, args.max_age_days)
     try:
         rows += keycloak_keys(now, args.max_age_days)
     except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -140,15 +169,9 @@ def main():
     header = (f"{len(rows)} credentials; {len(overdue)} older than {args.max_age_days} days; "
               f"oldest {rows[0]['age_days'] if rows else 0} days ({rows[0]['path'] if rows else '-'}).")
     if args.format == "markdown":
-        print(f"# Credential age\n\n{header}\n\n| Secret | Version | Last written (UTC) | Age (days) |\n|---|---|---|---|")
-        for r in rows:
-            print(f"| {r['path']}{' **(over limit)**' if r['overdue'] else ''} | {r['version']} | {r['updated']} | {r['age_days']} |")
+        print_markdown(rows, header)
     else:
-        print(header)
-        for r in rows:
-            age = f"{r['age_days']:>5}d" if r["age_days"] is not None else "    ?"
-            print(f"  {'OVER ' if r['overdue'] else '     '}{age}  v{r['version']:<3} {r['path']}"
-                  + ("  (never rotated)" if r["updated"] == "never rotated" else ""))
+        print_text(rows, header)
     return 1 if overdue else 0
 
 

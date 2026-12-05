@@ -111,7 +111,7 @@ def recording_patch(live, rendered):
     if profile == current:
         return None
     try:
-        patch = {key: None for key in load(current)["values"]}
+        patch = dict.fromkeys(load(current)["values"])
     except SizingError:
         patch = {}
     patch["sizingProfile"] = None if profile == STANDARD else profile
@@ -231,6 +231,34 @@ def capacity_check(root, profile, apps_enabled=True):
                           longhorn_nodes["items"], claims, quantity)
 
 
+def print_kubelet_max_pods(explicit):
+    profile = explicit or os.environ.get("SIZING_PROFILE") or recorded()
+    if not profile:
+        raise SizingError("Cannot read the platform's sizing profile; set SIZING_PROFILE or KUBELET_MAX_PODS.")
+    print(kubelet_max_pods(profile) or "")
+
+
+def report_capacity(root, explicit, apps_enabled):
+    profile = explicit or os.environ.get("SIZING_PROFILE") or STANDARD
+    lines, problems = capacity_check(root, profile, apps_enabled)
+    print("\n".join(lines))
+    for problem in problems:
+        print(f"After one server fails: {problem}", file=sys.stderr)
+    if problems:
+        raise SizingError(f"Sizing profile {profile} does not fit after one server fails: choose a smaller "
+                          "profile or add capacity (docs/guides/capacity-planning.md#failover-budget).")
+
+
+def report_volumes(root, explicit):
+    profile = explicit or os.environ.get("SIZING_PROFILE") or STANDARD
+    problems = shrinking(rendered_claims(root, profile), live_claims())
+    for name, live, size in problems:
+        print(f"{name} is {live}; the selected profile renders {size}", file=sys.stderr)
+    if problems:
+        raise SizingError("Volumes only grow: keep the larger sizing profile (SIZING_PROFILE) "
+                          "or set these sizes explicitly before changing it.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -253,29 +281,13 @@ def main():
         elif args.command == "recorded":
             print(recorded() or "")
         elif args.command == "kubelet-max-pods":
-            profile = args.profile or os.environ.get("SIZING_PROFILE") or recorded()
-            if not profile:
-                raise SizingError("Cannot read the platform's sizing profile; set SIZING_PROFILE or KUBELET_MAX_PODS.")
-            print(kubelet_max_pods(profile) or "")
+            print_kubelet_max_pods(args.profile)
         elif args.command == "record":
             print(record(args.root) or "")
         elif args.command == "check-capacity":
-            profile = args.profile or os.environ.get("SIZING_PROFILE") or STANDARD
-            lines, problems = capacity_check(args.root, profile, args.apps_enabled == "true")
-            print("\n".join(lines))
-            for problem in problems:
-                print(f"After one server fails: {problem}", file=sys.stderr)
-            if problems:
-                raise SizingError(f"Sizing profile {profile} does not fit after one server fails: choose a smaller "
-                                  "profile or add capacity (docs/guides/capacity-planning.md#failover-budget).")
+            report_capacity(args.root, args.profile, args.apps_enabled == "true")
         else:
-            profile = args.profile or os.environ.get("SIZING_PROFILE") or STANDARD
-            problems = shrinking(rendered_claims(args.root, profile), live_claims())
-            for name, live, size in problems:
-                print(f"{name} is {live}; the selected profile renders {size}", file=sys.stderr)
-            if problems:
-                raise SizingError("Volumes only grow: keep the larger sizing profile (SIZING_PROFILE) "
-                                  "or set these sizes explicitly before changing it.")
+            report_volumes(args.root, args.profile)
     except SizingError as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 1

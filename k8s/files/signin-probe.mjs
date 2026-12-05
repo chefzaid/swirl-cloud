@@ -41,7 +41,7 @@ function jar() {
 }
 
 async function request(cookies, url, options = {}) {
-  const headers = { "User-Agent": "swirl-cloud-signin-probe", ...(options.headers || {}) };
+  const headers = { "User-Agent": "swirl-cloud-signin-probe", ...options.headers };
   const cookie = cookies.header(url);
   if (cookie) headers.Cookie = cookie;
   const response = await fetch(url, { ...options, headers, redirect: "manual", signal: AbortSignal.timeout(timeout) });
@@ -58,7 +58,7 @@ function location(response, base, step) {
 }
 
 function decode(value) {
-  return value.replace(/&amp;/g, "&").replace(/&#x3D;/gi, "=").replace(/&#61;/g, "=").replace(/&quot;/g, '"');
+  return value.replaceAll("&amp;", "&").replace(/&#x3D;/gi, "=").replaceAll("&#61;", "=").replaceAll("&quot;", '"');
 }
 
 // Keycloak's login page, from its authorization URL to the client's redirect.
@@ -68,7 +68,7 @@ async function keycloakLogin(cookies, authUrl, redirectPrefix) {
   const page = await request(cookies, authUrl);
   if (page.status !== 200) throw new ProbeError("login page", `HTTP ${page.status}`);
   const html = await page.text();
-  const form = html.match(/<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/) || html.match(/<form[^>]*action="([^"]+)"[^>]*id="kc-form-login"/);
+  const form = /<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/.exec(html) || /<form[^>]*action="([^"]+)"[^>]*id="kc-form-login"/.exec(html);
   if (!form) throw new ProbeError("login page", "no login form");
   const action = new URL(decode(form[1]), authUrl).toString();
   if (!action.startsWith(expected)) throw new ProbeError("login page", "the login form posts outside the platform realm");
@@ -137,6 +137,11 @@ async function vault() {
 
 const targets = { "oauth2-proxy": oauth2Proxy, vault };
 
+function failureReason(error) {
+  if (error instanceof ProbeError) return error.reason;
+  return error.name === "TimeoutError" ? "timed out" : "connection failed";
+}
+
 async function run(name) {
   const started = Date.now();
   let entry;
@@ -146,7 +151,7 @@ async function run(name) {
     console.log(JSON.stringify({ target: name, success: true, unexpected_access: Boolean(extra.unexpectedAccess) }));
   } catch (error) {
     const step = error instanceof ProbeError ? error.step : "request";
-    const reason = error instanceof ProbeError ? error.reason : error.name === "TimeoutError" ? "timed out" : "connection failed";
+    const reason = failureReason(error);
     entry = { success: 0, unexpectedAccess: 0 };
     console.log(JSON.stringify({ target: name, success: false, step, reason }));
   }

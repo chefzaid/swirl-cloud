@@ -105,8 +105,8 @@ class ApplicationClusterSafety(unittest.TestCase):
         self.assertEqual(secret["stringData"]["namespaces"], "apps-int")
         project = registration.argo_project(context, "example.com")["spec"]
         self.assertEqual(project["destinations"], [{"server": "https://kubernetes.default.svc", "namespace": "apps-int"}])
-        self.assertTrue({"group": "networking.k8s.io", "kind": "NetworkPolicy"} in project["namespaceResourceBlacklist"])
-        self.assertTrue({"group": "", "kind": "ResourceQuota"} in project["namespaceResourceBlacklist"])
+        self.assertIn({"group": "networking.k8s.io", "kind": "NetworkPolicy"}, project["namespaceResourceBlacklist"])
+        self.assertIn({"group": "", "kind": "ResourceQuota"}, project["namespaceResourceBlacklist"])
         role = next(r for r in registration.argo_rbac(context) if r["kind"] == "Role")
         self.assertFalse(any("networkpolicies" in rule["resources"] for rule in role["rules"]))
 
@@ -179,9 +179,9 @@ class ApplicationClusterSafety(unittest.TestCase):
         prod = environment_context(self.inventory, "prod")
         policy, binding = registration.secret_boundary(prod)
         store = prod["secretStoreName"]
-        self.assertEqual(["Deny"], binding["spec"]["validationActions"])
-        self.assertEqual({"kubernetes.io/metadata.name": prod["namespace"]},
-                         binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"])
+        self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"],
+                         {"kubernetes.io/metadata.name": prod["namespace"]})
 
         def secret(*keys, owner="shop-prod", store_name=store, data_from=None, **entry):
             annotations = {} if owner is None else {"argocd.argoproj.io/tracking-id": owner + ":external-secrets.io/ExternalSecret:apps/x"}
@@ -396,7 +396,7 @@ class ApplicationClusterSafety(unittest.TestCase):
         applied = [resource for call in target.apply.call_args_list for resource in (call.args[0] if isinstance(call.args[0], list) else [call.args[0]])]
         # Only the secret boundary, which applies to ExternalSecrets on the environment's own store.
         scoped = [r for r in applied if r["metadata"]["name"] == "application-secrets-prod"]
-        self.assertEqual({"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"}, {r["kind"] for r in scoped})
+        self.assertEqual({r["kind"] for r in scoped}, {"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"})
         self.assertIn(context["secretStoreName"], next(r for r in scoped if r["kind"] == "ValidatingAdmissionPolicy")
                       ["spec"]["matchConditions"][0]["expression"])
         kinds = {r["kind"] for r in applied if r not in scoped}
@@ -459,21 +459,23 @@ class ApplicationClusterSafety(unittest.TestCase):
         def args(**values):
             return SimpleNamespace(**{"tls_cert": None, "tls_key": None, "vault_ca": None, "vault_token_file": "token", **values})
         target = Mock()
+        certificate_only, vault_ca, pair, defaults = (args(tls_cert="c.pem"), args(vault_ca="ca.pem"),
+                                                      args(tls_cert="c.pem", tls_key="k.pem"), args())
         with patch.object(registration, "private_token_file", return_value="token-value"):
             with self.assertRaisesRegex(ValueError, "both --tls-cert and --tls-key"):
-                registration.check_inputs(args(tls_cert="c.pem"), self.context, services, target)
+                registration.check_inputs(certificate_only, self.context, services, target)
             without_ca = copy.deepcopy(services)
             without_ca["vault"].pop("caSecretName", None)
             with self.assertRaisesRegex(ValueError, "caSecretName"):
-                registration.check_inputs(args(vault_ca="ca.pem"), self.context, without_ca, target)
+                registration.check_inputs(vault_ca, self.context, without_ca, target)
             with patch.object(registration, "run", side_effect=subprocess.CalledProcessError(1, "openssl")), \
                     patch.object(Path, "read_bytes", return_value=b"pem"):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    registration.check_inputs(args(tls_cert="c.pem", tls_key="k.pem"), self.context, services, target)
-            registration.check_inputs(args(), self.context, services, target)
+                    registration.check_inputs(pair, self.context, services, target)
+            registration.check_inputs(defaults, self.context, services, target)
         with patch.object(registration, "private_token_file", side_effect=ValueError("unreadable")):
             with self.assertRaisesRegex(ValueError, "unreadable"):
-                registration.check_inputs(args(), self.context, services, target)
+                registration.check_inputs(defaults, self.context, services, target)
         target.apply.assert_not_called()
         source = (ROOT / "scripts/configure-deployment-environments.py").read_text()
         main = source[source.index("def main():"):]

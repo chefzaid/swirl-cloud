@@ -44,6 +44,16 @@ done
 '''
 
 
+def second_factor_state(otp, pending):
+    if otp != "0":
+        return "second factor set up"
+    if "CONFIGURE_TOTP" in pending:
+        return "must set up a second factor at next sign-in"
+    if "OTHER_ACTIONS" in pending:
+        return "no second factor; other required actions pending, add Configure OTP in the console"
+    return "no second factor"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("status", "require"))
@@ -58,12 +68,7 @@ def main():
     print(f"platform-admins in realm {realm}:")
     for line in result.stdout.splitlines():
         name, otp, *actions = line.split(" ", 2) + [""]
-        pending = " ".join(actions)
-        state = "second factor set up" if otp != "0" else (
-            "must set up a second factor at next sign-in" if "CONFIGURE_TOTP" in pending else
-            "no second factor; other required actions pending, add Configure OTP in the console" if "OTHER_ACTIONS" in pending
-            else "no second factor")
-        print(f"  {name}: {state}")
+        print(f"  {name}: {second_factor_state(otp, ' '.join(actions))}")
     return 0
 
 

@@ -67,14 +67,6 @@
     --pf-v5-c-button--m-control--after--BorderColor: var(--swirl-input);
 }
 
-.login-pf .pf-v5-c-form-control {
-    --pf-v5-c-form-control--BackgroundColor: var(--swirl-surface);
-    --pf-v5-c-form-control--before--BorderColor: var(--swirl-input);
-    --pf-v5-c-form-control--after--BorderBottomColor: var(--swirl-input);
-    --pf-v5-c-form-control--hover--after--BorderBottomColor: var(--swirl-primary);
-    --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--swirl-primary);
-}
-
 .login-pf body {
     background: var(--swirl-background);
     color: var(--swirl-foreground);
@@ -188,6 +180,10 @@
    border and a soft ring turn plum while typing. */
 .login-pf .pf-v5-c-form-control {
     --pf-v5-c-form-control--BackgroundColor: var(--swirl-inset);
+    --pf-v5-c-form-control--before--BorderColor: var(--swirl-input);
+    --pf-v5-c-form-control--after--BorderBottomColor: var(--swirl-input);
+    --pf-v5-c-form-control--hover--after--BorderBottomColor: var(--swirl-primary);
+    --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--swirl-primary);
     min-height: 2.75rem;
     border-radius: 0.5rem;
     box-shadow: inset 0 0 0 1px var(--swirl-input);

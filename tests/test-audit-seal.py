@@ -109,8 +109,9 @@ class Seal(unittest.TestCase):
         self.assertEqual([date(2026, 11, 26), date(2026, 11, 27), date(2026, 11, 28), date(2026, 11, 29)],
                          seal.pending_days(self.output, today=date(2026, 11, 30)))
         self.assertEqual([], seal.pending_days(self.output, today=date(2026, 11, 26)))
+        after_long_downtime = date(2027, 1, 30)
         with self.assertRaisesRegex(SystemExit, "have no seal"):
-            seal.pending_days(self.output, today=date(2027, 1, 30))
+            seal.pending_days(self.output, today=after_long_downtime)
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen is required")
     def test_a_missing_signing_key_stops_before_any_export(self):

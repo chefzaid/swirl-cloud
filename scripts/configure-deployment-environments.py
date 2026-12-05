@@ -29,15 +29,31 @@ NGINX_IMAGE = "docker.io/library/nginx:1.30.8-alpine@sha256:6437a63b5c529f0e0616
 API_AUDIENCE = "https://kubernetes.default.svc.cluster.local"
 TOKEN_SECRET_ANNOTATION = "swirl-cloud.io/token-secret"
 PENDING_TOKENS_ANNOTATION = "swirl-cloud.io/pending-token-revocations"
+NETWORKING_GROUP = "networking.k8s.io"
+NETWORKING_API = "networking.k8s.io/v1"
+EXTERNAL_SECRETS_GROUP = "external-secrets.io"
+TRAEFIK_GROUP = "traefik.io"
+RBAC_GROUP = "rbac.authorization.k8s.io"
+RBAC_API = "rbac.authorization.k8s.io/v1"
+ADMISSION_API = "admissionregistration.k8s.io/v1"
+NAMESPACE_NAME_LABEL = "kubernetes.io/metadata.name"
+APP_NAME_LABEL = "app.kubernetes.io/name"
+HOSTNAME_LABEL = "kubernetes.io/hostname"
+SERVICE_ACCOUNT_TOKEN_TYPE = "kubernetes.io/service-account-token"
+SERVICE_ACCOUNT_ANNOTATION = "kubernetes.io/service-account.name"
+CA_KEY = "ca.crt"
+INVENTORY_KEY = "environments.json"
+WAIT_TIMEOUT = "--timeout=180s"
+NO_WAIT = "--wait=false"
 RESOURCES = [
     {"apiGroups": [""], "resources": ["configmaps", "secrets", "services", "serviceaccounts", "pods", "pods/log", "events", "persistentvolumeclaims"]},
     {"apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets"]},
     {"apiGroups": ["batch"], "resources": ["jobs", "cronjobs"]},
-    {"apiGroups": ["networking.k8s.io"], "resources": ["ingresses", "networkpolicies"]},
+    {"apiGroups": [NETWORKING_GROUP], "resources": ["ingresses", "networkpolicies"]},
     {"apiGroups": ["policy"], "resources": ["poddisruptionbudgets"]},
     {"apiGroups": ["autoscaling"], "resources": ["horizontalpodautoscalers"]},
-    {"apiGroups": ["external-secrets.io"], "resources": ["externalsecrets"]},
-    {"apiGroups": ["traefik.io"], "resources": ["middlewares", "serverstransports"]},
+    {"apiGroups": [EXTERNAL_SECRETS_GROUP], "resources": ["externalsecrets"]},
+    {"apiGroups": [TRAEFIK_GROUP], "resources": ["middlewares", "serverstransports"]},
 ]
 
 
@@ -96,7 +112,7 @@ def object_(kind, name, *, namespace=None, api="v1", **body):
     return {"apiVersion": api, "kind": kind, "metadata": metadata, **body}
 
 
-def identity_guard(platform, target, environment, registered, *, mode="remote"):
+def separation_guard(platform, target, mode):
     same_uid = platform["uid"] == target["uid"]
     same_ca = platform["caHash"] == target["caHash"]
     if mode == "local":
@@ -104,6 +120,10 @@ def identity_guard(platform, target, environment, registered, *, mode="remote"):
             raise ValueError("Local targets must match the shared platform cluster UID and CA")
     elif same_uid or same_ca:
         raise ValueError("Remote targets must be separate clusters from the shared platform")
+
+
+def identity_guard(platform, target, environment, registered, *, mode="remote"):
+    separation_guard(platform, target, mode)
     for name, identity in registered.items():
         if name == environment:
             if identity["uid"] != target["uid"] or identity["caHash"] != target["caHash"]:
@@ -134,43 +154,43 @@ def namespace_foundation(context):
         object_("ResourceQuota", "application-budget", namespace=name, spec={"hard": quota}),
         object_("LimitRange", "application-defaults", namespace=name, spec={"limits": [{"type": "Container",
             "defaultRequest": {"cpu": "100m", "memory": "128Mi"}, "default": {"cpu": "1", "memory": "1Gi"}}]}),
-        object_("NetworkPolicy", "default-deny", namespace=name, api="networking.k8s.io/v1",
+        object_("NetworkPolicy", "default-deny", namespace=name, api=NETWORKING_API,
             spec={"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}),
-        object_("NetworkPolicy", "application-connectivity", namespace=name, api="networking.k8s.io/v1", spec={
+        object_("NetworkPolicy", "application-connectivity", namespace=name, api=NETWORKING_API, spec={
             "podSelector": {}, "policyTypes": ["Ingress", "Egress"],
-            "ingress": [{"from": [{"podSelector": {}}]}, {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]},
-                {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}, "podSelector": {"matchLabels": {"app": "prometheus"}}}]}],
+            "ingress": [{"from": [{"podSelector": {}}]}, {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}]},
+                {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}, "podSelector": {"matchLabels": {"app": "prometheus"}}}]}],
             "egress": [{"to": [{"podSelector": {}}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
                  "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (80, 443, 5432, 6379, 9094, 8200, 5050)]},
                 # Outside prod, application mail goes to Mailpit (configure-application-data.py).
-                *([{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                *([{"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                             "podSelector": {"matchLabels": {"app": "mailpit"}}}],
                     "ports": [{"protocol": "TCP", "port": 1025}]}] if context["environment"] != "prod" else []),
                 # Traces, errors and metrics go to the APM gateway (OTLP gRPC and HTTP, ADR 0034).
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                          "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
                  "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}],
+                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                    "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},
                 {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8"]}}],
                  "ports": [{"protocol": "TCP", "port": 443}]}]})]
     if context.get("mode") == "local":
         for name, role, service_account in (("application-observability-reader", "application-observability-reader", "grafana"),
                 ("sonar-apps-discovery", "sonar-apps-discovery-workloads", "sonar-apps-discovery")):
-            resources.append(object_("RoleBinding", name, namespace=context["namespace"], api="rbac.authorization.k8s.io/v1",
+            resources.append(object_("RoleBinding", name, namespace=context["namespace"], api=RBAC_API,
                 subjects=[{"kind": "ServiceAccount", "name": service_account, "namespace": "infra"}],
-                roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role}))
+                roleRef={"apiGroup": RBAC_GROUP, "kind": "ClusterRole", "name": role}))
     if context.get("gatewayAddress"):
         next(resource for resource in resources if resource["metadata"]["name"] == "application-connectivity")["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": context["gatewayAddress"] + "/32"}}],
             "ports": [{"protocol": "TCP", "port": port} for port in context.get("gatewayPorts", [])]})
         if context.get("mode") == "local":
             next(resource for resource in resources if resource["metadata"]["name"] == "application-connectivity")["spec"]["egress"].append({
-                "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}, "podSelector": {"matchLabels": {"app": "application-service-gateway"}}}],
+                "to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}, "podSelector": {"matchLabels": {"app": "application-service-gateway"}}}],
                 "ports": [{"protocol": "TCP", "port": port - 20000} for port in context.get("gatewayPorts", [])]})
     if context.get("mode", "remote") == "remote":
         # Bootstrap alone creates remote infra. Never relabel or replace an existing platform namespace.
@@ -211,7 +231,7 @@ def publish_registration(platform, target, registration, current_inventory, upda
     # so a rerun can finish a failed inventory update or deletion.
     annotations[PENDING_TOKENS_ANNOTATION] = json.dumps(pending)
     platform.apply(registration)
-    cm = object_("ConfigMap", "deployment-environments", namespace="infra", data={"environments.json": json.dumps(updated_inventory, sort_keys=True)})
+    cm = object_("ConfigMap", "deployment-environments", namespace="infra", data={INVENTORY_KEY: json.dumps(updated_inventory, sort_keys=True)})
     if current_inventory:
         cm["metadata"]["resourceVersion"] = current_inventory["metadata"]["resourceVersion"]
         platform.call("replace", "-f", "-", data=json.dumps(cm))
@@ -219,8 +239,8 @@ def publish_registration(platform, target, registration, current_inventory, upda
         platform.call("create", "-f", "-", data=json.dumps(cm))
     for name in pending:
         secret = target.get("secret", name, "infra", optional=True)
-        if secret and (secret.get("type") != "kubernetes.io/service-account-token" or
-                       secret["metadata"].get("annotations", {}).get("kubernetes.io/service-account.name") not in {"platform-argocd", "platform-argocd-" + registration["metadata"]["labels"][LABEL]}):
+        if secret and (secret.get("type") != SERVICE_ACCOUNT_TOKEN_TYPE or
+                       secret["metadata"].get("annotations", {}).get(SERVICE_ACCOUNT_ANNOTATION) not in {"platform-argocd", "platform-argocd-" + registration["metadata"]["labels"][LABEL]}):
             raise ValueError("Refusing to revoke a Secret that is not a managed Argo service-account credential")
         target.call("delete", "secret", name, "-n", "infra", "--ignore-not-found")
     if pending:
@@ -240,14 +260,14 @@ def argo_rbac(context=None):
               "verbs": ["get", "list", "watch", "create", "update", "patch", "delete"]} for rule in RESOURCES]
     subject = [{"kind": "ServiceAccount", "name": name, "namespace": "infra"}]
     return [object_("ServiceAccount", name, namespace="infra", automountServiceAccountToken=False),
-            object_("Role", name, namespace=namespace, api="rbac.authorization.k8s.io/v1", rules=rules),
-            object_("RoleBinding", name, namespace=namespace, api="rbac.authorization.k8s.io/v1",
-                    subjects=subject, roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}),
-            object_("ClusterRole", name + "-discovery", api="rbac.authorization.k8s.io/v1", rules=[
+            object_("Role", name, namespace=namespace, api=RBAC_API, rules=rules),
+            object_("RoleBinding", name, namespace=namespace, api=RBAC_API,
+                    subjects=subject, roleRef={"apiGroup": RBAC_GROUP, "kind": "Role", "name": name}),
+            object_("ClusterRole", name + "-discovery", api=RBAC_API, rules=[
                 {"apiGroups": [""], "resources": ["namespaces"], "resourceNames": [namespace], "verbs": ["get"]},
                 {"apiGroups": ["apiextensions.k8s.io"], "resources": ["customresourcedefinitions"], "verbs": ["get", "list", "watch"]}]),
-            object_("ClusterRoleBinding", name + "-discovery", api="rbac.authorization.k8s.io/v1", subjects=subject,
-                    roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": name + "-discovery"})]
+            object_("ClusterRoleBinding", name + "-discovery", api=RBAC_API, subjects=subject,
+                    roleRef={"apiGroup": RBAC_GROUP, "kind": "ClusterRole", "name": name + "-discovery"})]
 
 
 def vault_policy(environment):
@@ -263,11 +283,11 @@ def vault_foundation(context, services):
         "auth": {"kubernetes": {"mountPath": context["vaultMount"], "role": "external-secrets",
             "serviceAccountRef": {"name": sa, "namespace": "infra", "audiences": ["vault", API_AUDIENCE]}}}}
     if services["vault"].get("caSecretName"):
-        provider["caProvider"] = {"type": "Secret", "name": services["vault"]["caSecretName"], "key": "ca.crt", "namespace": "infra"}
+        provider["caProvider"] = {"type": "Secret", "name": services["vault"]["caSecretName"], "key": CA_KEY, "namespace": "infra"}
     return [object_("ServiceAccount", sa, namespace="infra", automountServiceAccountToken=False),
-        object_("ClusterRoleBinding", sa + "-vault-reviewer", api="rbac.authorization.k8s.io/v1",
+        object_("ClusterRoleBinding", sa + "-vault-reviewer", api=RBAC_API,
         subjects=[{"kind": "ServiceAccount", "name": sa, "namespace": "infra"}],
-        roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "system:auth-delegator"}),
+        roleRef={"apiGroup": RBAC_GROUP, "kind": "ClusterRole", "name": "system:auth-delegator"}),
         object_("ClusterSecretStore", context["secretStoreName"], api="external-secrets.io/v1",
             spec={"conditions": [{"namespaces": [context["namespace"]]}], "provider": {"vault": provider}})]
 
@@ -296,13 +316,13 @@ def argo_project(context, platform_domain, internal_domain=None):
         "sourceRepos": repositories,
         "destinations": [{"server": context["server"], "namespace": context["namespace"]}],
             "clusterResourceWhitelist": [], "namespaceResourceBlacklist": [
-            {"group": "rbac.authorization.k8s.io", "kind": "*"},
-            {"group": "external-secrets.io", "kind": "SecretStore"},
-            {"group": "external-secrets.io", "kind": "PushSecret"},
-            *[{"group": "traefik.io", "kind": kind} for kind in ("IngressRoute", "IngressRouteTCP", "IngressRouteUDP", "TLSStore", "TLSOption", "TraefikService")],
+            {"group": RBAC_GROUP, "kind": "*"},
+            {"group": EXTERNAL_SECRETS_GROUP, "kind": "SecretStore"},
+            {"group": EXTERNAL_SECRETS_GROUP, "kind": "PushSecret"},
+            *[{"group": TRAEFIK_GROUP, "kind": kind} for kind in ("IngressRoute", "IngressRouteTCP", "IngressRouteUDP", "TLSStore", "TLSOption", "TraefikService")],
             *([{ "group": "", "kind": kind} for kind in ("ResourceQuota", "LimitRange", "Endpoints")] + [{"group": "discovery.k8s.io", "kind": "EndpointSlice"}] if context.get("mode") == "local" else []),
             # In the shared namespace each application ships its own ingress allowance, as its co-tenants do.
-            *([{"group": "networking.k8s.io", "kind": "NetworkPolicy"}] if context.get("mode") == "local" and not context.get("sharedNamespace") else [])],
+            *([{"group": NETWORKING_GROUP, "kind": "NetworkPolicy"}] if context.get("mode") == "local" and not context.get("sharedNamespace") else [])],
         "orphanedResources": {"warn": True}})
 
 
@@ -359,7 +379,7 @@ def gateway_resources(inventory, node_name):
         object_("Deployment", "application-service-gateway", namespace="infra", api="apps/v1", spec={
             "replicas": 1, "strategy": {"type": "Recreate"}, "selector": {"matchLabels": labels},
             "template": {"metadata": {"labels": labels, "annotations": {"config-sha256": config_hash}}, "spec": {
-                "nodeSelector": {"kubernetes.io/hostname": node_name},
+                "nodeSelector": {HOSTNAME_LABEL: node_name},
                 "tolerations": [{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}],
                 "automountServiceAccountToken": False,
                 "securityContext": {"runAsNonRoot": True, "runAsUser": 101, "runAsGroup": 101, "fsGroup": 101, "seccompProfile": {"type": "RuntimeDefault"}},
@@ -370,13 +390,13 @@ def gateway_resources(inventory, node_name):
                     "volumeMounts": [{"name": "config", "mountPath": "/etc/nginx/nginx.conf", "subPath": "nginx.conf", "readOnly": True},
                                      {"name": "tmp", "mountPath": "/tmp"}]}],
                 "volumes": [{"name": "config", "configMap": {"name": "application-service-gateway"}}, {"name": "tmp", "emptyDir": {"sizeLimit": "16Mi"}}]}}}),
-        object_("NetworkPolicy", "application-service-gateway", namespace="infra", api="networking.k8s.io/v1", spec={
+        object_("NetworkPolicy", "application-service-gateway", namespace="infra", api=NETWORKING_API, spec={
             "podSelector": {"matchLabels": labels}, "policyTypes": ["Ingress"],
             "ingress": [{"from": [{"ipBlock": {"cidr": cidr}} for cidr in cidrs],
                          "ports": [{"protocol": "TCP", "port": port["containerPort"]} for port in ports]}]})]
     local_namespaces = [target["namespace"] for target in inventory["environments"].values() if target.get("mode") == "local"]
     if local_namespaces:
-        resources[-1]["spec"]["ingress"].append({"from": [{"namespaceSelector": {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": local_namespaces}]}}],
+        resources[-1]["spec"]["ingress"].append({"from": [{"namespaceSelector": {"matchExpressions": [{"key": NAMESPACE_NAME_LABEL, "operator": "In", "values": local_namespaces}]}}],
             "ports": [{"protocol": "TCP", "port": public_port - 20000} for name, _, public_port, _, _ in routes if name.startswith("kafka-")]})
     for name, _, node_port, _, _ in routes:
         resources.append(object_("Service", "application-gateway-" + name, namespace="infra", spec={
@@ -413,7 +433,7 @@ def probe(cluster, namespace, script, config, *, secret=None, node=None, host_ne
         cluster.call("wait", "--for=condition=complete", "job/" + name, "-n", namespace, "--timeout=150s", timeout=180)
         return cluster.call("logs", "job/" + name, "-n", namespace).strip()
     finally:
-        cluster.call("delete", "job,configmap,secret", name, "-n", namespace, "--ignore-not-found", "--wait=false")
+        cluster.call("delete", "job,configmap,secret", name, "-n", namespace, "--ignore-not-found", NO_WAIT)
 
 
 def vault_call(platform, pod, token, args, payload=None):
@@ -425,7 +445,7 @@ def vault_call(platform, pod, token, args, payload=None):
 
 def configure_vault(platform, context, identity, token):
     pods = platform.get("pods", namespace="infra")["items"]
-    candidates = [pod["metadata"]["name"] for pod in pods if pod["metadata"].get("labels", {}).get("app.kubernetes.io/name") == "vault"
+    candidates = [pod["metadata"]["name"] for pod in pods if pod["metadata"].get("labels", {}).get(APP_NAME_LABEL) == "vault"
                   and any(c.get("type") == "Ready" and c.get("status") == "True" for c in pod.get("status", {}).get("conditions", []))]
     if not candidates:
         raise ValueError("The central Vault has no Ready server")
@@ -446,25 +466,38 @@ def configure_vault(platform, context, identity, token):
         "audience": "vault", "token_policies": [policy], "token_ttl": "1h", "token_max_ttl": "2h"})
 
 
+def platform_defaults():
+    return {key: value for line in (ROOT / "config/platform.env").read_text().splitlines()
+            if line and not line.startswith("#") for key, value in [line.split("=", 1)]}
+
+
+def deployed_hsts(platform, target):
+    """The platform origin's zone setting, else this target's; None when neither has one deployed."""
+    for cluster in (platform, target):
+        if cluster.get("customresourcedefinition", "middlewares.traefik.io", optional=True):
+            deployed = cluster.get("middlewares.traefik.io", "security-headers", "infra", optional=True)
+            if deployed:
+                return int(deployed["spec"]["headers"].get("stsSeconds", 0))
+    return None
+
+
 def origin_hsts(platform, target):
     """Application hosts share the zone's edge HSTS setting, as in configure-ingress.sh (0 sends none)."""
     enable = os.environ.get("CLOUDFLARE_ENABLE_HSTS", "")
     max_age = os.environ.get("CLOUDFLARE_HSTS_MAX_AGE", "")
-    if enable not in ("", "true", "false") or not re.fullmatch(r"[0-9]*", max_age):
+    if enable not in ("", "true", "false") or not re.fullmatch(r"\d*", max_age, re.ASCII):
         raise ValueError("CLOUDFLARE_ENABLE_HSTS must be true or false and CLOUDFLARE_HSTS_MAX_AGE whole seconds")
     if not enable and not max_age:
         # Without inputs, keep the platform origin's zone setting, else this target's.
-        for cluster in (platform, target):
-            if cluster.get("customresourcedefinition", "middlewares.traefik.io", optional=True):
-                deployed = cluster.get("middlewares.traefik.io", "security-headers", "infra", optional=True)
-                if deployed:
-                    return int(deployed["spec"]["headers"].get("stsSeconds", 0))
-    defaults = dict(line.split("=", 1) for line in (ROOT / "config/platform.env").read_text().splitlines() if line and not line.startswith("#"))
+        deployed = deployed_hsts(platform, target)
+        if deployed is not None:
+            return deployed
+    defaults = platform_defaults()
     return int(max_age or defaults["DEFAULT_CLOUDFLARE_HSTS_MAX_AGE"]) if enable != "false" else 0
 
 
 def helm_foundation(target, context, hsts_max_age):
-    versions = dict(line.split("=", 1) for line in (ROOT / "config/platform.env").read_text().splitlines() if line and not line.startswith("#"))
+    versions = platform_defaults()
     env = dict(os.environ, KUBECONFIG=target.path, HIGH_AVAILABILITY_ENABLED="false")
     result = subprocess.run([str(ROOT / "scripts/reconcile-platform-release.sh"), "external-secrets"], env=env, check=False)
     if result.returncode:
@@ -502,20 +535,51 @@ def tls_material(target, context, cert, key):
     return data
 
 
+def require_tls_pair(args):
+    if bool(args.tls_cert) != bool(args.tls_key):
+        raise ValueError("Supply both --tls-cert and --tls-key")
+
+
+def vault_token(args):
+    token = private_token_file(args.vault_token_file)
+    if not token or any(c.isspace() for c in token):
+        raise ValueError("Vault token file must contain one nonempty token")
+    return token
+
+
+def install_vault_ca(target, services, vault_ca, missing):
+    """The supplied Vault CA as the effective vault.caSecretName Secret in the target's infra namespace."""
+    if vault_ca:
+        name = services["vault"].get("caSecretName")
+        if not name:
+            raise ValueError(missing)
+        target.apply(object_("Secret", name, namespace="infra", data={CA_KEY: base64.b64encode(Path(vault_ca).read_bytes()).decode()}))
+
+
+def ingress_trust(tls_cert):
+    """The CAs the ingress probe trusts: Cloudflare's origin CA and any supplied certificate."""
+    trust = (ROOT / "config/cloudflare-origin-ca.pem").read_text()
+    if tls_cert:
+        trust += "\n" + Path(tls_cert).read_text()
+    return trust
+
+
+def unready(nodes):
+    return not nodes or any(not any(c.get("type") == "Ready" and c.get("status") == "True"
+                                    for c in node.get("status", {}).get("conditions", [])) for node in nodes)
+
+
 def check_inputs(args, context, services, target):
     """Every supplied file and option, checked before either cluster changes: the
     certificate pair, the Vault CA and the Vault token."""
-    if bool(args.tls_cert) != bool(args.tls_key):
-        raise ValueError("Supply both --tls-cert and --tls-key")
+    require_tls_pair(args)
     if args.tls_cert:
         tls_material(target, context, args.tls_cert, args.tls_key)
     if args.vault_ca:
         if not services["vault"].get("caSecretName"):
             raise ValueError("Set the effective vault.caSecretName when supplying --vault-ca")
         Path(args.vault_ca).read_bytes()
-    token = private_token_file(args.vault_token_file)
-    if not token or any(c.isspace() for c in token):
-        raise ValueError("Vault token file must contain one nonempty token")
+    vault_token(args)
 
 
 def tls_secret(target, context, cert, key):
@@ -534,7 +598,7 @@ def ingress_boundary(context):
         pattern = "^(?:" + label + re.escape(suffix) + r"\." + re.escape(context["domain"]) + "|" + re.escape(application_hostname(context, "@")) + ")$"
     else:
         pattern = "^(?:" + label + r"\.)?" + re.escape(context["domain"]) + "$"
-    defaults = dict(line.split("=", 1) for line in (ROOT / "config/platform.env").read_text().splitlines() if line and not line.startswith("#"))
+    defaults = platform_defaults()
     reserved = [label + "." + context["domain"] for label in [*defaults["DEFAULT_CLOUDFLARE_HOST_LABELS"].split(","), "int", "uat", "www"]]
     host_rule = "has(r.host) && r.host.matches(" + json.dumps(pattern) + ")"
     if context["environment"] == "prod":
@@ -547,12 +611,12 @@ def ingress_boundary(context):
          "message": "Ingress hosts must stay inside this application environment and cannot claim platform hostnames."},
         {"expression": "has(object.spec.tls) && size(object.spec.tls) > 0 && object.spec.tls.all(t, " + tls_secret_rule + " && has(t.hosts) && size(t.hosts) > 0 && t.hosts.all(h, object.spec.rules.exists(r, r.host == h)))",
          "message": "Ingress TLS must use the registered certificate source and matching application hosts."}]
-    return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
-        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["networking.k8s.io"], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["ingresses"]}]},
+    return [object_("ValidatingAdmissionPolicy", name, api=ADMISSION_API, spec={
+        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": [NETWORKING_GROUP], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["ingresses"]}]},
         "validations": validations}),
-        object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
+        object_("ValidatingAdmissionPolicyBinding", name, api=ADMISSION_API, spec={
             "policyName": name, "validationActions": ["Deny"],
-            "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
+            "matchResources": {"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: context["namespace"]}}}})]
 
 
 def secret_boundary(context):
@@ -588,40 +652,40 @@ def secret_boundary(context):
         {"expression": "variables.dataFrom.all(d, !" + reads + " || (!has(d.find) && has(d.extract) && has(d.extract.key) && "
                        + own.replace("k.", "d.extract.key.").replace("k ==", "d.extract.key ==") + "))",
          "message": "An application may only extract its own keys; searches across the environment store are refused."}]
-    return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
-        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["external-secrets.io"], "apiVersions": ["*"],
+    return [object_("ValidatingAdmissionPolicy", name, api=ADMISSION_API, spec={
+        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": [EXTERNAL_SECRETS_GROUP], "apiVersions": ["*"],
             "operations": ["CREATE", "UPDATE"], "resources": ["externalsecrets"]}]},
         # Deleting an ExternalSecret only drops its finalizer: never refused.
         "matchConditions": [{"name": "environment-store", "expression": uses_store},
                             {"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}],
         "variables": variables, "validations": validations}),
-        object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
+        object_("ValidatingAdmissionPolicyBinding", name, api=ADMISSION_API, spec={
             "policyName": name, "validationActions": ["Deny"],
-            "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
+            "matchResources": {"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: context["namespace"]}}}})]
 
 
 def service_boundary(context):
     name = "application-service-" + context["environment"]
-    return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
+    return [object_("ValidatingAdmissionPolicy", name, api=ADMISSION_API, spec={
         "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["services"]}]},
         "validations": [{"expression": "has(object.spec.selector) && size(object.spec.selector) > 0 && (!has(object.spec.type) || object.spec.type == 'ClusterIP') && (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0) && !has(object.spec.externalName) && !has(object.spec.loadBalancerIP)",
             "message": "Application services must select local pods and remain ClusterIP services; public access uses the environment ingress."}]}),
-        object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
+        object_("ValidatingAdmissionPolicyBinding", name, api=ADMISSION_API, spec={
             "policyName": name, "validationActions": ["Deny"],
-            "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
+            "matchResources": {"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: context["namespace"]}}}})]
 
 
 def middleware_boundary(context):
     # Traefik accepts arbitrary plugin configuration; dyn() lets CEL test for
     # that schemaless property, which the CRD type checker omits.
     name = "application-middleware-" + context["environment"]
-    return [object_("ValidatingAdmissionPolicy", name, api="admissionregistration.k8s.io/v1", spec={
-        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": ["traefik.io"], "apiVersions": ["v1alpha1"], "operations": ["CREATE", "UPDATE"], "resources": ["middlewares"]}]},
+    return [object_("ValidatingAdmissionPolicy", name, api=ADMISSION_API, spec={
+        "failurePolicy": "Fail", "matchConstraints": {"resourceRules": [{"apiGroups": [TRAEFIK_GROUP], "apiVersions": ["v1alpha1"], "operations": ["CREATE", "UPDATE"], "resources": ["middlewares"]}]},
         "validations": [{"expression": "!has(object.spec.forwardAuth) && !has(object.spec.errors) && !has(dyn(object.spec).plugin)",
             "message": "Application middleware cannot make controller requests to arbitrary services; authentication proxies are platform-managed."}]}),
-        object_("ValidatingAdmissionPolicyBinding", name, api="admissionregistration.k8s.io/v1", spec={
+        object_("ValidatingAdmissionPolicyBinding", name, api=ADMISSION_API, spec={
             "policyName": name, "validationActions": ["Deny"],
-            "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": context["namespace"]}}}})]
+            "matchResources": {"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: context["namespace"]}}}})]
 
 
 def prepare_mixed_gateway(platform, inventory, nodes):
@@ -648,30 +712,38 @@ def prepare_mixed_gateway(platform, inventory, nodes):
                 settings["localAddress"] = gateway["address"]
             probe(platform, namespace, script, settings, node=node["metadata"]["name"], host_network=True)
     finally:
-        platform.call("delete", "namespace", namespace, "--ignore-not-found", "--wait=false")
-    platform.apply(gateway_resources(inventory, selected["metadata"]["labels"]["kubernetes.io/hostname"]))
-    platform.call("rollout", "status", "deployment/application-service-gateway", "-n", "infra", "--timeout=180s")
+        platform.call("delete", "namespace", namespace, "--ignore-not-found", NO_WAIT)
+    platform.apply(gateway_resources(inventory, selected["metadata"]["labels"][HOSTNAME_LABEL]))
+    platform.call("rollout", "status", "deployment/application-service-gateway", "-n", "infra", WAIT_TIMEOUT)
+
+
+def local_pod_cidr_guard(nodes, context):
+    for node in nodes:
+        for cidr in node.get("spec", {}).get("podCIDRs", []):
+            if not ipaddress.ip_network(cidr).subnet_of(ipaddress.ip_network(context["podCIDR"])):
+                raise ValueError("Declared local podCIDR must contain every platform node pod allocation")
+
+
+def shared_tls_store_guard(target, context):
+    if uses_central_tls(context):
+        store = target.get("tlsstore", "default", "infra")
+        if store.get("spec", {}).get("defaultCertificate", {}).get("secretName") != context["tlsSecretName"]:
+            raise ValueError("The shared Traefik TLSStore must use the inventory platform certificate")
 
 
 def register_local(args, inventory, context, platform, target, identity):
     """Add namespaces to an existing platform without replacing any shared controller."""
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
-    updated = publish_inventory(json.loads(current["data"]["environments.json"]) if current else None, inventory, args.environment)
+    updated = publish_inventory(json.loads(current["data"][INVENTORY_KEY]) if current else None, inventory, args.environment)
     services = effective_services(inventory, args.environment)
     nodes = target.get("nodes")["items"]
-    if not nodes or any(not any(c.get("type") == "Ready" and c.get("status") == "True" for c in node.get("status", {}).get("conditions", [])) for node in nodes):
+    if unready(nodes):
         raise ValueError("All platform nodes must be Ready before registering local environments")
-    for node in nodes:
-        for cidr in node.get("spec", {}).get("podCIDRs", []):
-            if not ipaddress.ip_network(cidr).subnet_of(ipaddress.ip_network(context["podCIDR"])):
-                raise ValueError("Declared local podCIDR must contain every platform node pod allocation")
+    local_pod_cidr_guard(nodes, context)
     # Controller ownership remains with the platform; these operations are read-only.
     target.get("customresourcedefinition", "clustersecretstores.external-secrets.io")
-    target.call("rollout", "status", "deployment/traefik", "-n", "infra", "--timeout=180s")
-    if uses_central_tls(context):
-        store = target.get("tlsstore", "default", "infra")
-        if store.get("spec", {}).get("defaultCertificate", {}).get("secretName") != context["tlsSecretName"]:
-            raise ValueError("The shared Traefik TLSStore must use the inventory platform certificate")
+    target.call("rollout", "status", "deployment/traefik", "-n", "infra", WAIT_TIMEOUT)
+    shared_tls_store_guard(target, context)
     run(["env", "KUBECONFIG=" + platform.path, "python3", ROOT / "scripts/configure-application-data.py", "--inventory", args.config, "--check"], timeout=300)
     if inventory["platform"].get("gateway") and any(t["mode"] == "remote" for t in inventory["environments"].values()):
         prepare_mixed_gateway(platform, inventory, nodes)
@@ -686,60 +758,102 @@ def register_local(args, inventory, context, platform, target, identity):
         target.apply(ingress_boundary(context))
         target.apply(service_boundary(context))
         target.apply(middleware_boundary(context))
-    if bool(args.tls_cert) != bool(args.tls_key):
-        raise ValueError("Supply both --tls-cert and --tls-key")
+    require_tls_pair(args)
     if args.tls_cert:
         tls_secret(target, context, args.tls_cert, args.tls_key)
     else:
         run(["python3", ROOT / "scripts/configure-application-dns.py", "--config", args.config, "--environment", args.environment,
              "--target-kubeconfig", target.path, "--platform-kubeconfig", platform.path, "--certificate-only"], timeout=180)
-    if args.vault_ca:
-        name = services["vault"].get("caSecretName")
-        if not name:
-            raise ValueError("Set the effective vault.caSecretName when supplying --vault-ca")
-        target.apply(object_("Secret", name, namespace="infra", data={"ca.crt": base64.b64encode(Path(args.vault_ca).read_bytes()).decode()}))
-    token = private_token_file(args.vault_token_file)
-    if not token or any(c.isspace() for c in token):
-        raise ValueError("Vault token file must contain one nonempty token")
-    configure_vault(platform, context, identity, token)
-    del token
+    install_vault_ca(target, services, args.vault_ca, "Set the effective vault.caSecretName when supplying --vault-ca")
+    configure_vault(platform, context, identity, vault_token(args))
     target.apply(vault_foundation(context, services))
-    target.call("wait", "--for=condition=Ready", "clustersecretstore/" + context["secretStoreName"], "--timeout=180s")
+    target.call("wait", "--for=condition=Ready", "clustersecretstore/" + context["secretStoreName"], WAIT_TIMEOUT)
     old = platform.get("secret", "application-cluster-" + args.environment, "infra", optional=True)
     token_name, pending = token_rotation_state(old, args.rotate_argocd_token, environment=args.environment)
-    credential = object_("Secret", token_name, namespace="infra", type="kubernetes.io/service-account-token")
-    credential["metadata"]["annotations"] = {"kubernetes.io/service-account.name": "platform-argocd-" + args.environment}
+    credential = object_("Secret", token_name, namespace="infra", type=SERVICE_ACCOUNT_TOKEN_TYPE)
+    credential["metadata"]["annotations"] = {SERVICE_ACCOUNT_ANNOTATION: "platform-argocd-" + args.environment}
     target.apply(credential)
     target.call("wait", "--for=jsonpath={.data.token}", "secret/" + token_name, "-n", "infra", "--timeout=60s")
     argo_token = base64.b64decode(target.get("secret", token_name, "infra")["data"]["token"]).decode()
     check = (ROOT / "config/application-cluster/check-connectivity.py").read_text()
     probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
-          secret={"token": argo_token, "ca.crt": base64.b64decode(identity["caData"]).decode()})
+          secret={"token": argo_token, CA_KEY: base64.b64decode(identity["caData"]).decode()})
     ca = None
     if services["vault"].get("caSecretName"):
-        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"]["ca.crt"]).decode()
-    probe(target, context["namespace"], check, {"mode": "dependencies", "services": services}, secret={"ca.crt": ca} if ca else None)
+        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
+    probe(target, context["namespace"], check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
     # Check this namespace's certificate without modifying Traefik's global default.
     hostname = application_hostname(context, "registration-check")
     ingress_name = "registration-check-" + os.urandom(4).hex()
     tls = {"hosts": [hostname]}
     if not uses_central_tls(context):
         tls["secretName"] = context["tlsSecretName"]
-    ingress = object_("Ingress", ingress_name, namespace=context["namespace"], api="networking.k8s.io/v1", spec={
+    ingress = object_("Ingress", ingress_name, namespace=context["namespace"], api=NETWORKING_API, spec={
         "ingressClassName": "traefik", "tls": [tls],
         "rules": [{"host": hostname, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {"service": {"name": ingress_name, "port": {"number": 80}}}}]}}]})
-    trust = (ROOT / "config/cloudflare-origin-ca.pem").read_text()
-    if args.tls_cert:
-        trust += "\n" + Path(args.tls_cert).read_text()
+    trust = ingress_trust(args.tls_cert)
     try:
         target.apply(ingress)
-        probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": hostname}, secret={"ca.crt": trust})
+        probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": hostname}, secret={CA_KEY: trust})
     finally:
-        target.call("delete", "ingress", ingress_name, "-n", context["namespace"], "--ignore-not-found", "--wait=false")
+        target.call("delete", "ingress", ingress_name, "-n", context["namespace"], "--ignore-not-found", NO_WAIT)
     platform.apply(argo_project(context, inventory["platform"]["domain"], inventory["platform"]["internalDomain"]))
     registration = cluster_registration(context, identity, argo_token)
     publish_registration(platform, target, registration, current, updated, token_name, pending)
     print(f"Registered {args.environment}: existing platform / {context['namespace']}")
+
+
+def registered_identities(platform):
+    """{environment: cluster identity} of every target registered with the platform."""
+    registered = {}
+    for secret in platform.get("secrets", namespace="infra")["items"]:
+        environment = secret["metadata"].get("labels", {}).get(LABEL)
+        if environment:
+            annotations = secret["metadata"].get("annotations", {})
+            registered[environment] = {"uid": annotations["swirl-cloud.io/cluster-uid"], "caHash": annotations["swirl-cloud.io/ca-sha256"]}
+    return registered
+
+
+def gateway_resolution_guard(routes, gateway):
+    for _, host, _, _, _ in routes:
+        if {str(ipaddress.ip_address(item[4][0])) for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)} != {gateway["address"]}:
+            raise ValueError("All managed service endpoints must resolve only to the declared Tailscale gateway")
+
+
+def node_address_guard(nodes, context):
+    for node in nodes:
+        addresses = [a["address"] for a in node["status"]["addresses"] if a["type"] == "InternalIP"]
+        if not addresses or not all(any(ipaddress.ip_address(address) in ipaddress.ip_network(cidr) for cidr in context["nodeCIDRs"]) for address in addresses):
+            raise ValueError("Target node InternalIPs fall outside the selected environment nodeCIDRs")
+
+
+def gateway_node_name(platform_nodes, gateway):
+    """The one registered platform node the gateway declaration identifies."""
+    matches = [node["metadata"]["name"] for node in platform_nodes if
+               (node["metadata"]["name"] == gateway["nodeName"] if gateway.get("nodeName") else
+                any(a["address"] == gateway["address"] for a in node["status"]["addresses"]))]
+    if len(matches) != 1:
+        raise ValueError("The declared gateway address must identify exactly one registered platform node")
+    return matches[0]
+
+
+def verify_routes(platform, target, context, nodes, gateway, gateway_name):
+    # Host-network probes need a short-lived privileged namespace, never apps/infra.
+    route_namespace = "application-route-verification-" + os.urandom(4).hex()
+    route_clusters = []
+    try:
+        for cluster in (platform, target):
+            cluster.apply(object_("Namespace", route_namespace))
+            route_clusters.append(cluster)
+        host_check = (ROOT / "config/application-cluster/check-host-route.py").read_text()
+        for node in nodes:
+            probe(target, route_namespace, host_check, {"address": gateway["address"], "interface": context["encryptedTransportInterface"]},
+                  node=node["metadata"]["name"], host_network=True)
+        probe(platform, route_namespace, host_check, {"address": urlparse(context["server"]).hostname, "interface": gateway["interface"], "localAddress": gateway["address"]},
+              node=gateway_name, host_network=True)
+    finally:
+        for cluster in route_clusters:
+            cluster.call("delete", "namespace", route_namespace, "--ignore-not-found", NO_WAIT)
 
 
 def main():
@@ -765,12 +879,7 @@ def main():
     platform_identity = platform.get("configmap", "swirl-cloud-identity", "infra")
     if platform_identity["data"]["PLATFORM_DOMAIN"] != inventory["platform"]["domain"]:
         raise ValueError("Platform kubeconfig identity does not match the inventory domain")
-    registered = {}
-    for secret in platform.get("secrets", namespace="infra")["items"]:
-        environment = secret["metadata"].get("labels", {}).get(LABEL)
-        if environment:
-            annotations = secret["metadata"].get("annotations", {})
-            registered[environment] = {"uid": annotations["swirl-cloud.io/cluster-uid"], "caHash": annotations["swirl-cloud.io/ca-sha256"]}
+    registered = registered_identities(platform)
     identity_guard(platform_id, target_id, args.environment, registered, mode=context["mode"])
     check_inputs(args, context, services, target)
     if local:
@@ -782,52 +891,27 @@ def main():
         raise ValueError("Target is not the matching bootstrapped application cluster; run install-application-cluster.sh on that host first")
     hsts_max_age = origin_hsts(platform, target)
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
-    updated = publish_inventory(json.loads(current["data"]["environments.json"]) if current else None, inventory, args.environment)
+    updated = publish_inventory(json.loads(current["data"][INVENTORY_KEY]) if current else None, inventory, args.environment)
     routes = gateway_routes(inventory)
     gateway = inventory["platform"]["gateway"]
-    for _, host, _, _, _ in routes:
-        if {str(ipaddress.ip_address(item[4][0])) for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)} != {gateway["address"]}:
-            raise ValueError("All managed service endpoints must resolve only to the declared Tailscale gateway")
+    gateway_resolution_guard(routes, gateway)
     nodes = target.get("nodes")["items"]
-    if not nodes or any(not any(c.get("type") == "Ready" and c.get("status") == "True" for c in node.get("status", {}).get("conditions", [])) for node in nodes):
+    if unready(nodes):
         raise ValueError("Every declared target node must be Ready")
-    for node in nodes:
-        addresses = [a["address"] for a in node["status"]["addresses"] if a["type"] == "InternalIP"]
-        if not addresses or not all(any(ipaddress.ip_address(address) in ipaddress.ip_network(cidr) for cidr in context["nodeCIDRs"]) for address in addresses):
-            raise ValueError("Target node InternalIPs fall outside the selected environment nodeCIDRs")
+    node_address_guard(nodes, context)
     platform_nodes = platform.get("nodes")["items"]
-    matches = [node["metadata"]["name"] for node in platform_nodes if
-               (node["metadata"]["name"] == gateway["nodeName"] if gateway.get("nodeName") else
-                any(a["address"] == gateway["address"] for a in node["status"]["addresses"]))]
-    if len(matches) != 1:
-        raise ValueError("The declared gateway address must identify exactly one registered platform node")
+    gateway_name = gateway_node_name(platform_nodes, gateway)
     # Data auth migration must finish before exposing a single remote port.
     run(["env", "KUBECONFIG=" + platform.path, "python3", ROOT / "scripts/configure-application-data.py", "--inventory", args.config, "--check"], timeout=300)
     context["gatewayAddress"] = gateway["address"]
     context["gatewayPorts"] = [item[2] for item in routes]
     target.apply(namespace_foundation(context))
     target.apply(argo_rbac(context))
-    # Host-network probes need a short-lived privileged namespace, never apps/infra.
-    route_namespace = "application-route-verification-" + os.urandom(4).hex()
-    route_clusters = []
-    try:
-        for cluster in (platform, target):
-            cluster.apply(object_("Namespace", route_namespace))
-            route_clusters.append(cluster)
-        host_check = (ROOT / "config/application-cluster/check-host-route.py").read_text()
-        for node in nodes:
-            probe(target, route_namespace, host_check, {"address": gateway["address"], "interface": context["encryptedTransportInterface"]},
-                  node=node["metadata"]["name"], host_network=True)
-        probe(platform, route_namespace, host_check, {"address": urlparse(context["server"]).hostname, "interface": gateway["interface"], "localAddress": gateway["address"]},
-              node=matches[0], host_network=True)
-    finally:
-        for cluster in route_clusters:
-            cluster.call("delete", "namespace", route_namespace, "--ignore-not-found", "--wait=false")
-    gateway_node = next(node for node in platform_nodes if node["metadata"]["name"] == matches[0])
-    platform.apply(gateway_resources(inventory, gateway_node["metadata"]["labels"]["kubernetes.io/hostname"]))
-    platform.call("rollout", "status", "deployment/application-service-gateway", "-n", "infra", "--timeout=180s")
-    if bool(args.tls_cert) != bool(args.tls_key):
-        raise ValueError("Supply both --tls-cert and --tls-key")
+    verify_routes(platform, target, context, nodes, gateway, gateway_name)
+    gateway_node = next(node for node in platform_nodes if node["metadata"]["name"] == gateway_name)
+    platform.apply(gateway_resources(inventory, gateway_node["metadata"]["labels"][HOSTNAME_LABEL]))
+    platform.call("rollout", "status", "deployment/application-service-gateway", "-n", "infra", WAIT_TIMEOUT)
+    require_tls_pair(args)
     if args.tls_cert:
         tls_secret(target, context, args.tls_cert, args.tls_key)
     else:
@@ -835,39 +919,29 @@ def main():
              "--target-kubeconfig", target.path, "--platform-kubeconfig", platform.path, "--certificate-only"], timeout=180)
         certificate = target.get("secret", context["tlsSecretName"], context["namespace"])
         target.apply(object_("Secret", context["tlsSecretName"], namespace="infra", type="kubernetes.io/tls", data=certificate["data"]))
-    if args.vault_ca:
-        name = services["vault"].get("caSecretName")
-        if not name:
-            raise ValueError("Set platform.services.vault.caSecretName when supplying --vault-ca")
-        target.apply(object_("Secret", name, namespace="infra", data={"ca.crt": base64.b64encode(Path(args.vault_ca).read_bytes()).decode()}))
+    install_vault_ca(target, services, args.vault_ca, "Set platform.services.vault.caSecretName when supplying --vault-ca")
     helm_foundation(target, context, hsts_max_age)
-    token = private_token_file(args.vault_token_file)
-    if not token or any(c.isspace() for c in token):
-        raise ValueError("Vault token file must contain one nonempty token")
-    configure_vault(platform, context, target_id, token)
-    del token
+    configure_vault(platform, context, target_id, vault_token(args))
     target.apply(vault_foundation(context, services))
-    target.call("wait", "--for=condition=Ready", "clustersecretstore/" + context["secretStoreName"], "--timeout=180s")
+    target.call("wait", "--for=condition=Ready", "clustersecretstore/" + context["secretStoreName"], WAIT_TIMEOUT)
     old_registration = platform.get("secret", "application-cluster-" + args.environment, "infra", optional=True)
     token_secret_name, pending_tokens = token_rotation_state(old_registration, args.rotate_argocd_token, environment=args.environment)
-    secret = object_("Secret", token_secret_name, namespace="infra", type="kubernetes.io/service-account-token")
-    secret["metadata"]["annotations"] = {"kubernetes.io/service-account.name": "platform-argocd-" + args.environment}
+    secret = object_("Secret", token_secret_name, namespace="infra", type=SERVICE_ACCOUNT_TOKEN_TYPE)
+    secret["metadata"]["annotations"] = {SERVICE_ACCOUNT_ANNOTATION: "platform-argocd-" + args.environment}
     target.apply(secret)
     target.call("wait", "--for=jsonpath={.data.token}", "secret/" + token_secret_name, "-n", "infra", "--timeout=60s")
     argo_token = base64.b64decode(target.get("secret", token_secret_name, "infra")["data"]["token"]).decode()
     check = (ROOT / "config/application-cluster/check-connectivity.py").read_text()
     probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
-          secret={"token": argo_token, "ca.crt": base64.b64decode(target_id["caData"]).decode()})
+          secret={"token": argo_token, CA_KEY: base64.b64decode(target_id["caData"]).decode()})
     ca = None
     if services["vault"].get("caSecretName"):
-        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"]["ca.crt"]).decode()
-    probe(target, "infra", check, {"mode": "dependencies", "services": services}, secret={"ca.crt": ca} if ca else None)
+        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
+    probe(target, "infra", check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
     certificate = target.get("secret", context["tlsSecretName"], context["namespace"])
-    trust = (ROOT / "config/cloudflare-origin-ca.pem").read_text()
-    if args.tls_cert:
-        trust += "\n" + Path(args.tls_cert).read_text()
+    trust = ingress_trust(args.tls_cert)
     probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": application_hostname(context, "demo")},
-          secret={"ca.crt": trust})
+          secret={CA_KEY: trust})
     platform.call("patch", "configmap", "argocd-cm", "-n", "infra", "--type=merge", "-p", json.dumps({"data": {"resource.respectRBAC": "normal"}}))
     platform.apply(argo_project(context, inventory["platform"]["domain"], inventory["platform"]["internalDomain"]))
     registration = cluster_registration(context, target_id, argo_token)

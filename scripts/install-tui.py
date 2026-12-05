@@ -31,6 +31,11 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "
 DEFAULT_OUTPUT = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "swirl-cloud/install.env"
 ENGINE = ROOT / "install-control-plane.sh"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+GITHUB_URL = "https://github.com/"
+K3S_UNIT = "k3s.service"
+ADD_SERVERS = "Add servers"
+# ask_secret's outcomes besides a typed value: the input is settled, or is asked again.
+SETTLED, AGAIN = object(), object()
 
 OVERVIEW = """Swirl Cloud turns this server into a private cloud:
 
@@ -118,54 +123,83 @@ def choice_notes(item):
     return longhorn_space.profile_notes(longhorn_space.live_nodes())
 
 
+def secret_options(item, current, reference):
+    options = [("enter", "Type the value")]
+    if item.name.endswith("PASSWORD"):
+        options.append(("generate", "Generate a strong password"))
+    options.append(("file", "Read it from a protected file (keeps it out of the input file)"))
+    if current or reference:
+        options.append(("keep", "Keep the current " + ("file: " + reference if reference else "value")))
+    return options
+
+
+def secret_file(dialog, item, values, reference):
+    path = dialog.text(f"Path of the file holding {item.prompt}.\n\nOne line, owned by you, mode 600.", reference)
+    value, problem = read_secret_file(path) if path else (None, "a path is required")
+    error = problem or (check_value(item, value) and "its content " + check_value(item, value))
+    if error:
+        dialog.message(f"{path}: {error}.", 8)
+        return AGAIN
+    values.pop(item.name, None)
+    values[item.name + FILE_SUFFIX] = path
+    return SETTLED
+
+
+def generated_secret(dialog, item, values):
+    value = generate_password()
+    dialog.private(f"{item.prompt}:\n\n    {value}\n\nRecord it in your password manager now. "
+                   "It is saved in the input file and not shown again.")
+    values.pop(item.name + FILE_SUFFIX, None)
+    values[item.name] = value
+    return SETTLED
+
+
+def typed_secret(dialog, item, current):
+    keep = "\n\nLeave empty to keep the current value." if current else ""
+    value = dialog.password(describe(item) + keep)
+    if not value and current:
+        return SETTLED
+    if value and dialog.password("Confirm: " + item.prompt) != value:
+        dialog.message("The values do not match. Try again.", 8)
+        return AGAIN
+    return value
+
+
+def ask_secret(dialog, item, values, current):
+    """A typed secret, or SETTLED once kept, read from a file or generated, or AGAIN."""
+    reference = values.get(item.name + FILE_SUFFIX, "")
+    choice = dialog.menu(describe(item), secret_options(item, current, reference), "keep" if current or reference else "enter")
+    if choice == "keep":
+        return SETTLED
+    if choice == "file":
+        return secret_file(dialog, item, values, reference)
+    if choice == "generate":
+        return generated_secret(dialog, item, values)
+    return typed_secret(dialog, item, current)
+
+
+def answer(dialog, item, values, current):
+    if item.kind == "bool":
+        return "true" if dialog.yes_no(describe(item), (current or item.default or "false").lower() in TRUE) else "false"
+    if item.kind == "choice":
+        notes = choice_notes(item)
+        return dialog.menu(describe(item), [(choice, notes.get(choice, "")) for choice in item.choices],
+                           current or item.default or None)
+    if item.secret:
+        return ask_secret(dialog, item, values, current)
+    hint = "" if item.required else "\n\nLeave empty for the default."
+    return dialog.text(describe(item) + hint, current or item.default)
+
+
 def ask(dialog, item, values):
     """Ask one input until it is valid; an empty answer leaves it unset."""
     current = values.get(item.name, "")
     while True:
-        if item.kind == "bool":
-            value = "true" if dialog.yes_no(describe(item), (current or item.default or "false").lower() in TRUE) else "false"
-        elif item.kind == "choice":
-            notes = choice_notes(item)
-            value = dialog.menu(describe(item), [(choice, notes.get(choice, "")) for choice in item.choices],
-                                current or item.default or None)
-        elif item.secret:
-            reference = values.get(item.name + FILE_SUFFIX, "")
-            options = [("enter", "Type the value")]
-            if item.name.endswith("PASSWORD"):
-                options.append(("generate", "Generate a strong password"))
-            options.append(("file", "Read it from a protected file (keeps it out of the input file)"))
-            if current or reference:
-                options.append(("keep", "Keep the current " + ("file: " + reference if reference else "value")))
-            choice = dialog.menu(describe(item), options, "keep" if current or reference else "enter")
-            if choice == "keep":
-                return
-            if choice == "file":
-                path = dialog.text(f"Path of the file holding {item.prompt}.\n\nOne line, owned by you, mode 600.", reference)
-                value, problem = read_secret_file(path) if path else (None, "a path is required")
-                error = problem or (check_value(item, value) and "its content " + check_value(item, value))
-                if error:
-                    dialog.message(f"{path}: {error}.", 8)
-                    continue
-                values.pop(item.name, None)
-                values[item.name + FILE_SUFFIX] = path
-                return
-            if choice == "generate":
-                value = generate_password()
-                dialog.private(f"{item.prompt}:\n\n    {value}\n\nRecord it in your password manager now. "
-                               "It is saved in the input file and not shown again.")
-                values.pop(item.name + FILE_SUFFIX, None)
-                values[item.name] = value
-                return
-            keep = "\n\nLeave empty to keep the current value." if current else ""
-            value = dialog.password(describe(item) + keep)
-            if not value and current:
-                return
-            if value and dialog.password("Confirm: " + item.prompt) != value:
-                dialog.message("The values do not match. Try again.", 8)
-                continue
-        else:
-            hint = "" if item.required else "\n\nLeave empty for the default."
-            value = dialog.text(describe(item) + hint, current or item.default)
+        value = answer(dialog, item, values, current)
+        if value is SETTLED:
+            return
+        if value is AGAIN:
+            continue
         error = check_value(item, value) if value else None
         if error:
             dialog.message(f"{item.prompt}: {error}.", 8)
@@ -187,9 +221,9 @@ def walk(dialog, values, items):
 def github_remote():
     for remote in ("github", "origin"):
         result = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", remote], capture_output=True, text=True)
-        url = result.stdout.strip().replace("git@github.com:", "https://github.com/")
-        url = url.replace("ssh://git@github.com/", "https://github.com/")
-        if result.returncode == 0 and url.startswith("https://github.com/") and url.endswith(".git"):
+        url = result.stdout.strip().replace("git@github.com:", GITHUB_URL)
+        url = url.replace("ssh://git@github.com/", GITHUB_URL)
+        if result.returncode == 0 and url.startswith(GITHUB_URL) and url.endswith(".git"):
             return url
     return ""
 
@@ -357,7 +391,7 @@ def transport_environment(values):
 
 
 def add_servers(dialog, values):
-    choice = dialog.menu("Add servers", [
+    choice = dialog.menu(ADD_SERVERS, [
         ("control-plane", "Enroll new control planes from this server over SSH"),
         ("worker", "Enroll new workers from this server over SSH"),
         ("join", "Join THIS machine to an existing cluster")])
@@ -365,19 +399,19 @@ def add_servers(dialog, values):
         role = dialog.menu("Role of this machine", [("worker", "Worker"), ("control-plane", "Control plane")])
         command = [str(ROOT / "add-node.sh"), "--role", role, "--mode", "local"]
     else:
-        if not unit_exists("k3s.service"):
+        if not unit_exists(K3S_UNIT):
             dialog.message("Install the platform on this server first; it enrolls the new servers.", 8)
             return
         command = [str(ROOT / "add-node.sh"), "--role", choice, "--mode", "remote"]
         if values.get("K3S_NODE_TRANSPORT"):
             command += ["--transport", values["K3S_NODE_TRANSPORT"]]
-    code, log = run_logged("Add servers", command, transport_environment(values))
+    code, log = run_logged(ADD_SERVERS, command, transport_environment(values))
     if code:
         dialog.message(f"Enrollment stopped (exit code {code}). Last lines:\n\n{tail(log)}\n\nLog: {log}")
 
 
 def import_repositories(dialog, values):
-    if not unit_exists("k3s.service"):
+    if not unit_exists(K3S_UNIT):
         dialog.message("Install the platform first; repositories are imported into its GitLab.", 8)
         return
     names = ("REPOSITORY_SOURCE", "GITLAB_PROJECTS", "GITHUB_USERNAME", "GITHUB_ADMIN_TOKEN", "GITHUB_REPOSITORIES",
@@ -396,7 +430,111 @@ def journal(unit, lines=30):
     return result.stdout or result.stderr or "No journal entries are readable for this account."
 
 
+def start_unit(dialog, choice):
+    unit = f"swirl-cloud-{'k3s-backup' if choice == 'backup' else 'vault-unseal'}.service"
+    if not unit_exists(unit):
+        dialog.message(f"{unit} is not installed on this host.", 8)
+        return
+    code, _ = run_logged(f"Start {unit}", ["sudo", "systemctl", "start", unit])
+    dialog.message(f"{unit} finished with exit code {code}.\n\n{journal(unit)}")
+
+
+def audit_logging(dialog):
+    if dialog.yes_no("Install the API audit policy and restart K3s if needed?\n\nThe Kubernetes API is "
+                     "unavailable for about a minute; running workloads keep running. Prefer a maintenance "
+                     "window on single-server clusters.", False, "Restart K3s", "Cancel"):
+        run_logged("API audit logging", [str(ROOT / "scripts/configure-k3s-audit.sh"), "--restart"])
+
+
+def rotate_passwords(dialog):
+    if not dialog.yes_no("Rotate the local administrator passwords of PostgreSQL, MongoDB, Grafana, "
+                         "Keycloak, GitLab, SonarQube and the other local superusers, and store them in "
+                         "Vault? SSO accounts and application credentials do not change.", False):
+        return
+    item = next(i for i in INPUTS if i.name == "LOCAL_ADMIN_PASSWORD")
+    scratch = {}
+    ask(dialog, item, scratch)
+    if scratch.get(item.name):
+        code, log = run_logged("Rotate local administrator passwords",
+                               [str(ROOT / "scripts/rotate-local-admin-passwords.sh"), "--password-stdin"],
+                               stdin_data=scratch[item.name] + "\n")
+        if code:
+            dialog.message(f"Rotation stopped (exit code {code}); rerun resumes with START_AT. "
+                           f"Last lines:\n\n{tail(log)}")
+
+
+def export_kit(dialog):
+    separate = dialog.yes_no("The recovery kit holds the Vault keys, K3s token and encryption state and the "
+                             "off-node backup credentials, encrypted with a passphrase you choose.\n\nAfter you "
+                             "store it offline, should nightly archives stop including the Vault keys? They "
+                             "are archived again automatically if the keys change.", False,
+                             "Separate keys", "Keep in archives")
+    run_logged("Export recovery kit", [str(ROOT / "scripts/export-recovery-kit.sh")]
+               + (["--separate-archives"] if separate else []))
+
+
+def verify_kit(dialog):
+    path = dialog.text("Path of the recovery kit to verify")
+    if path:
+        run_logged("Verify recovery kit", [str(ROOT / "scripts/export-recovery-kit.sh"), "--verify", path])
+
+
+def support_bundle(dialog):
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/support-bundle.py")], capture_output=True,
+                            text=True, timeout=900)
+    dialog.message(("Support bundle written:\n\n" + result.stdout) if result.returncode == 0 else
+                   "The support bundle failed:\n\n" + result.stderr[-2000:], 12)
+
+
+def record_cost(dialog, values):
+    amount = dialog.text("Monthly cost of this server (for example 89.90); rent, or purchase price spread "
+                         "over its service life plus hosting", values.get("SERVER_MONTHLY_COST", ""))
+    if not amount:
+        return
+    currency = dialog.text("Currency (ISO 4217 code)", values.get("COST_CURRENCY") or "EUR")
+    if currency:
+        source = dialog.text("Where the price comes from, for example the offer or invoice (optional)", "")
+        run_logged("Server cost", [str(ROOT / "scripts/configure-node-cost.sh"), "--monthly-cost", amount,
+                                   "--currency", currency] + (["--price-source", source] if source else []))
+
+
+def failed_units(dialog):
+    result = subprocess.run(["systemctl", "list-units", "swirl-cloud-*", "--all", "--failed", "--no-pager",
+                             "--no-legend"], capture_output=True, text=True)
+    dialog.message("Failed swirl-cloud units:\n\n" + (result.stdout.strip() or "none"), 14)
+
+
+def run_logs(dialog):
+    logs = sorted((STATE / "logs").glob("*.log"), reverse=True)[:20] if (STATE / "logs").exists() else []
+    if not logs:
+        dialog.message("No run logs yet.", 8)
+        return
+    try:
+        name = dialog.menu("Run logs (newest first)", [(log.name, "") for log in logs])
+    except Cancelled:
+        return
+    dialog.run("--scrolltext", "--textbox", str(STATE / "logs" / name), str(dialog.height), str(dialog.width))
+
+
 def maintenance(dialog, values):
+    actions = {
+        "backup": lambda: start_unit(dialog, "backup"),
+        "unseal": lambda: start_unit(dialog, "unseal"),
+        "audit-log": lambda: audit_logging(dialog),
+        "rotate": lambda: rotate_passwords(dialog),
+        "audit": lambda: run_logged("Lynis audit", [str(ROOT / "scripts/audit-cluster-nodes.sh")]),
+        "dry-run": lambda: run_logged("API dry-run", [str(ROOT / "scripts/validate-repository.sh"), "--live"]),
+        "kit": lambda: export_kit(dialog),
+        "kit-verify": lambda: verify_kit(dialog),
+        "bundle": lambda: support_bundle(dialog),
+        "cost": lambda: record_cost(dialog, values),
+        "compliance": lambda: run_logged("Compliance report", [sys.executable, str(ROOT / "scripts/compliance-report.py"),
+                                                               "--evidence-pack", "--access-review"]),
+        "access-review": lambda: run_logged("Access review", [sys.executable, str(ROOT / "scripts/access-review.py"),
+                                                              "--output-dir", str(STATE / "compliance")]),
+        "units": lambda: failed_units(dialog),
+        "logs": lambda: run_logs(dialog),
+    }
     while True:
         try:
             choice = dialog.menu("Maintenance", [
@@ -416,96 +554,21 @@ def maintenance(dialog, values):
                 ("kit-verify", "Verify a recovery kit against the current keys")])
         except Cancelled:
             return
-        if choice in ("backup", "unseal"):
-            unit = f"swirl-cloud-{'k3s-backup' if choice == 'backup' else 'vault-unseal'}.service"
-            if not unit_exists(unit):
-                dialog.message(f"{unit} is not installed on this host.", 8)
-                continue
-            code, _ = run_logged(f"Start {unit}", ["sudo", "systemctl", "start", unit])
-            dialog.message(f"{unit} finished with exit code {code}.\n\n{journal(unit)}")
-        elif choice == "audit-log":
-            if dialog.yes_no("Install the API audit policy and restart K3s if needed?\n\nThe Kubernetes API is "
-                             "unavailable for about a minute; running workloads keep running. Prefer a maintenance "
-                             "window on single-server clusters.", False, "Restart K3s", "Cancel"):
-                run_logged("API audit logging", [str(ROOT / "scripts/configure-k3s-audit.sh"), "--restart"])
-        elif choice == "rotate":
-            if not dialog.yes_no("Rotate the local administrator passwords of PostgreSQL, MongoDB, Grafana, "
-                                 "Keycloak, GitLab, SonarQube and the other local superusers, and store them in "
-                                 "Vault? SSO accounts and application credentials do not change.", False):
-                continue
-            item = next(i for i in INPUTS if i.name == "LOCAL_ADMIN_PASSWORD")
-            scratch = {}
-            ask(dialog, item, scratch)
-            if scratch.get(item.name):
-                code, log = run_logged("Rotate local administrator passwords",
-                                       [str(ROOT / "scripts/rotate-local-admin-passwords.sh"), "--password-stdin"],
-                                       stdin_data=scratch[item.name] + "\n")
-                if code:
-                    dialog.message(f"Rotation stopped (exit code {code}); rerun resumes with START_AT. "
-                                   f"Last lines:\n\n{tail(log)}")
-        elif choice == "audit":
-            run_logged("Lynis audit", [str(ROOT / "scripts/audit-cluster-nodes.sh")])
-        elif choice == "dry-run":
-            run_logged("API dry-run", [str(ROOT / "scripts/validate-repository.sh"), "--live"])
-        elif choice == "kit":
-            separate = dialog.yes_no("The recovery kit holds the Vault keys, K3s token and encryption state and the "
-                                     "off-node backup credentials, encrypted with a passphrase you choose.\n\nAfter you "
-                                     "store it offline, should nightly archives stop including the Vault keys? They "
-                                     "are archived again automatically if the keys change.", False,
-                                     "Separate keys", "Keep in archives")
-            run_logged("Export recovery kit", [str(ROOT / "scripts/export-recovery-kit.sh")]
-                       + (["--separate-archives"] if separate else []))
-        elif choice == "kit-verify":
-            path = dialog.text("Path of the recovery kit to verify")
-            if path:
-                run_logged("Verify recovery kit", [str(ROOT / "scripts/export-recovery-kit.sh"), "--verify", path])
-        elif choice == "bundle":
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/support-bundle.py")], capture_output=True,
-                                    text=True, timeout=900)
-            dialog.message(("Support bundle written:\n\n" + result.stdout) if result.returncode == 0 else
-                           "The support bundle failed:\n\n" + result.stderr[-2000:], 12)
-        elif choice == "cost":
-            amount = dialog.text("Monthly cost of this server (for example 89.90); rent, or purchase price spread "
-                                 "over its service life plus hosting", values.get("SERVER_MONTHLY_COST", ""))
-            if amount:
-                currency = dialog.text("Currency (ISO 4217 code)", values.get("COST_CURRENCY") or "EUR")
-                if currency:
-                    source = dialog.text("Where the price comes from, for example the offer or invoice (optional)", "")
-                    run_logged("Server cost", [str(ROOT / "scripts/configure-node-cost.sh"), "--monthly-cost", amount,
-                                               "--currency", currency] + (["--price-source", source] if source else []))
-        elif choice == "compliance":
-            run_logged("Compliance report", [sys.executable, str(ROOT / "scripts/compliance-report.py"), "--evidence-pack",
-                                             "--access-review"])
-        elif choice == "access-review":
-            run_logged("Access review", [sys.executable, str(ROOT / "scripts/access-review.py"), "--output-dir",
-                                         str(STATE / "compliance")])
-        elif choice == "units":
-            result = subprocess.run(["systemctl", "list-units", "swirl-cloud-*", "--all", "--failed", "--no-pager",
-                                     "--no-legend"], capture_output=True, text=True)
-            dialog.message("Failed swirl-cloud units:\n\n" + (result.stdout.strip() or "none"), 14)
-        elif choice == "logs":
-            logs = sorted((STATE / "logs").glob("*.log"), reverse=True)[:20] if (STATE / "logs").exists() else []
-            if not logs:
-                dialog.message("No run logs yet.", 8)
-                continue
-            try:
-                name = dialog.menu("Run logs (newest first)", [(log.name, "") for log in logs])
-            except Cancelled:
-                continue
-            dialog.run("--scrolltext", "--textbox", str(STATE / "logs" / name), str(dialog.height), str(dialog.width))
+        if choice in actions:
+            actions[choice]()
 
 
 def deploy_application(dialog):
     result = subprocess.run([sys.executable, str(ROOT / "scripts/deploy-application.py"), "list"], capture_output=True,
                             text=True, timeout=120)
-    applications = re.findall(r"^(\S+)  \((.+)\)$", result.stdout, re.M)
+    applications = re.findall(r"^(\S+) {2}\((.+)\)$", result.stdout, re.M)
     if result.returncode or not applications:
         dialog.message("No environment-aware applications are registered yet.\n\n" + (result.stdout + result.stderr)[-1500:], 12)
         return
     dialog.message("Current deployments\n\n" + result.stdout)
     application = dialog.menu("Application", [(name, project) for name, project in applications])
     block = result.stdout.split(application + "  (", 1)[1].split("\n\n")[0]
-    environments = re.findall(r"^  (int|uat|prod) ", block, re.M)
+    environments = re.findall(r"^ {2}(int|uat|prod) ", block, re.M)
     environment = dialog.menu(f"Environment for {application}", [(e, {"int": "integration snapshot from any branch",
                               "uat": "acceptance release", "prod": "production release"}[e]) for e in environments])
     command = [sys.executable, str(ROOT / "scripts/deploy-application.py"), "deploy", "--application", application,
@@ -543,7 +606,7 @@ def service_links(values):
 
 
 def overview(values, origin, output):
-    installed = unit_exists("k3s.service")
+    installed = unit_exists(K3S_UNIT)
     nodes = subprocess.run(["kubectl", "--request-timeout=10s", "get", "nodes", "--no-headers"],
                            capture_output=True, text=True) if installed else None
     state = ["Current state",
@@ -566,7 +629,7 @@ MENU = [("overview", "What gets installed and the current state"),
         ("save", "Save the input file"),
         ("plan", "Plan: installed, missing or drifted stages and the next run"),
         ("install", "Install or update the platform"),
-        ("servers", "Add servers"),
+        ("servers", ADD_SERVERS),
         ("repositories", "Import and deploy repositories (GitHub, or existing GitLab projects)"),
         ("deploy", "Deploy an application to int, uat or prod"),
         ("status", "Platform status and verification"),
@@ -574,6 +637,44 @@ MENU = [("overview", "What gets installed and the current state"),
         ("maintenance", "Maintenance: backup, unseal, password rotation, audits, logs"),
         ("help", "Files, commands and guides"),
         ("quit", "Quit")]
+
+
+def save_and_confirm(dialog, values, output):
+    if save(dialog, values, output):
+        dialog.message(f"Saved and validated {output}.\n\nUnattended reruns:\n  ./install.sh --env-file {output}", 10)
+
+
+def hub_steps(dialog, values, origin, output):
+    """Each menu step's action, except quit."""
+    return {
+        "overview": lambda: dialog.message(overview(values, origin, output)),
+        "preflight": lambda: dialog.message("Host checks\n\n" + render(host_checks(ROOT, values))),
+        "express": lambda: express(dialog, values),
+        "advanced": lambda: advanced(dialog, values),
+        "credentials": lambda: dialog.message("Credential checks\n\n" + render(credential_checks(values))),
+        "review": lambda: dialog.message(review(values)),
+        "save": lambda: save_and_confirm(dialog, values, output),
+        "plan": lambda: dialog.message(render_plan(plan(ROOT, values, STATE))),
+        "install": lambda: install(dialog, values, output),
+        "servers": lambda: add_servers(dialog, values),
+        "repositories": lambda: import_repositories(dialog, values),
+        "deploy": lambda: deploy_application(dialog),
+        "status": lambda: dialog.message(verify_report()[1] if unit_exists(K3S_UNIT) else
+                                         "The platform is not installed on this host yet."),
+        "maintenance": lambda: maintenance(dialog, values),
+        "links": lambda: dialog.message(service_links(values)),
+        "help": lambda: dialog.message(GUIDES.format(output=output, logs=STATE / "logs")),
+    }
+
+
+# Steps that lead on to another: once one completes, the menu preselects the next.
+NEXT_STEP = {"express": "credentials", "credentials": "install", "install": "status"}
+
+
+def offer_save(dialog, values, output):
+    if values and not output.exists() and not problems_of(values) and \
+            dialog.yes_no("Save your answers before quitting?", True):
+        save(dialog, values, output)
 
 
 def main():
@@ -589,7 +690,8 @@ def main():
     values, origin = load_values(output)
     REDACT[:] = secret_values(values)
     dialog = Dialog(f"Swirl Cloud setup  |  {output}")
-    default = "status" if unit_exists("k3s.service") and output.exists() else "overview"
+    default = "status" if unit_exists(K3S_UNIT) and output.exists() else "overview"
+    steps = hub_steps(dialog, values, origin, output)
     while True:
         try:
             choice = dialog.menu("Choose a step. Answers are written only by Save or Install.", MENU, default, "Quit")
@@ -598,48 +700,12 @@ def main():
         default = choice
         REDACT[:] = secret_values(values)
         try:
-            if choice == "overview":
-                dialog.message(overview(values, origin, output))
-            elif choice == "preflight":
-                dialog.message("Host checks\n\n" + render(host_checks(ROOT, values)))
-            elif choice == "express":
-                express(dialog, values)
-                default = "credentials"
-            elif choice == "advanced":
-                advanced(dialog, values)
-            elif choice == "credentials":
-                dialog.message("Credential checks\n\n" + render(credential_checks(values)))
-                default = "install"
-            elif choice == "review":
-                dialog.message(review(values))
-            elif choice == "save":
-                if save(dialog, values, output):
-                    dialog.message(f"Saved and validated {output}.\n\nUnattended reruns:\n  ./install.sh --env-file {output}", 10)
-            elif choice == "plan":
-                dialog.message(render_plan(plan(ROOT, values, STATE)))
-            elif choice == "install":
-                install(dialog, values, output)
-                default = "status"
-            elif choice == "servers":
-                add_servers(dialog, values)
-            elif choice == "repositories":
-                import_repositories(dialog, values)
-            elif choice == "deploy":
-                deploy_application(dialog)
-            elif choice == "status":
-                dialog.message(verify_report()[1] if unit_exists("k3s.service") else
-                               "The platform is not installed on this host yet.")
-            elif choice == "maintenance":
-                maintenance(dialog, values)
-            elif choice == "links":
-                dialog.message(service_links(values))
-            elif choice == "help":
-                dialog.message(GUIDES.format(output=output, logs=STATE / "logs"))
-            elif choice == "quit":
-                if values and not output.exists() and not problems_of(values) and \
-                        dialog.yes_no("Save your answers before quitting?", True):
-                    save(dialog, values, output)
+            if choice == "quit":
+                offer_save(dialog, values, output)
                 return
+            if choice in steps:
+                steps[choice]()
+                default = NEXT_STEP.get(choice, default)
         except Cancelled:
             continue
 

@@ -12,7 +12,7 @@ const PORT = Number(process.env.METRICS_PORT || 9464);
 const TIMEOUT_MS = Number(process.env.CLAMD_TIMEOUT_MS || 10000);
 const CANARY_INTERVAL_MS = Number(process.env.CANARY_INTERVAL_MS || 60000);
 // The standard antivirus test file, split so that this source is not itself detected.
-const EICAR = Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", "latin1");
+const EICAR = Buffer.from(String.raw`X5O!P%@AP[4\PZX54(P^)7CC)7}$` + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", "latin1");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // One clamd command ("z" form, NUL-terminated); the answer without its NUL.
@@ -33,17 +33,24 @@ function command(name, payload) {
     socket.on("error", (error) => { clearTimeout(timer); reject(error); });
     socket.on("close", () => {
       clearTimeout(timer);
-      resolve(Buffer.concat(chunks).toString("latin1").replace(/\0+$/, "").trim());
+      const answer = Buffer.concat(chunks).toString("latin1");
+      let end = answer.length;
+      while (end > 0 && answer[end - 1] === "\0") end--;
+      resolve(answer.slice(0, end).trim());
     });
   });
 }
 
+const SIGNATURES = /^\/(\d+)\/\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
 // "ClamAV 1.5.4/27820/Mon Nov 17 08:21:02 2026": the engine, the daily
 // signature version and when it was published (clamd prints UTC here).
 export function parseVersion(text) {
-  const match = /^ClamAV ([0-9.]+)(?:\/(\d+)\/\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4}))?$/.exec(text);
-  if (!match) return null;
-  const [, engine, version, month, day, hours, minutes, seconds, year] = match;
+  const match = /^ClamAV ([0-9.]+)(\/.*)?$/.exec(text);
+  const signatures = match && (match[2] ? SIGNATURES.exec(match[2]) : []);
+  if (!signatures) return null;
+  const engine = match[1];
+  const [, version, month, day, hours, minutes, seconds, year] = signatures;
   const published = version ? Date.UTC(Number(year), MONTHS.indexOf(month), Number(day),
     Number(hours), Number(minutes), Number(seconds)) / 1000 : null;
   return { engine, version: version ? Number(version) : null, published };

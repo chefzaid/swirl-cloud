@@ -35,6 +35,64 @@ def merge(base, override):
             base[key] = value
 
 
+def helm_template(value_file, values, enabled, templates=()):
+    """The chart rendered with high availability on or off, all templates or only those given."""
+    value_file.write_text(json.dumps({**values, "highAvailabilityEnabled": enabled}))
+    command = ["helm", "template", "swirl-cloud", str(ROOT / "k8s"),
+               "--namespace", "infra", "--skip-tests", "--values", str(value_file)]
+    for template in templates:
+        command += ["--show-only", template]
+    result = subprocess.run(command, text=True, capture_output=True, check=True)
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get("kind")]
+
+
+def chart_renders(values, enabled):
+    """What the chart renders without high availability, with the chosen setting, and in the HA migration templates."""
+    with tempfile.TemporaryDirectory(prefix="swirl-cloud-ha-render.") as directory:
+        value_file = Path(directory) / "values.json"
+        baseline = {identity(doc) for doc in helm_template(value_file, values, False)}
+        desired = {identity(doc): doc for doc in helm_template(value_file, values, enabled)}
+        migrated_templates = [f"templates/{name}-ha.yaml" for name in ("postgres", "kafka")
+                              if values.get(name + "Ha", {}).get("enabled")]
+        migrated = {identity(doc) for doc in helm_template(value_file, values, enabled, migrated_templates)} if migrated_templates else set()
+    return baseline, desired, migrated
+
+
+def generated_config_maps(rendered, desired, raw, existing):
+    """ConfigMaps the chart generates from a marker (Odoo's add-ons) exist only
+    in the render; ship them before the workload that mounts them, which a
+    first installation applies before Argo CD exists."""
+    shipped = []
+    for name in mounted_config_maps(rendered):
+        generated = ("v1", "ConfigMap", rendered.get("metadata", {}).get("namespace", ""), name)
+        if generated in desired and generated not in raw and generated not in existing:
+            shipped.append(desired[generated])
+            existing.add(generated)
+    return shipped
+
+
+def transformed_documents(path, group, desired, raw, existing):
+    """The file's documents as rendered, in order; records each shipped identity in existing."""
+    original = list(yaml.safe_load_all(path.read_text()))
+    transformed = []
+    # Shared startup ConfigMaps go before their consumers, also on non-HA installs.
+    startup = {"kafka.yaml": "kafka-remote-startup"}.get(path.name)
+    if group == "datastores" and startup:
+        key = ("v1", "ConfigMap", "infra", startup)
+        if key in desired:
+            transformed.append(desired[key])
+            existing.add(key)
+    for doc in original:
+        if not doc:
+            continue
+        key = identity(doc)
+        existing.add(key)
+        rendered = desired.get(key, doc)
+        transformed += generated_config_maps(rendered, desired, raw, existing)
+        transformed.append(rendered)
+    return transformed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
@@ -54,54 +112,14 @@ def main():
     # An explicit profile, else the one the platform records, so reruns never shrink it.
     values["sizingProfile"] = os.environ.get("SIZING_PROFILE") or sizing.recorded() or sizing.STANDARD
     sizing.load(values["sizingProfile"])
-    with tempfile.TemporaryDirectory(prefix="swirl-cloud-ha-render.") as directory:
-        value_file = Path(directory) / "values.json"
-
-        def render(enabled, templates=()):
-            value_file.write_text(json.dumps({**values, "highAvailabilityEnabled": enabled}))
-            command = ["helm", "template", "swirl-cloud", str(ROOT / "k8s"),
-                       "--namespace", "infra", "--skip-tests", "--values", str(value_file)]
-            for template in templates:
-                command += ["--show-only", template]
-            result = subprocess.run(command, text=True, capture_output=True, check=True)
-            return [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get("kind")]
-
-        baseline = {identity(doc) for doc in render(False)}
-        desired = {identity(doc): doc for doc in render(enabled)}
-        migrated_templates = [f"templates/{name}-ha.yaml" for name in ("postgres", "kafka")
-                              if values.get(name + "Ha", {}).get("enabled")]
-        migrated = {identity(doc) for doc in render(enabled, migrated_templates)} if migrated_templates else set()
+    baseline, desired, migrated = chart_renders(values, enabled)
     groups = ("base", "datastores", "platform", "corp", "addons")
     raw = {identity(doc) for group in groups for path in (args.root / "k8s" / group).glob("*.yaml")
            for doc in yaml.safe_load_all(path.read_text()) if doc}
     existing = set()
     for group in groups:
         for path in (args.root / "k8s" / group).glob("*.yaml"):
-            original = list(yaml.safe_load_all(path.read_text()))
-            transformed = []
-            # Shared startup ConfigMaps go before their consumers, also on non-HA installs.
-            startup = {"kafka.yaml": "kafka-remote-startup"}.get(path.name)
-            if group == "datastores" and startup:
-                key = ("v1", "ConfigMap", "infra", startup)
-                if key in desired:
-                    transformed.append(desired[key])
-                    existing.add(key)
-            for doc in original:
-                if not doc:
-                    continue
-                key = identity(doc)
-                existing.add(key)
-                rendered = desired.get(key, doc)
-                # ConfigMaps the chart generates from a marker (Odoo's add-ons) exist only
-                # in the render; ship them before the workload that mounts them, which a
-                # first installation applies before Argo CD exists.
-                for name in mounted_config_maps(rendered):
-                    generated = ("v1", "ConfigMap", rendered.get("metadata", {}).get("namespace", ""), name)
-                    if generated in desired and generated not in raw and generated not in existing:
-                        transformed.append(desired[generated])
-                        existing.add(generated)
-                transformed.append(rendered)
-            path.write_text(yaml.safe_dump_all(transformed, sort_keys=False))
+            path.write_text(yaml.safe_dump_all(transformed_documents(path, group, desired, raw, existing), sort_keys=False))
     # The installer's profile phase applies the auth ConfigMap before Redis reads it.
     auth_config = ("v1", "ConfigMap", "infra", "application-data-access")
     extra = [doc for key, doc in desired.items() if key not in existing and (key not in baseline or key in migrated or key == auth_config)]

@@ -21,6 +21,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
+REQUEST_TIMEOUT = "--request-timeout=60s"
 
 
 def run(*command, stdin=None):
@@ -31,7 +32,7 @@ def run(*command, stdin=None):
 
 
 def kubectl_json(*args):
-    return json.loads(run("kubectl", "--request-timeout=60s", *args, "-o", "json"))
+    return json.loads(run("kubectl", REQUEST_TIMEOUT, *args, "-o", "json"))
 
 
 def applications(app):
@@ -47,6 +48,17 @@ def applications(app):
     return found
 
 
+def vault_keys(namespace, app, shared):
+    """The Vault keys the namespace's External Secrets read; in a shared namespace, only the application's."""
+    keys = set()
+    for secret in kubectl_json("-n", namespace, "get", "externalsecrets.external-secrets.io")["items"]:
+        for entry in secret["spec"].get("data", []) + secret["spec"].get("dataFrom", []):
+            key = (entry.get("remoteRef") or entry.get("extract") or {}).get("key")
+            if key and (not shared or key.startswith(f"apps/{app}/")):
+                keys.add(key)
+    return keys
+
+
 def namespaced(namespaces, app):
     hosts, claims, vault = set(), [], set()
     for namespace in sorted(namespaces):
@@ -59,11 +71,7 @@ def namespaced(namespaces, app):
             if shared and not claim["metadata"]["name"].startswith(app):
                 continue
             claims.append(f"{namespace}/{claim['metadata']['name']} ({claim['spec'].get('resources', {}).get('requests', {}).get('storage', '?')})")
-        for secret in kubectl_json("-n", namespace, "get", "externalsecrets.external-secrets.io")["items"]:
-            for entry in secret["spec"].get("data", []) + secret["spec"].get("dataFrom", []):
-                key = (entry.get("remoteRef") or entry.get("extract") or {}).get("key")
-                if key and (not shared or key.startswith(f"apps/{app}/")):
-                    vault.add(key)
+        vault |= vault_keys(namespace, app, shared)
     return sorted(hosts), claims, sorted(vault)
 
 
@@ -89,7 +97,7 @@ def kafka(app):
 
 def mail_logins(app):
     """The application's login on the mail relay (configure-application-data.py --mail)."""
-    found = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "get", "secret", "mail-relay-users",
+    found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "secret", "mail-relay-users",
                            "--ignore-not-found", "-o", "json") or "{}")
     users = base64.b64decode(found.get("data", {}).get("SMTPD_SASL_USERS", "")).decode()
     return sorted(f"login {entry.split(':', 1)[0]}" for entry in users.split(",") if entry.startswith(app + "@"))
@@ -108,7 +116,7 @@ for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noqu
   $kc get clients -r "$realm" --config "$cfg" --fields clientId --format csv --noquotes | sed "s|^|$realm |"
 done
 '''
-    out = run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s", stdin=script)
+    out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s", stdin=script)
     return [f"{line.split(' ', 1)[0]}: {line.split(' ', 1)[1]}" for line in out.splitlines()
             if " " in line and line.split(" ", 1)[1].startswith(app)]
 

@@ -54,7 +54,7 @@ puts "SWIRL_JSON" + found.uniq(&:id).sort_by(&:created_at).map { |i|
 # First response times of the tickets opened in the month, in minutes of wall-clock time.
 SUPPORT = ("SELECT json_build_object('number', number, 'created_at', created_at, 'first_response_at', first_response_at, "
            "'close_at', close_at) FROM tickets WHERE created_at >= :'start'::timestamptz AND created_at < :'end'::timestamptz;")
-FIELD = re.compile(r"^\s*-\s*\*\*(Severity|Started \(estimated\)|Resolved|Services affected):\*\*\s*(.*?)\s*$", re.M)
+FIELD = re.compile(r"^\s*-\s*\*\*(Severity|Started \(estimated\)|Resolved|Services affected):\*\*\s*(\S.*)?$", re.M)
 
 
 def month_bounds(text):
@@ -116,7 +116,7 @@ def when(text):
 def incident_rows(found):
     rows = []
     for incident in found:
-        fields = {name: value for name, value in FIELD.findall(incident.get("description") or "")}
+        fields = {name: value.rstrip() for name, value in FIELD.findall(incident.get("description") or "")}
         started = when(fields.get("Started (estimated)")) or datetime.fromisoformat(incident["created_at"])
         resolved = when(fields.get("Resolved")) or (datetime.fromisoformat(incident["closed_at"]) if incident.get("closed_at") else None)
         severity = re.match(r"SEV[1-3]\b", fields.get("Severity", ""))
@@ -172,16 +172,23 @@ def configmap(name, key):
     return json.loads(result.stdout).get("data", {}).get(key)
 
 
+def entry_hosts(entries):
+    """{service name: host} of one group's service entries."""
+    hosts = {}
+    for entry in entries or []:
+        for name, settings in entry.items():
+            if isinstance(settings, dict) and settings.get("href"):
+                hosts[name] = urlparse(settings["href"]).hostname
+    return hosts
+
+
 def service_hosts():
     """{service name: host} from the portal's service list."""
     text = configmap("homepage-config", "services.yaml") or "[]"
     hosts = {}
     for group in yaml.safe_load(text) or []:
         for entries in group.values():
-            for entry in entries or []:
-                for name, settings in entry.items():
-                    if isinstance(settings, dict) and settings.get("href"):
-                        hosts[name] = urlparse(settings["href"]).hostname
+            hosts.update(entry_hosts(entries))
     return hosts
 
 
@@ -206,6 +213,31 @@ def summarise(samples, windows, hosts, objective):
     return rows
 
 
+def incident_lines(incident_list):
+    found, error = incident_list if incident_list is not None else (None, "not read")
+    if error:
+        return [f"Not read from the incident register: {error}."]
+    if not found:
+        return ["None recorded in the incident register."]
+    return ["| Incident | Severity | Started | Resolved | Duration | Services affected |", "|---|---|---|---|---|---|"] + [
+        f"| {r['reference']} {r['title']} | {r['severity']} | {r['started']:%Y-%m-%d %H:%M} | "
+        f"{r['resolved'].strftime('%Y-%m-%d %H:%M') if r['resolved'] else 'not resolved'} | {duration(r['minutes'])} | {r['services']} |"
+        for r in found]
+
+
+def support_lines(support):
+    summary, error = support if support is not None else (None, "not read")
+    if error:
+        return [f"Not read from the support desk: {error}."]
+    if not summary["opened"]:
+        return ["No ticket opened this month."]
+    lines = [f"{summary['opened']} tickets opened, {summary['answered']} answered, {summary['closed']} closed. First response"
+             f" (wall-clock time): median {duration(summary['median'])}, 90th percentile {duration(summary['p90'])}."]
+    if summary["waiting"]:
+        lines.append(f"{summary['waiting']} without a first response yet, the oldest waiting {duration(summary['longest_waiting'])}.")
+    return lines
+
+
 def render(month, rows, windows, objective, now, incident_list=None, support=None):
     lines = [f"# Service report, {month}", "", f"Generated {now:%Y-%m-%d %H:%M} UTC. Objective: {objective:.1%} monthly availability per endpoint,"
              " measured hourly by the platform's probes over the public path; hours inside declared maintenance windows are left out.", "",
@@ -218,27 +250,9 @@ def render(month, rows, windows, objective, now, incident_list=None, support=Non
     lines += ["", "## Declared maintenance windows", ""]
     lines += [f"- {w['starts'][:16].replace('T', ' ')} to {w['ends'][:16].replace('T', ' ')} UTC, {w['service']}: {w['en']}" for w in windows] or ["None."]
     lines += ["", "## Incidents", ""]
-    found, error = incident_list if incident_list is not None else (None, "not read")
-    if error:
-        lines.append(f"Not read from the incident register: {error}.")
-    elif not found:
-        lines.append("None recorded in the incident register.")
-    else:
-        lines += ["| Incident | Severity | Started | Resolved | Duration | Services affected |", "|---|---|---|---|---|---|"]
-        lines += [f"| {r['reference']} {r['title']} | {r['severity']} | {r['started']:%Y-%m-%d %H:%M} | "
-                  f"{r['resolved'].strftime('%Y-%m-%d %H:%M') if r['resolved'] else 'not resolved'} | {duration(r['minutes'])} | {r['services']} |"
-                  for r in found]
+    lines += incident_lines(incident_list)
     lines += ["", "## Support response times", ""]
-    summary, error = support if support is not None else (None, "not read")
-    if error:
-        lines.append(f"Not read from the support desk: {error}.")
-    elif not summary["opened"]:
-        lines.append("No ticket opened this month.")
-    else:
-        lines.append(f"{summary['opened']} tickets opened, {summary['answered']} answered, {summary['closed']} closed. First response"
-                     f" (wall-clock time): median {duration(summary['median'])}, 90th percentile {duration(summary['p90'])}.")
-        if summary["waiting"]:
-            lines.append(f"{summary['waiting']} without a first response yet, the oldest waiting {duration(summary['longest_waiting'])}.")
+    lines += support_lines(support)
     lines.append("")
     return "\n".join(lines)
 

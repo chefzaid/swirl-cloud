@@ -46,12 +46,15 @@ ADMIN_GROUPS = {"platform-admins"}
 ADMIN_ROLES = {"platform-admin", "admin", "realm-admin"}
 IGNORED_ROLES = {"offline_access", "uma_authorization"}
 ACCESS_LEVELS = {10: "guest", 15: "planner", 20: "reporter", 30: "developer", 40: "maintainer", 50: "owner"}
+ARGO_CD = "Argo CD"
+REQUEST_TIMEOUT = "--request-timeout=30s"
+LONG_REQUEST_TIMEOUT = "--request-timeout=60s"
 # Local administrators that exist outside single sign-on (rotated by
 # scripts/rotate-local-admin-passwords.sh; credentials are kept in Vault).
 LOCAL_ADMINS = [
     ("PostgreSQL", "postgres superuser"), ("MongoDB", "root"), ("GitLab", "root"), ("Grafana", "admin"),
     ("Keycloak", "master realm bootstrap administrator"), ("Portainer", "admin"), ("SonarQube", "admin"),
-    ("Elasticsearch", "elastic and admin superusers"), ("Argo CD", "admin (when enabled)"),
+    ("Elasticsearch", "elastic and admin superusers"), (ARGO_CD, "admin (when enabled)"),
 ]
 
 # kcadm prints JSON without a final newline; every marker starts on a new line.
@@ -102,7 +105,7 @@ def run(*command, timeout=300, stdin=None):
 
 
 def kubectl_json(*args):
-    return json.loads(run("kubectl", "--request-timeout=30s", *args, "-o", "json", timeout=60))
+    return json.loads(run("kubectl", REQUEST_TIMEOUT, *args, "-o", "json", timeout=60))
 
 
 def parse_sections(text):
@@ -132,8 +135,26 @@ def iso(milliseconds):
     return datetime.fromtimestamp(milliseconds / 1000, timezone.utc).isoformat(timespec="minutes") if milliseconds else ""
 
 
+def first_event_time(body):
+    events = loads(body, [])
+    return iso(events[0]["time"]) if events else ""
+
+
+def flag_keycloak_identities(identities, realms, now):
+    """Administrators, access summaries and inactivity, judged only where the realm's login history reaches back far enough."""
+    for identity in identities:
+        identity["admin"] = bool(ADMIN_ROLES & set(identity["roles"])) or any(
+            g.strip("/") in ADMIN_GROUPS for g in identity["groups"])
+        identity["access"] = ", ".join(identity["groups"] + identity["roles"]) or "sign-in only"
+        coverage = realms[identity["scope"]]
+        oldest = coverage.get("oldest_login_event")
+        covered = oldest and datetime.fromisoformat(oldest) <= now - timedelta(days=INACTIVE_DAYS)
+        identity["inactive"] = (not identity["last_activity"] and bool(covered)) or bool(
+            identity["last_activity"] and datetime.fromisoformat(identity["last_activity"]) < now - timedelta(days=INACTIVE_DAYS))
+
+
 def keycloak(now):
-    output = run("kubectl", "--request-timeout=30s", "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s",
+    output = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s",
                  stdin=KEYCLOAK_SCRIPT, timeout=900)
     realms, identities, realm, user = {}, [], None, None
     users_by_id = {}
@@ -143,8 +164,7 @@ def keycloak(now):
             config = loads(body, {})
             realms[realm] = {"events_stored": bool(config.get("eventsEnabled")), "event_days": config.get("eventsExpiration", 0) // 86400}
         elif marker == "OLDEST":
-            oldest = loads(body, [])
-            realms[realm]["oldest_login_event"] = iso(oldest[0]["time"]) if oldest else ""
+            realms[realm]["oldest_login_event"] = first_event_time(body)
         elif marker == "USERS":
             users_by_id = {u["id"]: u for u in loads(body, [])}
         elif marker == "USER":
@@ -158,22 +178,13 @@ def keycloak(now):
             user["roles"] = sorted(r["name"] for r in loads(body, [])
                                    if r["name"] not in IGNORED_ROLES and not r["name"].startswith("default-roles-"))
         elif marker == "LOGIN":
-            events = loads(body, [])
-            user["last_activity"] = iso(events[0]["time"]) if events else ""
-    for identity in identities:
-        identity["admin"] = bool(ADMIN_ROLES & set(identity["roles"])) or any(
-            g.strip("/") in ADMIN_GROUPS for g in identity["groups"])
-        identity["access"] = ", ".join(identity["groups"] + identity["roles"]) or "sign-in only"
-        coverage = realms[identity["scope"]]
-        oldest = coverage.get("oldest_login_event")
-        covered = oldest and datetime.fromisoformat(oldest) <= now - timedelta(days=INACTIVE_DAYS)
-        identity["inactive"] = (not identity["last_activity"] and bool(covered)) or bool(
-            identity["last_activity"] and datetime.fromisoformat(identity["last_activity"]) < now - timedelta(days=INACTIVE_DAYS))
+            user["last_activity"] = first_event_time(body)
+    flag_keycloak_identities(identities, realms, now)
     return realms, identities
 
 
 def gitlab(now):
-    output = run("kubectl", "--request-timeout=30s", "-n", "infra", "exec", "deploy/gitlab", "--", "gitlab-rails", "runner",
+    output = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/gitlab", "--", "gitlab-rails", "runner",
                  GITLAB_SCRIPT, timeout=900)
     line = next(line for line in output.splitlines() if line.startswith("SWIRL_JSON"))
     data = json.loads(line.removeprefix("SWIRL_JSON"))
@@ -219,12 +230,12 @@ def argocd():
     for line in rbac.get("policy.csv", "").splitlines():
         parts = [p.strip() for p in line.split(",")]
         if parts and parts[0] == "g" and len(parts) >= 3:
-            identities.append({"system": "Argo CD", "scope": "sso group", "identity": parts[1], "email": "", "active": True,
+            identities.append({"system": ARGO_CD, "scope": "sso group", "identity": parts[1], "email": "", "active": True,
                                "created": "", "admin": parts[2] == "role:admin", "groups": [], "roles": [parts[2]],
                                "access": parts[2], "last_activity": "", "inactive": False})
     accounts = {key.split(".", 1)[1].split(".")[0] for key in settings if key.startswith("accounts.")}
     for account in sorted(accounts):
-        identities.append({"system": "Argo CD", "scope": "local account", "identity": account, "email": "",
+        identities.append({"system": ARGO_CD, "scope": "local account", "identity": account, "email": "",
                            "active": settings.get(f"accounts.{account}.enabled", "true") != "false", "created": "",
                            "admin": False, "groups": [], "roles": [settings.get(f"accounts.{account}", "")],
                            "access": settings.get(f"accounts.{account}", ""), "last_activity": "", "inactive": False})
@@ -255,6 +266,19 @@ def grafana_get(base, path, password):
         return json.load(response)
 
 
+def grafana_seen(user):
+    """(date, datetime) the account was last seen."""
+    seen = (user.get("lastSeenAt") or "")[:10]
+    # Grafana reports an account never seen as seen in 2013 or later than its age; keep real dates only.
+    try:
+        seen_on = datetime.fromisoformat(seen).replace(tzinfo=timezone.utc) if seen else None
+    except ValueError:
+        seen_on = None
+    if seen_on and seen_on.year < 2020:
+        seen, seen_on = "", None
+    return seen, seen_on
+
+
 def grafana(now, get=grafana_get, forward=port_forward):
     """Grafana's accounts with their organization role and server-administrator flag, from its admin API."""
     secret = kubectl_json("-n", "infra", "get", "secret", "grafana-admin-secret")
@@ -264,14 +288,7 @@ def grafana(now, get=grafana_get, forward=port_forward):
         roles = {u["userId"]: u["role"] for u in get(base, "/api/org/users", password)}
     identities = []
     for user in users:
-        seen = (user.get("lastSeenAt") or "")[:10]
-        # Grafana reports an account never seen as seen in 2013 or later than its age; keep real dates only.
-        try:
-            seen_on = datetime.fromisoformat(seen).replace(tzinfo=timezone.utc) if seen else None
-        except ValueError:
-            seen_on = None
-        if seen_on and seen_on.year < 2020:
-            seen, seen_on = "", None
+        seen, seen_on = grafana_seen(user)
         role = roles.get(user["id"], "none")
         labels = user.get("authLabels") or []
         server_admin = bool(user.get("isAdmin"))
@@ -286,21 +303,27 @@ def grafana(now, get=grafana_get, forward=port_forward):
     return identities
 
 
+def identity_findings(item, review):
+    found = []
+    label = f"{item['system']} {item['scope']}: {item['identity']}"
+    if not item["active"] and (item["groups"] or item["roles"]):
+        found.append(f"{label} is disabled or blocked but keeps {item['access']}; remove the memberships.")
+    if item["inactive"]:
+        found.append(f"{label} has no recorded activity in {INACTIVE_DAYS} days; confirm it is still needed.")
+    if item["system"] == "GitLab" and item["active"] and not item.get("two_factor") and not review["gitlab_requires_2fa"]:
+        found.append(f"{label} has no two-factor authentication and GitLab does not require it"
+                     f"{' (administrator)' if item['admin'] else ''}.")
+    if item["system"] == "Grafana" and item.get("grafana_local") and item["active"]:
+        found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
+    if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
+        found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
+    return found
+
+
 def findings(review):
     found = []
     for item in review["identities"]:
-        label = f"{item['system']} {item['scope']}: {item['identity']}"
-        if not item["active"] and (item["groups"] or item["roles"]):
-            found.append(f"{label} is disabled or blocked but keeps {item['access']}; remove the memberships.")
-        if item["inactive"]:
-            found.append(f"{label} has no recorded activity in {INACTIVE_DAYS} days; confirm it is still needed.")
-        if item["system"] == "GitLab" and item["active"] and not item.get("two_factor") and not review["gitlab_requires_2fa"]:
-            found.append(f"{label} has no two-factor authentication and GitLab does not require it"
-                         f"{' (administrator)' if item['admin'] else ''}.")
-        if item["system"] == "Grafana" and item.get("grafana_local") and item["active"]:
-            found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
-        if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
-            found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
+        found += identity_findings(item, review)
     if review["argocd_admin_enabled"]:
         found.append("Argo CD's local admin account is enabled; disable it once SSO administration is verified.")
     for role in review.get("vault_roles", []):
@@ -365,7 +388,7 @@ def vault_roles():
     if token.returncode or not token.stdout.strip():
         raise RuntimeError("the Vault bootstrap token cannot be read with passwordless sudo")
     pod = run("bash", "-c", f"source {Path(__file__).resolve().parent / 'lib/vault-access.sh'}; vault_runtime_pod").strip()
-    output = run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-c", VAULT_ROLES,
+    output = run("kubectl", LONG_REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-c", VAULT_ROLES,
                  stdin=token.stdout.strip() + "\n")
     roles = []
     for marker, argument, body in parse_sections(output):
@@ -387,7 +410,7 @@ def active_grants():
     script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
               '"localhost:9200/access-grants/_search?ignore_unavailable=true"')
     body = json.dumps({"size": 1000, "query": {"term": {"state": "active"}}})
-    response = json.loads(run("kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
+    response = json.loads(run("kubectl", LONG_REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--",
                               "sh", "-c", script, stdin=body))
     return [hit["_source"] for hit in response.get("hits", {}).get("hits", [])]
 
@@ -396,6 +419,90 @@ def write_private(path, content):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as handle:
         handle.write(content)
+
+
+def collect_identities(review, now):
+    for name, collect in (("Keycloak", lambda: keycloak(now)), ("GitLab", lambda: gitlab(now)),
+                          ("Kubernetes", lambda: (None, kubernetes())), (ARGO_CD, argocd),
+                          ("Grafana", lambda: (None, grafana(now)))):
+        try:
+            result = collect()
+        except (RuntimeError, OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
+            review["errors"].append(f"{name}: {error}")
+            continue
+        if name == "Keycloak":
+            review["keycloak_realms"], identities = result
+        elif name == "GitLab":
+            review["gitlab_requires_2fa"], identities = result
+        elif name == ARGO_CD:
+            identities, review["argocd_admin_enabled"], review["argocd_default_role"] = result
+        else:
+            identities = result[1]
+        review["identities"] += identities
+
+
+def print_review(review, output_format, markdown, table):
+    if output_format == "json":
+        print(json.dumps(review, indent=2))
+    elif output_format == "markdown":
+        print(markdown)
+    elif output_format == "csv":
+        print(table.getvalue(), end="")
+    else:
+        counts = {}
+        for item in review["identities"]:
+            counts[item["system"]] = counts.get(item["system"], 0) + 1
+        print(f"Access review - {review['generated_at']} UTC")
+        print("Identities: " + ", ".join(f"{system} {count}" for system, count in counts.items()))
+        print(f"Administrators: {sum(i['admin'] for i in review['identities'])}")
+        print("Findings:" if review["findings"] else "Findings: none")
+        for finding in review["findings"]:
+            print(f"  - {finding}")
+
+
+def open_tickets(access_sheets, group_sheets, stamp, review):
+    """A Zammad ticket per access group for its owner (config/access-owners.yaml)."""
+    requests, skipped = access_sheets.ticket_requests(group_sheets, access_sheets.owners(), stamp)
+    try:
+        output = run("kubectl", LONG_REQUEST_TIMEOUT, "-n", "corp", "exec", "-i", "deploy/zammad", "-c", "railsserver", "--",
+                     "sh", "/zammad-config/run.sh", "bundle", "exec", "rails", "r", access_sheets.ZAMMAD_TICKETS,
+                     stdin=json.dumps(requests), timeout=900) if requests else ""
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        review["errors"].append(f"Zammad tickets: {error}")
+    else:
+        for line in output.splitlines():
+            if line.startswith("SWIRL_TICKET "):
+                _, group, number = line.split(" ", 2)
+                print(f"  ticket {number} for {group}", file=sys.stderr)
+            elif line.startswith("SWIRL_SKIPPED "):
+                skipped.append(line.removeprefix("SWIRL_SKIPPED "))
+    for reason in skipped:
+        print(f"  no ticket for {reason}", file=sys.stderr)
+
+
+def write_sheets(args, review, markdown, table, now):
+    args.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    for suffix, content in (("md", markdown), ("csv", table.getvalue()), ("json", json.dumps(review, indent=2))):
+        write_private(args.output_dir / f"access-review-{stamp}.{suffix}", content)
+    print(f"Review sheets: {args.output_dir}/access-review-{stamp}.{{md,csv,json}}", file=sys.stderr)
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+    import access_sheets
+    try:
+        realm = kubectl_json("-n", "infra", "get", "configmap", "swirl-cloud-identity")["data"]["KEYCLOAK_REALM"]
+        grants = active_grants()
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        review["errors"].append(f"Group sheets: {error}")
+    else:
+        group_sheets = access_sheets.sheets(review, grants, realm)
+        for group, sheet in group_sheets.items():
+            write_private(args.output_dir / f"access-review-{stamp}-{group}.md", sheet)
+        print(f"Group sheets for their owners: {args.output_dir}/access-review-{stamp}-<group>.md", file=sys.stderr)
+        if args.tickets:
+            open_tickets(access_sheets, group_sheets, stamp, review)
+    # Complete sheets written for signing count as the quarter's review (control calendar).
+    if not review["errors"]:
+        record_duty("access-review", f"sheets access-review-{stamp}")
 
 
 def main():
@@ -409,23 +516,7 @@ def main():
     review = {"generated_at": now.isoformat(timespec="minutes"), "identities": [], "errors": []}
     print("Collecting identities (GitLab takes about a minute)...", file=sys.stderr)
     review["keycloak_realms"] = {}
-    for name, collect in (("Keycloak", lambda: keycloak(now)), ("GitLab", lambda: gitlab(now)),
-                          ("Kubernetes", lambda: (None, kubernetes())), ("Argo CD", argocd),
-                          ("Grafana", lambda: (None, grafana(now)))):
-        try:
-            result = collect()
-        except (RuntimeError, OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
-            review["errors"].append(f"{name}: {error}")
-            continue
-        if name == "Keycloak":
-            review["keycloak_realms"], identities = result
-        elif name == "GitLab":
-            review["gitlab_requires_2fa"], identities = result
-        elif name == "Argo CD":
-            identities, review["argocd_admin_enabled"], review["argocd_default_role"] = result
-        else:
-            identities = result[1]
-        review["identities"] += identities
+    collect_identities(review, now)
     try:
         review["vault_roles"] = vault_roles()
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -440,60 +531,9 @@ def main():
     writer = csv.DictWriter(table, fieldnames=list(rows(review)[0]) if review["identities"] else ["system"])
     writer.writeheader()
     writer.writerows(rows(review))
-    if args.format == "json":
-        print(json.dumps(review, indent=2))
-    elif args.format == "markdown":
-        print(markdown)
-    elif args.format == "csv":
-        print(table.getvalue(), end="")
-    else:
-        counts = {}
-        for item in review["identities"]:
-            counts[item["system"]] = counts.get(item["system"], 0) + 1
-        print(f"Access review - {review['generated_at']} UTC")
-        print("Identities: " + ", ".join(f"{system} {count}" for system, count in counts.items()))
-        print(f"Administrators: {sum(i['admin'] for i in review['identities'])}")
-        print("Findings:" if review["findings"] else "Findings: none")
-        for finding in review["findings"]:
-            print(f"  - {finding}")
+    print_review(review, args.format, markdown, table)
     if args.output_dir:
-        args.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        stamp = now.strftime("%Y%m%dT%H%M%SZ")
-        for suffix, content in (("md", markdown), ("csv", table.getvalue()), ("json", json.dumps(review, indent=2))):
-            write_private(args.output_dir / f"access-review-{stamp}.{suffix}", content)
-        print(f"Review sheets: {args.output_dir}/access-review-{stamp}.{{md,csv,json}}", file=sys.stderr)
-        sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-        import access_sheets
-        try:
-            realm = kubectl_json("-n", "infra", "get", "configmap", "swirl-cloud-identity")["data"]["KEYCLOAK_REALM"]
-            grants = active_grants()
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            review["errors"].append(f"Group sheets: {error}")
-        else:
-            group_sheets = access_sheets.sheets(review, grants, realm)
-            for group, sheet in group_sheets.items():
-                write_private(args.output_dir / f"access-review-{stamp}-{group}.md", sheet)
-            print(f"Group sheets for their owners: {args.output_dir}/access-review-{stamp}-<group>.md", file=sys.stderr)
-            if args.tickets:
-                requests, skipped = access_sheets.ticket_requests(group_sheets, access_sheets.owners(), stamp)
-                try:
-                    output = run("kubectl", "--request-timeout=60s", "-n", "corp", "exec", "-i", "deploy/zammad", "-c", "railsserver", "--",
-                                 "sh", "/zammad-config/run.sh", "bundle", "exec", "rails", "r", access_sheets.ZAMMAD_TICKETS,
-                                 stdin=json.dumps(requests), timeout=900) if requests else ""
-                except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-                    review["errors"].append(f"Zammad tickets: {error}")
-                else:
-                    for line in output.splitlines():
-                        if line.startswith("SWIRL_TICKET "):
-                            _, group, number = line.split(" ", 2)
-                            print(f"  ticket {number} for {group}", file=sys.stderr)
-                        elif line.startswith("SWIRL_SKIPPED "):
-                            skipped.append(line.removeprefix("SWIRL_SKIPPED "))
-                for reason in skipped:
-                    print(f"  no ticket for {reason}", file=sys.stderr)
-        # Complete sheets written for signing count as the quarter's review (control calendar).
-        if not review["errors"]:
-            record_duty("access-review", f"sheets access-review-{stamp}")
+        write_sheets(args, review, markdown, table, now)
     return 0
 
 

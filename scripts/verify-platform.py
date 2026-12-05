@@ -35,6 +35,25 @@ BACKUP_UNIT = "swirl-cloud-k3s-backup"
 INSTALL_RECORDS = Path("/var/lib/swirl-cloud/install-runs")
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 YOUNG_POD_SECONDS = 300
+REQUEST_TIMEOUT = "--request-timeout=20s"
+K3S_UNIT = "k3s.service"
+LAST_STEP = "last step: "
+FIREWALL_CHECK = "Host firewall"
+BACKUP_CHECK = "Nightly backup"
+MAIL_CHECK = "Platform mail"
+K3S_CERTIFICATES_CHECK = "K3s certificates"
+DUTIES_CHECK = "Periodic duties"
+EXPIRY_CHECK = "Expiry calendar"
+INSTALLATION_CHECK = "Last installation"
+STORAGE_PROFILE_CHECK = "Storage profile"
+FIRST_STEPS_CHECK = "First steps"
+
+
+def severity(failed, warned):
+    """FAIL when anything failed, else WARN when anything warned, else PASS."""
+    if failed:
+        return FAIL
+    return WARN if warned else PASS
 
 
 def first_object(details):
@@ -59,14 +78,14 @@ HINTS = {
     "Public endpoints": lambda d: f"curl -sSI https://{first_name(d)}/ ; kubectl get ingress -A | grep {first_name(d)}",
     "Disk headroom": lambda d: "sudo du -xh --max-depth=3 /var/lib /var/backups | sort -h | tail; move old archives "
                                "off the host (pinned recovery images must stay); see docs/operations.md#storage-and-retention",
-    "Host firewall": lambda d: "sudo ufw status verbose; rerun scripts/configure-node-security.sh --apply (it verifies UFW)",
+    FIREWALL_CHECK: lambda d: "sudo ufw status verbose; rerun scripts/configure-node-security.sh --apply (it verifies UFW)",
     "API audit log": lambda d: "./install.sh > Maintenance > Apply Kubernetes API audit logging (restarts K3s)",
-    "Nightly backup": lambda d: "sudo journalctl -u swirl-cloud-k3s-backup.service -n 50; ./install.sh > Maintenance > Run the recovery backup now",
-    "Platform mail": lambda d: "set up the relay with scripts/configure-platform-mail.py; see docs/guides/platform-mail.md",
-    "K3s certificates": lambda d: "restart K3s in a maintenance window to renew them: sudo systemctl restart k3s (the API pauses about 15 seconds)",
-    "Periodic duties": lambda d: "./install.sh --duty list; record a duty done with ./install.sh --duty done <id>",
-    "Expiry calendar": lambda d: "renew it, then update its date in k8s/files/expiry-dates.json (see docs/operations.md#expiry-calendar)",
-    "Last installation": lambda d: "./install.sh > Maintenance > Earlier run logs, then rerun ./install.sh (reruns converge)",
+    BACKUP_CHECK: lambda d: "sudo journalctl -u swirl-cloud-k3s-backup.service -n 50; ./install.sh > Maintenance > Run the recovery backup now",
+    MAIL_CHECK: lambda d: "set up the relay with scripts/configure-platform-mail.py; see docs/guides/platform-mail.md",
+    K3S_CERTIFICATES_CHECK: lambda d: "restart K3s in a maintenance window to renew them: sudo systemctl restart k3s (the API pauses about 15 seconds)",
+    DUTIES_CHECK: lambda d: "./install.sh --duty list; record a duty done with ./install.sh --duty done <id>",
+    EXPIRY_CHECK: lambda d: "renew it, then update its date in k8s/files/expiry-dates.json (see docs/operations.md#expiry-calendar)",
+    INSTALLATION_CHECK: lambda d: "./install.sh > Maintenance > Earlier run logs, then rerun ./install.sh (reruns converge)",
 }
 
 
@@ -89,8 +108,8 @@ class Report:
         for result in self.results:
             lines.append(f"[{result['status']}] {t(result['check'])}{t(':')} {t(result['summary'])}")
             for detail in result["details"][:12]:
-                if detail.startswith("last step: "):  # Run records keep the installer's English step names.
-                    detail = "last step: " + translate(detail.removeprefix("last step: "), "installer")
+                if detail.startswith(LAST_STEP):  # Run records keep the installer's English step names.
+                    detail = LAST_STEP + translate(detail.removeprefix(LAST_STEP), "installer")
                 lines.append(f"       {t(detail)}")
             more = len(result["details"]) - 12
             if more > 0:
@@ -103,7 +122,7 @@ class Report:
 
 
 def kubectl(*args, timeout=30):
-    result = subprocess.run(["kubectl", "--request-timeout=20s", *args], capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(["kubectl", REQUEST_TIMEOUT, *args], capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "kubectl failed")
     return json.loads(result.stdout) if result.stdout.strip().startswith("{") else result.stdout
@@ -141,7 +160,7 @@ def check_pods(report):
         if pod["metadata"].get("ownerReferences", [{}])[0].get("kind") == "Job" and phase == "Failed":
             continue  # Job retries and history are judged by the Job/CronJob, not each pod.
         (starting if age_seconds(pod["metadata"]["creationTimestamp"]) < YOUNG_POD_SECONDS else failing).append(detail)
-    status = FAIL if failing else WARN if starting else PASS
+    status = severity(failing, starting)
     summary = "all running pods ready" if status == PASS else f"{len(failing)} not ready, {len(starting)} starting"
     report.add(status, "Workloads", summary, failing + starting)
 
@@ -169,7 +188,7 @@ def check_applications(report):
             progressing.append(line)
         elif sync != "Synced" or health != "Healthy":
             failing.append(line)
-    status = FAIL if failing else WARN if progressing else PASS
+    status = severity(failing, progressing)
     report.add(status, "Argo CD", f"{len(applications) - len(failing) - len(progressing)}/{len(applications)} Synced and Healthy",
                failing + progressing)
 
@@ -179,7 +198,7 @@ def check_vault(report):
             if p["metadata"].get("labels", {}).get("app.kubernetes.io/name") == "vault" and p["status"].get("phase") == "Running"]
     sealed = []
     for pod in pods:
-        result = subprocess.run(["kubectl", "--request-timeout=20s", "-n", "infra", "exec", pod, "-c", "vault", "--",
+        result = subprocess.run(["kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", pod, "-c", "vault", "--",
                                  "vault", "status", "-format=json"], capture_output=True, text=True, timeout=30)
         try:
             if json.loads(result.stdout).get("sealed", True):
@@ -201,7 +220,7 @@ def check_longhorn(report):
         return
     faulted = [v["metadata"]["name"] for v in volumes if v.get("status", {}).get("robustness") == "faulted"]
     degraded = [v["metadata"]["name"] for v in volumes if v.get("status", {}).get("robustness") == "degraded"]
-    status = FAIL if faulted else WARN if degraded else PASS
+    status = severity(faulted, degraded)
     report.add(status, "Longhorn", f"{len(volumes)} volumes, {len(degraded)} degraded, {len(faulted)} faulted",
                [f"faulted: {n}" for n in faulted] + [f"degraded: {n}" for n in degraded])
 
@@ -214,14 +233,27 @@ def check_storage_profile(report):
         topology = {}
     profile, copies = topology.get("longhornStorageProfile", ""), topology.get("longhornReplicaCount", "")
     if not profile or not copies.isdigit():
-        report.add(WARN, "Storage profile", "not recorded yet: rerun ./install.sh to reconcile the cluster topology")
+        report.add(WARN, STORAGE_PROFILE_CHECK, "not recorded yet: rerun ./install.sh to reconcile the cluster topology")
         return
     try:
         usable, data = longhorn_space.storage_space(items("nodes.longhorn.io", "longhorn-system"), int(copies))
     except RuntimeError:
-        report.add(PASS, "Storage profile", f"{profile}, {copies} copies of each volume")
+        report.add(PASS, STORAGE_PROFILE_CHECK, f"{profile}, {copies} copies of each volume")
         return
-    report.add(PASS, "Storage profile", f"{profile}, {copies} copies of each volume: about {data} GiB for data of {usable} GiB usable")
+    report.add(PASS, STORAGE_PROFILE_CHECK, f"{profile}, {copies} copies of each volume: about {data} GiB for data of {usable} GiB usable")
+
+
+def certificate_days_left(secret):
+    """Days until the certificate of a TLS Secret ends, or None when it has none."""
+    if secret.get("type") != "kubernetes.io/tls" or "tls.crt" not in secret.get("data", {}):
+        return None
+    pem = base64.b64decode(secret["data"]["tls.crt"])
+    result = subprocess.run(["openssl", "x509", "-noout", "-enddate"], input=pem, capture_output=True, timeout=10)
+    match = re.search(rb"notAfter=(.+)", result.stdout)
+    if not match:
+        return None
+    ends = datetime.strptime(match[1].decode().strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+    return (ends - datetime.now(timezone.utc)).days
 
 
 def check_tls_secrets(report):
@@ -232,22 +264,16 @@ def check_tls_secrets(report):
         except RuntimeError:
             continue
         for secret in secrets:
-            if secret.get("type") != "kubernetes.io/tls" or "tls.crt" not in secret.get("data", {}):
-                continue
-            pem = base64.b64decode(secret["data"]["tls.crt"])
-            result = subprocess.run(["openssl", "x509", "-noout", "-enddate"], input=pem, capture_output=True, timeout=10)
-            match = re.search(rb"notAfter=(.+)", result.stdout)
-            if not match:
+            days = certificate_days_left(secret)
+            if days is None:
                 continue
             checked += 1
-            ends = datetime.strptime(match[1].decode().strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-            days = (ends - datetime.now(timezone.utc)).days
             name = f"{namespace}/{secret['metadata']['name']}: {days} days left"
             if days < 0:
                 expired.append(name)
             elif days < 30:
                 expiring.append(name)
-    status = FAIL if expired else WARN if expiring else PASS
+    status = severity(expired, expiring)
     report.add(status, "TLS secrets", f"{checked} certificates, {len(expiring)} expiring within 30 days, {len(expired)} expired",
                expired + expiring)
 
@@ -257,12 +283,12 @@ K3S_TLS = "/var/lib/rancher/k3s/server/tls"
 
 def check_k3s_certificates(report):
     """K3s renews its own certificates only when it starts within 120 days of their end (one-year lifetime)."""
-    if subprocess.run(["systemctl", "cat", "k3s.service"], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
         return
     listing = subprocess.run(["sudo", "-n", "find", K3S_TLS, "-maxdepth", "1", "-name", "*.crt", "!", "-name", "*-ca.crt"],
                              capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     if listing.returncode:
-        report.add(WARN, "K3s certificates", "unknown (needs passwordless sudo to read them)")
+        report.add(WARN, K3S_CERTIFICATES_CHECK, "unknown (needs passwordless sudo to read them)")
         return
     remaining = []
     for path in sorted(listing.stdout.split()):
@@ -273,12 +299,12 @@ def check_k3s_certificates(report):
             ends = datetime.strptime(match[1].strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
             remaining.append(((ends - datetime.now(timezone.utc)).days, Path(path).name))
     if not remaining:
-        report.add(WARN, "K3s certificates", f"no certificate found in {K3S_TLS}")
+        report.add(WARN, K3S_CERTIFICATES_CHECK, f"no certificate found in {K3S_TLS}")
         return
     days, first = min(remaining)
     soon = [f"{name}: {left} days left" for left, name in sorted(remaining) if left < 90]
-    status = FAIL if days < 0 else WARN if days < 90 else PASS
-    report.add(status, "K3s certificates", f"{len(remaining)} certificates, the first ends in {days} days ({first})", soon)
+    status = severity(days < 0, days < 90)
+    report.add(status, K3S_CERTIFICATES_CHECK, f"{len(remaining)} certificates, the first ends in {days} days ({first})", soon)
 
 
 def check_expiry_dates(report, path=None, today=None):
@@ -289,15 +315,15 @@ def check_expiry_dates(report, path=None, today=None):
         entries = json.loads(Path(path).read_text()).get("dates", [])
         left = sorted(((datetime.strptime(e["expires"], "%Y-%m-%d").date() - today).days, e["name"], e["expires"]) for e in entries)
     except (OSError, ValueError, KeyError, TypeError) as error:
-        report.add(WARN, "Expiry calendar", f"unreadable: {error}")
+        report.add(WARN, EXPIRY_CHECK, f"unreadable: {error}")
         return
     if not left:
-        report.add(WARN, "Expiry calendar", "no date recorded (domain registration, provider tokens)")
+        report.add(WARN, EXPIRY_CHECK, "no date recorded (domain registration, provider tokens)")
         return
     days, name, expires = left[0]
     soon = [f"{n}: {d} days left ({e})" for d, n, e in left if d <= 30]
-    status = FAIL if days < 0 else WARN if days <= 30 else PASS
-    report.add(status, "Expiry calendar", f"{len(left)} dates; the next is {name} in {days} days ({expires})", soon)
+    status = severity(days < 0, days <= 30)
+    report.add(status, EXPIRY_CHECK, f"{len(left)} dates; the next is {name} in {days} days ({expires})", soon)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -319,7 +345,7 @@ def probe(host):
         if isinstance(reason, ssl.SSLError):
             return FAIL, f"{host}: TLS error ({reason.reason or reason})"
         return WARN, f"{host}: {reason}"
-    except (TimeoutError, OSError) as error:
+    except OSError as error:
         return WARN, f"{host}: {error}"
     if code >= 500:
         return FAIL, f"{host}: HTTP {code}"
@@ -333,7 +359,7 @@ def check_ingress(report):
         results = list(pool.map(probe, hosts))
     failing = [line for status, line in results if status == FAIL]
     warning = [line for status, line in results if status == WARN]
-    status = FAIL if failing else WARN if warning else PASS
+    status = severity(failing, warning)
     report.add(status, "Public endpoints", f"{len(hosts) - len(failing) - len(warning)}/{len(hosts)} answer over HTTPS",
                failing + warning)
 
@@ -343,19 +369,19 @@ def check_mail(report):
     flags = kubectl("get", "secret", "platform-mail", "-n", "infra", "--ignore-not-found", "-o",
                     "jsonpath={.data.PLATFORM_MAIL_ENABLED} {.data.PLATFORM_MAIL_FROM}").split()
     if not flags:
-        report.add(WARN, "Platform mail", "not set up: the platform-mail Secret is missing (Vault infra/smtp)")
+        report.add(WARN, MAIL_CHECK, "not set up: the platform-mail Secret is missing (Vault infra/smtp)")
         return
     enabled, sender = (base64.b64decode(value).decode() for value in (flags + [""])[:2])
     if enabled == "true":
-        report.add(PASS, "Platform mail", f"on: alerts, password resets, GitLab and Odoo send as {sender}")
+        report.add(PASS, MAIL_CHECK, f"on: alerts, password resets, GitLab and Odoo send as {sender}")
     else:
-        report.add(WARN, "Platform mail", "off: alerts reach only GitLab and Keycloak cannot send password reset emails")
+        report.add(WARN, MAIL_CHECK, "off: alerts reach only GitLab and Keycloak cannot send password reset emails")
 
 
 def check_disk(report):
     usage = shutil.disk_usage("/var/lib/rancher" if Path("/var/lib/rancher").exists() else "/")
     free, used = usage.free / 1024 ** 3, usage.used / usage.total
-    status = FAIL if used >= 0.85 else WARN if free < 30 else PASS
+    status = severity(used >= 0.85, free < 30)
     report.add(status, "Disk headroom", f"{free:.0f} GiB free, {used:.0%} used on the K3s filesystem "
                "(maintenance needs about 30 GiB; kubelet image GC starts at 85 %)")
 
@@ -364,17 +390,17 @@ def check_firewall(report):
     status = subprocess.run(["sudo", "-n", "ufw", "status"], capture_output=True, text=True, timeout=30,
                             stdin=subprocess.DEVNULL)
     if status.returncode and "password" in status.stderr:
-        report.add(WARN, "Host firewall", "unknown (needs passwordless sudo to read UFW)")
+        report.add(WARN, FIREWALL_CHECK, "unknown (needs passwordless sudo to read UFW)")
         return
     policies = [subprocess.run(["sudo", "-n", tool, "-S", "INPUT"], capture_output=True, text=True, timeout=30,
                                stdin=subprocess.DEVNULL).stdout for tool in ("iptables", "ip6tables")]
     active = "Status: active" in status.stdout and all("-P INPUT DROP" in policy for policy in policies)
-    report.add(PASS if active else FAIL, "Host firewall", "UFW active, IPv4 and IPv6 INPUT default-deny" if active else
+    report.add(PASS if active else FAIL, FIREWALL_CHECK, "UFW active, IPv4 and IPv6 INPUT default-deny" if active else
                "UFW is inactive or INPUT is not default-deny")
 
 
 def check_audit(report):
-    if subprocess.run(["systemctl", "cat", "k3s.service"], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
         return
     result = subprocess.run([str(ROOT / "scripts/configure-k3s-audit.sh"), "--check"], capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=30)
@@ -387,7 +413,7 @@ def check_audit(report):
 
 
 def check_kubelet_memory(report):
-    if subprocess.run(["systemctl", "cat", "k3s.service"], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
         return
     result = subprocess.run([str(ROOT / "scripts/configure-k3s-kubelet-memory.sh"), "--check"], capture_output=True,
                             text=True, stdin=subprocess.DEVNULL, timeout=30)
@@ -407,18 +433,18 @@ def check_backup(report, max_age_hours):
         if success:
             age = (time.time() - float(success[1])) / 3600
             status = PASS if age <= max_age_hours else FAIL
-            report.add(status, "Nightly backup", f"last success {age:.1f} hours ago (limit {max_age_hours} h)")
+            report.add(status, BACKUP_CHECK, f"last success {age:.1f} hours ago (limit {max_age_hours} h)")
             return
     shown = subprocess.run(["systemctl", "show", f"{BACKUP_UNIT}.service", "-p", "Result"], capture_output=True, text=True)
     timer = subprocess.run(["systemctl", "show", f"{BACKUP_UNIT}.timer", "-p", "LastTriggerUSec", "-p", "LoadState"],
                            capture_output=True, text=True)
-    values = dict(line.split("=", 1) for line in (shown.stdout + timer.stdout).splitlines() if "=" in line)
+    values = {key: value for key, _, value in (line.partition("=") for line in (shown.stdout + timer.stdout).splitlines() if "=" in line)}
     if values.get("LoadState") != "loaded":
-        report.add(WARN, "Nightly backup", "backup timer is not installed on this host")
+        report.add(WARN, BACKUP_CHECK, "backup timer is not installed on this host")
     elif values.get("Result") != "success":
-        report.add(FAIL, "Nightly backup", f"last run result: {values.get('Result') or 'unknown'}")
+        report.add(FAIL, BACKUP_CHECK, f"last run result: {values.get('Result') or 'unknown'}")
     else:
-        report.add(WARN, "Nightly backup", "no success metric yet; last trigger " +
+        report.add(WARN, BACKUP_CHECK, "no success metric yet; last trigger " +
                    (values.get("LastTriggerUSec") or "never") + ". Check again after the next scheduled run.")
 
 
@@ -467,7 +493,8 @@ def first_steps():
         # Inside the pod: its NetworkPolicy admits only infra's pods, not the API server's proxy.
         status = kubectl("-n", "infra", "exec", "deploy/alertmanager", "-c", "alertmanager", "--",
                          "wget", "-qO-", "http://127.0.0.1:9093/api/v2/status")
-        route = re.search(r"^route:\n(?:\s+.*\n)*?\s+receiver: (\S+)", status["config"]["original"], re.M)
+        # \s+\S reads each line one way only; \s+.* backtracked exponentially when no receiver followed.
+        route = re.search(r"^route:\n(?:\s+\S.*\n)*?\s+receiver: (\S+)", status["config"]["original"], re.M)
         notifying = bool(route) and route[1].strip("'\"") != "paused"
     except (RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
         notifying = None
@@ -494,7 +521,7 @@ def publish_first_steps(steps, now=None):
                 "metadata": {"name": FIRST_STEPS, "namespace": "infra", "labels": {"app.kubernetes.io/part-of": "swirl-cloud"}},
                 "data": {"steps.json": json.dumps(record, indent=2)}}
     try:
-        subprocess.run(["kubectl", "--request-timeout=20s", "apply", "-f", "-"], input=json.dumps(document),
+        subprocess.run(["kubectl", REQUEST_TIMEOUT, "apply", "-f", "-"], input=json.dumps(document),
                        capture_output=True, text=True, timeout=60, check=True)
     except (OSError, subprocess.SubprocessError):
         pass
@@ -509,11 +536,11 @@ def check_first_steps(report):
     unknown = [step for done, step, _ in steps if done is None]
     details = pending + [f"{step} - unknown (needs passwordless sudo, the Alertmanager API or Keycloak)" for step in unknown]
     if pending:
-        report.add(WARN, "First steps", f"{len(pending)} of {len(steps)} safety steps still to do", details)
+        report.add(WARN, FIRST_STEPS_CHECK, f"{len(pending)} of {len(steps)} safety steps still to do", details)
     elif unknown:
-        report.add(WARN, "First steps", "could not check every safety step", details)
+        report.add(WARN, FIRST_STEPS_CHECK, "could not check every safety step", details)
     else:
-        report.add(PASS, "First steps", "recovery kit exported, off-site backups, alert notifications on and two administrators")
+        report.add(PASS, FIRST_STEPS_CHECK, "recovery kit exported, off-site backups, alert notifications on and two administrators")
 
 
 def check_duties(report):
@@ -530,9 +557,9 @@ def check_duties(report):
     late = [f"{duty['id']} - " + ("never done" if last is None else f"{days} days overdue") + f" - {duty['done_by']}"
             for duty, last, days in rows if days is not None]
     if late:
-        report.add(WARN, "Periodic duties", f"{len(late)} of {len(rows)} duties due", late)
+        report.add(WARN, DUTIES_CHECK, f"{len(late)} of {len(rows)} duties due", late)
     else:
-        report.add(PASS, "Periodic duties", f"all {len(rows)} duties done within their period")
+        report.add(PASS, DUTIES_CHECK, f"all {len(rows)} duties done within their period")
 
 
 def read_install_record(path):
@@ -565,13 +592,21 @@ def check_install_record(report):
         summary = describe_install(start, finish, steps) + f" (revision {start.get('revision', 'unknown')}, {start.get('mode', 'unknown')})"
         details = [describe_install(*read_install_record(path)) for path in records[1:4]]
     except (OSError, ValueError, TypeError) as error:
-        report.add(WARN, "Last installation", f"record {records[0].name} is unreadable: {error}")
+        report.add(WARN, INSTALLATION_CHECK, f"record {records[0].name} is unreadable: {error}")
         return
     if finish is not None and finish.get("result") == "success":
-        report.add(PASS, "Last installation", summary, details)
+        report.add(PASS, INSTALLATION_CHECK, summary, details)
     else:
         last = f"last step: {steps[-1]}" if steps else "stopped before its first step"
-        report.add(WARN, "Last installation", summary, [last] + details)
+        report.add(WARN, INSTALLATION_CHECK, summary, [last] + details)
+
+
+def check_api_dry_run(report):
+    result = subprocess.run([str(ROOT / "scripts/validate-repository.sh"), "--live"], cwd=ROOT,
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    report.add(PASS if result.returncode == 0 else FAIL, "API dry-run",
+               "rendered profiles accepted by the API server" if result.returncode == 0 else "validate-repository.sh --live failed",
+               [] if result.returncode == 0 else (result.stdout + result.stderr).strip().splitlines()[-5:])
 
 
 def main():
@@ -605,13 +640,9 @@ def main():
     try:
         check_duties(report)
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
-        report.add(WARN, "Periodic duties", f"check failed: {error}")
+        report.add(WARN, DUTIES_CHECK, f"check failed: {error}")
     if args.api_dry_run:
-        result = subprocess.run([str(ROOT / "scripts/validate-repository.sh"), "--live"], cwd=ROOT,
-                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        report.add(PASS if result.returncode == 0 else FAIL, "API dry-run",
-                   "rendered profiles accepted by the API server" if result.returncode == 0 else "validate-repository.sh --live failed",
-                   [] if result.returncode == 0 else (result.stdout + result.stderr).strip().splitlines()[-5:])
+        check_api_dry_run(report)
     print(json.dumps(report.results, indent=2) if args.json else report.text())
     counts = report.counts()
     return 1 if counts[FAIL] or (args.strict and counts[WARN]) else 0

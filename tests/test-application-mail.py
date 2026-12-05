@@ -47,8 +47,9 @@ class Settings(unittest.TestCase):
         self.assertEqual({}, data.mail_users(None))
         self.assertEqual({"shop@example.com": PASSWORD}, data.mail_users(stored({"shop@example.com": PASSWORD})))
         for broken in ({"shop@example.com": "short"}, {"Shop@example.com": PASSWORD}, {"shop": PASSWORD}):
+            secret = stored(broken)
             with self.subTest(broken), self.assertRaisesRegex(data.ServiceError, "malformed"):
-                data.mail_users(stored(broken))
+                data.mail_users(secret)
         duplicate = {"data": {"SMTPD_SASL_USERS": base64.b64encode(
             f"a@example.com:{PASSWORD},a@example.com:{'q' * 48}".encode()).decode()}}
         with self.assertRaisesRegex(data.ServiceError, "malformed"):

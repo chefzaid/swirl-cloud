@@ -109,6 +109,14 @@ def services():
     return {name for group in groups for entries in group.values() for entry in entries or [] for name in entry}
 
 
+def portal_entries(groups):
+    """(name, settings) of each service in Homepage's services.yaml groups."""
+    for group in groups:
+        for entries in group.values():
+            for entry in entries or []:
+                yield from entry.items()
+
+
 def service_origins():
     """Each portal service's address (scheme and host of its Homepage link)."""
     result = kubectl("-n", NAMESPACE, "get", "configmap", "homepage-config", "-o", "json", check=False)
@@ -116,13 +124,10 @@ def service_origins():
         return {}
     groups = yaml.safe_load(json.loads(result.stdout).get("data", {}).get("services.yaml", "[]")) or []
     origins = {}
-    for group in groups:
-        for entries in group.values():
-            for entry in entries or []:
-                for name, settings in entry.items():
-                    match = re.match(r"(https?://[a-z0-9.-]+)(?::[0-9]+)?(?:/|$)", str((settings or {}).get("href", "")))
-                    if match:
-                        origins[name] = match[1]
+    for name, settings in portal_entries(groups):
+        match = re.match(r"(https?://[a-z0-9.-]+)(?::\d+)?(?:/|$)", str((settings or {}).get("href", "")), re.ASCII)
+        if match:
+            origins[name] = match[1]
     return origins
 
 
@@ -220,6 +225,68 @@ def check_text(label, text):
     return text
 
 
+def email_notice(notice):
+    """Email the notice to the people who can open its service; how many it reached."""
+    relay, password = mail_settings()
+    to = recipients(audience(notice["service"]))
+    if not to:
+        raise SystemExit(f"Nobody who can open {notice['service']} has an email address; the notice was not saved.")
+    try:
+        platform_mail.send(relay, password, message(notice, relay, to))
+    except platform_mail.MailError as error:
+        raise SystemExit(f"Not emailed: {error}. The notice was not saved; fix the relay or add it without --email.")
+    return len(to)
+
+
+def add_notice(args, notices, now):
+    starts, ends = moment(args.starts, "--from"), moment(args.ends, "--until")
+    if ends <= max(starts, now):
+        raise SystemExit("--until must be after --from and in the future")
+    if ends - now > timedelta(days=MAX_DAYS):
+        raise SystemExit(f"a notice may end at most {MAX_DAYS} days from now")
+    known = services()
+    if args.service != "*" and known is not None and args.service not in known:
+        raise SystemExit(f"No service {args.service!r} on the portal; use one of: {', '.join(sorted(known))}, or *")
+    notice = {"id": uuid.uuid4().hex[:8], "service": args.service, "starts": starts.isoformat(), "ends": ends.isoformat(),
+              "en": check_text("--en", args.en)}
+    if args.fr:
+        notice["fr"] = check_text("--fr", args.fr)
+    # Checked before anything is sent or saved.
+    matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
+    if args.email:
+        notice["emailed"] = email_notice(notice)
+    if matchers:
+        notice["silence"] = add_silence(notice, matchers)
+    save([n for n in notices if datetime.fromisoformat(n["ends"]) > now] + [notice])
+    if args.maintenance:
+        kept = [w for w in load_windows() if datetime.fromisoformat(w["ends"]) > now - KEEP_WINDOWS]
+        save_windows(kept + [{key: notice[key] for key in ("id", "service", "starts", "ends", "en")}])
+    print(f"Notice {notice['id']} for {args.service} shows until {ends:%Y-%m-%d %H:%M} UTC"
+          + (f"; emailed to {notice['emailed']} people" if args.email else "")
+          + (f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."))
+
+
+def remove_notice(notices, notice_id):
+    removed = next((n for n in notices if n["id"] == notice_id), None)
+    if not removed:
+        raise SystemExit(f"No notice {notice_id} (portal-notice list).")
+    if removed.get("silence"):
+        expired = kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--", "amtool",
+                          "--alertmanager.url=http://127.0.0.1:9093", "silence", "expire", removed["silence"], check=False)
+        if expired.returncode:
+            print(f"[WARN] Could not expire silence {removed['silence']}; expire it in Alertmanager.", file=sys.stderr)
+    save([n for n in notices if n["id"] != notice_id])
+    print(f"Removed notice {notice_id}.")
+
+
+def list_notices(notices, now):
+    current = [n for n in notices if datetime.fromisoformat(n["ends"]) > now]
+    if not current:
+        print("No notices.")
+    for n in sorted(current, key=lambda n: n["starts"]):
+        print(f"{n['id']}  {n['service']:16} {n['starts'][:16].replace('T', ' ')} - {n['ends'][:16].replace('T', ' ')} UTC  {n['en']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -238,56 +305,11 @@ def main():
     now = datetime.now(timezone.utc).replace(microsecond=0)
     notices = load()
     if args.command == "add":
-        starts, ends = moment(args.starts, "--from"), moment(args.ends, "--until")
-        if ends <= max(starts, now):
-            raise SystemExit("--until must be after --from and in the future")
-        if ends - now > timedelta(days=MAX_DAYS):
-            raise SystemExit(f"a notice may end at most {MAX_DAYS} days from now")
-        known = services()
-        if args.service != "*" and known is not None and args.service not in known:
-            raise SystemExit(f"No service {args.service!r} on the portal; use one of: {', '.join(sorted(known))}, or *")
-        notice = {"id": uuid.uuid4().hex[:8], "service": args.service, "starts": starts.isoformat(), "ends": ends.isoformat(),
-                  "en": check_text("--en", args.en)}
-        if args.fr:
-            notice["fr"] = check_text("--fr", args.fr)
-        # Checked before anything is sent or saved.
-        matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
-        if args.email:
-            relay, password = mail_settings()
-            to = recipients(audience(args.service))
-            if not to:
-                raise SystemExit(f"Nobody who can open {args.service} has an email address; the notice was not saved.")
-            try:
-                platform_mail.send(relay, password, message(notice, relay, to))
-            except platform_mail.MailError as error:
-                raise SystemExit(f"Not emailed: {error}. The notice was not saved; fix the relay or add it without --email.")
-            notice["emailed"] = len(to)
-        if matchers:
-            notice["silence"] = add_silence(notice, matchers)
-        save([n for n in notices if datetime.fromisoformat(n["ends"]) > now] + [notice])
-        if args.maintenance:
-            kept = [w for w in load_windows() if datetime.fromisoformat(w["ends"]) > now - KEEP_WINDOWS]
-            save_windows(kept + [{key: notice[key] for key in ("id", "service", "starts", "ends", "en")}])
-        print(f"Notice {notice['id']} for {args.service} shows until {ends:%Y-%m-%d %H:%M} UTC"
-              + (f"; emailed to {notice['emailed']} people" if args.email else "")
-              + (f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."))
+        add_notice(args, notices, now)
     elif args.command == "remove":
-        removed = next((n for n in notices if n["id"] == args.id), None)
-        if not removed:
-            raise SystemExit(f"No notice {args.id} (portal-notice list).")
-        if removed.get("silence"):
-            expired = kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--", "amtool",
-                              "--alertmanager.url=http://127.0.0.1:9093", "silence", "expire", removed["silence"], check=False)
-            if expired.returncode:
-                print(f"[WARN] Could not expire silence {removed['silence']}; expire it in Alertmanager.", file=sys.stderr)
-        save([n for n in notices if n["id"] != args.id])
-        print(f"Removed notice {args.id}.")
+        remove_notice(notices, args.id)
     else:
-        current = [n for n in notices if datetime.fromisoformat(n["ends"]) > now]
-        if not current:
-            print("No notices.")
-        for n in sorted(current, key=lambda n: n["starts"]):
-            print(f"{n['id']}  {n['service']:16} {n['starts'][:16].replace('T', ' ')} - {n['ends'][:16].replace('T', ' ')} UTC  {n['en']}")
+        list_notices(notices, now)
     return 0
 
 

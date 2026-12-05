@@ -57,7 +57,7 @@ class ChangeLogTest(unittest.TestCase):
         text = change_log.render(rows, ["Installer runs: unreadable"], SINCE)
         self.assertIn("4 change(s); 3 without a recorded approver", text)
         self.assertIn("fix / outage", text)
-        self.assertEqual(text.count("**none recorded**"), 3)
+        self.assertEqual(3, text.count("**none recorded**"))
         self.assertIn("## Not collected", text)
 
     def test_a_failing_source_is_reported(self):

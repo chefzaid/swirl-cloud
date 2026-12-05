@@ -110,8 +110,8 @@ class Exporter(unittest.TestCase):
     def test_ages_of_every_secret_from_metadata_only(self):
         result, calls = self.run_once(FIXTURE)
         text = result.stdout
-        self.assertEqual(1767323045.123, round(self.metric(text, "swirl_cloud_vault_secret_last_written_timestamp_seconds",
-                                                           "secret/infra/keycloak"), 3))
+        self.assertAlmostEqual(1767323045.123, self.metric(text, "swirl_cloud_vault_secret_last_written_timestamp_seconds",
+                                                           "secret/infra/keycloak"), places=3)
         self.assertEqual(1748736000, self.metric(text, "swirl_cloud_vault_secret_last_written_timestamp_seconds", "secret/infra/smtp"),
                          "a secret never updated is dated by its creation")
         self.assertEqual(7, self.metric(text, "swirl_cloud_vault_secret_version", "secret/apps/shop/prod"))

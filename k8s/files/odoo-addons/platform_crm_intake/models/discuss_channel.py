@@ -123,15 +123,18 @@ class DiscussChannel(models.Model):
             new = channel._platform_visitor_messages(channel.platform_notified_message_id)
             if not new or new[-1].create_date > now - QUIET:
                 continue
-            # What an agent already read in Odoo needs no email.
-            agents = channel.channel_member_ids.filtered(lambda m: m.partner_id in channel.livechat_agent_partner_ids)
-            seen = max(agents.mapped("seen_message_id.id") or [0])
-            unread = new.filtered(lambda m: m.id > seen)
+            unread = channel._platform_unread_by_agents(new)
             if unread:
                 channel._platform_email_team(unread, config)
             channel.platform_notified_message_id = new[-1].id
             # One commit per chat: a later failure must not resend this email.
             self.env.cr.commit()
+
+    def _platform_unread_by_agents(self, messages):
+        # What an agent already read in Odoo needs no email.
+        agents = self.channel_member_ids.filtered(lambda m: m.partner_id in self.livechat_agent_partner_ids)
+        seen = max(agents.mapped("seen_message_id.id") or [0])
+        return messages.filtered(lambda m: m.id > seen)
 
     def _platform_email_team(self, messages, config):
         t = TEXTS[config["lang"]]
@@ -184,13 +187,8 @@ class DiscussChannel(models.Model):
         if not (config["sender"] and config["secret"]):
             return "ignored"
         message = BytesParser(policy=policy.default).parsebytes(raw)
-        recipients = [envelope_to or ""] + [address for _name, address in getaddresses(
-            message.get_all("To", []) + message.get_all("Cc", []) + message.get_all("Delivered-To", []))]
-        for recipient in recipients:
-            match = REPLY.fullmatch((recipient or "").strip().lower())
-            if match and match["local"] == config["local"] and match["domain"] == config["domain"]:
-                break
-        else:
+        match = self._platform_reply_match(message, envelope_to, config)
+        if not match:
             return "ignored"
         channel = self.sudo().browse(int(match["channel"])).exists()
         if not channel or channel.channel_type != "livechat" or not hmac.compare_digest(
@@ -204,17 +202,30 @@ class DiscussChannel(models.Model):
         text = reply_text(message)
         if not text:
             return "ignored"
-        body = Markup(plaintext2html(text))
-        if match["audience"] == "t":
-            posted = channel.message_post(body=body, message_type="comment", subtype_xmlid="mail.mt_comment",
-                                          author_id=channel.livechat_operator_id.id)
-            if not channel._platform_visitor_online():
-                channel._platform_email_visitor(posted, config)
+        channel._platform_post_reply(match["audience"], Markup(plaintext2html(text)), config)
+        return "accepted"
+
+    @api.model
+    def _platform_reply_match(self, message, envelope_to, config):
+        """The first recipient that is one of this sender's signed reply addresses."""
+        recipients = [envelope_to or ""] + [address for _name, address in getaddresses(
+            message.get_all("To", []) + message.get_all("Cc", []) + message.get_all("Delivered-To", []))]
+        for recipient in recipients:
+            match = REPLY.fullmatch((recipient or "").strip().lower())
+            if match and match["local"] == config["local"] and match["domain"] == config["domain"]:
+                return match
+        return None
+
+    def _platform_post_reply(self, audience, body, config):
+        if audience == "t":
+            posted = self.message_post(body=body, message_type="comment", subtype_xmlid="mail.mt_comment",
+                                       author_id=self.livechat_operator_id.id)
+            if not self._platform_visitor_online():
+                self._platform_email_visitor(posted, config)
         else:
             # Post as the visitor, the way the chat itself does; the team learns
             # about it through the notification job.
-            partner = channel.livechat_customer_partner_ids[:1]
-            visitor = channel.with_context(guest=channel.livechat_customer_guest_ids[:1])
+            partner = self.livechat_customer_partner_ids[:1]
+            visitor = self.with_context(guest=self.livechat_customer_guest_ids[:1])
             visitor.message_post(body=body, message_type="comment", subtype_xmlid="mail.mt_comment",
                                  **({"author_id": partner.id} if partner else {}))
-        return "accepted"

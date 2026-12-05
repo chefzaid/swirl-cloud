@@ -62,7 +62,7 @@ class DataContract(unittest.TestCase):
                     with self.assertRaisesRegex(data.ServiceError, message.replace("must be positive", "must be a positive")):
                         data.main()
                     access.assert_not_called()
-            self.assertEqual(existing.read_text(), "kept\n")
+            self.assertEqual("kept\n", existing.read_text())
 
     def test_installer_reruns_preserve_shared_auth_without_enabling_ha(self):
         supplied = yaml.safe_load((ROOT / "config/application-data-values.yaml").read_text())
@@ -140,11 +140,12 @@ class DataContract(unittest.TestCase):
                                     ("swirl_demo_app_prod", "swirl_demo_app_prod:true", {"username": "swirl_demo_app_prod"}),
                                     ("swirl_demo_app_prod", "swirl_demo_app_prod:false", {})):
             login = unittest.mock.MagicMock()
+            api, spec = object(), data.identity("swirl-demo-app", "prod", "swirl_demo_app_db")
             with self.subTest(owner=owner, role=role), patch.object(data.Services, "_kv_get", return_value=(stored, 1)), \
                     patch.object(data, "postgres_target", return_value="pod"), patch.object(data, "postgres", side_effect=[owner, role]), \
                     patch.object(data, "credentials") as create, patch.object(data, "provisioning_login", return_value=login):
                 with self.assertRaises(data.ServiceError):
-                    data.provision_database(object(), data.identity("swirl-demo-app", "prod", "swirl_demo_app_db"))
+                    data.provision_database(api, spec)
                 create.assert_not_called()
                 login.provide.assert_not_called()
 
@@ -172,12 +173,12 @@ class DataContract(unittest.TestCase):
                     patch.object(data, "redis_command", return_value="PONG") as authenticated_command:
                 data.prepare_legacy_redis(object())
             payload = next(payload for command, payload in commands if command[-1] == "--pipe")
-            self.assertEqual(data.resp("AUTH", admin) in payload, authenticated)
+            self.assertEqual(authenticated, data.resp("AUTH", admin) in payload)
             self.assertIn("legacy_platform", payload)
             self.assertNotIn("default", payload)
             self.assertNotIn("nopass", payload)
             self.assertNotIn(admin, str([command for command, _ in commands]))
-            self.assertEqual(applied[1]["stringData"], {"username": "legacy_platform", "password": legacy})
+            self.assertEqual({"username": "legacy_platform", "password": legacy}, applied[1]["stringData"])
             self.assertTrue(any(call.args[2:] == ("--user", "legacy_platform", "PING") for call in authenticated_command.call_args_list))
             current = {"data": {key: base64.b64encode(value.encode()).decode() for key, value in applied[0]["stringData"].items()}}
             activated = data.redis_secret(admin, current, data.redis_acl_user("swirl_demo_app_int", "i" * 40, "swirl-demo-app:int:"))
@@ -200,7 +201,7 @@ class DataContract(unittest.TestCase):
         self.assertIn("~swirl_demo_app:int:*", rules)
         self.assertEqual(["~swirl_demo_app:int:*"], [r for r in rules if r.startswith("~")], "one key prefix only")
         self.assertIn("-@all", rules)
-        self.assertTrue({"+keys", "+scan"} <= set(rules))
+        self.assertLessEqual({"+keys", "+scan"}, set(rules))
         for command in ("+@all", "+flushall", "+flushdb", "+config", "+acl", "+debug", "+eval", "+@admin", "+@dangerous"):
             self.assertNotIn(command, rules)
         self.assertNotIn("allkeys", rules)
@@ -221,7 +222,7 @@ class DataContract(unittest.TestCase):
         for environment in ("int", "uat", "prod"):
             identity = data.identity("swirl-demo-app", environment)
             command = data.kafka_quotas(identity)
-            self.assertEqual(command[command.index("--entity-name") + 1], "swirl_demo_app_" + environment)
+            self.assertEqual("swirl_demo_app_" + environment, command[command.index("--entity-name") + 1])
             self.assertIn("producer_byte_rate=", command[-1])
             self.assertIn("controller_mutation_rate=", command[-1])
         self.assertLess(data.KAFKA_QUOTAS["int"]["producer_byte_rate"], data.KAFKA_QUOTAS["prod"]["producer_byte_rate"])
@@ -229,24 +230,28 @@ class DataContract(unittest.TestCase):
         described = ("Quota configs for user-principal 'swirl_demo_app_int' are producer_byte_rate=4194304.0, "
                      "consumer_byte_rate=8388608.0, controller_mutation_rate=5.0")
         data.validate_kafka_quotas(described, identity)
+        raised = described.replace("4194304.0", "1048576000.0")
         with self.assertRaisesRegex(data.ServiceError, "quotas"):
-            data.validate_kafka_quotas(described.replace("4194304.0", "1048576000.0"), identity)
+            data.validate_kafka_quotas(raised, identity)
         with self.assertRaisesRegex(data.ServiceError, "quotas"):
             data.validate_kafka_quotas("", identity)
         # Kafka prints 10^7 and more in Java's scientific notation, as for prod.
         described = ("Quota configs for user-principal 'swirl_demo_app_prod' are consumer_byte_rate=3.3554432E7, "
                      "controller_mutation_rate=10.0, producer_byte_rate=1.6777216E7")
-        data.validate_kafka_quotas(described, data.identity("swirl-demo-app", "prod"))
+        prod = data.identity("swirl-demo-app", "prod")
+        data.validate_kafka_quotas(described, prod)
+        raised = described.replace("1.6777216E7", "1.6777216E8")
         with self.assertRaisesRegex(data.ServiceError, "quotas"):
-            data.validate_kafka_quotas(described.replace("1.6777216E7", "1.6777216E8"), data.identity("swirl-demo-app", "prod"))
+            data.validate_kafka_quotas(raised, prod)
 
     def test_existing_broad_kafka_permissions_stop_reconciliation(self):
         identity = data.identity("swirl-demo-app", "int")
         granted = "Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=*, patternType=LITERAL)`:\n    (principal=User:swirl_demo_app_int, host=*, operation=ALL, permissionType=ALLOW)\n"
         with self.assertRaisesRegex(data.ServiceError, "overbroad"):
             data.validate_kafka_acls(granted, identity)
+        granted_to_all = granted.replace("User:swirl_demo_app_int", "User:*")
         with self.assertRaisesRegex(data.ServiceError, "overbroad"):
-            data.validate_kafka_acls(granted.replace("User:swirl_demo_app_int", "User:*"), identity, wildcard=True)
+            data.validate_kafka_acls(granted_to_all, identity, wildcard=True)
         with self.assertRaisesRegex(data.ServiceError, "Unrecognized"):
             data.validate_kafka_acls("unexpected response", identity)
 
@@ -282,8 +287,8 @@ class DataContract(unittest.TestCase):
         values = app["spec"]["source"]["helm"]["valuesObject"]
         self.assertTrue(values["applicationData"]["enabled"])
         controller_policy = next(r for r in enabled if r and r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == "kafka-controller-access")
-        self.assertEqual(controller_policy["spec"]["podSelector"], {"matchLabels": {"app": "kafka-controller"}})
-        self.assertEqual(controller_policy["spec"]["ingress"], [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}], "ports": [{"protocol": "TCP", "port": 9093}]}])
+        self.assertEqual({"matchLabels": {"app": "kafka-controller"}}, controller_policy["spec"]["podSelector"])
+        self.assertEqual([{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}], "ports": [{"protocol": "TCP", "port": 9093}]}], controller_policy["spec"]["ingress"])
         self.assertTrue(values["redis-ha"]["auth"])
         self.assertEqual("/etc/redis-acl/users.acl", values["redis-ha"]["redis"]["config"]["aclfile"])
         ha = ["--set", "highAvailabilityEnabled=true", "--values", str(ROOT / "config/kafka-ha-values.yaml"),
@@ -294,7 +299,7 @@ class DataContract(unittest.TestCase):
         rendered = list(yaml.safe_load_all(subprocess.run(command + profile + ha, text=True, capture_output=True, check=True).stdout))
         redis_ingress = next(item for item in rendered if item and item["kind"] == "NetworkPolicy" and item["metadata"]["name"] == "shared-redis-ha-clients")
         self.assertIn({"namespaceSelector": {"matchLabels": {"swirl-cloud.io/application-workloads": "true"}}}, redis_ingress["spec"]["ingress"][0]["from"])
-        self.assertEqual(redis_ingress["spec"]["ingress"][0]["ports"], [{"protocol": "TCP", "port": 6379}])
+        self.assertEqual([{"protocol": "TCP", "port": 6379}], redis_ingress["spec"]["ingress"][0]["ports"])
         for item in rendered:
             if item and item["kind"] == "StatefulSet" and item["metadata"]["name"] in ("kafka", "kafka-controller"):
                 pod = item["spec"]["template"]["spec"]

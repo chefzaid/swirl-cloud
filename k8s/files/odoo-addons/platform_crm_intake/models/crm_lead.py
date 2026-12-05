@@ -7,7 +7,7 @@ from odoo.exceptions import AccessError, ConcurrencyError, ValidationError
 from odoo.tools import plaintext2html
 
 REFERENCE = re.compile(r"[A-Za-z0-9._:-]{8,128}")
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+EMAIL = re.compile(r"[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+")
 LANGUAGE = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
 # Field -> maximum length. Everything else (stage, salesperson, company,
 # tags, scoring) stays under CRM staff control.
@@ -33,10 +33,8 @@ class CrmLead(models.Model):
         "An integration reference can create only one lead.",
     )
 
-    @api.model
-    def platform_intake_submit(self, reference, values):
-        """Create one lead per (integration user, reference); retries return the same lead."""
-        user = self.env.user
+    def _platform_intake_check(self, user, reference, values):
+        """Refuse a caller or a submission the intake contract does not allow."""
         if not user.has_group("platform_crm_intake.group_crm_intake"):
             raise AccessError(self.env._("This user is not a CRM intake integration."))
         if not isinstance(reference, str) or not REFERENCE.fullmatch(reference):
@@ -53,10 +51,15 @@ class CrmLead(models.Model):
         if values.get("lang") and not LANGUAGE.fullmatch(values["lang"]):
             raise ValidationError(self.env._("lang must be a language code such as fr_FR."))
 
+    @api.model
+    def platform_intake_submit(self, reference, values):
+        """Create one lead per (integration user, reference); retries return the same lead."""
+        user = self.env.user
+        self._platform_intake_check(user, reference, values)
         company = user.company_id
-        Lead = self.sudo().with_company(company).with_context(mail_create_nosubscribe=True)
+        leads = self.sudo().with_company(company).with_context(mail_create_nosubscribe=True)
         domain = [("platform_intake_user_id", "=", user.id), ("platform_intake_reference", "=", reference)]
-        existing = Lead.with_context(active_test=False).search(domain, limit=1)
+        existing = leads.with_context(active_test=False).search(domain, limit=1)
         if existing:
             return {"id": existing.id, "created": False}
         lead_values = dict(values)
@@ -86,7 +89,7 @@ class CrmLead(models.Model):
         })
         try:
             with self.env.cr.savepoint():
-                lead = Lead.create(lead_values)
+                lead = leads.create(lead_values)
         except psycopg2.errors.UniqueViolation:
             # A concurrent retry committed first, invisible to this snapshot;
             # Odoo replays the request in a new transaction.

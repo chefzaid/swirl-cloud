@@ -182,8 +182,10 @@ class Contract(unittest.TestCase):
 
     def test_postgres_names_only_the_roles_to_adopt(self):
         for value in ({"adoptRoles": ["shop_user", "Bad Name"]}, {"adoptRoles": "shop_user"}, {"database": "shop"}, []):
-            with self.subTest(value=value), self.assertRaisesRegex(OnboardingError, "postgres may only list adoptRoles"):
-                validate_contract(self.contract(postgres=value))
+            with self.subTest(value=value):
+                root = self.contract(postgres=value)
+                with self.assertRaisesRegex(OnboardingError, "postgres may only list adoptRoles"):
+                    validate_contract(root)
 
     def test_onboarding_provides_the_login_after_the_claim(self):
         source = (ROOT / "scripts/lib/repository_onboarding.py").read_text()
@@ -198,8 +200,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(["--application", "shop", "--adopt-role", "shop_user"], run.call_args.args[0][2:])
         with mock.patch("repository_onboarding.subprocess.run",
                         return_value=SimpleNamespace(returncode=1, stdout="", stderr="[ERROR] elevated")):
+            onboarding = Onboarding(runner)
             with self.assertRaisesRegex(OnboardingError, "elevated"):
-                Onboarding(runner).postgres_login("shop", [])
+                onboarding.postgres_login("shop", [])
 
 
 if __name__ == "__main__":

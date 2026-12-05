@@ -42,11 +42,11 @@ class ExposureCheck(unittest.TestCase):
             listener.close()
 
     def test_gate_answers(self):
-        self.assertTrue(exposure.gate_answer(302, "https://keycloak.example.com/oauth2/start?rd=%2F", ""))
-        self.assertTrue(exposure.gate_answer(302, "https://team.cloudflareaccess.com/cdn-cgi/access/login", ""))
-        self.assertTrue(exposure.gate_answer(403, "", "blocked"))
-        self.assertFalse(exposure.gate_answer(200, "", "<html>Kibana</html>"))
-        self.assertFalse(exposure.gate_answer(302, "/app/home", ""))
+        self.assertTrue(exposure.gate_answer(302, "https://keycloak.example.com/oauth2/start?rd=%2F"))
+        self.assertTrue(exposure.gate_answer(302, "https://team.cloudflareaccess.com/cdn-cgi/access/login"))
+        self.assertTrue(exposure.gate_answer(403, ""))
+        self.assertFalse(exposure.gate_answer(200, ""))
+        self.assertFalse(exposure.gate_answer(302, "/app/home"))
 
     def test_gated_hosts_come_from_the_ingress_manifests(self):
         hosts = exposure.gated_hosts("example.com")

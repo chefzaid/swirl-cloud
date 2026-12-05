@@ -24,13 +24,13 @@ import subprocess
 import sys
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from lib.onboarding_services import ServiceError, Services
 
 APPLICATION = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
-ORIGIN = re.compile(r"https://[a-z0-9.-]+(:[0-9]{1,5})?\Z")
+ORIGIN = re.compile(r"https://[a-z0-9.-]+(:\d{1,5})?\Z", re.ASCII)
 API_KEY = re.compile(r"[0-9a-f]{40}\Z")
 MARKER = "PLATFORM_ODOO_RESULT "
 FAILURE = "PLATFORM_ODOO_ERROR "
@@ -39,6 +39,7 @@ EMAIL = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\Z")
 STEP_TYPES = {"text", "question_email", "free_input_multi", "create_lead"}
 COLOR = re.compile(r"#[0-9a-f]{6}\Z")
 WORKER_NAME = "platform-chat-email"
+WORKER_MODULE = "worker.js"
 WORKER_SOURCE = Path(__file__).resolve().parent / "lib" / "chat_email_worker.js"
 ROUTING_RULE = "Website chat replies to Odoo"
 
@@ -256,7 +257,7 @@ def cloudflare(token, method, path, body=None, content_type="application/json"):
             result = json.loads(error.read())
         except ValueError:
             result = {}
-    except (URLError, OSError, ValueError):
+    except (OSError, ValueError):
         raise ServiceError("Cloudflare could not be reached") from None
     if not result.get("success"):
         codes = ", ".join(str(item.get("code")) for item in result.get("errors", []))
@@ -273,11 +274,11 @@ def deploy_email_worker(token, chat_from, inbound_url, inbound_secret):
         raise ServiceError(f"Cloudflare has no zone for {domain}")
     zone, account = zones[0]["id"], zones[0]["account"]["id"]
     boundary = uuid.uuid4().hex
-    metadata = {"main_module": "worker.js", "compatibility_date": "2026-10-01", "bindings": [
+    metadata = {"main_module": WORKER_MODULE, "compatibility_date": "2026-10-01", "bindings": [
         {"type": "plain_text", "name": "ODOO_INBOUND_URL", "text": inbound_url},
         {"type": "secret_text", "name": "INBOUND_SECRET", "text": inbound_secret}]}
     parts = [("metadata", "metadata.json", "application/json", json.dumps(metadata).encode()),
-             ("worker.js", "worker.js", "application/javascript+module", WORKER_SOURCE.read_bytes())]
+             (WORKER_MODULE, WORKER_MODULE, "application/javascript+module", WORKER_SOURCE.read_bytes())]
     body = b"".join(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
         f"Content-Type: {kind}\r\n\r\n".encode() + content + b"\r\n" for name, filename, kind, content in parts
@@ -334,6 +335,15 @@ def verify(key):
         raise ServiceError("The integration key must authenticate and must not read CRM records")
 
 
+def print_summary(args, result, path, chat_requested):
+    action = "issued a new key" if result["key"] else "kept the stored key"
+    print(f"Odoo CRM intake for {args.application}: company {result['company']}, "
+          f"{action}, revoked {result['revoked']} other key(s). Vault: {path}")
+    if chat_requested:
+        print(f"Website chat: emails from {args.chat_from} to {', '.join(args.notify)}; replies accepted from "
+              f"{', '.join(args.reply_sender)}" + ("; email worker deployed" if args.email_worker else ""))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--application", required=True, help="The website's application name, as in its Vault apps/<name>/ paths")
@@ -381,12 +391,7 @@ def main():
             stored, version = Services._kv_get(api, path)
         if chat_requested:
             configure_chat(api, path, stored, version, token, args, smtp_password)
-    action = "issued a new key" if result["key"] else "kept the stored key"
-    print(f"Odoo CRM intake for {args.application}: company {result['company']}, "
-          f"{action}, revoked {result['revoked']} other key(s). Vault: {path}")
-    if chat_requested:
-        print(f"Website chat: emails from {args.chat_from} to {', '.join(args.notify)}; replies accepted from "
-              f"{', '.join(args.reply_sender)}" + ("; email worker deployed" if args.email_worker else ""))
+    print_summary(args, result, path, chat_requested)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,8 @@ TAGS = {"int": "swirl-cloud-application-int", "release": "swirl-cloud-applicatio
 # Deploy jobs select their runner by environment tag; only the protected
 # release lane accepts the uat and prod tags.
 LANE_TAGS = {"int": [TAGS["int"]], "release": [TAGS["release"], "swirl-cloud-application-uat", "swirl-cloud-application-prod"]}
+PROJECTS = "projects/"
+RBAC_API = "rbac.authorization.k8s.io/v1"
 
 
 def resource(kind, name, namespace=None, api="v1", **fields):
@@ -47,7 +49,7 @@ class ApplicationDelivery:
         self.context = environments.context
         self.project = str(self.context["GITLAB_PROJECT_ID"])
         self.app = environments.name
-        if not re.fullmatch(r"[1-9][0-9]*", self.project):
+        if not re.fullmatch(r"[1-9]\d*", self.project, re.ASCII):
             raise ServiceError("Application delivery requires a numeric GitLab project identity")
         self.name = "gitlab-project-" + self.project
         self.namespace = "gitlab-runners-" + self.project
@@ -70,7 +72,7 @@ class ApplicationDelivery:
             raise ServiceError("A delivery resource belongs to another project; explicit migration is required")
 
     def project_settings(self):
-        project = self.api.call("GET", "projects/" + self.project)
+        project = self.api.call("GET", PROJECTS + self.project)
         branch = self.api.call("GET", f"projects/{self.project}/repository/branches/" + quote(project["default_branch"], safe=""))
         if not branch.get("protected"):
             raise ServiceError("Protect the default branch before enabling release delivery")
@@ -102,15 +104,14 @@ class ApplicationDelivery:
                                                 if key.startswith(("pod-security.kubernetes.io/", "security.__PUBLIC_DOMAIN__/"))})
         prometheus = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
                       "podSelector": {"matchLabels": {"app": "prometheus"}}}
-        rbac = "rbac.authorization.k8s.io/v1"
         return [namespace,
             resource("NetworkPolicy", "default-deny-ingress", self.namespace, api="networking.k8s.io/v1",
                      spec={"podSelector": {}, "policyTypes": ["Ingress"]}),
             resource("NetworkPolicy", "allow-prometheus", self.namespace, api="networking.k8s.io/v1",
                      spec={"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{"from": [prometheus]}]}),
             resource("ServiceAccount", RUNNER_MANAGER, self.namespace, automountServiceAccountToken=True),
-            resource("Role", RUNNER_MANAGER, self.namespace, api=rbac, rules=copy.deepcopy(rules)),
-            resource("RoleBinding", RUNNER_MANAGER, self.namespace, api=rbac,
+            resource("Role", RUNNER_MANAGER, self.namespace, api=RBAC_API, rules=copy.deepcopy(rules)),
+            resource("RoleBinding", RUNNER_MANAGER, self.namespace, api=RBAC_API,
                      roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": RUNNER_MANAGER},
                      subjects=[{"kind": "ServiceAccount", "name": RUNNER_MANAGER, "namespace": self.namespace}])]
 
@@ -126,8 +127,8 @@ class ApplicationDelivery:
                 rules.append({"apiGroups": ["argoproj.io"], "resources": ["applications"],
                               "resourceNames": [self.app + "-" + env for env in targets],
                               "verbs": ["get", "patch", "update"]})
-            documents.append(resource("Role", name, "infra", api="rbac.authorization.k8s.io/v1", rules=rules))
-            documents.append(resource("RoleBinding", name, "infra", api="rbac.authorization.k8s.io/v1",
+            documents.append(resource("Role", name, "infra", api=RBAC_API, rules=rules))
+            documents.append(resource("RoleBinding", name, "infra", api=RBAC_API,
                 roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name},
                 subjects=[{"kind": "ServiceAccount", "name": name, "namespace": self.namespace}]))
             allowed = []
@@ -249,6 +250,73 @@ class ApplicationDelivery:
         pod["spec"]["volumes"][0]["configMap"]["name"] = self.name
         return [resource("ConfigMap", self.name, self.namespace, data={"config.template.toml": config}), deployment]
 
+    def runner_token(self, identity, lane, saved):
+        """The saved token while GitLab still verifies it for this runner, otherwise a reset one."""
+        token = saved.get(lane + "-token") if saved.get(lane + "-id") == str(identity) else None
+        if token:
+            try:
+                verified = HTTP(self.api.url, self.api.headers).request("POST", "/runners/verify", {
+                    "token": token, "system_id": self.system_id})
+                if verified.get("id") != identity:
+                    token = None
+            except HTTPFailure as error:
+                if error.status not in (401, 403):
+                    raise
+                token = None
+        if not token:
+            self.require_idle()
+            token = self.api.call("POST", f"runners/{identity}/reset_authentication_token")["token"]
+        return token
+
+    def register_runner(self, lane, saved):
+        """(id, token) of the lane's project runner, registered or brought to the desired settings."""
+        description = self.name + "-" + lane
+        runners = self.api.call("GET", f"projects/{self.project}/runners?type=project_type&per_page=100")
+        matches = [item for item in runners if item.get("description") == description]
+        if len(matches) > 1 or len(runners) >= 100:
+            raise ServiceError("Ambiguous project runner inventory; reconcile duplicate registrations explicitly")
+        desired = {"description": description, "tag_list": LANE_TAGS[lane], "locked": True, "run_untagged": False,
+                   "access_level": "ref_protected" if lane == "release" else "not_protected", "paused": False}
+        if matches:
+            identity = matches[0]["id"]
+            current = self.api.call("GET", f"runners/{identity}")
+            if current.get("runner_type") != "project_type" or [item["id"] for item in current.get("projects", [])] != [int(self.project)]:
+                raise ServiceError("A delivery runner is assigned to another project")
+            token = self.runner_token(identity, lane, saved)
+            self.api.call("PUT", f"runners/{identity}", desired)
+        else:
+            result = self.api.call("POST", "user/runners", {**desired, "runner_type": "project_type", "project_id": int(self.project)})
+            identity, token = result["id"], result["token"]
+        return identity, token
+
+    def apply_runner_resources(self, saved):
+        for document in self.runner_resources():
+            existing = self.get(document["kind"], self.name)
+            self.require_owned(existing)
+            if document["kind"] == "Deployment":
+                template = document["spec"]["template"]
+                annotations = template["metadata"]["annotations"]
+                annotations["swirl-cloud.io/runner-credentials"] = hashlib.sha256(json.dumps(saved, sort_keys=True).encode()).hexdigest()
+                template_hash = hashlib.sha256(json.dumps(template, sort_keys=True).encode()).hexdigest()
+                if existing and existing["spec"]["template"]["metadata"].get("annotations", {}).get("swirl-cloud.io/runner-template") != template_hash:
+                    self.require_idle()
+                annotations["swirl-cloud.io/runner-template"] = template_hash
+            self.apply(document)
+
+    def isolate_project(self, runner_ids):
+        self.api.call("PUT", PROJECTS + self.project, {"shared_runners_enabled": False,
+            "group_runners_enabled": False, "ci_separated_caches": True,
+            "ci_config_path": ".gitlab-ci.yml", "ci_push_repository_for_job_token_allowed": True})
+        # Unassign legacy project runners from this project, without deleting
+        # their registration or affecting any other application's runner.
+        runners = self.api.call("GET", f"projects/{self.project}/runners?type=project_type&per_page=100")
+        for runner in runners:
+            if runner["id"] not in runner_ids:
+                self.api.call("DELETE", f"projects/{self.project}/runners/{runner['id']}")
+        project = self.api.call("GET", PROJECTS + self.project)
+        if project.get("shared_runners_enabled") is not False or project.get("group_runners_enabled") is not False:
+            raise ServiceError("GitLab did not isolate this project's delivery runners")
+
     def reconcile(self):
         self.project_settings()
         # Runners from before per-project namespaces move out of the shared one,
@@ -271,36 +339,7 @@ class ApplicationDelivery:
         self.prepare_applications()
         runner_ids = []
         for lane in TAGS:
-            description = self.name + "-" + lane
-            runners = self.api.call("GET", f"projects/{self.project}/runners?type=project_type&per_page=100")
-            matches = [item for item in runners if item.get("description") == description]
-            if len(matches) > 1 or len(runners) >= 100:
-                raise ServiceError("Ambiguous project runner inventory; reconcile duplicate registrations explicitly")
-            desired = {"description": description, "tag_list": LANE_TAGS[lane], "locked": True, "run_untagged": False,
-                       "access_level": "ref_protected" if lane == "release" else "not_protected", "paused": False}
-            if matches:
-                identity = matches[0]["id"]
-                current = self.api.call("GET", f"runners/{identity}")
-                if current.get("runner_type") != "project_type" or [item["id"] for item in current.get("projects", [])] != [int(self.project)]:
-                    raise ServiceError("A delivery runner is assigned to another project")
-                token = saved.get(lane + "-token") if saved.get(lane + "-id") == str(identity) else None
-                if token:
-                    try:
-                        verified = HTTP(self.api.url, self.api.headers).request("POST", "/runners/verify", {
-                            "token": token, "system_id": self.system_id})
-                        if verified.get("id") != identity:
-                            token = None
-                    except HTTPFailure as error:
-                        if error.status not in (401, 403):
-                            raise
-                        token = None
-                if not token:
-                    self.require_idle()
-                    token = self.api.call("POST", f"runners/{identity}/reset_authentication_token")["token"]
-                self.api.call("PUT", f"runners/{identity}", desired)
-            else:
-                result = self.api.call("POST", "user/runners", {**desired, "runner_type": "project_type", "project_id": int(self.project)})
-                identity, token = result["id"], result["token"]
+            identity, token = self.register_runner(lane, saved)
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", token):
                 raise ServiceError("GitLab returned an unsupported runner token format")
             runner_ids.append(identity)
@@ -308,18 +347,7 @@ class ApplicationDelivery:
             # Save at once, so an interruption never leaves a usable token only in memory.
             self.apply(resource("Secret", self.name, self.namespace, type="Opaque",
                 data={key: base64.b64encode(value.encode()).decode() for key, value in saved.items()}))
-        for document in self.runner_resources():
-            existing = self.get(document["kind"], self.name)
-            self.require_owned(existing)
-            if document["kind"] == "Deployment":
-                template = document["spec"]["template"]
-                annotations = template["metadata"]["annotations"]
-                annotations["swirl-cloud.io/runner-credentials"] = hashlib.sha256(json.dumps(saved, sort_keys=True).encode()).hexdigest()
-                template_hash = hashlib.sha256(json.dumps(template, sort_keys=True).encode()).hexdigest()
-                if existing and existing["spec"]["template"]["metadata"].get("annotations", {}).get("swirl-cloud.io/runner-template") != template_hash:
-                    self.require_idle()
-                annotations["swirl-cloud.io/runner-template"] = template_hash
-            self.apply(document)
+        self.apply_runner_resources(saved)
         self.kubectl("rollout", "status", "deployment/" + self.name, "-n", self.namespace, "--timeout=120s")
         # The shared namespace keeps nothing of this project: its old token copy,
         # configuration and job accounts go once the runner runs here.
@@ -329,15 +357,4 @@ class ApplicationDelivery:
             if existing:
                 self.require_owned(existing)
                 self.kubectl("delete", kind, name, "-n", NAMESPACE, "--wait=false")
-        self.api.call("PUT", "projects/" + self.project, {"shared_runners_enabled": False,
-            "group_runners_enabled": False, "ci_separated_caches": True,
-            "ci_config_path": ".gitlab-ci.yml", "ci_push_repository_for_job_token_allowed": True})
-        # Unassign legacy project runners from this project, without deleting
-        # their registration or affecting any other application's runner.
-        runners = self.api.call("GET", f"projects/{self.project}/runners?type=project_type&per_page=100")
-        for runner in runners:
-            if runner["id"] not in runner_ids:
-                self.api.call("DELETE", f"projects/{self.project}/runners/{runner['id']}")
-        project = self.api.call("GET", "projects/" + self.project)
-        if project.get("shared_runners_enabled") is not False or project.get("group_runners_enabled") is not False:
-            raise ServiceError("GitLab did not isolate this project's delivery runners")
+        self.isolate_project(runner_ids)

@@ -22,9 +22,11 @@ TRUE, FALSE = ("true", "1", "yes", "y"), ("false", "0", "no", "n")
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\Z")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\Z")
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+\Z")
-GIT_URL = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9_.~%+-]+)+\.git\Z")
+# The domain splits at its first dot after the first character, so a failed match never backtracks.
+EMAIL = re.compile(r"[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+\Z")
+GIT_URL = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9_.~%+-]+)+\.git\Z", re.ASCII)
 KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
+WHOLE_NUMBER = re.compile(r"\d{1,9}", re.ASCII)
 # The pods a node's /24 pod range (K3s's default node-cidr-mask-size) holds, less a
 # reserve; scripts/configure-k3s-kubelet-memory.sh checks the node's actual range.
 MAX_PODS_PER_NODE = 252
@@ -80,7 +82,7 @@ def transport(values):
 
 def control_planes(values):
     count = values.get("CONTROL_PLANE_COUNT", "")
-    return int(count) if re.fullmatch(r"[0-9]{1,9}", count) else 1
+    return int(count) if WHOLE_NUMBER.fullmatch(count) else 1
 
 
 def cloudflare(values):
@@ -97,8 +99,9 @@ def platform_mail(values):
     return flag(values, "CONFIGURE_PLATFORM_MAIL")
 
 
-SECTIONS = ("Identity", "Repositories", "Exposure and scope", "Nodes", "Storage", "Components",
-            "Backups", "Email", "Public access", "Administrators")
+EXPOSURE_SECTION, PUBLIC_ACCESS_SECTION = "Exposure and scope", "Public access"
+SECTIONS = ("Identity", "Repositories", EXPOSURE_SECTION, "Nodes", "Storage", "Components",
+            "Backups", "Email", PUBLIC_ACCESS_SECTION, "Administrators")
 # Copies of each Longhorn volume per storage profile (scripts/reconcile-cluster-topology.sh).
 STORAGE_COPIES = {"capacity": 1, "two-copies": 2, "three-copies": 3}
 
@@ -145,9 +148,9 @@ INPUTS = (
     Input("DEPLOYMENT_ENVIRONMENTS_FILE", "Repositories", "Deployment environments inventory file (optional)", kind="path",
           help="A YAML inventory of int/uat/prod targets; see docs/deployment.md."),
     # Exposure and scope
-    Input("SERVER_EXPOSURE", "Exposure and scope", "Is this server internet-exposed or local-only?", kind="choice",
+    Input("SERVER_EXPOSURE", EXPOSURE_SECTION, "Is this server internet-exposed or local-only?", kind="choice",
           choices=("internet", "local"), default="internet", express=True),
-    Input("INSTALL_SCOPE", "Exposure and scope", "Deployment scope", kind="choice", choices=("apps", "infra"), default="apps",
+    Input("INSTALL_SCOPE", EXPOSURE_SECTION, "Deployment scope", kind="choice", choices=("apps", "infra"), default="apps",
           help="apps also installs Odoo in corp; infra omits it."),
     # Nodes
     Input("CONTROL_PLANE_COUNT", "Nodes", "Control-plane nodes including this host (1, 3, 5, ...)", kind="int", express=True,
@@ -203,7 +206,7 @@ INPUTS = (
                                  ("OVH_VRACK_SERVICE_NAME", "OVHcloud vRack service name (pn-...)", "text"),
                                  ("OVH_CONTROL_PLANE_SERVICE_NAME", "This server's OVHcloud service name", "text"))),
     Input("SERVER_MONTHLY_COST", "Nodes", "Monthly cost of this server for cost showback (optional)",
-          pattern=re.compile(r"[0-9]{1,9}(?:[.][0-9]{1,2})?\Z"),
+          pattern=re.compile(r"\d{1,9}(?:[.]\d{1,2})?\Z", re.ASCII),
           help="Rent, or purchase price spread over its service life plus hosting. Blank skips cost showback."),
     Input("COST_CURRENCY", "Nodes", "Currency of server costs (ISO 4217 code)", pattern=re.compile(r"[A-Z]{3}\Z"),
           default="EUR", when=lambda v: bool(v.get("SERVER_MONTHLY_COST"))),
@@ -267,7 +270,7 @@ INPUTS = (
           when=lambda v: flag(v, "CONFIGURE_OFFSITE_BACKUPS"),
           help="false keeps them only off-node, once each upload succeeds."),
     Input("BACKUP_TIME", "Backups", "Daily backup start (HH:MM and time zone)", default="02:15 UTC",
-          pattern=re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9] [A-Za-z][A-Za-z0-9_+/-]*\Z"), help="For example 06:00 Europe/Paris."),
+          pattern=re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d [A-Za-z][A-Za-z0-9_+/-]*\Z", re.ASCII), help="For example 06:00 Europe/Paris."),
     Input("LONGHORN_BACKUP_CRON", "Backups", "Daily Longhorn volume backup (cron, UTC)", default="15 3 * * *",
           pattern=re.compile(r"[0-9*/,-]+(?: [0-9*/,-]+){4}\Z"), when=lambda v: flag(v, "CONFIGURE_OFFSITE_BACKUPS")),
     Input("LONGHORN_BACKUP_EXCLUDE", "Backups", "Volumes left out of the volume backup (namespace/claim, space-separated)",
@@ -294,23 +297,23 @@ INPUTS = (
     Input("PLATFORM_MAIL_ALERT_TO", "Email", "Alert recipients (comma-separated)", kind="list", when=platform_mail,
           help="Critical and warning alerts are emailed here; defaults to the platform administrator's email."),
     # Public access
-    Input("CONFIGURE_CLOUDFLARE", "Public access", "Configure Cloudflare public DNS, TLS and Access?", kind="bool",
+    Input("CONFIGURE_CLOUDFLARE", PUBLIC_ACCESS_SECTION, "Configure Cloudflare public DNS, TLS and Access?", kind="bool",
           help="Defaults to true for internet-exposed servers."),
-    Input("CLOUDFLARE_API_TOKEN", "Public access", "Cloudflare User API Token (cfut_...)", kind="secret", express=True,
+    Input("CLOUDFLARE_API_TOKEN", PUBLIC_ACCESS_SECTION, "Cloudflare User API Token (cfut_...)", kind="secret", express=True,
           pattern=re.compile(r"cfut_\S+\Z"), when=cloudflare, required=lambda v: True,
           help="Permissions are listed in docs/dns.md#cloudflare."),
-    Input("CLOUDFLARE_ENABLE_ACCESS", "Public access", "Protect administration hosts with Cloudflare Access?", kind="bool",
+    Input("CLOUDFLARE_ENABLE_ACCESS", PUBLIC_ACCESS_SECTION, "Protect administration hosts with Cloudflare Access?", kind="bool",
           default="true", when=cloudflare),
-    Input("CLOUDFLARE_ACCESS_ALLOWED_EMAILS", "Public access", "Emails allowed into administration UIs (space-separated)",
+    Input("CLOUDFLARE_ACCESS_ALLOWED_EMAILS", PUBLIC_ACCESS_SECTION, "Emails allowed into administration UIs (space-separated)",
           kind="emails", express=True, when=lambda v: cloudflare(v) and flag(v, "CLOUDFLARE_ENABLE_ACCESS", "true"),
           required=lambda v: True),
-    Input("CLOUDFLARE_ACCOUNT_ID", "Public access", "Cloudflare account ID (only if the token sees several)",
+    Input("CLOUDFLARE_ACCOUNT_ID", PUBLIC_ACCESS_SECTION, "Cloudflare account ID (only if the token sees several)",
           pattern=re.compile(r"[a-f0-9]{32}\Z"), when=cloudflare),
-    Input("CLOUDFLARE_NODE_DNS_LABEL", "Public access", "Public administration DNS label for this node", pattern=LABEL,
+    Input("CLOUDFLARE_NODE_DNS_LABEL", PUBLIC_ACCESS_SECTION, "Public administration DNS label for this node", pattern=LABEL,
           when=cloudflare),
-    Input("CLOUDFLARE_PUBLISH_APEX", "Public access", "Also manage the zone apex DNS record?", kind="bool", default="false",
+    Input("CLOUDFLARE_PUBLISH_APEX", PUBLIC_ACCESS_SECTION, "Also manage the zone apex DNS record?", kind="bool", default="false",
           when=cloudflare),
-    *(Input(name, "Public access", prompt, kind=kind, when=cloudflare) for name, prompt, kind in (
+    *(Input(name, PUBLIC_ACCESS_SECTION, prompt, kind=kind, when=cloudflare) for name, prompt, kind in (
         ("CLOUDFLARE_PUBLISH_NODE_DNS", "Publish the node's unproxied administration record?", "bool"),
         ("CLOUDFLARE_MIN_TLS_VERSION", "Minimum TLS version (for example 1.2)", "text"),
         ("CLOUDFLARE_ENABLE_HSTS", "Enable HSTS?", "bool"),
@@ -337,7 +340,7 @@ INPUTS = (
 )
 
 BY_NAME = {item.name: item for item in INPUTS}
-assert len(BY_NAME) == len(INPUTS) and set(item.section for item in INPUTS) <= set(SECTIONS)
+assert len(BY_NAME) == len(INPUTS) and {item.section for item in INPUTS} <= set(SECTIONS)
 
 # Any secret may instead name a protected file (NAME_FILE=/path), keeping
 # credentials out of the input file. It is read at import, before Vault exists.
@@ -401,7 +404,7 @@ def check_value(item, value):
     if item.kind == "bool":
         return None if value.lower() in TRUE + FALSE else "must be true or false"
     if item.kind == "int":
-        return None if re.fullmatch(r"[0-9]{1,9}", value) else "must be a whole number"
+        return None if WHOLE_NUMBER.fullmatch(value) else "must be a whole number"
     if item.kind == "choice" and value not in item.choices:
         return "must be one of: " + ", ".join(item.choices)
     if item.kind == "emails" and not all(EMAIL.fullmatch(part) for part in value.split()):
@@ -413,30 +416,32 @@ def check_value(item, value):
     return None
 
 
-def validate(values):
-    """Return every problem in a parsed value mapping; an empty list means valid."""
-    referenced = {item.name for reference, item in SECRET_FILES.items() if values.get(reference)}
-    values, problems = resolve(values)
-    for name in values:
-        if name != VERSION_KEY and name not in BY_NAME:
-            problems.append(f"{name}: unknown input (version pins belong to config/platform.env)")
-    if values.get(VERSION_KEY) != str(SCHEMA_VERSION):
-        problems.append(f"{VERSION_KEY}: must be {SCHEMA_VERSION} (this file uses schema version {values.get(VERSION_KEY) or 'none'})")
+def input_problems(values, referenced):
+    """Each input's own value, and required inputs left empty."""
+    problems = []
     for item in INPUTS:
         value = values.get(item.name, "")
         if value and (error := check_value(item, value)):
             problems.append(f"{item.name}: {error}")
         elif not value and item.name not in referenced and applies(item, values) and item.required and item.required(values):
             problems.append(f"{item.name}: required — {item.prompt}")
-    counts = {name: int(values[name]) for name in ("CONTROL_PLANE_COUNT", "CLUSTER_NODE_COUNT")
-              if re.fullmatch(r"[0-9]{1,9}", values.get(name, ""))}
+    return problems
+
+
+def count_problems(values, counts):
+    problems = []
     if counts.get("CONTROL_PLANE_COUNT", 1) % 2 == 0 or counts.get("CONTROL_PLANE_COUNT", 1) == 0:
         problems.append("CONTROL_PLANE_COUNT: must be odd (1, 3, 5, ...)")
     if counts.get("CLUSTER_NODE_COUNT", 10**9) < counts.get("CONTROL_PLANE_COUNT", 0):
         problems.append("CLUSTER_NODE_COUNT: must be at least CONTROL_PLANE_COUNT")
     max_pods = values.get("KUBELET_MAX_PODS", "")
-    if re.fullmatch(r"[0-9]{1,9}", max_pods) and not 1 <= int(max_pods) <= MAX_PODS_PER_NODE:
+    if WHOLE_NUMBER.fullmatch(max_pods) and not 1 <= int(max_pods) <= MAX_PODS_PER_NODE:
         problems.append(f"KUBELET_MAX_PODS: must be 1 to {MAX_PODS_PER_NODE} (a node's /24 pod range)")
+    return problems
+
+
+def address_problems(values):
+    problems = []
     for name in ("K3S_CONTROL_PLANE_IPS", "K3S_WORKER_IPS", "K3S_PRIVATE_ADDRESS", "K3S_API_VIP"):
         for part in filter(None, values.get(name, "").split(",")):
             try:
@@ -448,6 +453,23 @@ def validate(values):
             ipaddress.IPv4Network(values["K3S_NODE_NETWORK_CIDR"])
         except ValueError:
             problems.append("K3S_NODE_NETWORK_CIDR: is not an IPv4 CIDR")
+    return problems
+
+
+def validate(values):
+    """Return every problem in a parsed value mapping; an empty list means valid."""
+    referenced = {item.name for reference, item in SECRET_FILES.items() if values.get(reference)}
+    values, problems = resolve(values)
+    for name in values:
+        if name != VERSION_KEY and name not in BY_NAME:
+            problems.append(f"{name}: unknown input (version pins belong to config/platform.env)")
+    if values.get(VERSION_KEY) != str(SCHEMA_VERSION):
+        problems.append(f"{VERSION_KEY}: must be {SCHEMA_VERSION} (this file uses schema version {values.get(VERSION_KEY) or 'none'})")
+    problems.extend(input_problems(values, referenced))
+    counts = {name: int(values[name]) for name in ("CONTROL_PLANE_COUNT", "CLUSTER_NODE_COUNT")
+              if WHOLE_NUMBER.fullmatch(values.get(name, ""))}
+    problems.extend(count_problems(values, counts))
+    problems.extend(address_problems(values))
     problems.extend(api_vip_problems(values))
     for left, right in (("K3S_CONTROL_PLANE_HOSTS", "K3S_CONTROL_PLANE_IPS"), ("K3S_WORKER_HOSTS", "K3S_WORKER_IPS")):
         if values.get(left) and values.get(right):
@@ -478,7 +500,7 @@ def storage_problems(values, counts):
 def backup_problems(values):
     """The encryption password's floor is an input, so its length is checked here."""
     minimum = values.get("BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH") or "16"
-    if not re.fullmatch(r"[0-9]{1,9}", minimum) or int(minimum) < 12:
+    if not WHOLE_NUMBER.fullmatch(minimum) or int(minimum) < 12:
         return ["BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH: must be 12 or more"]
     password = values.get("BACKUP_REPOSITORY_PASSWORD", "")
     if flag(values, "CONFIGURE_OFFSITE_BACKUPS") and password and len(password) < int(minimum):
@@ -503,6 +525,20 @@ def api_vip_problems(values):
     return [f"K3S_API_VIP: {vip} is already a node address"] if str(vip) in nodes else []
 
 
+def unquote(value):
+    """(value without its quotes and escapes, None), or (None, what is wrong with its quoting)."""
+    if value.startswith("'"):
+        if len(value) < 2 or not value.endswith("'") or "'" in value[1:-1]:
+            return None, "unterminated single-quoted"
+        return value[1:-1], None
+    if value.startswith('"'):
+        match = re.fullmatch(r'"((?:[^"\\]|\\["\\])*)"', value)
+        if not match:
+            return None, "malformed double-quoted"
+        return re.sub(r'\\(["\\])', r"\1", match[1]), None
+    return value, None
+
+
 def parse(text):
     """Parse KEY=VALUE lines as data. Values may be bare, 'single-quoted' or
     "double-quoted" with \\" and \\\\ escapes; nothing is expanded or executed."""
@@ -516,18 +552,10 @@ def parse(text):
         if not separator or not KEY.fullmatch(key):
             problems.append(f"line {number}: expected KEY=VALUE")
             continue
-        value = value.strip()
-        if value[:1] == "'":
-            if len(value) < 2 or not value.endswith("'") or "'" in value[1:-1]:
-                problems.append(f"line {number}: unterminated single-quoted value for {key}")
-                continue
-            value = value[1:-1]
-        elif value[:1] == '"':
-            match = re.fullmatch(r'"((?:[^"\\]|\\["\\])*)"', value)
-            if not match:
-                problems.append(f"line {number}: malformed double-quoted value for {key}")
-                continue
-            value = re.sub(r'\\(["\\])', r"\1", match[1])
+        value, problem = unquote(value.strip())
+        if problem:
+            problems.append(f"line {number}: {problem} value for {key}")
+            continue
         if key in values:
             problems.append(f"line {number}: {key} is set more than once")
         values[key] = value

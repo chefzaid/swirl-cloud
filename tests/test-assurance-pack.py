@@ -54,15 +54,15 @@ class AssurancePackTest(unittest.TestCase):
                 answered = {a["control"] for q in document["questions"] for a in q["answers"]}
                 self.assertEqual({c["id"] for c in catalog["controls"]}, answered | set(document["unmapped_controls"]))
         broken = {"controls": {"identity-sso": ["IAM-1"]}}
-        with self.assertRaises(SystemExit) as raised:
-            original = pack.QUESTIONNAIRES
-            with tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "broken.yaml").write_text(yaml.safe_dump(broken))
-                pack.QUESTIONNAIRES = Path(directory)
-                try:
+        original = pack.QUESTIONNAIRES
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "broken.yaml").write_text(yaml.safe_dump(broken))
+            pack.QUESTIONNAIRES = Path(directory)
+            try:
+                with self.assertRaises(SystemExit) as raised:
                     pack.load_mapping("broken", catalog)
-                finally:
-                    pack.QUESTIONNAIRES = original
+            finally:
+                pack.QUESTIONNAIRES = original
         self.assertIn("admin-mfa: missing from broken.yaml", str(raised.exception))
         self.assertIn("IAM-1 is not a CCM v4 control ID", str(raised.exception))
 

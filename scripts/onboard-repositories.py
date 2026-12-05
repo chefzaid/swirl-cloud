@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 from repository_onboarding import Onboarding, OnboardingError
 from onboarding_services import ServiceError, forward
 WORKFLOW = ".github/workflows/sync-gitlab.yml"
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\Z")
+NAME = re.compile(r"\w[\w.-]*\Z", re.ASCII)
 
 
 class ReplicationError(Exception):
@@ -57,78 +57,80 @@ def gitlab_control_route():
                 os.environ["GITLAB_URL"] = previous
 
 
-def platform_context(*, required=False):
-    """Read public installed settings; explicit operator environment always wins."""
-    keys = ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE", "KEYCLOAK_REALM", "GITLAB_PUBLIC_URL")
-    context = {key: os.environ[key] for key in (*keys, "PLATFORM_SECURITY_PROJECT_PATH", "GITLAB_GROUP_PATH", "TLS_SECRET_NAME") if os.environ.get(key)}
+def _resource(kind, name, namespace):
+    try:
+        result = subprocess.run(
+            ["kubectl", "--request-timeout=10s", "get", kind, name, "-n", namespace,
+             "--ignore-not-found", "-o", "json"],
+            text=True, capture_output=True, timeout=15, check=False)
+        return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return {}
 
-    def resource(kind, name, namespace):
-        try:
-            result = subprocess.run(
-                ["kubectl", "--request-timeout=10s", "get", kind, name, "-n", namespace,
-                 "--ignore-not-found", "-o", "json"],
-                text=True, capture_output=True, timeout=15, check=False)
-            return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
-            return {}
 
-    namespace = os.environ.get("GITLAB_NAMESPACE", "infra")
-    if not all(context.get(key) for key in ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE", "PLATFORM_SECURITY_PROJECT_PATH", "GITLAB_GROUP_PATH", "TLS_SECRET_NAME")):
-        application = resource("application", "swirl-cloud", "infra")
-        source = application.get("spec", {}).get("source", {})
-        repository = urlparse(source.get("repoURL", ""))
-        project_path = repository.path.strip("/").removesuffix(".git")
-        helm = source.get("helm", {})
-        try:
-            inline = yaml.safe_load(helm.get("values", "")) or {}
-        except yaml.YAMLError:
-            inline = {}
-        values = dict(inline) if isinstance(inline, dict) else {}
-        values.update(helm.get("valuesObject") or {})
-        values.update({item["name"]: item.get("value") for item in helm.get("parameters", []) if "name" in item})
-        if "PLATFORM_SECURITY_PROJECT_PATH" not in context:
-            if values.get("gitlabGroupPath") and values.get("gitlabProjectName"):
-                context["PLATFORM_SECURITY_PROJECT_PATH"] = values["gitlabGroupPath"] + "/" + values["gitlabProjectName"] + "/security"
-            elif (repository.scheme in ("http", "https", "ssh") and repository.hostname
-                  and len(project_path.split("/")) >= 2
-                  and all(NAME.fullmatch(part) for part in project_path.split("/"))):
-                context["PLATFORM_SECURITY_PROJECT_PATH"] = project_path + "/security"
-        for key, name in (("PLATFORM_DOMAIN", "publicDomain"), ("INTERNAL_DNS_ZONE", "internalDnsZone"),
-                          ("KEYCLOAK_REALM", "keycloakRealm"), ("GITLAB_GROUP_PATH", "gitlabGroupPath"),
-                          ("TLS_SECRET_NAME", "tlsSecretName")):
-            if key not in context and values.get(name):
-                context[key] = values[name]
+def _application_values(source):
+    """The root Application's Helm values: inline values, then valuesObject, then parameters."""
+    helm = source.get("helm", {})
+    try:
+        inline = yaml.safe_load(helm.get("values", "")) or {}
+    except yaml.YAMLError:
+        inline = {}
+    values = dict(inline) if isinstance(inline, dict) else {}
+    values.update(helm.get("valuesObject") or {})
+    values.update({item["name"]: item.get("value") for item in helm.get("parameters", []) if "name" in item})
+    return values
 
-    if "GITLAB_GROUP_PATH" not in context and context.get("PLATFORM_SECURITY_PROJECT_PATH"):
-        context["GITLAB_GROUP_PATH"] = context["PLATFORM_SECURITY_PROJECT_PATH"].rsplit("/", 2)[0]
 
-    if "INTERNAL_DNS_ZONE" not in context:
-        config = resource("configmap", "coredns-custom", "kube-system")
-        zones = set()
-        for value in config.get("data", {}).values():
-            zones.update(re.findall(
-                r"(?m)^\s*rewrite\s+stop\s+name\s+suffix\s+\.([^\s]+)\.\s+\.infra\.svc\.cluster\.local\.\s+answer\s+auto\s*$",
-                value))
-        if len(zones) == 1:
-            context["INTERNAL_DNS_ZONE"] = zones.pop()
+def _context_from_application(context):
+    application = _resource("application", "swirl-cloud", "infra")
+    source = application.get("spec", {}).get("source", {})
+    repository = urlparse(source.get("repoURL", ""))
+    project_path = repository.path.strip("/").removesuffix(".git")
+    values = _application_values(source)
+    if "PLATFORM_SECURITY_PROJECT_PATH" not in context:
+        if values.get("gitlabGroupPath") and values.get("gitlabProjectName"):
+            context["PLATFORM_SECURITY_PROJECT_PATH"] = values["gitlabGroupPath"] + "/" + values["gitlabProjectName"] + "/security"
+        elif (repository.scheme in ("http", "https", "ssh") and repository.hostname
+              and len(project_path.split("/")) >= 2
+              and all(NAME.fullmatch(part) for part in project_path.split("/"))):
+            context["PLATFORM_SECURITY_PROJECT_PATH"] = project_path + "/security"
+    for key, name in (("PLATFORM_DOMAIN", "publicDomain"), ("INTERNAL_DNS_ZONE", "internalDnsZone"),
+                      ("KEYCLOAK_REALM", "keycloakRealm"), ("GITLAB_GROUP_PATH", "gitlabGroupPath"),
+                      ("TLS_SECRET_NAME", "tlsSecretName")):
+        if key not in context and values.get(name):
+            context[key] = values[name]
 
-    if "KEYCLOAK_REALM" not in context or "PLATFORM_DOMAIN" not in context:
-        deployment = resource("deployment", "oauth2-proxy", "infra")
-        issuers = set()
-        for container in deployment.get("spec", {}).get("template", {}).get("spec", {}).get("containers", []):
-            for argument in container.get("args", []):
-                if argument.startswith("--oidc-issuer-url="):
-                    issuers.add(argument.split("=", 1)[1])
-        if len(issuers) == 1:
-            issuer = urlparse(issuers.pop())
-            match = re.fullmatch(r"/auth/realms/([A-Za-z0-9_.-]+)", issuer.path)
-            if issuer.scheme == "https" and issuer.hostname and not issuer.username and not issuer.password and match:
-                context.setdefault("KEYCLOAK_REALM", match[1])
-                if issuer.hostname.startswith("keycloak."):
-                    context.setdefault("PLATFORM_DOMAIN", issuer.hostname.removeprefix("keycloak."))
 
+def _internal_zone_from_coredns(context):
+    config = _resource("configmap", "coredns-custom", "kube-system")
+    zones = set()
+    for value in config.get("data", {}).values():
+        zones.update(re.findall(
+            r"(?m)^\s*rewrite\s+stop\s+name\s+suffix\s+\.([^\s]+)\.\s+\.infra\.svc\.cluster\.local\.\s+answer\s+auto\s*$",
+            value))
+    if len(zones) == 1:
+        context["INTERNAL_DNS_ZONE"] = zones.pop()
+
+
+def _realm_from_oauth2_proxy(context):
+    deployment = _resource("deployment", "oauth2-proxy", "infra")
+    issuers = set()
+    for container in deployment.get("spec", {}).get("template", {}).get("spec", {}).get("containers", []):
+        for argument in container.get("args", []):
+            if argument.startswith("--oidc-issuer-url="):
+                issuers.add(argument.split("=", 1)[1])
+    if len(issuers) == 1:
+        issuer = urlparse(issuers.pop())
+        match = re.fullmatch(r"/auth/realms/([A-Za-z0-9_.-]+)", issuer.path)
+        if issuer.scheme == "https" and issuer.hostname and not issuer.username and not issuer.password and match:
+            context.setdefault("KEYCLOAK_REALM", match[1])
+            if issuer.hostname.startswith("keycloak."):
+                context.setdefault("PLATFORM_DOMAIN", issuer.hostname.removeprefix("keycloak."))
+
+
+def _gitlab_url_and_domain(context, namespace):
     if "GITLAB_PUBLIC_URL" not in context:
-        ingress = resource("ingress", "gitlab-ingress", namespace)
+        ingress = _resource("ingress", "gitlab-ingress", namespace)
         hosts = {item["host"] for item in ingress.get("spec", {}).get("rules", []) if item.get("host")}
         if len(hosts) == 1:
             context["GITLAB_PUBLIC_URL"] = "https://" + hosts.pop()
@@ -139,6 +141,9 @@ def platform_context(*, required=False):
         host = urlparse(context["GITLAB_PUBLIC_URL"]).hostname or ""
         if host.startswith("gitlab."):
             context["PLATFORM_DOMAIN"] = host.removeprefix("gitlab.")
+
+
+def _check_context(context):
     for key in ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE"):
         if key in context and (not isinstance(context[key], str) or not re.fullmatch(
                 r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", context[key])):
@@ -152,6 +157,28 @@ def platform_context(*, required=False):
     if security_path is not None and (not isinstance(security_path, str) or len(security_path.split("/")) < 2
             or any(not NAME.fullmatch(part) for part in security_path.split("/"))):
         raise ReplicationError("PLATFORM_SECURITY_PROJECT_PATH must be the installed platform's registry project path.")
+
+
+def platform_context(*, required=False):
+    """Read public installed settings; explicit operator environment always wins."""
+    keys = ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE", "KEYCLOAK_REALM", "GITLAB_PUBLIC_URL")
+    context = {key: os.environ[key] for key in (*keys, "PLATFORM_SECURITY_PROJECT_PATH", "GITLAB_GROUP_PATH", "TLS_SECRET_NAME") if os.environ.get(key)}
+
+    namespace = os.environ.get("GITLAB_NAMESPACE", "infra")
+    if not all(context.get(key) for key in ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE", "PLATFORM_SECURITY_PROJECT_PATH", "GITLAB_GROUP_PATH", "TLS_SECRET_NAME")):
+        _context_from_application(context)
+
+    if "GITLAB_GROUP_PATH" not in context and context.get("PLATFORM_SECURITY_PROJECT_PATH"):
+        context["GITLAB_GROUP_PATH"] = context["PLATFORM_SECURITY_PROJECT_PATH"].rsplit("/", 2)[0]
+
+    if "INTERNAL_DNS_ZONE" not in context:
+        _internal_zone_from_coredns(context)
+
+    if "KEYCLOAK_REALM" not in context or "PLATFORM_DOMAIN" not in context:
+        _realm_from_oauth2_proxy(context)
+
+    _gitlab_url_and_domain(context, namespace)
+    _check_context(context)
     if required:
         missing = [key for key in keys if key not in context]
         if missing:
@@ -397,30 +424,23 @@ def main():
         return replicate(repositories, group, public_url)
 
 
-def replicate(repositories, group, public_url):
-    replicator = Replicator(group, public_url)
-    if not gitlab_only():
-        user = replicator.github.call("GET", "user")
-        if user["login"].lower() != os.environ["GITHUB_USERNAME"].lower():
-            raise ReplicationError("GitHub token belongs to a different username; use owner/name for organization repositories.")
-    imported, failures, checked = {}, [], {}
-    group_id = None
-    # A given deployment selection, and the platform settings deployment needs,
-    # are checked before anything is imported.
-    if os.environ.get("DEPLOY_REPOSITORIES") and select_repositories(os.environ["DEPLOY_REPOSITORIES"], repositories):
-        platform_context(required=True)
-    if not gitlab_only():
-        # Every GitHub source is checked before the GitLab group or any project is created.
-        errors = (ReplicationError, yaml.YAMLError, OSError, UnicodeError)
-        for slug in repositories:
-            try:
-                checked[slug] = replicator.check_source(slug)
-            except errors as error:
-                print(f"[FAILED] {slug}: {error}", file=sys.stderr, flush=True)
-                failures.append(slug)
-        if not checked:
-            raise ReplicationError("No repository can be imported; fix the reported errors and rerun.")
-        group_id = replicator.ensure_group()
+def check_sources(replicator, repositories, failures):
+    """Every GitHub source is checked before the GitLab group or any project is created."""
+    checked = {}
+    errors = (ReplicationError, yaml.YAMLError, OSError, UnicodeError)
+    for slug in repositories:
+        try:
+            checked[slug] = replicator.check_source(slug)
+        except errors as error:
+            print(f"[FAILED] {slug}: {error}", file=sys.stderr, flush=True)
+            failures.append(slug)
+    if not checked:
+        raise ReplicationError("No repository can be imported; fix the reported errors and rerun.")
+    return checked
+
+
+def import_repositories(replicator, repositories, group, group_id, checked, failures):
+    imported = {}
     for slug in repositories:
         if slug in failures:
             continue
@@ -431,8 +451,10 @@ def replicate(repositories, group, public_url):
         except (ReplicationError, subprocess.CalledProcessError, yaml.YAMLError, OSError, UnicodeError) as error:
             print(f"[FAILED] {slug}: {error}", file=sys.stderr, flush=True)
             failures.append(slug)
-    if not imported:
-        raise ReplicationError("No repositories were successfully imported; fix the reported errors and rerun.")
+    return imported
+
+
+def deployment_selection(repositories, imported):
     value = os.environ.get("DEPLOY_REPOSITORIES")
     if not value:
         import readline
@@ -442,7 +464,10 @@ def replicate(repositories, group, public_url):
             value = input(f"Repositories to deploy (comma separated; 'none' to skip) [{default}]: ") or default
         finally:
             readline.set_startup_hook()
-    selected = select_repositories(value, repositories if os.environ.get("DEPLOY_REPOSITORIES") else list(imported))
+    return select_repositories(value, repositories if os.environ.get("DEPLOY_REPOSITORIES") else list(imported))
+
+
+def deploy_repositories(replicator, selected, imported, failures):
     for slug in selected:
         if slug not in imported:
             continue
@@ -452,6 +477,27 @@ def replicate(repositories, group, public_url):
             kept = "remains in GitLab" if gitlab_only() else "remains imported and synchronized"
             print(f"[CANNOT DEPLOY] {slug}: {error}. Repository {kept}.", file=sys.stderr, flush=True)
             failures.append(slug)
+
+
+def replicate(repositories, group, public_url):
+    replicator = Replicator(group, public_url)
+    if not gitlab_only():
+        user = replicator.github.call("GET", "user")
+        if user["login"].lower() != os.environ["GITHUB_USERNAME"].lower():
+            raise ReplicationError("GitHub token belongs to a different username; use owner/name for organization repositories.")
+    failures, checked = [], {}
+    group_id = None
+    # A given deployment selection, and the platform settings deployment needs,
+    # are checked before anything is imported.
+    if os.environ.get("DEPLOY_REPOSITORIES") and select_repositories(os.environ["DEPLOY_REPOSITORIES"], repositories):
+        platform_context(required=True)
+    if not gitlab_only():
+        checked = check_sources(replicator, repositories, failures)
+        group_id = replicator.ensure_group()
+    imported = import_repositories(replicator, repositories, group, group_id, checked, failures)
+    if not imported:
+        raise ReplicationError("No repositories were successfully imported; fix the reported errors and rerun.")
+    deploy_repositories(replicator, deployment_selection(repositories, imported), imported, failures)
     action = "Found" if gitlab_only() else "Imported and synchronized"
     print(f"[INFO] {action} {len(imported)} repository/repositories; {len(set(failures))} need attention.")
     return 1 if failures else 0

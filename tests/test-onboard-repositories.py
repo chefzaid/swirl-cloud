@@ -102,13 +102,16 @@ class Api(unittest.TestCase):
 
     def test_errors_never_echo_the_response_or_query(self):
         body = io.BytesIO(b'{"message": "token glpat-secret rejected"}')
+        api = self.api(HTTPError("u", 403, "Forbidden", {}, body))
         with self.assertRaises(Error) as raised:
-            self.api(HTTPError("u", 403, "Forbidden", {}, body)).call("GET", "projects?private_token=glpat-secret")
+            api.call("GET", "projects?private_token=glpat-secret")
         self.assertEqual("GET projects returned HTTP 403.", str(raised.exception))
+        api = self.api(URLError("down"))
         with self.assertRaisesRegex(Error, "Unable to reach"):
-            self.api(URLError("down")).call("GET", "user")
+            api.call("GET", "user")
+        api = self.api(b"<html>sign in</html>")
         with self.assertRaisesRegex(Error, "non-JSON API response"):
-            self.api(b"<html>sign in</html>").call("GET", "user")
+            api.call("GET", "user")
 
     def test_redirects_are_not_followed(self):
         handler = onboard.NoRedirect()
@@ -216,7 +219,7 @@ class Import(unittest.TestCase):
                 mock.patch("sys.stderr", new_callable=io.StringIO) as errors, \
                 self.assertRaisesRegex(Error, "No repository can be imported"):
             onboard.replicate(["alice/shop"], "acme/apps", "https://gitlab.example.com")
-        self.assertEqual(replicator.gitlab.calls, [])
+        self.assertEqual([], replicator.gitlab.calls)
         self.assertIn("[FAILED] alice/shop", errors.getvalue())
 
     def test_a_deployment_selection_is_checked_before_any_import(self):
@@ -228,8 +231,8 @@ class Import(unittest.TestCase):
                     environment(**GITHUB, DEPLOY_REPOSITORIES=selection), \
                     mock.patch.object(onboard, "platform_context", side_effect=context), self.assertRaises(Error):
                 onboard.replicate(["alice/shop"], "acme/apps", "https://gitlab.example.com")
-            self.assertEqual([path for _, path, _ in replicator.github.calls], ["user"])
-            self.assertEqual(replicator.gitlab.calls, [])
+            self.assertEqual(["user"], [path for _, path, _ in replicator.github.calls])
+            self.assertEqual([], replicator.gitlab.calls)
 
     def test_the_source_must_be_writable_and_active(self):
         for source in ({**self.SOURCE, "archived": True}, {**self.SOURCE, "permissions": {"push": True}}):

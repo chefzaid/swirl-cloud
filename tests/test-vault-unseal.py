@@ -198,8 +198,8 @@ exec /usr/bin/openssl "$@"
     def test_kit_round_trips_and_keys_never_reach_arguments(self):
         kit = self.dir / "kit.enc"
         code, output = self.run_kit("--output", str(kit), "--separate-archives", answers=[self.PASSPHRASE] * 2)
-        self.assertEqual(0, code, output)
-        self.assertEqual(0o600, kit.stat().st_mode & 0o777)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(kit.stat().st_mode & 0o777, 0o600)
         clear = subprocess.run(["/usr/bin/openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-pass", "stdin",
                                 "-in", str(kit)], input=self.PASSPHRASE.encode(), capture_output=True, check=True).stdout
         listing = subprocess.run(["tar", "-tf", "-"], input=clear, capture_output=True, check=True).stdout.decode()
@@ -213,10 +213,10 @@ exec /usr/bin/openssl "$@"
             self.assertNotIn(secret, arguments)
         self.assertNotIn(self.PASSPHRASE, output)
         code, output = self.run_kit("--verify", str(kit), answers=[self.PASSPHRASE])
-        self.assertEqual(0, code, output)
+        self.assertEqual(code, 0, output)
         (self.state / "vault-unseal-key").write_text("rotated\n")
         code, output = self.run_kit("--verify", str(kit), answers=[self.PASSPHRASE])
-        self.assertEqual(1, code)
+        self.assertEqual(code, 1)
         self.assertIn("no longer matches", output)
         code, output = self.run_kit("--verify", str(kit), answers=["wrong-passphrase-entirely"])
         self.assertIn("Wrong passphrase", output)
@@ -225,7 +225,7 @@ exec /usr/bin/openssl "$@"
         kit = self.dir / "kit.enc"
         for answers in (["short"], [self.PASSPHRASE, self.PASSPHRASE + "x"]):
             code, _ = self.run_kit("--output", str(kit), answers=answers)
-            self.assertEqual(1, code)
+            self.assertEqual(code, 1)
             self.assertFalse(kit.exists())
             self.assertFalse((self.state / "recovery-kit.json").exists())
 

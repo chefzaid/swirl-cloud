@@ -28,6 +28,9 @@ ALERT = re.compile(r"[A-Z][A-Za-z0-9]{2,80}")
 TEMPLATE = re.compile(r"\{\{ *(?:\$value(?: *\| *(?:humanize|humanizePercentage|humanizeDuration|humanize1024"
                       r'|printf "%(?:\.[0-9])?[dfg]"))?'
                       r"|\$labels\.[A-Za-z_][A-Za-z0-9_]*) *\}\}")
+# A matcher of a {…} list, read as its label and operator, then its quoted value.
+MATCHER_LABEL = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!=|!~|=)\s*")
+MATCHER_VALUE = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|`[^`]*`)\s*(,|$)')
 
 
 class AlertRulesError(Exception):
@@ -65,17 +68,37 @@ def _block(text, i, opening, closing):
 def matchers(block):
     """[(label, operator, value)] of a {…} matcher list."""
     found, inner = [], block[1:-1]
-    pattern = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!=|!~|=)\s*("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|`[^`]*`)\s*(,|$)')
     position = 0
     while position < len(inner):
         if not inner[position:].strip():
             break
-        match = pattern.match(inner, position)
-        if not match:
+        match = MATCHER_LABEL.match(inner, position)
+        value = match and MATCHER_VALUE.match(inner, match.end())
+        if not value:
             raise AlertRulesError(f"unreadable matchers {block}")
-        found.append((match.group(1), match.group(2), match.group(3)[1:-1]))
-        position = match.end()
+        found.append((match.group(1), match.group(2), value.group(1)[1:-1]))
+        position = value.end()
     return found
+
+
+def _word(expr, i, found):
+    """Read the identifier at expr[i], adding it to found when it names a series; returns the index after it."""
+    word = IDENT.match(expr, i).group(0)
+    end = i + len(word)
+    rest = expr[end:].lstrip()
+    after = end + (len(expr[end:]) - len(rest))
+    if word in LABEL_LISTS and rest.startswith("("):
+        return _block(expr, after, "(", ")")
+    if word in KEYWORDS or word in AGGREGATIONS or rest.startswith("("):
+        return end
+    if word == "offset" or (i > 0 and expr[:i].rstrip().endswith("offset")):
+        return end
+    if rest.startswith("{"):
+        close = _block(expr, after, "{", "}")
+        found.append((word, matchers(expr[after:close])))
+        return close
+    found.append((word, []))
+    return end
 
 
 def selectors(expr):
@@ -92,25 +115,9 @@ def selectors(expr):
             found.append((None, matchers(expr[i:end])))
             i = end
         elif IDENT.match(expr, i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] in "_.")):
-            word = IDENT.match(expr, i).group(0)
-            end = i + len(word)
-            rest = expr[end:].lstrip()
-            after = end + (len(expr[end:]) - len(rest))
-            if word in LABEL_LISTS and rest.startswith("("):
-                i = _block(expr, after, "(", ")")
-            elif word in KEYWORDS or word in AGGREGATIONS or rest.startswith("("):
-                i = end
-            elif word == "offset" or (i > 0 and expr[:i].rstrip().endswith("offset")):
-                i = end
-            elif rest.startswith("{"):
-                close = _block(expr, after, "{", "}")
-                found.append((word, matchers(expr[after:close])))
-                i = close
-            else:
-                found.append((word, []))
-                i = end
+            i = _word(expr, i, found)
         elif char.isdigit():
-            match = re.match(r"[0-9][0-9a-zA-Z_.]*", expr[i:])
+            match = re.match(r"\d[0-9a-zA-Z_.]*", expr[i:], re.ASCII)
             i += len(match.group(0))
         else:
             i += 1
@@ -176,10 +183,43 @@ def check_expression(expr, allowed):
         name = metric or "{...}"
         if limited is None:
             raise AlertRulesError(f"{name} is not limited to the application's namespaces (namespace=\"...\")")
-        if not limited <= allowed:
+        if not limited.issubset(allowed):
             raise AlertRulesError(f"{name} reads namespaces {', '.join(sorted(limited - allowed))} outside the application's")
         if any(label == "__name__" for label, _, _ in matcher_list):
             raise AlertRulesError(f"{name} selects series by __name__")
+
+
+def check_labels(alert, labels, annotations, application):
+    if labels.get("owner") != "application" or labels.get("severity") not in ("warning", "critical"):
+        raise AlertRulesError(f"{alert}: needs owner: application and severity: warning or critical")
+    if "application" in labels and labels["application"] != application:
+        raise AlertRulesError(f"{alert}: the application label belongs to the platform")
+    if not str(annotations.get("runbook_url", "")).startswith("https://") or not annotations.get("summary") \
+            or not annotations.get("description"):
+        raise AlertRulesError(f"{alert}: needs summary, description and an https runbook_url")
+
+
+def checked_rule(rule, names, application, allowed):
+    """The rule labelled with its application; adds its alert name to names."""
+    if not isinstance(rule, dict) or "alert" not in rule or "record" in rule:
+        raise AlertRulesError("only alerting rules are accepted")
+    if set(rule) - {"alert", "expr", "for", "keep_firing_for", "labels", "annotations"}:
+        raise AlertRulesError(f"{rule.get('alert')}: unknown fields")
+    alert = rule["alert"]
+    if not isinstance(alert, str) or not ALERT.fullmatch(alert) or alert in names:
+        raise AlertRulesError(f"{alert}: alert names are unique CamelCase words")
+    names.add(alert)
+    labels, annotations = rule.get("labels") or {}, rule.get("annotations") or {}
+    check_labels(alert, labels, annotations, application)
+    if not isinstance(rule.get("expr"), str):
+        raise AlertRulesError(f"{alert}: expr must be text")
+    check_templates(alert, labels)
+    check_templates(alert, annotations)
+    try:
+        check_expression(rule["expr"], allowed)
+    except AlertRulesError as error:
+        raise AlertRulesError(f"{alert}: {error}") from None
+    return {**rule, "labels": {**labels, "application": application}}
 
 
 def validate(text, application, namespaces):
@@ -195,32 +235,6 @@ def validate(text, application, namespaces):
     for group in document["groups"]:
         if not isinstance(group, dict) or set(group) - {"name", "interval", "rules"} or not isinstance(group.get("rules"), list):
             raise AlertRulesError("each group takes name, rules and optionally interval")
-        rules = []
-        for rule in group["rules"]:
-            if not isinstance(rule, dict) or "alert" not in rule or "record" in rule:
-                raise AlertRulesError("only alerting rules are accepted")
-            if set(rule) - {"alert", "expr", "for", "keep_firing_for", "labels", "annotations"}:
-                raise AlertRulesError(f"{rule.get('alert')}: unknown fields")
-            alert = rule["alert"]
-            if not isinstance(alert, str) or not ALERT.fullmatch(alert) or alert in names:
-                raise AlertRulesError(f"{alert}: alert names are unique CamelCase words")
-            names.add(alert)
-            labels, annotations = rule.get("labels") or {}, rule.get("annotations") or {}
-            if labels.get("owner") != "application" or labels.get("severity") not in ("warning", "critical"):
-                raise AlertRulesError(f"{alert}: needs owner: application and severity: warning or critical")
-            if "application" in labels and labels["application"] != application:
-                raise AlertRulesError(f"{alert}: the application label belongs to the platform")
-            if not str(annotations.get("runbook_url", "")).startswith("https://") or not annotations.get("summary") \
-                    or not annotations.get("description"):
-                raise AlertRulesError(f"{alert}: needs summary, description and an https runbook_url")
-            if not isinstance(rule.get("expr"), str):
-                raise AlertRulesError(f"{alert}: expr must be text")
-            check_templates(alert, labels)
-            check_templates(alert, annotations)
-            try:
-                check_expression(rule["expr"], allowed)
-            except AlertRulesError as error:
-                raise AlertRulesError(f"{alert}: {error}") from None
-            rules.append({**rule, "labels": {**labels, "application": application}})
+        rules = [checked_rule(rule, names, application, allowed) for rule in group["rules"]]
         groups.append({**group, "name": f"applications.{application}.{group.get('name', 'alerts')}", "rules": rules})
     return yaml.safe_dump({"groups": groups}, sort_keys=False)

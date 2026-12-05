@@ -21,31 +21,10 @@ export class Watch extends DurableObject {
     const endpoints = JSON.parse(this.env.ENDPOINTS);
     const results = await Promise.all(endpoints.map(probe));
     const drillUntil = Number(this.env.DRILL_UNTIL || 0);
-    if (drillUntil) {
-      const ok = now >= drillUntil;
-      results.push({ url: DRILL_ENDPOINT, ok, detail: ok ? 'drill over' : `simulated failure until ${clock(drillUntil)}` });
-    }
+    if (drillUntil) results.push(drillResult(drillUntil, now));
     const previous = (await this.ctx.storage.get('endpoints')) || {};
-    const next = {};
-    const changes = [];
-    for (const result of results) {
-      const before = previous[result.url] || { down: false, failures: 0, since: now };
-      const failures = result.ok ? 0 : before.failures + 1;
-      const down = !result.ok && (before.down || failures >= FAILED_CHECKS_BEFORE_DOWN);
-      next[result.url] = { down, failures, since: down === before.down ? before.since : now, detail: result.detail };
-      if (down !== before.down) changes.push({ ...result, down, since: before.since });
-    }
-    if (changes.length) {
-      try {
-        await sendMail(this.env, changeReport(this.env, changes, next, now));
-      } catch (error) {
-        // Keep the old state of the changed endpoints so the next check retries.
-        for (const change of changes) {
-          next[change.url] = { ...(previous[change.url] || { down: false, since: now }), failures: next[change.url].failures };
-        }
-        console.error(`Outage watch could not send its email: ${error.message}`);
-      }
-    }
+    const { next, changes } = compare(results, previous, now);
+    if (changes.length) await emailChanges(this.env, changes, previous, next, now);
     await this.ctx.storage.put('endpoints', next);
     if (this.env.REPORT_ID && (await this.ctx.storage.get('report')) !== this.env.REPORT_ID) {
       try {
@@ -56,6 +35,37 @@ export class Watch extends DurableObject {
       }
     }
     return { checked: results.length, changed: changes.length };
+  }
+}
+
+function drillResult(drillUntil, now) {
+  const ok = now >= drillUntil;
+  return { url: DRILL_ENDPOINT, ok, detail: ok ? 'drill over' : `simulated failure until ${clock(drillUntil)}` };
+}
+
+// Each endpoint's new state, and the endpoints that went down or answer again.
+function compare(results, previous, now) {
+  const next = {};
+  const changes = [];
+  for (const result of results) {
+    const before = previous[result.url] || { down: false, failures: 0, since: now };
+    const failures = result.ok ? 0 : before.failures + 1;
+    const down = !result.ok && (before.down || failures >= FAILED_CHECKS_BEFORE_DOWN);
+    next[result.url] = { down, failures, since: down === before.down ? before.since : now, detail: result.detail };
+    if (down !== before.down) changes.push({ ...result, down, since: before.since });
+  }
+  return { next, changes };
+}
+
+async function emailChanges(env, changes, previous, next, now) {
+  try {
+    await sendMail(env, changeReport(env, changes, next, now));
+  } catch (error) {
+    // Keep the old state of the changed endpoints so the next check retries.
+    for (const change of changes) {
+      next[change.url] = { ...(previous[change.url] || { down: false, since: now }), failures: next[change.url].failures };
+    }
+    console.error(`Outage watch could not send its email: ${error.message}`);
   }
 }
 
@@ -107,7 +117,10 @@ function statusReport(env, state, now) {
   const urls = Object.keys(state);
   const answering = urls.filter((url) => !state[url].failures).length;
   // FAIL: the last check failed, but not yet twice in a row.
-  const label = (entry) => (entry.down ? 'DOWN' : entry.failures ? 'FAIL' : 'UP  ');
+  const label = (entry) => {
+    if (entry.down) return 'DOWN';
+    return entry.failures ? 'FAIL' : 'UP  ';
+  };
   return {
     subject: `[STATUS] ${answering} of ${urls.length} ${env.SITE} endpoints answer`,
     text: [`Outage watch for ${env.SITE}, checked from Cloudflare at ${clock(now)}.`, '',
@@ -137,7 +150,8 @@ async function sendMail(env, { subject, text }) {
       session = new SmtpSession(socket);
       await session.command(`EHLO ${domain}`, 250);
     }
-    await session.command(`AUTH PLAIN ${base64(`\u0000${env.SMTP_USERNAME}\u0000${env.SMTP_PASSWORD}`)}`, 235);
+    const credentials = base64(`\u0000${env.SMTP_USERNAME}\u0000${env.SMTP_PASSWORD}`);
+    await session.command(`AUTH PLAIN ${credentials}`, 235);
     await session.command(`MAIL FROM:<${env.MAIL_FROM}>`, 250);
     for (const recipient of env.MAIL_TO.split(',')) {
       await session.command(`RCPT TO:<${recipient}>`, [250, 251]);
@@ -161,7 +175,7 @@ class SmtpSession {
 
   // Returns the code of the next complete reply; errors name only the code.
   async expect(codes) {
-    const allowed = [].concat(codes);
+    const allowed = new Set([codes].flat());
     for (;;) {
       const end = this.buffer.indexOf('\r\n');
       if (end >= 0) {
@@ -169,7 +183,7 @@ class SmtpSession {
         this.buffer = this.buffer.slice(end + 2);
         if (line[3] === '-') continue;
         const code = Number(line.slice(0, 3));
-        if (!allowed.includes(code)) throw new Error(`the relay answered ${code}`);
+        if (!allowed.has(code)) throw new Error(`the relay answered ${code}`);
         return code;
       }
       const { value, done } = await this.reader.read();
@@ -195,10 +209,14 @@ class SmtpSession {
 
 function message(env, domain, subject, text) {
   const name = env.MAIL_FROM_NAME;
-  const from = name ? `${/^[\x20-\x7e]*$/.test(name) ? `"${name}"` : encodeWord(name)} <${env.MAIL_FROM}>` : env.MAIL_FROM;
+  let from = env.MAIL_FROM;
+  if (name) {
+    const display = /^[\x20-\x7e]*$/.test(name) ? `"${name}"` : encodeWord(name);
+    from = `${display} <${env.MAIL_FROM}>`;
+  }
   return [
     `From: ${from}`,
-    `To: ${env.MAIL_TO.split(',').join(', ')}`,
+    `To: ${env.MAIL_TO.replaceAll(',', ', ')}`,
     `Subject: ${encodeWord(subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${crypto.randomUUID()}@${domain}>`,
@@ -216,6 +234,6 @@ function encodeWord(value) {
 
 function base64(value) {
   let binary = '';
-  for (const byte of new TextEncoder().encode(value)) binary += String.fromCharCode(byte);
+  for (const byte of new TextEncoder().encode(value)) binary += String.fromCodePoint(byte);
   return btoa(binary);
 }

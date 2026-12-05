@@ -10,7 +10,7 @@ from odoo.http import Response, request
 
 from ..tools import param
 
-ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?", re.ASCII)
 
 
 class WebsiteChat(http.Controller):

@@ -10,7 +10,7 @@ import platform
 import shutil
 import socket
 import subprocess
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -19,6 +19,7 @@ from platform_mail import MailError, check, default_port
 
 PASS, WARN, FAIL, INFO = "PASS", "WARN", "FAIL", "INFO"
 GIB = 1024 ** 3
+BEARER = "Bearer "
 
 
 def command(*args, timeout=10):
@@ -35,9 +36,10 @@ def unit_exists(name):
 
 def os_release():
     try:
-        return dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line)
+        lines = Path("/etc/os-release").read_text().splitlines()
     except OSError:
         return {}
+    return {key: value for key, value in (line.split("=", 1) for line in lines if "=" in line)}
 
 
 def reachable(url):
@@ -46,11 +48,19 @@ def reachable(url):
             return True
     except HTTPError:
         return True  # Any HTTP answer proves egress and TLS.
-    except (URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return False
 
 
-def host_checks(root, values):
+def tier(amount, recommended, minimum):
+    """PASS from the recommended amount, WARN from the minimum, FAIL below it."""
+    if amount >= recommended:
+        return PASS
+    return WARN if amount >= minimum else FAIL
+
+
+def system_checks():
+    """The operating system, architecture, sudo, CPUs, memory and free disk."""
     results = []
     info = os_release()
     name = info.get("PRETTY_NAME", "unknown").strip('"')
@@ -61,24 +71,41 @@ def host_checks(root, values):
     results.append((PASS, "sudo", "passwordless") if code == 0 else
                    (WARN, "sudo", "will ask for your password when the installation starts"))
     cpus = os.cpu_count() or 0
-    results.append((PASS if cpus >= 8 else WARN if cpus >= 4 else FAIL, "CPU", f"{cpus} cores (8+ recommended)"))
+    results.append((tier(cpus, 8, 4), "CPU", f"{cpus} cores (8+ recommended)"))
     memory = next((int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
                    if line.startswith("MemTotal:")), 0)
-    results.append((PASS if memory >= 24 * GIB else WARN if memory >= 12 * GIB else FAIL, "Memory",
+    results.append((tier(memory, 24 * GIB, 12 * GIB), "Memory",
                     f"{memory / GIB:.0f} GiB (24+ GiB recommended for every platform service)"))
     free = shutil.disk_usage("/var/lib" if Path("/var/lib").exists() else "/").free
-    results.append((PASS if free >= 100 * GIB else WARN if free >= 40 * GIB else FAIL, "Free disk",
+    results.append((tier(free, 100 * GIB, 40 * GIB), "Free disk",
                     f"{free / GIB:.0f} GiB under /var/lib (100+ GiB recommended)"))
+    return results
+
+
+def k3s_check():
+    """K3s already on this host, or else whether the ports it needs are free."""
     if unit_exists("k3s-agent.service"):
-        results.append((FAIL, "K3s", "this host is a K3s worker; run the installer on the first control plane"))
-    elif unit_exists("k3s.service"):
-        results.append((INFO, "K3s", "control plane already installed; reruns keep it unless you choose a reinstall"))
-    else:
-        code, listeners = command("ss", "-ltnH")
-        busy = sorted({port for line in listeners.splitlines() for port in ("80", "443", "6443")
-                       if line.split()[3].rsplit(":", 1)[-1] == port}) if code == 0 else []
-        results.append((WARN, "Ports", "already in use: " + ", ".join(busy)) if busy else
-                       (PASS, "Ports", "80, 443 and 6443 are free"))
+        return (FAIL, "K3s", "this host is a K3s worker; run the installer on the first control plane")
+    if unit_exists("k3s.service"):
+        return (INFO, "K3s", "control plane already installed; reruns keep it unless you choose a reinstall")
+    code, listeners = command("ss", "-ltnH")
+    busy = sorted({port for line in listeners.splitlines() for port in ("80", "443", "6443")
+                   if line.split()[3].rsplit(":", 1)[-1] == port}) if code == 0 else []
+    return ((WARN, "Ports", "already in use: " + ", ".join(busy)) if busy else
+            (PASS, "Ports", "80, 443 and 6443 are free"))
+
+
+def domain_check(domain):
+    try:
+        socket.getaddrinfo(domain, 443)
+        return (INFO, "Domain", f"{domain} resolves")
+    except OSError:
+        return (INFO, "Domain", f"{domain} does not resolve yet; Cloudflare setup can create the zone")
+
+
+def host_checks(root, values):
+    results = system_checks()
+    results.append(k3s_check())
     code, synced = command("timedatectl", "show", "-p", "NTPSynchronized", "--value")
     results.append((PASS if synced == "yes" else WARN, "Clock", "synchronized" if synced == "yes" else
                     "not NTP-synchronized; certificates and etcd need accurate time"))
@@ -94,11 +121,7 @@ def host_checks(root, values):
     results.append((INFO, "Checkout", revision if code == 0 else "not a Git checkout"))
     domain = values.get("PLATFORM_DOMAIN")
     if domain:
-        try:
-            socket.getaddrinfo(domain, 443)
-            results.append((INFO, "Domain", f"{domain} resolves"))
-        except OSError:
-            results.append((INFO, "Domain", f"{domain} does not resolve yet; Cloudflare setup can create the zone"))
+        results.append(domain_check(domain))
     return results
 
 
@@ -112,12 +135,12 @@ def api(url, headers, timeout=15):
             return error.code, json.loads(error.read() or b"null")
         except ValueError:
             return error.code, None
-    except (URLError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         return 0, str(getattr(error, "reason", error))
 
 
 def cloudflare(token, domain):
-    headers = {"Authorization": "Bearer " + token}
+    headers = {"Authorization": BEARER + token}
     status, body = api("https://api.cloudflare.com/client/v4/user/tokens/verify", headers)
     if status != 200 or not isinstance(body, dict) or body.get("result", {}).get("status") != "active":
         return [(FAIL, "Cloudflare token", f"not accepted (HTTP {status})")]
@@ -134,8 +157,17 @@ def cloudflare(token, domain):
     return results
 
 
+def repository_check(path, status, body):
+    admin = isinstance(body, dict) and body.get("permissions", {}).get("admin")
+    if status == 200 and admin:
+        return (PASS, f"Repository {path}", "accessible with admin rights")
+    if status == 200:
+        return (WARN, f"Repository {path}", "readable, but sync setup needs Administration access")
+    return (FAIL, f"Repository {path}", f"HTTP {status}")
+
+
 def github(username, token, repositories):
-    headers = {"Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28"}
+    headers = {"Authorization": BEARER + token, "X-GitHub-Api-Version": "2022-11-28"}
     status, body = api("https://api.github.com/user", headers)
     if status != 200 or not isinstance(body, dict):
         return [(FAIL, "GitHub token", f"not accepted (HTTP {status})")]
@@ -145,16 +177,13 @@ def github(username, token, repositories):
     for repository in filter(None, (repositories or "").split(",")):
         path = repository if "/" in repository else f"{username or login}/{repository}"
         status, body = api(f"https://api.github.com/repos/{quote(path)}", headers)
-        admin = isinstance(body, dict) and body.get("permissions", {}).get("admin")
-        results.append((PASS if status == 200 and admin else WARN if status == 200 else FAIL, f"Repository {path}",
-                        "accessible with admin rights" if status == 200 and admin else
-                        "readable, but sync setup needs Administration access" if status == 200 else f"HTTP {status}"))
+        results.append(repository_check(path, status, body))
     return results
 
 
 def tailscale(token, tailnet):
     status, _ = api(f"https://api.tailscale.com/api/v2/tailnet/{quote(tailnet or '-')}/devices?fields=default",
-                    {"Authorization": "Bearer " + token})
+                    {"Authorization": BEARER + token})
     return [(PASS, "Tailscale token", "can list tailnet devices") if status == 200 else
             (FAIL, "Tailscale token", f"not accepted (HTTP {status})")]
 

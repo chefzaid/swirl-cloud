@@ -27,6 +27,8 @@ REDIS_ADMIN_PATH = "infra/application-redis"
 REDIS_LEGACY_PATH = "infra/application-redis-legacy"
 REDIS_LEGACY_SECRET = "application-redis-legacy-auth"
 REDIS_LEGACY_USER = "legacy_platform"
+KAFKA_BOOTSTRAP = "localhost:9092"
+KAFKA_USER = "User:"
 
 
 def run(args, payload=None):
@@ -95,7 +97,7 @@ def redis_secret(admin, current=None, user_line=None):
                 if not scoped and not legacy:
                     raise ValueError()
                 lines.append(line)
-        except (KeyError, ValueError, UnicodeError):
+        except (KeyError, ValueError):
             raise ServiceError("The managed Redis ACL Secret is malformed; preserve it and recover explicitly") from None
     if user_line:
         prefix = " ".join(user_line.split(" ")[:2]) + " "
@@ -144,7 +146,7 @@ def require_ready(inventory, admin):
             raise ServiceError("Shared Redis must reject anonymous clients and accept its managed platform credential")
     for broker in brokers:
         text = run(["kubectl", "-n", "infra", "exec", f"kafka-{broker['id']}", "--", "cat", "/etc/kafka/kafka.properties"])
-        config = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+        config = {key: value for key, _, value in (line.partition("=") for line in text.splitlines() if "=" in line and not line.startswith("#"))}
         expected = f"REMOTE://{broker['host']}:{broker['port']}"
         if (expected not in config.get("advertised.listeners", "").split(",") or
                 "REMOTE:SASL_PLAINTEXT" not in config.get("listener.security.protocol.map", "").split(",") or
@@ -263,7 +265,7 @@ def mail_users(current):
                 raise ValueError()
             users[login] = password
         return users
-    except (KeyError, ValueError, UnicodeError):
+    except (KeyError, ValueError):
         raise ServiceError("The mail relay's login Secret is malformed; preserve it and recover explicitly") from None
 
 
@@ -427,8 +429,8 @@ def kafka(*args, payload=None):
 
 
 def kafka_acls(spec):
-    principal = "User:" + spec["username"]
-    base = ["kafka-acls", "--bootstrap-server", "localhost:9092", "--add", "--allow-principal", principal]
+    principal = KAFKA_USER + spec["username"]
+    base = ["kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--add", "--allow-principal", principal]
     return [base + ["--topic", spec["prefix"], "--resource-pattern-type", "prefixed", "--operation", "Read", "--operation", "Write", "--operation", "Describe", "--operation", "Create"],
             base + ["--group", spec["prefix"], "--resource-pattern-type", "prefixed", "--operation", "Read", "--operation", "Describe"],
             base + ["--cluster", "--operation", "IdempotentWrite"]]
@@ -445,7 +447,7 @@ KAFKA_QUOTAS = {"prod": {"producer_byte_rate": 16 * MIB, "consumer_byte_rate": 3
 
 def kafka_quotas(spec):
     quotas = KAFKA_QUOTAS[spec["environment"]]
-    return ["kafka-configs", "--bootstrap-server", "localhost:9092", "--alter", "--entity-type", "users",
+    return ["kafka-configs", "--bootstrap-server", KAFKA_BOOTSTRAP, "--alter", "--entity-type", "users",
             "--entity-name", spec["username"], "--add-config", ",".join(f"{key}={value}" for key, value in quotas.items())]
 
 
@@ -455,12 +457,9 @@ def validate_kafka_quotas(output, spec):
         raise ServiceError("Kafka did not keep the environment's quotas")
 
 
-def validate_kafka_acls(output, spec, *, complete=False, wildcard=False):
-    expected = {("TOPIC", spec["prefix"], "PREFIXED", operation) for operation in ("READ", "WRITE", "DESCRIBE", "CREATE")}
-    expected |= {("GROUP", spec["prefix"], "PREFIXED", operation) for operation in ("READ", "DESCRIBE")}
-    expected.add(("CLUSTER", "kafka-cluster", "LITERAL", "IDEMPOTENT_WRITE"))
-    found, resource = set(), None
-    principal = "User:*" if wildcard else "User:" + spec["username"]
+def kafka_acl_rules(output, principal):
+    """Each ACL of a kafka-acls listing as (resource, principal, host, operation, permission)."""
+    resource = None
     for line in output.splitlines():
         line = line.strip()
         if not line:
@@ -474,7 +473,16 @@ def validate_kafka_acls(output, spec, *, complete=False, wildcard=False):
         rule = re.fullmatch(r"\(principal=([^,]+), host=([^,]+), operation=([A-Z_]+), permissionType=([A-Z_]+)\)", line)
         if not resource or not rule:
             raise ServiceError("Unrecognized Kafka ACL output; verify the managed principal before proceeding")
-        actual, host, operation, permission = rule.groups()
+        yield resource, *rule.groups()
+
+
+def validate_kafka_acls(output, spec, *, complete=False, wildcard=False):
+    expected = {("TOPIC", spec["prefix"], "PREFIXED", operation) for operation in ("READ", "WRITE", "DESCRIBE", "CREATE")}
+    expected |= {("GROUP", spec["prefix"], "PREFIXED", operation) for operation in ("READ", "DESCRIBE")}
+    expected.add(("CLUSTER", "kafka-cluster", "LITERAL", "IDEMPOTENT_WRITE"))
+    found = set()
+    principal = "User:*" if wildcard else KAFKA_USER + spec["username"]
+    for resource, actual, host, operation, permission in kafka_acl_rules(output, principal):
         if actual != principal:
             raise ServiceError("Kafka returned ACLs for an unexpected principal")
         entry = (*resource, operation)
@@ -488,8 +496,8 @@ def validate_kafka_acls(output, spec, *, complete=False, wildcard=False):
 
 
 def provision_kafka(api, spec):
-    for principal, wildcard in (("User:*", True), ("User:" + spec["username"], False)):
-        listing = kafka("kafka-acls", "--bootstrap-server", "localhost:9092", "--list", "--principal", principal)
+    for principal, wildcard in (("User:*", True), (KAFKA_USER + spec["username"], False)):
+        listing = kafka("kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", principal)
         validate_kafka_acls(listing, spec, wildcard=wildcard)
     value = credentials(api, f"apps/{spec['application']}/{spec['environment']}/kafka", {"username": spec["username"]})
     # Keep the generated password out of process arguments and kubectl audit URLs.
@@ -499,11 +507,93 @@ def provision_kafka(api, spec):
           payload="SCRAM-SHA-512=iterations=8192,password=" + value["password"] + "\n")
     for args in kafka_acls(spec):
         kafka(*args)
-    listing = kafka("kafka-acls", "--bootstrap-server", "localhost:9092", "--list", "--principal", "User:" + spec["username"])
+    listing = kafka("kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", KAFKA_USER + spec["username"])
     validate_kafka_acls(listing, spec, complete=True)
     kafka(*kafka_quotas(spec))
-    validate_kafka_quotas(kafka("kafka-configs", "--bootstrap-server", "localhost:9092", "--describe", "--entity-type", "users",
+    validate_kafka_quotas(kafka("kafka-configs", "--bootstrap-server", KAFKA_BOOTSTRAP, "--describe", "--entity-type", "users",
                                 "--entity-name", spec["username"]), spec)
+
+
+def check_options(args, inventory):
+    if args.output_values and not args.prepare_auth:
+        raise ServiceError("--output-values belongs to --prepare-auth")
+    # Checked before Vault, PostgreSQL, Redis or Kafka changes.
+    if args.output_values and (args.output_values.exists() or args.output_values.is_symlink()):
+        raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
+    for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
+        if seconds is not None and seconds <= 0:
+            raise ServiceError(f"{option} must be a positive number of seconds")
+    check_tracing(args, inventory)
+    if args.field_encryption and not SERVICE_ACCOUNT.fullmatch(args.field_encryption):
+        raise ServiceError("Field encryption needs a valid service account and namespace")
+    if args.environment and args.environment not in inventory["environments"]:
+        raise ServiceError("The selected application environment is not registered")
+
+
+def check_tracing(args, inventory):
+    if args.trace_sample_rate is not None and (not args.tracing or not 0 < args.trace_sample_rate <= 1):
+        raise ServiceError("--trace-sample-rate goes with --tracing and is above 0 and at most 1")
+    if (args.tracing == "on" and args.environment
+            and inventory["environments"].get(args.environment, {}).get("mode") == "remote"):
+        raise ServiceError("The APM gateway is reachable only from environments on the platform cluster")
+
+
+def require_inventory_platform(inventory):
+    installed = kubectl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json").get("data", {})
+    if (installed.get("PLATFORM_DOMAIN") != inventory["platform"]["domain"] or
+            installed.get("INTERNAL_DNS_ZONE") != inventory["platform"]["internalDomain"]):
+        raise ServiceError("The selected kubeconfig is not the inventory's shared platform")
+    if inventory["platform"]["services"]["kafka"].get("securityProtocol") != "SASL_PLAINTEXT":
+        raise ServiceError("The managed Kafka listener requires SASL_PLAINTEXT inside the shared cluster or registered encrypted transport")
+
+
+def write_values_profile(path, inventory):
+    profile = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/application-data-values.yaml").read_text())
+    profile["applicationData"]["kafkaBrokers"] = inventory["platform"]["services"]["kafka"]["brokers"]
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w") as output:
+            yaml.safe_dump(profile, output, sort_keys=False)
+    except OSError:
+        raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten") from None
+
+
+def prepare_auth(api, args, inventory):
+    if not args.legacy_clients_migrated:
+        raise ServiceError("Review and migrate existing Redis clients first; --legacy-clients-migrated acknowledges that prerequisite")
+    admin = credentials(api, REDIS_ADMIN_PATH, {"username": "default"})
+    current = kubectl("-n", "infra", "get", "secret", REDIS_SECRET, "--ignore-not-found", "-o", "json")
+    apply(redis_secret(admin["password"], current or None))
+    if args.output_values:
+        write_values_profile(args.output_values, inventory)
+    profile_path = args.output_values or "config/application-data-values.yaml with the inventory's Kafka brokers"
+    print(f"Redis authentication Secret prepared. Complete the legacy client credential migration, then activate {profile_path}; authentication is not enabled by this command.")
+
+
+def reconcile_environment(api, args, inventory, admin_password):
+    if not args.environment:
+        raise ServiceError("Choose --environment int, uat or prod")
+    if args.adopt_existing_database and args.environment != "prod":
+        raise ServiceError("Existing database adoption is limited to an explicit production migration")
+    spec = identity(args.application, args.environment, args.adopt_existing_database)
+    spec.update(statementTimeout=args.statement_timeout, lockTimeout=args.lock_timeout)
+    database_ready = provision_database(api, spec)
+    provision_redis(api, spec, admin_password)
+    provision_kafka(api, spec)
+    if args.mail:
+        provision_mail(api, spec, inventory["platform"]["domain"], inventory["platform"]["internalDomain"])
+    if args.tracing:
+        provision_observability(api, spec, inventory["platform"]["internalDomain"], args.tracing == "on",
+                                args.trace_sample_rate)
+    if args.field_encryption:
+        namespace = inventory["environments"][args.environment].get("namespace") or (
+            "apps" if args.environment == "prod" else "apps-" + args.environment)
+        key, role = provision_transit(api, spec, args.field_encryption, namespace, args.rotate_transit_key)
+        print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
+    print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
+          f"{'' if database_ready else ' to be created by the application with ' + spec['username'] + '_provisioner'}"
+          f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}"
+          f"{'; tracing ' + args.tracing + ' at apps/' + args.application + '/' + args.environment + '/observability' if args.tracing else ''}.")
 
 
 def main():
@@ -533,29 +623,8 @@ def main():
                         help="With --tracing on: the share of requests traced (default 1 outside prod, 0.1 in prod)")
     args = parser.parse_args()
     inventory = load_inventory(args.config, allow_partial=True)
-    if args.output_values and not args.prepare_auth:
-        raise ServiceError("--output-values belongs to --prepare-auth")
-    # Checked before Vault, PostgreSQL, Redis or Kafka changes.
-    if args.output_values and (args.output_values.exists() or args.output_values.is_symlink()):
-        raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
-    for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
-        if seconds is not None and seconds <= 0:
-            raise ServiceError(f"{option} must be a positive number of seconds")
-    if args.trace_sample_rate is not None and (not args.tracing or not 0 < args.trace_sample_rate <= 1):
-        raise ServiceError("--trace-sample-rate goes with --tracing and is above 0 and at most 1")
-    if (args.tracing == "on" and args.environment
-            and inventory["environments"].get(args.environment, {}).get("mode") == "remote"):
-        raise ServiceError("The APM gateway is reachable only from environments on the platform cluster")
-    if args.field_encryption and not SERVICE_ACCOUNT.fullmatch(args.field_encryption):
-        raise ServiceError("Field encryption needs a valid service account and namespace")
-    if args.environment and args.environment not in inventory["environments"]:
-        raise ServiceError("The selected application environment is not registered")
-    installed = kubectl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json").get("data", {})
-    if (installed.get("PLATFORM_DOMAIN") != inventory["platform"]["domain"] or
-            installed.get("INTERNAL_DNS_ZONE") != inventory["platform"]["internalDomain"]):
-        raise ServiceError("The selected kubeconfig is not the inventory's shared platform")
-    if inventory["platform"]["services"]["kafka"].get("securityProtocol") != "SASL_PLAINTEXT":
-        raise ServiceError("The managed Kafka listener requires SASL_PLAINTEXT inside the shared cluster or registered encrypted transport")
+    check_options(args, inventory)
+    require_inventory_platform(inventory)
     if args.remove_mail:
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", args.application):
             raise ServiceError("Use the application's DNS label")
@@ -570,22 +639,7 @@ def main():
             print("Legacy Redis credentials staged. Migrate existing trusted clients to application-redis-legacy-auth, then prepare and activate the authenticated profile.")
             return
         if args.prepare_auth:
-            if not args.legacy_clients_migrated:
-                raise ServiceError("Review and migrate existing Redis clients first; --legacy-clients-migrated acknowledges that prerequisite")
-            admin = credentials(api, REDIS_ADMIN_PATH, {"username": "default"})
-            current = kubectl("-n", "infra", "get", "secret", REDIS_SECRET, "--ignore-not-found", "-o", "json")
-            apply(redis_secret(admin["password"], current or None))
-            if args.output_values:
-                profile = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/application-data-values.yaml").read_text())
-                profile["applicationData"]["kafkaBrokers"] = inventory["platform"]["services"]["kafka"]["brokers"]
-                try:
-                    descriptor = os.open(args.output_values, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(descriptor, "w") as output:
-                        yaml.safe_dump(profile, output, sort_keys=False)
-                except OSError:
-                    raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten") from None
-            profile_path = args.output_values or "config/application-data-values.yaml with the inventory's Kafka brokers"
-            print(f"Redis authentication Secret prepared. Complete the legacy client credential migration, then activate {profile_path}; authentication is not enabled by this command.")
+            prepare_auth(api, args, inventory)
             return
         admin, _ = Services._kv_get(api, REDIS_ADMIN_PATH)
         if not admin.get("password"):
@@ -594,29 +648,7 @@ def main():
         if args.check:
             print("Shared Redis authentication and Kafka application listeners are ready.")
             return
-        if not args.environment:
-            raise ServiceError("Choose --environment int, uat or prod")
-        if args.adopt_existing_database and args.environment != "prod":
-            raise ServiceError("Existing database adoption is limited to an explicit production migration")
-        spec = identity(args.application, args.environment, args.adopt_existing_database)
-        spec.update(statementTimeout=args.statement_timeout, lockTimeout=args.lock_timeout)
-        database_ready = provision_database(api, spec)
-        provision_redis(api, spec, admin["password"])
-        provision_kafka(api, spec)
-        if args.mail:
-            provision_mail(api, spec, inventory["platform"]["domain"], inventory["platform"]["internalDomain"])
-        if args.tracing:
-            provision_observability(api, spec, inventory["platform"]["internalDomain"], args.tracing == "on",
-                                    args.trace_sample_rate)
-        if args.field_encryption:
-            namespace = inventory["environments"][args.environment].get("namespace") or (
-                "apps" if args.environment == "prod" else "apps-" + args.environment)
-            key, role = provision_transit(api, spec, args.field_encryption, namespace, args.rotate_transit_key)
-            print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
-        print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
-              f"{'' if database_ready else ' to be created by the application with ' + spec['username'] + '_provisioner'}"
-              f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}"
-              f"{'; tracing ' + args.tracing + ' at apps/' + args.application + '/' + args.environment + '/observability' if args.tracing else ''}.")
+        reconcile_environment(api, args, inventory, admin["password"])
 
 
 if __name__ == "__main__":

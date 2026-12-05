@@ -53,6 +53,19 @@ def git_changes(since):
     return rows
 
 
+def application_syncs(name, history, since):
+    rows = []
+    for previous, item in zip([None] + history[:-1], history):
+        if when(item.get("deployedAt", "1970-01-01T00:00:00Z")) < since:
+            continue
+        revision = item.get("revision") or ",".join(item.get("revisions") or [])
+        back = f"argocd app rollback {name} {previous['id']}" if previous else "no earlier sync recorded"
+        rows.append(entry(item["deployedAt"], f"Deployed {name}", item.get("initiatedBy", {}).get("username") or
+                          ("automated sync" if item.get("initiatedBy", {}).get("automated") else ""),
+                          "", revision[:12], "synced", back, "argocd"))
+    return rows
+
+
 def argocd_changes(since):
     applications = json.loads(run("kubectl", "--request-timeout=30s", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"))
     rows = []
@@ -62,14 +75,7 @@ def argocd_changes(since):
         if name != "swirl-cloud" and labels.get("swirl-cloud/environment") != "prod":
             continue
         history = application.get("status", {}).get("history") or []
-        for previous, item in zip([None] + history[:-1], history):
-            if when(item.get("deployedAt", "1970-01-01T00:00:00Z")) < since:
-                continue
-            revision = item.get("revision") or ",".join(item.get("revisions") or [])
-            back = f"argocd app rollback {name} {previous['id']}" if previous else "no earlier sync recorded"
-            rows.append(entry(item["deployedAt"], f"Deployed {name}", item.get("initiatedBy", {}).get("username") or
-                              ("automated sync" if item.get("initiatedBy", {}).get("automated") else ""),
-                              "", revision[:12], "synced", back, "argocd"))
+        rows += application_syncs(name, history, since)
     return rows
 
 

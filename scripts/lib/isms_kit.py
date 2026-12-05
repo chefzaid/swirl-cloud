@@ -19,7 +19,7 @@ DOCUMENTS = {
     "continuity-and-recovery-plan.md": "Continuity and recovery plan",
     "supplier-register.md": "Supplier register",
 }
-APPROVAL = re.compile(r"^- (Approved by|Approved on|Next review): *(.*)$", re.M)
+APPROVAL = re.compile(r"^- (Approved by|Approved on|Next review):(.*)$", re.M)
 
 
 def cell(value):

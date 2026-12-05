@@ -47,13 +47,13 @@ class ComplianceReport(unittest.TestCase):
         prometheus = FakePrometheus({"up_a": [series()], "up_b": [series()], "down_b": [series(node="n1")],
                                      "up_c": [], "up_d": RuntimeError("timeout")})
         results = {r["id"]: r for r in compliance.evaluate(catalog, prometheus)}
-        self.assertEqual(compliance.PASS, results["ok"]["status"])
-        self.assertEqual(compliance.FAIL, results["bad"]["status"])
-        self.assertEqual(["node=n1 (1)"], results["bad"]["checks"][0]["details"])
-        self.assertEqual(compliance.NO_EVIDENCE, results["none"]["status"])
-        self.assertEqual(compliance.MANUAL, results["paper"]["status"])
+        self.assertEqual(results["ok"]["status"], compliance.PASS)
+        self.assertEqual(results["bad"]["status"], compliance.FAIL)
+        self.assertEqual(results["bad"]["checks"][0]["details"], ["node=n1 (1)"])
+        self.assertEqual(results["none"]["status"], compliance.NO_EVIDENCE)
+        self.assertEqual(results["paper"]["status"], compliance.MANUAL)
         summary = compliance.framework_summary(catalog, list(results.values()))["nis2"]
-        self.assertEqual((3, 2, 1, 1, 1), (summary["controls"], summary["automated"], summary["passing"], summary["failing"], summary["manual"]))
+        self.assertEqual((summary["controls"], summary["automated"], summary["passing"], summary["failing"], summary["manual"]), (3, 2, 1, 1, 1))
 
     def test_the_pack_carries_the_change_log_when_asked(self):
         from datetime import datetime, timezone
@@ -117,7 +117,7 @@ class ComplianceReport(unittest.TestCase):
             path = Path(directory) / "catalog.yaml"
             path.write_text(yaml.safe_dump({"groups": [{"name": "catalog", "rules": rules}]}))
             result = subprocess.run(["promtool", "check", "rules", str(path)], capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

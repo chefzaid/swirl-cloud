@@ -86,8 +86,9 @@ class SafetyTests(unittest.TestCase):
     def test_private_state_rejects_symlink(self):
         link = Path(self.temp.name) / "linked"
         link.symlink_to(self.temp.name)
+        arguments = argparse.Namespace(state_dir=str(link))
         with self.assertRaisesRegex(RuntimeError, "symlink"):
-            HA.Migration(argparse.Namespace(state_dir=str(link)))
+            HA.Migration(arguments)
 
     def test_failed_checkpoint_replacement_retains_prior_resume_state(self):
         self.migration.record(phase="fenced")
@@ -98,8 +99,9 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(self.migration.state_path.stat().st_mode & 0o777, 0o600)
 
     def test_concurrent_migration_commands_cannot_share_a_journal(self):
+        arguments = argparse.Namespace(state_dir=self.temp.name)
         with self.assertRaisesRegex(RuntimeError, "Another PostgreSQL migration"):
-            HA.Migration(argparse.Namespace(state_dir=self.temp.name))
+            HA.Migration(arguments)
 
 
 def docker_canary():

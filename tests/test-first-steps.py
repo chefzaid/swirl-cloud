@@ -52,11 +52,11 @@ class Publishing(unittest.TestCase):
                  (None, "Turn alert notifications on", "y")]
         with mock.patch.object(verify.subprocess, "run") as run:
             record = verify.publish_first_steps(steps, now=datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc))
-        self.assertEqual(record, {"checked_at": "2026-11-30T10:00:00Z", "unknown": ["Turn alert notifications on"],
-                                  "pending": [{"step": "Export the recovery kit", "command": "scripts/export-recovery-kit.sh"}]})
+        self.assertEqual({"checked_at": "2026-11-30T10:00:00Z", "unknown": ["Turn alert notifications on"],
+                          "pending": [{"step": "Export the recovery kit", "command": "scripts/export-recovery-kit.sh"}]}, record)
         document = json.loads(run.call_args.kwargs["input"])
-        self.assertEqual((document["metadata"]["namespace"], document["metadata"]["name"]), ("infra", "swirl-cloud-first-steps"))
-        self.assertEqual(json.loads(document["data"]["steps.json"]), record)
+        self.assertEqual(("infra", "swirl-cloud-first-steps"), (document["metadata"]["namespace"], document["metadata"]["name"]))
+        self.assertEqual(record, json.loads(document["data"]["steps.json"]))
         # A cluster that cannot be written to only skips the publication.
         with mock.patch.object(verify.subprocess, "run", side_effect=verify.subprocess.CalledProcessError(1, "kubectl")):
             verify.publish_first_steps(steps)
@@ -67,7 +67,7 @@ class Publishing(unittest.TestCase):
             with mock.patch.object(verify, "first_steps", return_value=steps), \
                     mock.patch.object(verify, "publish_first_steps") as publish:
                 verify.check_first_steps(report)
-            self.assertEqual(publish.called, published)
+            self.assertEqual(published, publish.called)
 
 
 if __name__ == "__main__":

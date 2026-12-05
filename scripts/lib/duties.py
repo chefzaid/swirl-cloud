@@ -59,6 +59,13 @@ def publish(completions, duties=None):
     kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
 
 
+def days_overdue(due, now):
+    """None until due, then the days past it; -1 when never done."""
+    if not due:
+        return -1
+    return None if due > now else (now - due).days
+
+
 def status(duties, completions, now=None):
     """[(duty, last done or None, days overdue or None)]: overdue when never done or past its period."""
     now = now or datetime.now(timezone.utc)
@@ -67,5 +74,5 @@ def status(duties, completions, now=None):
         done = completions.get(duty["id"], {}).get("done")
         last = datetime.strptime(done, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if done else None
         due = last + timedelta(days=duty["every_days"]) if last else None
-        rows.append((duty, last, None if due and due > now else (now - due).days if due else -1))
+        rows.append((duty, last, days_overdue(due, now)))
     return rows

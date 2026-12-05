@@ -5,6 +5,7 @@ compliant resource and rejects the specific mistake it exists for, so a check
 that silently stopped matching would fail here instead of passing every render."""
 import copy
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -60,8 +61,9 @@ class WorkloadPolicy(unittest.TestCase):
                                "env": [{"name": "PASSWORD", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}]}, "expands"),
         }
         for label, (fields, message) in cases.items():
+            probed = container(**fields)
             with self.subTest(label), self.assertRaisesRegex(ValueError, message):
-                checks.probe_policy("app", container(**fields))
+                checks.probe_policy("app", probed)
         checks.probe_policy("app", container(livenessProbe={"timeoutSeconds": 5, "periodSeconds": 20, "failureThreshold": 3},
                                              readinessProbe={"timeoutSeconds": 3},
                                              startupProbe={"exec": {"command": ["check", "$(PORT)"]}},
@@ -70,8 +72,9 @@ class WorkloadPolicy(unittest.TestCase):
     def test_every_workload_names_a_rendered_priority_class(self):
         classes = [{"kind": "PriorityClass", "metadata": {"name": "platform-standard"}}]
         checks.workload_priority(classes + [deployment()])
+        other = classes + [deployment("other", priorityClassName="missing")]
         with self.assertRaisesRegex(ValueError, "Deployment/other: name a rendered PriorityClass"):
-            checks.workload_priority(classes + [deployment("other", priorityClassName="missing")])
+            checks.workload_priority(other)
         with self.assertRaisesRegex(ValueError, "Cluster/pg"):
             checks.workload_priority(classes + [{"kind": "Cluster", "metadata": {"name": "pg"}, "spec": {}}])
 
@@ -93,8 +96,9 @@ class WorkloadPolicy(unittest.TestCase):
                               (dict(startingDeadlineSeconds=0), "startingDeadlineSeconds"),
                               (dict(activeDeadlineSeconds=None), "activeDeadlineSeconds"),
                               (dict(activeDeadlineSeconds="300"), "activeDeadlineSeconds")):
+            job = cronjob(**spec)
             with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "CronJob/job: set " + ".*" + message):
-                checks.cronjob_schedule([cronjob(**spec)])
+                checks.cronjob_schedule([job])
 
     def test_objects_too_large_for_client_side_apply_ask_for_server_side_apply(self):
         large = {"kind": "ConfigMap", "metadata": {"name": "list"}, "data": {"list.txt": "x" * (300 * 1024)}}
@@ -108,14 +112,16 @@ class WorkloadPolicy(unittest.TestCase):
         config = lambda text: {"kind": "ConfigMap", "metadata": {"name": "runner"}, "data": {"config.toml": text}}  # noqa: E731
         checks.runner_priority(classes + [config('[runners.kubernetes]\n  priority_class_name = "ci-jobs"\n')])
         for text in ('[runners.kubernetes]\n  image = "x"\n', '[runners.kubernetes]\n  priority_class_name = "other"\n'):
+            resources = classes + [config(text)]
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "priority_class_name"):
-                checks.runner_priority(classes + [config(text)])
+                checks.runner_priority(resources)
 
 
 class Resources(unittest.TestCase):
     def test_duplicates_are_refused(self):
+        duplicates = [deployment(), deployment()]
         with self.assertRaisesRegex(ValueError, "Duplicate resource"):
-            checks.index([deployment(), deployment()])
+            checks.index(duplicates)
         self.assertEqual(2, len(checks.index([deployment("a"), deployment("b")])))
 
     def test_images_are_found_everywhere_they_can_hide(self):
@@ -133,7 +139,7 @@ class Resources(unittest.TestCase):
         checks.embedded_syntax(good)
         with self.assertRaises(SyntaxError):
             checks.embedded_syntax({"kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"a.py": "def (:\n"}})
-        with self.assertRaises(Exception):
+        with self.assertRaises(subprocess.CalledProcessError):
             checks.embedded_syntax({"kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"run.sh": "if then fi\n"}})
 
 
@@ -152,8 +158,9 @@ class Alerts(unittest.TestCase):
                  "no section": dict(good, alert="NoSuchAlertAnywhere", annotations={
                      "runbook_url": "https://x/docs/guides/alert-runbooks.md#nosuchalertanywhere"})}
         for message, rule in cases.items():
+            resources = self.rules(rule)
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
-                checks.alert_policy(self.rules(rule))
+                checks.alert_policy(resources)
 
 
 class Lifecycle(unittest.TestCase):

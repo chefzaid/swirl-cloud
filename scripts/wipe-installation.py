@@ -227,6 +227,15 @@ def save(record, directory):
     return stem.with_suffix(".md")
 
 
+def print_plan(domain, nodes):
+    print(f"Installation: {domain}")
+    for node in nodes:
+        print(f"  {'this host' if node['local'] else node['address']:<16} {node['name']} ({node['role']})")
+    print("On each node: platform timers, K3s, /var/lib/longhorn, /var/lib/rancher, /var/lib/swirl-cloud, "
+          "/etc/swirl-cloud, /var/backups/swirl-cloud and the rest listed in scripts/lib/wipe-node.sh.")
+    print("Kept:\n" + "\n".join(f"  - {item}" for item in KEPT))
+
+
 def main(argv=None, nodes_client=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="show what would be removed and change nothing")
@@ -242,12 +251,7 @@ def main(argv=None, nodes_client=None):
         domain = platform_domain(kubectl_json("-n", "infra", "get", "application", "swirl-cloud"))
         nodes = plan_nodes(kubectl_json("get", "nodes"), socket.gethostname(), local_addresses())
         script = NODE_SCRIPT.read_text()
-        print(f"Installation: {domain}")
-        for node in nodes:
-            print(f"  {'this host' if node['local'] else node['address']:<16} {node['name']} ({node['role']})")
-        print("On each node: platform timers, K3s, /var/lib/longhorn, /var/lib/rancher, /var/lib/swirl-cloud, "
-              "/etc/swirl-cloud, /var/backups/swirl-cloud and the rest listed in scripts/lib/wipe-node.sh.")
-        print("Kept:\n" + "\n".join(f"  - {item}" for item in KEPT))
+        print_plan(domain, nodes)
         problem = recovery_kit_problem()
         if problem and not args.without_recovery_kit:
             raise WipeError(problem)

@@ -2,6 +2,7 @@
 probe, alert, lifecycle, vulnerability-exception, Prometheus, Argo CD and ingress policies."""
 
 import datetime
+import functools
 from pathlib import Path
 import json
 import re
@@ -13,6 +14,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 VEX_JUSTIFICATIONS = {"component_not_present", "vulnerable_code_not_present", "vulnerable_code_not_in_execute_path",
                       "vulnerable_code_cannot_be_controlled_by_adversary", "inline_mitigations_already_exist"}
+TRAEFIK_CRD = "@kubernetescrd"
+PROMETHEUS_RULES = "rules.yaml"
+SYSLOG_CA_FILE = "tls.ca_file"
 
 
 def require(condition, message):
@@ -84,7 +88,7 @@ def probe_policy(label, container):
     literal = {env["name"] for env in container.get("env", []) if "value" in env}
     for kind in ("startupProbe", "livenessProbe", "readinessProbe"):
         command = " ".join((container.get(kind) or {}).get("exec", {}).get("command", []))
-        for name in re.findall(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", command):
+        for name in re.findall(r"\$\(([A-Za-z_]\w*)\)", command, re.ASCII):
             require(name in literal, f"{label}: {kind} expands $({name}) only from a literal env value")
 
 
@@ -105,8 +109,8 @@ def embedded_syntax(doc):
                 run("node", "--check", script.name)
 
 
-def resource_wiring(resources):
-    """Resolve chart-owned references and the few separately installed owners."""
+def wiring_index(resources):
+    """Resources by (kind, namespace, name), with the few separately installed owners."""
     by_name = {(doc["kind"], doc["metadata"].get("namespace", ""), doc["metadata"]["name"]): doc for doc in resources}
     # Vault and Argo CD are separate Helm releases; these roles are Kubernetes
     # built-ins. The fencing inventory belongs to the explicit validation fixture.
@@ -133,129 +137,186 @@ def resource_wiring(resources):
         if doc["kind"] == "ExternalSecret":
             target = doc["spec"].get("target", {}).get("name", doc["metadata"]["name"])
             by_name[("Secret", doc["metadata"]["namespace"], target)] = doc
+    return by_name
 
-    def reference(kind, namespace, name, owner, key=None, optional=False):
-        target = by_name.get((kind, namespace, name))
-        require(optional or target is not None, f"{owner}: missing {kind} {namespace}/{name}")
-        if target is not None and key and not optional:
-            if target.get("kind") == "ExternalSecret":
-                template = target["spec"].get("target", {}).get("template")
-                keys = set((template or {}).get("data", {}))
-                # ESO's default Replace policy emits template outputs only.
-                # Dynamic template/provider keys cannot be inferred offline.
-                if template and template.get("templateFrom"):
-                    return target
-                if template is None or template.get("mergePolicy", "Replace") == "Merge":
-                    if target["spec"].get("dataFrom"):
-                        return target
-                    keys.update(entry["secretKey"] for entry in target["spec"].get("data", []))
-            else:
-                keys = set(target.get("data", {})) | set(target.get("stringData", {})) | set(target.get("binaryData", {}))
+
+def provided_keys(target):
+    """The keys a Secret, ConfigMap or ExternalSecret provides, or None when they cannot be inferred offline."""
+    if target.get("kind") != "ExternalSecret":
+        return set(target.get("data", {})) | set(target.get("stringData", {})) | set(target.get("binaryData", {}))
+    template = target["spec"].get("target", {}).get("template")
+    keys = set((template or {}).get("data", {}))
+    # ESO's default Replace policy emits template outputs only.
+    # Dynamic template/provider keys cannot be inferred offline.
+    if template and template.get("templateFrom"):
+        return None
+    if template is None or template.get("mergePolicy", "Replace") == "Merge":
+        if target["spec"].get("dataFrom"):
+            return None
+        keys.update(entry["secretKey"] for entry in target["spec"].get("data", []))
+    return keys
+
+
+def resolve_reference(by_name, kind, namespace, name, owner, key=None, optional=False):
+    target = by_name.get((kind, namespace, name))
+    require(optional or target is not None, f"{owner}: missing {kind} {namespace}/{name}")
+    if target is not None and key and not optional:
+        keys = provided_keys(target)
+        if keys is not None:
             require(key in keys, f"{owner}: missing {kind} key {namespace}/{name}:{key}")
-        return target
+    return target
 
+
+def route_references(doc, owner, reference):
+    """Traefik annotations name Middlewares and ServersTransports of the route's own namespace."""
+    namespace = doc["metadata"].get("namespace", "")
+    annotations = doc["metadata"].get("annotations") or {}
+    middlewares = annotations.get("traefik.ingress.kubernetes.io/router.middlewares", "")
+    for middleware in filter(None, middlewares.split(",")):
+        prefix = f"{namespace}-"
+        require(middleware.startswith(prefix) and middleware.endswith(TRAEFIK_CRD),
+                f"{owner}: middleware must belong to the route namespace: {middleware}")
+        reference("Middleware", namespace, middleware[len(prefix):-len(TRAEFIK_CRD)], owner)
+    transport = annotations.get("traefik.ingress.kubernetes.io/service.serverstransport")
+    if transport:
+        prefix = f"{namespace}-"
+        require(transport.startswith(prefix) and transport.endswith(TRAEFIK_CRD),
+                f"{owner}: invalid local ServersTransport: {transport}")
+        reference("ServersTransport", namespace, transport[len(prefix):-len(TRAEFIK_CRD)], owner)
+
+
+def source_references(namespace, source, owner, reference):
+    """A volume or projected source's ConfigMap and Secret, with each key it projects."""
+    for resource, field in (("ConfigMap", "configMap"), ("Secret", "secret")):
+        if field in source:
+            value = source[field]
+            target = value.get("name", value.get("secretName"))
+            for key in [None, *(item["key"] for item in value.get("items", []))]:
+                reference(resource, namespace, target, owner, key, value.get("optional", False))
+
+
+def volume_references(namespace, pod, owner, reference):
+    for volume in pod.get("volumes", []):
+        if "persistentVolumeClaim" in volume:
+            reference("PersistentVolumeClaim", namespace, volume["persistentVolumeClaim"]["claimName"], owner)
+        for source in [volume, *volume.get("projected", {}).get("sources", [])]:
+            source_references(namespace, source, owner, reference)
+
+
+def container_references(namespace, container, volumes, owner, reference):
+    """A container's mounts name pod volumes; its environment names ConfigMaps and Secrets (and their keys)."""
+    for mount in container.get("volumeMounts", []) + container.get("volumeDevices", []):
+        require(mount["name"] in volumes, f"{owner}/{container['name']}: missing volume {mount['name']}")
+    for entry in container.get("env", []):
+        for resource, field in (("ConfigMap", "configMapKeyRef"), ("Secret", "secretKeyRef")):
+            value = entry.get("valueFrom", {}).get(field)
+            if value:
+                reference(resource, namespace, value["name"], owner, value["key"], value.get("optional", False))
+    for entry in container.get("envFrom", []):
+        for resource, field in (("ConfigMap", "configMapRef"), ("Secret", "secretRef")):
+            if field in entry:
+                value = entry[field]
+                reference(resource, namespace, value["name"], owner, optional=value.get("optional", False))
+
+
+def pod_references(doc, spec, owner, reference):
+    """References of a pod template; returns the (namespace, labels, pod, owner) of the pods it creates."""
+    kind, namespace, name = doc["kind"], doc["metadata"].get("namespace", ""), doc["metadata"]["name"]
+    template = spec.get("template", {})
+    if "spec" not in template:
+        return []
+    pod = template["spec"]
+    labels = template.get("metadata", {}).get("labels", {})
+    pods = [(namespace, labels, pod, owner)]
+    if kind == "StatefulSet":
+        reference("Service", namespace, spec["serviceName"], owner)
+        for ordinal in range(spec.get("replicas", 1)):
+            pods.append((namespace, {**labels, "statefulset.kubernetes.io/pod-name": f"{name}-{ordinal}"}, pod, owner))
+    account = pod.get("serviceAccountName", "default")
+    if account != "default":
+        reference("ServiceAccount", namespace, account, owner)
+    for secret in pod.get("imagePullSecrets", []):
+        reference("Secret", namespace, secret["name"], owner)
+    volumes = {volume["name"] for volume in pod.get("volumes", [])}
+    volumes.update(claim["metadata"]["name"] for claim in spec.get("volumeClaimTemplates", []))
+    volume_references(namespace, pod, owner, reference)
+    for container in pod.get("initContainers", []) + pod.get("containers", []):
+        container_references(namespace, container, volumes, owner, reference)
+    return pods
+
+
+def binding_references(doc, owner, reference):
+    """Role bindings name their role and service accounts; admission policy bindings their policy."""
+    kind, namespace = doc["kind"], doc["metadata"].get("namespace", "")
+    if kind in {"RoleBinding", "ClusterRoleBinding"}:
+        role = doc["roleRef"]
+        reference(role["kind"], namespace if role["kind"] == "Role" else "", role["name"], owner)
+        for subject in doc.get("subjects", []):
+            if subject["kind"] == "ServiceAccount":
+                reference("ServiceAccount", subject.get("namespace", namespace), subject["name"], owner)
+    if kind in {"MutatingAdmissionPolicyBinding", "ValidatingAdmissionPolicyBinding"}:
+        reference(kind.removesuffix("Binding"), "", doc.get("spec", {})["policyName"], owner)
+
+
+def service_selection(namespace, spec, owner, pods, by_name):
+    """A Service selects rendered pods, which name every named target port."""
+    selector = spec["selector"]
+    selected = [(pod, workload) for ns, labels, pod, workload in pods if ns == namespace
+                and all(labels.get(key) == value for key, value in selector.items())]
+    # CloudNativePG supplies the primary pod after reconciling its Cluster.
+    cluster = selector.get("cnpg.io/cluster")
+    operator_owned = (("Cluster", namespace, cluster) in by_name
+                      and selector == {"cnpg.io/cluster": cluster, "cnpg.io/instanceRole": "primary"})
+    require(selected or operator_owned, f"{owner}: selector matches no workload: {selector}")
+    for port in spec.get("ports", []):
+        target = port.get("targetPort", port["port"])
+        if isinstance(target, str):
+            for pod, workload in selected:
+                require(any(value.get("name") == target and value.get("protocol", "TCP") == port.get("protocol", "TCP")
+                            for container in pod.get("containers", []) for value in container.get("ports", [])),
+                        f"{owner}: named port {target} missing on {workload}")
+
+
+def ingress_backends(namespace, spec, owner, reference):
+    """An Ingress uses Traefik and names existing Service ports."""
+    require(spec.get("ingressClassName") == "traefik", f"{owner}: unexpected ingress controller")
+    backends = [path["backend"] for rule in spec.get("rules", []) for path in rule.get("http", {}).get("paths", [])]
+    if "defaultBackend" in spec:
+        backends.append(spec["defaultBackend"])
+    for backend in backends:
+        if "service" in backend:
+            service = backend["service"]
+            target = reference("Service", namespace, service["name"], owner)
+            port = service["port"]
+            require(any(value.get("name") == port["name"] if "name" in port else value["port"] == port["number"]
+                        for value in target["spec"].get("ports", [])), f"{owner}: missing Service port {service}")
+
+
+def resource_wiring(resources):
+    """Resolve chart-owned references and the few separately installed owners."""
+    by_name = wiring_index(resources)
+    reference = functools.partial(resolve_reference, by_name)
     pods = []
     for doc in resources:
         kind = doc["kind"]
         namespace = doc["metadata"].get("namespace", "")
         name = doc["metadata"]["name"]
         owner = f"{kind} {namespace}/{name}"
-        annotations = doc["metadata"].get("annotations") or {}
-        middlewares = annotations.get("traefik.ingress.kubernetes.io/router.middlewares", "")
-        for middleware in filter(None, middlewares.split(",")):
-            prefix = f"{namespace}-"
-            require(middleware.startswith(prefix) and middleware.endswith("@kubernetescrd"),
-                    f"{owner}: middleware must belong to the route namespace: {middleware}")
-            reference("Middleware", namespace, middleware[len(prefix):-len("@kubernetescrd")], owner)
-        transport = annotations.get("traefik.ingress.kubernetes.io/service.serverstransport")
-        if transport:
-            prefix = f"{namespace}-"
-            require(transport.startswith(prefix) and transport.endswith("@kubernetescrd"),
-                    f"{owner}: invalid local ServersTransport: {transport}")
-            reference("ServersTransport", namespace, transport[len(prefix):-len("@kubernetescrd")], owner)
+        route_references(doc, owner, reference)
         spec = doc.get("spec", {})
         if kind == "CronJob":
             spec = spec["jobTemplate"]["spec"]
-        template = spec.get("template", {})
-        if "spec" in template:
-            pod = template["spec"]
-            labels = template.get("metadata", {}).get("labels", {})
-            pods.append((namespace, labels, pod, owner))
-            if kind == "StatefulSet":
-                reference("Service", namespace, spec["serviceName"], owner)
-                for ordinal in range(spec.get("replicas", 1)):
-                    pods.append((namespace, {**labels, "statefulset.kubernetes.io/pod-name": f"{name}-{ordinal}"}, pod, owner))
-            account = pod.get("serviceAccountName", "default")
-            if account != "default":
-                reference("ServiceAccount", namespace, account, owner)
-            for secret in pod.get("imagePullSecrets", []):
-                reference("Secret", namespace, secret["name"], owner)
-            volumes = {volume["name"] for volume in pod.get("volumes", [])}
-            volumes.update(claim["metadata"]["name"] for claim in spec.get("volumeClaimTemplates", []))
-            for volume in pod.get("volumes", []):
-                if "persistentVolumeClaim" in volume:
-                    reference("PersistentVolumeClaim", namespace, volume["persistentVolumeClaim"]["claimName"], owner)
-                for source in [volume, *volume.get("projected", {}).get("sources", [])]:
-                    for resource, field in (("ConfigMap", "configMap"), ("Secret", "secret")):
-                        if field in source:
-                            value = source[field]
-                            target = value.get("name", value.get("secretName"))
-                            for key in [None, *(item["key"] for item in value.get("items", []))]:
-                                reference(resource, namespace, target, owner, key, value.get("optional", False))
-            for container in pod.get("initContainers", []) + pod.get("containers", []):
-                for mount in container.get("volumeMounts", []) + container.get("volumeDevices", []):
-                    require(mount["name"] in volumes, f"{owner}/{container['name']}: missing volume {mount['name']}")
-                for entry in container.get("env", []):
-                    for resource, field in (("ConfigMap", "configMapKeyRef"), ("Secret", "secretKeyRef")):
-                        value = entry.get("valueFrom", {}).get(field)
-                        if value:
-                            reference(resource, namespace, value["name"], owner, value["key"], value.get("optional", False))
-                for entry in container.get("envFrom", []):
-                    for resource, field in (("ConfigMap", "configMapRef"), ("Secret", "secretRef")):
-                        if field in entry:
-                            value = entry[field]
-                            reference(resource, namespace, value["name"], owner, optional=value.get("optional", False))
-        if kind in {"RoleBinding", "ClusterRoleBinding"}:
-            role = doc["roleRef"]
-            reference(role["kind"], namespace if role["kind"] == "Role" else "", role["name"], owner)
-            for subject in doc.get("subjects", []):
-                if subject["kind"] == "ServiceAccount":
-                    reference("ServiceAccount", subject.get("namespace", namespace), subject["name"], owner)
-        if kind in {"MutatingAdmissionPolicyBinding", "ValidatingAdmissionPolicyBinding"}:
-            reference(kind.removesuffix("Binding"), "", spec["policyName"], owner)
+        pods += pod_references(doc, spec, owner, reference)
+        binding_references(doc, owner, reference)
 
     for doc in resources:
         kind, namespace, name = doc["kind"], doc["metadata"].get("namespace", ""), doc["metadata"]["name"]
         spec = doc.get("spec", {})
         owner = f"{kind} {namespace}/{name}"
         if kind == "Service" and spec.get("selector"):
-            selector = spec["selector"]
-            selected = [(pod, workload) for ns, labels, pod, workload in pods if ns == namespace
-                        and all(labels.get(key) == value for key, value in selector.items())]
-            # CloudNativePG supplies the primary pod after reconciling its Cluster.
-            cluster = selector.get("cnpg.io/cluster")
-            operator_owned = (("Cluster", namespace, cluster) in by_name
-                              and selector == {"cnpg.io/cluster": cluster, "cnpg.io/instanceRole": "primary"})
-            require(selected or operator_owned, f"{owner}: selector matches no workload: {selector}")
-            for port in spec.get("ports", []):
-                target = port.get("targetPort", port["port"])
-                if isinstance(target, str):
-                    for pod, workload in selected:
-                        require(any(value.get("name") == target and value.get("protocol", "TCP") == port.get("protocol", "TCP")
-                                    for container in pod.get("containers", []) for value in container.get("ports", [])),
-                                f"{owner}: named port {target} missing on {workload}")
+            service_selection(namespace, spec, owner, pods, by_name)
         if kind == "Ingress":
-            require(spec.get("ingressClassName") == "traefik", f"{owner}: unexpected ingress controller")
-            backends = [path["backend"] for rule in spec.get("rules", []) for path in rule.get("http", {}).get("paths", [])]
-            if "defaultBackend" in spec:
-                backends.append(spec["defaultBackend"])
-            for backend in backends:
-                if "service" in backend:
-                    service = backend["service"]
-                    target = reference("Service", namespace, service["name"], owner)
-                    port = service["port"]
-                    require(any(value.get("name") == port["name"] if "name" in port else value["port"] == port["number"]
-                                for value in target["spec"].get("ports", [])), f"{owner}: missing Service port {service}")
+            ingress_backends(namespace, spec, owner, reference)
 
 
 def alert_policy(resources):
@@ -263,9 +324,9 @@ def alert_policy(resources):
     runbooks = ROOT / "docs/guides/alert-runbooks.md"
     anchors = {line[4:].strip().lower() for line in runbooks.read_text().splitlines() if line.startswith("### ")}
     for doc in resources:
-        if doc["kind"] != "ConfigMap" or "rules.yaml" not in doc.get("data", {}):
+        if doc["kind"] != "ConfigMap" or PROMETHEUS_RULES not in doc.get("data", {}):
             continue
-        for group in yaml.safe_load(doc["data"]["rules.yaml"])["groups"]:
+        for group in yaml.safe_load(doc["data"][PROMETHEUS_RULES])["groups"]:
             for rule in group["rules"]:
                 if "alert" not in rule:
                     continue
@@ -320,14 +381,14 @@ def prometheus_config(runtime, stage):
         (stage / name).write_text(content)
     # Only syntax: the referenced rule and credential files exist in the pod, not here.
     run("promtool", "check", "config", "--syntax-only", str(stage / "prometheus.yml"))
-    run("promtool", "check", "rules", str(stage / "rules.yaml"))
+    run("promtool", "check", "rules", str(stage / PROMETHEUS_RULES))
     exceptions = yaml.safe_load((ROOT / "k8s/files/vulnerability-exceptions.yaml").read_text())["exceptions"]
-    recorded = [rule for group in yaml.safe_load(config["rules.yaml"])["groups"] for rule in group["rules"]
+    recorded = [rule for group in yaml.safe_load(config[PROMETHEUS_RULES])["groups"] for rule in group["rules"]
                 if rule.get("record") == "swirl_cloud:vulnerability_exception"]
     require(len(recorded) == len(exceptions), "rendered rules miss vulnerability exceptions")
     for path in sorted((ROOT / "tests/prometheus").glob("*.yaml")):
         test = yaml.safe_load(path.read_text())
-        test["rule_files"] = [str(stage / "rules.yaml")]
+        test["rule_files"] = [str(stage / PROMETHEUS_RULES)]
         (stage / path.name).write_text(yaml.safe_dump(test, sort_keys=False))
         run("promtool", "test", "rules", str(stage / path.name))
 
@@ -344,22 +405,48 @@ def argocd_probe_policy(contract):
                      {kind: {**default, **(settings.get(kind) or {})} for kind in kinds})
 
 
+def helm_layer(base, override):
+    # Helm merges maps across values files, replaces lists and drops nulls.
+    result = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = helm_layer(result[key], value)
+        elif value is None:
+            result.pop(key, None)
+        else:
+            result[key] = value
+    return result
+
+
+def entry_point_middlewares(profile, values, defined):
+    """Every middleware an entry point names is defined in the values' extraObjects."""
+    for entry, port in (values.get("ports") or {}).items():
+        for middleware in ((port or {}).get("http") or {}).get("middlewares") or []:
+            name = re.fullmatch(r"infra-(.+)@kubernetescrd", middleware)
+            require(name and name[1] in defined, f"{profile}: entry point {entry} uses undefined middleware {middleware}")
+
+
+def traefik_profile(profile, values, headers):
+    """One Traefik values profile: probe policy, defined entry-point middlewares and the edge's HTTPS headers."""
+    probe_policy(f"{profile}: traefik", {
+        "livenessProbe": {"timeoutSeconds": 2, "periodSeconds": 10, "failureThreshold": 3, **(values.get("livenessProbe") or {})},
+        "readinessProbe": {"timeoutSeconds": 2, **(values.get("readinessProbe") or {})}})
+    for container in (values.get("deployment") or {}).get("additionalContainers") or []:
+        probe_policy(f"{profile}: {container['name']}", container)
+    defined = {doc["metadata"]["name"]: doc for doc in values.get("extraObjects") or []
+               if doc["kind"] == "Middleware" and doc["metadata"]["namespace"] == "infra"}
+    entry_point_middlewares(profile, values, defined)
+    chain = (((values.get("ports") or {}).get("websecure") or {}).get("http") or {}).get("middlewares") or []
+    require(defined.get("security-headers", {}).get("spec") == {"headers": headers}
+            and [m for m in chain if m.startswith(("infra-forwarded-headers@", "infra-security-headers@"))]
+            == ["infra-forwarded-headers@kubernetescrd", "infra-security-headers@kubernetescrd"],
+            f"{profile}: HTTPS origin headers differ from the Cloudflare edge policy")
+
+
 def ingress_policy(contract):
     """Entry-point middlewares of the separately installed Traefik release and its edge header policy."""
-    def layer(base, override):
-        # Helm merges maps across values files, replaces lists and drops nulls.
-        result = dict(base)
-        for key, value in override.items():
-            if isinstance(value, dict) and isinstance(result.get(key), dict):
-                result[key] = layer(result[key], value)
-            elif value is None:
-                result.pop(key, None)
-            else:
-                result[key] = value
-        return result
-
     # The zone setting configure-cloudflare.sh applies; configure-ingress.sh renders its max-age (0 when disabled).
-    require(re.fullmatch(r"[0-9]+", contract.get("DEFAULT_CLOUDFLARE_HSTS_MAX_AGE", "")), "Invalid default HSTS max-age")
+    require(re.fullmatch(r"\d+", contract.get("DEFAULT_CLOUDFLARE_HSTS_MAX_AGE", ""), re.ASCII), "Invalid default HSTS max-age")
     cloudflare = (ROOT / "scripts/configure-cloudflare.sh").read_text()
     payload = re.search(r"strict_transport_security:\{enabled:\$enabled,max_age:\$max_age,"
                         r"include_subdomains:(\$enabled|true|false),preload:(true|false),nosniff:(true|false)\}", cloudflare)
@@ -373,26 +460,11 @@ def ingress_policy(contract):
     headers = {"stsSeconds": "__HSTS_MAX_AGE__", "stsIncludeSubdomains": payload[1] != "false",
                "stsPreload": payload[2] == "true", "contentTypeNosniff": payload[3] == "true"}
     base = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text())
-    ha = layer(base, yaml.safe_load((ROOT / "config/traefik-ha-values.yaml").read_text()))
+    ha = helm_layer(base, yaml.safe_load((ROOT / "config/traefik-ha-values.yaml").read_text()))
     for profile, values in (("config/traefik-values.yaml", base), ("config/traefik-ha-values.yaml layered", ha)):
         # Traefik chart 42.4.1 probe defaults (timeouts of 2 seconds) apply where the values set none.
         require(contract["DEFAULT_TRAEFIK_CHART_VERSION"] == "42.4.1", "Traefik chart changed: recheck its probe defaults here")
-        probe_policy(f"{profile}: traefik", {
-            "livenessProbe": {"timeoutSeconds": 2, "periodSeconds": 10, "failureThreshold": 3, **(values.get("livenessProbe") or {})},
-            "readinessProbe": {"timeoutSeconds": 2, **(values.get("readinessProbe") or {})}})
-        for container in (values.get("deployment") or {}).get("additionalContainers") or []:
-            probe_policy(f"{profile}: {container['name']}", container)
-        defined = {doc["metadata"]["name"]: doc for doc in values.get("extraObjects") or []
-                   if doc["kind"] == "Middleware" and doc["metadata"]["namespace"] == "infra"}
-        for entry, port in (values.get("ports") or {}).items():
-            for middleware in ((port or {}).get("http") or {}).get("middlewares") or []:
-                name = re.fullmatch(r"infra-(.+)@kubernetescrd", middleware)
-                require(name and name[1] in defined, f"{profile}: entry point {entry} uses undefined middleware {middleware}")
-        chain = (((values.get("ports") or {}).get("websecure") or {}).get("http") or {}).get("middlewares") or []
-        require(defined.get("security-headers", {}).get("spec") == {"headers": headers}
-                and [m for m in chain if m.startswith(("infra-forwarded-headers@", "infra-security-headers@"))]
-                == ["infra-forwarded-headers@kubernetescrd", "infra-security-headers@kubernetescrd"],
-                f"{profile}: HTTPS origin headers differ from the Cloudflare edge policy")
+        traefik_profile(profile, values, headers)
 
 
 def portal_translation():
@@ -519,11 +591,11 @@ def soc_forwarding(runtime, label, host):
     output = outputs[0]
     require(output["host"] == host and output["mode"] == "tls" and output["tls.verify"] == "On"
             and output["tls.verify_hostname"] == "On", f"{label}: the SOC output must verify the peer {host} over TLS")
-    files = [keys["script"] for kind, keys in sections if kind == "FILTER" and keys["name"] == "lua"] + [output.get("tls.ca_file")]
+    files = [keys["script"] for kind, keys in sections if kind == "FILTER" and keys["name"] == "lua"] + [output.get(SYSLOG_CA_FILE)]
     for path in filter(None, files):
         require(mounts.get(path) in config, f"{label}: {path} is not mounted from the Fluent Bit ConfigMap")
-    if output.get("tls.ca_file"):
-        require("-----BEGIN CERTIFICATE-----" in config[mounts[output["tls.ca_file"]]], f"{label}: the SOC CA is not a certificate")
+    if output.get(SYSLOG_CA_FILE):
+        require("-----BEGIN CERTIFICATE-----" in config[mounts[output[SYSLOG_CA_FILE]]], f"{label}: the SOC CA is not a certificate")
     luajit = subprocess.run(["sh", "-c", "command -v luajit"], capture_output=True, text=True).stdout.strip()
     if luajit:
         with tempfile.NamedTemporaryFile("w", suffix=".lua") as script:

@@ -56,6 +56,26 @@ def soc_forwarding(content, root, settings):
     return content.replace("            # swirl-cloud:soc-forwarding-mounts\n", mounts + "\n")
 
 
+def render_file(root, path, settings, pattern, replacements):
+    """Fill one staged file's placeholders; text files outside chart templates only."""
+    if not path.is_file() or path.suffix == ".tgz" or "templates" in path.relative_to(root).parts:
+        return
+    try:
+        source = path.read_text()
+    except UnicodeDecodeError:
+        return
+    if path == root / "k8s/platform/logging-agent.yaml" and settings["SOC_SYSLOG_HOST"]:
+        source = soc_forwarding(source, root, settings)
+    content = pattern.sub(lambda match: replacements[match[0]], source)
+    if path.relative_to(root).as_posix() in PORTAL_FILES and settings["PORTAL_LANGUAGE"] == "fr":
+        content = portal_in_french(content, root)
+    # configure-ingress.sh resolves the origin HSTS max-age from the edge inputs.
+    unresolved = set(re.findall(r"__[A-Z][A-Z0-9_]+__", content)) - {"__RUNNER_TOKEN__", "__HSTS_MAX_AGE__"}
+    if unresolved:
+        raise ValueError(f"Unresolved placeholders in {path}: {sorted(set(unresolved))}")
+    path.write_text(content)
+
+
 def render(root):
     settings = {key: os.environ[key] for key in identity.FIELDS}
     replacements = {"__" + key + "__": value for key, value in settings.items()}
@@ -72,22 +92,7 @@ def render(root):
     pattern = re.compile("|".join(map(re.escape, replacements)))
     for base in (root / "k8s", root / "config"):
         for path in base.rglob("*"):
-            if not path.is_file() or path.suffix == ".tgz" or "templates" in path.relative_to(root).parts:
-                continue
-            try:
-                source = path.read_text()
-            except UnicodeDecodeError:
-                continue
-            if path == root / "k8s/platform/logging-agent.yaml" and settings["SOC_SYSLOG_HOST"]:
-                source = soc_forwarding(source, root, settings)
-            content = pattern.sub(lambda match: replacements[match[0]], source)
-            if path.relative_to(root).as_posix() in PORTAL_FILES and settings["PORTAL_LANGUAGE"] == "fr":
-                content = portal_in_french(content, root)
-            # configure-ingress.sh resolves the origin HSTS max-age from the edge inputs.
-            unresolved = set(re.findall(r"__[A-Z][A-Z0-9_]+__", content)) - {"__RUNNER_TOKEN__", "__HSTS_MAX_AGE__"}
-            if unresolved:
-                raise ValueError(f"Unresolved placeholders in {path}: {sorted(set(unresolved))}")
-            path.write_text(content)
+            render_file(root, path, settings, pattern, replacements)
     values_path = root / "k8s/values.yaml"
     values = yaml.safe_load(values_path.read_text())
     values.update({identity.FIELDS[key]: value for key, value in settings.items()})

@@ -64,8 +64,8 @@ class Policy(unittest.TestCase):
         self.assertEqual((rule["apiGroups"], rule["resources"], sorted(rule["operations"])),
                          (["external-secrets.io"], ["externalsecrets"], ["CREATE", "UPDATE"]))
         # Whoever writes it, Argo CD included: the one condition skips only deletions.
-        self.assertEqual([{"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}],
-                         POLICY["spec"]["matchConditions"])
+        self.assertEqual(POLICY["spec"]["matchConditions"],
+                         [{"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}])
         store = find("ClusterSecretStore", "vault-backend")
         self.assertIn("apps", store["spec"]["conditions"][0]["namespaces"])
 

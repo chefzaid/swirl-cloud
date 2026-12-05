@@ -293,12 +293,12 @@ elif "statefulset" in args and {bool(statefulset_id)!r}:
             if not any(Path(folder, "kubectl").exists() for folder in ("/usr/bin", "/bin")):
                 fresh = self.new_id(directory, present=False)
                 self.assertRegex(fresh, r"^[A-Za-z0-9_-]{22}$")
-                self.assertNotEqual(CLUSTER_ID, fresh)
+                self.assertNotEqual(fresh, CLUSTER_ID)
                 self.assertNotEqual(fresh, self.new_id(directory, present=False))
             self.assertRegex(self.new_id(directory, claims="persistentvolumeclaim/other-data"), r"^[A-Za-z0-9_-]{22}$")
             for claims in ("persistentvolumeclaim/kafka-data-kafka-0", "persistentvolumeclaim/controller-data-kafka-controller-0"):
-                self.assertEqual("", self.new_id(directory, claims=claims), claims)  # Empty: the legacy default applies.
-            self.assertEqual("", self.new_id(directory, fail="Unable to connect to the server"))
+                self.assertEqual(self.new_id(directory, claims=claims), "", claims)  # Empty: the legacy default applies.
+            self.assertEqual(self.new_id(directory, fail="Unable to connect to the server"), "")
             self.assertRegex(self.new_id(directory, fail="The connection to the server localhost:8080 was refused"),
                              r"^[A-Za-z0-9_-]{22}$")
 
@@ -309,7 +309,7 @@ elif "statefulset" in args and {bool(statefulset_id)!r}:
         with tempfile.TemporaryDirectory() as directory:
             self.kubectl(Path(directory), statefulset_id="AAAAAAAAAAAAAAAAAAAAAA")
             with patch.dict(os.environ, {"PATH": f"{directory}:{os.environ['PATH']}", "PLATFORM_DOMAIN": ""}):
-                self.assertEqual("AAAAAAAAAAAAAAAAAAAAAA", identity.discover()["KAFKA_CLUSTER_ID"])
+                self.assertEqual(identity.discover()["KAFKA_CLUSTER_ID"], "AAAAAAAAAAAAAAAAAAAAAA")
 
     def test_chart_renders_the_recorded_id_and_rejects_a_malformed_one(self):
         base = ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--set", "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example"]
@@ -317,11 +317,11 @@ elif "statefulset" in args and {bool(statefulset_id)!r}:
             docs = [d for d in yaml.safe_load_all(subprocess.check_output(base + ["--set-string", f"kafkaClusterId={value}"])) if d]
             ids = {env["value"] for d in docs if d["kind"] == "StatefulSet" and d["metadata"]["name"] in {"kafka", "kafka-controller"}
                    for env in d["spec"]["template"]["spec"]["containers"][0]["env"] if env["name"] == "CLUSTER_ID"}
-            self.assertEqual({expected}, ids)
+            self.assertEqual(ids, {expected})
             [record] = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "swirl-cloud-identity"]
-            self.assertEqual(expected, record["data"]["KAFKA_CLUSTER_ID"])
+            self.assertEqual(record["data"]["KAFKA_CLUSTER_ID"], expected)
         result = subprocess.run(base + ["--set-string", "kafkaClusterId=short"], capture_output=True, text=True)
-        self.assertNotEqual(0, result.returncode)
+        self.assertNotEqual(result.returncode, 0)
         self.assertIn("kafkaClusterId must be a 22-character Kafka cluster ID", result.stderr)
 
 

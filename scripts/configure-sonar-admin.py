@@ -53,7 +53,7 @@ class Sonar:
                 return json.loads(body) if body else {}
         except urllib.error.HTTPError as error:
             raise SonarError(f"SonarQube {method} {path}: HTTP {error.code}") from None
-        except (urllib.error.URLError, OSError) as error:
+        except OSError as error:
             raise SonarError(f"SonarQube {method} {path}: {error}") from None
 
     def login(self, authorization):

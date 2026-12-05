@@ -70,7 +70,7 @@ class HTTPS:
             context = ssl.create_default_context(cafile=str(ca_file))
             self.opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), NoRedirect())
-        except (OSError, ssl.SSLError):
+        except OSError:
             raise Refusal('Cannot load the required HTTPS CA certificate') from None
 
     def request(self, method, url, body=None, content_type='application/json'):
@@ -89,7 +89,7 @@ class HTTPS:
                 return json.loads(payload) if payload else {}
         except urllib.error.HTTPError as error:
             raise Refusal(f'HTTPS request failed with status {error.code}') from None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (OSError, ValueError):
             raise Refusal('HTTPS request failed or returned invalid JSON') from None
 
 

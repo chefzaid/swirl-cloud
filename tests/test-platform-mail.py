@@ -187,8 +187,9 @@ class PlatformMail(unittest.TestCase):
                              ("from_name", "line\nbreak"), ("from_name", "back\\slash"),
                              ("alert_to", 'ops"@example.com'), ("alert_to", "ops@example.com\nx"),
                              ("alert_to", ",".join(f"o{n}@example.com" for n in range(11)))):
+            options = SimpleNamespace(**{**good, field: value})
             with self.subTest(field=field, value=value), self.assertRaises(mail.ServiceError):
-                mail.settings_from(SimpleNamespace(**{**good, field: value}), identity, "")
+                mail.settings_from(options, identity, "")
 
     def test_alertmanager_configuration_renders_for_mail_on_and_off(self):
         """Render the ExternalSecret template with Helm's Go-template engine (as External Secrets does)."""

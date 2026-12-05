@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 import uuid
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -30,11 +30,13 @@ from lib.onboarding_services import ServiceError, Services
 
 WORKER_NAME = "platform-outage-watch"
 WORKER_SOURCE = Path(__file__).resolve().parent / "lib" / "outage_watch_worker.js"
+WORKER_MODULE = "worker.js"
 COMPATIBILITY_DATE = "2026-10-01"
 SCHEDULE = "*/5 * * * *"
 WATCHED_NAMESPACES = {"apps", "corp", "infra"}
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 API = "https://api.cloudflare.com/client/v4"
+RETRY, MISSING = object(), object()
 
 
 def kubectl(*args):
@@ -47,28 +49,36 @@ def kubectl(*args):
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
+def call_once(request, missing, last):
+    """Cloudflare's answer, MISSING for a 404 the caller allows, or RETRY."""
+    # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
+    try:
+        with urlopen(request, timeout=60) as response:
+            return json.loads(response.read())
+    except HTTPError as error:
+        if missing and error.code == 404:
+            return MISSING
+        try:
+            result = json.loads(error.read())
+        except ValueError:
+            result = {}
+        return result if error.code < 500 or last else RETRY
+    except (OSError, ValueError):
+        if last:
+            raise ServiceError("Cloudflare could not be reached") from None
+        return RETRY
+
+
 def cloudflare(token, method, path, body=None, content_type="application/json", missing=False, attempts=3):
     data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
     request = Request(API + path, data=data, method=method,
                       headers={"Authorization": "Bearer " + token, "Content-Type": content_type})
     for attempt in range(1, attempts + 1):
-        # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
-        try:
-            with urlopen(request, timeout=60) as response:
-                result = json.loads(response.read())
+        result = call_once(request, missing, attempt == attempts)
+        if result is MISSING:
+            return None
+        if result is not RETRY:
             break
-        except HTTPError as error:
-            if missing and error.code == 404:
-                return None
-            try:
-                result = json.loads(error.read())
-            except ValueError:
-                result = {}
-            if error.code < 500 or attempt == attempts:
-                break
-        except (URLError, OSError, ValueError):
-            if attempt == attempts:
-                raise ServiceError("Cloudflare could not be reached") from None
         time.sleep(2 * attempt)
     if not result.get("success"):
         codes = ", ".join(str(item.get("code")) for item in result.get("errors", []))
@@ -130,14 +140,14 @@ def ensure_workers_subdomain(token, account, slug):
 
 def deploy(token, account, worker_bindings):
     settings = cloudflare(token, "GET", f"/accounts/{account}/workers/scripts/{WORKER_NAME}/settings", missing=True)
-    metadata = {"main_module": "worker.js", "compatibility_date": COMPATIBILITY_DATE, "bindings": worker_bindings}
+    metadata = {"main_module": WORKER_MODULE, "compatibility_date": COMPATIBILITY_DATE, "bindings": worker_bindings}
     # The Durable Object class is created once; later uploads keep its storage.
     if not any(binding.get("type") == "durable_object_namespace" and binding.get("name") == "WATCH"
                for binding in (settings or {}).get("bindings", [])):
         metadata["migrations"] = {"new_tag": "v1", "new_sqlite_classes": ["Watch"]}
     boundary = uuid.uuid4().hex
     parts = [("metadata", "metadata.json", "application/json", json.dumps(metadata).encode()),
-             ("worker.js", "worker.js", "application/javascript+module", WORKER_SOURCE.read_bytes())]
+             (WORKER_MODULE, WORKER_MODULE, "application/javascript+module", WORKER_SOURCE.read_bytes())]
     body = b"".join(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
         f"Content-Type: {kind}\r\n\r\n".encode() + content + b"\r\n" for name, filename, kind, content in parts

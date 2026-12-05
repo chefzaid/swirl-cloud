@@ -77,11 +77,13 @@ class Transit(unittest.TestCase):
         self.assertEqual(["apps-uat"], vault.written("/v1/auth/kubernetes-uat/role/shop-transit")[-1]["bound_service_account_namespaces"])
 
     def test_refusals(self):
+        vault = FakeVault(mounts={"transit/": {"type": "kv"}})
         with self.assertRaisesRegex(data.ServiceError, "not a transit engine"):
-            self.provision(FakeVault(mounts={"transit/": {"type": "kv"}}))
+            self.provision(vault)
         for account, namespace in (("Shop", "apps"), ("", "apps"), ("shop", "apps/../infra"), ("shop", None)):
+            vault = FakeVault()
             with self.subTest(account=account, namespace=namespace), self.assertRaises(data.ServiceError):
-                self.provision(FakeVault(), account=account, namespace=namespace)
+                self.provision(vault, account=account, namespace=namespace)
 
 
 class Contract(unittest.TestCase):

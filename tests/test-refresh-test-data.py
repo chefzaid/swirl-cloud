@@ -84,7 +84,7 @@ class Sql(unittest.TestCase):
                     refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
             (root / "infra/argocd/uat.yaml").write_text("metadata: {name: shop-uat}\n")
             # Its own checkout passes this check and stops later, at the missing inventory "x".
-            with self.assertRaises(BaseException) as raised:
+            with self.assertRaises(ValueError) as raised:
                 refresh.main(["--config", "x", "--application", "shop", "--repository", directory])
             self.assertNotIn("does not publish", str(raised.exception))
 

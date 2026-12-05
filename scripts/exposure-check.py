@@ -42,17 +42,12 @@ GATES = re.compile(r"infra-platform-sso@|infra-platform-access-[a-z0-9-]+@|corp-
 SIGN_IN = re.compile(r"/oauth2/(start|sign_in)|/auth/realms/|/protocol/openid-connect/auth|\.cloudflareaccess\.com/")
 
 
-async def open_port(address, port, timeout):
-    try:
-        _, writer = await asyncio.wait_for(asyncio.open_connection(address, port), timeout)
-    except (OSError, asyncio.TimeoutError):
-        return None
+async def close(writer):
     writer.close()
     try:
         await writer.wait_closed()
     except OSError:
         pass
-    return port
 
 
 async def scan(address, ports, timeout=2.0, concurrency=400):
@@ -61,7 +56,14 @@ async def scan(address, ports, timeout=2.0, concurrency=400):
 
     async def one(port):
         async with limit:
-            return await open_port(address, port, timeout)
+            # The timeout bounds each connection attempt, not the close.
+            try:
+                async with asyncio.timeout(timeout):
+                    _, writer = await asyncio.open_connection(address, port)
+            except (OSError, asyncio.TimeoutError):
+                return None
+            await close(writer)
+            return port
     return sorted(port for port in await asyncio.gather(*(one(port) for port in ports)) if port)
 
 
@@ -92,7 +94,7 @@ def fetch(url, timeout=15):
         return error.code, error.headers.get("Location", ""), error.read(4096).decode("utf-8", "replace")
 
 
-def gate_answer(status, location, body):
+def gate_answer(status, location):
     """Whether an answer is the sign-in gate (a redirect to sign-in, or a refusal), not the tool itself."""
     if status in (301, 302, 303, 307, 308):
         return bool(SIGN_IN.search(location))
@@ -155,11 +157,11 @@ def check(args, fetcher=fetch, scanner=None, records=None):
             result["findings"].append(f"{address}: TCP {port} accepts connections from outside (allowed: {sorted(allowed)})")
     for host in gated_hosts(args.domain):
         try:
-            status, location, body = fetcher(f"https://{host}/")
-        except (OSError, ssl.SSLError) as error:
+            status, location, _ = fetcher(f"https://{host}/")
+        except OSError as error:
             result["gated_hosts"][host] = f"no answer ({error.__class__.__name__})"
             continue
-        gated = gate_answer(status, location, body)
+        gated = gate_answer(status, location)
         result["gated_hosts"][host] = f"HTTP {status}" + (" (sign-in gate)" if gated else "")
         if not gated:
             result["findings"].append(f"https://{host}/ answered HTTP {status} without the sign-in gate")
@@ -175,11 +177,17 @@ def check(args, fetcher=fetch, scanner=None, records=None):
     return result
 
 
+def dnssec_text(validated):
+    if validated:
+        return "validates"
+    return "does not validate" if validated is False else "not checked"
+
+
 def markdown(result):
     lines = [f"# Exposure check of {result['domain']}", "", f"Run {result['time']} from outside the platform.", ""]
     lines += [f"- {address}: open TCP ports {', '.join(map(str, ports)) or 'none'}" for address, ports in result["addresses"].items()]
     lines += [f"- https://{host}/: {answer}" for host, answer in result["gated_hosts"].items()]
-    lines.append(f"- DNSSEC: {'validates' if result['dnssec'] else 'does not validate' if result['dnssec'] is False else 'not checked'}")
+    lines.append(f"- DNSSEC: {dnssec_text(result['dnssec'])}")
     lines += ["", "## Differences", ""] + ([f"- {finding}" for finding in result["findings"]] or ["None."])
     return "\n".join(lines) + "\n"
 

@@ -30,6 +30,38 @@ def application_values():
     return app.get("spec", {}).get("source", {}).get("helm", {}).get("valuesObject", {})
 
 
+def merge(target, source):
+    for key, value in source.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            merge(target[key], value)
+        else:
+            target[key] = copy.deepcopy(value)
+
+
+def redis_auth_profile(previous, supplied):
+    """The managed Redis authentication fragment; credentials are never Helm inputs."""
+    redis = copy.deepcopy(previous.get("redis-ha", {}))
+    if not isinstance(redis, dict) or not isinstance(supplied.get("redis-ha", {}), dict):
+        raise ValueError("Redis authentication settings must be a mapping")
+    merge(redis, supplied.get("redis-ha", {}))
+    redis_config = redis.get("redis", {})
+    if not isinstance(redis_config, dict) or not isinstance(redis_config.get("config", {}), dict):
+        raise ValueError("Redis authentication configuration must be a mapping")
+    if (redis.get("auth") is not True or redis.get("existingSecret") != "application-redis-auth" or
+            redis.get("authKey") != "auth" or redis_config.get("config", {}).get("aclfile") != "/etc/redis-acl/users.acl"):
+        raise ValueError("Preserve the complete authenticated Redis profile from config/application-data-values.yaml")
+    mounts = redis_config.get("extraVolumeMounts", [])
+    volumes = redis.get("extraVolumes", [])
+    if not isinstance(mounts, list) or not isinstance(volumes, list):
+        raise ValueError("Redis ACL volumes and mounts must be lists")
+    if ({"name": "application-redis-acl", "mountPath": "/etc/redis-acl", "readOnly": True} not in mounts or
+            {"name": "application-redis-acl", "secret": {"secretName": "application-redis-auth"}} not in volumes):
+        raise ValueError("The authenticated Redis ACL volume and mount must be preserved")
+    return {"auth": True, "existingSecret": "application-redis-auth", "authKey": "auth",
+            "redis": {"config": {"aclfile": redis_config["config"]["aclfile"]}, "extraVolumeMounts": mounts},
+            "extraVolumes": volumes}
+
+
 def shared_data_profile(previous, supplied):
     previous_data = previous.get("applicationData", {})
     if not isinstance(previous_data, dict):
@@ -50,34 +82,37 @@ def shared_data_profile(previous, supplied):
     brokers = selected.get("kafkaBrokers")
     if not isinstance(brokers, list) or len(brokers) not in (1, 3):
         raise ValueError("Shared application access requires one or three private Kafka broker endpoints")
-    # Keep only the managed auth fragment; credentials are never Helm inputs.
-    redis = copy.deepcopy(previous.get("redis-ha", {}))
-    def merge(target, source):
-        for key, value in source.items():
-            if isinstance(value, dict) and isinstance(target.get(key), dict):
-                merge(target[key], value)
-            else:
-                target[key] = copy.deepcopy(value)
-    if not isinstance(redis, dict) or not isinstance(supplied.get("redis-ha", {}), dict):
-        raise ValueError("Redis authentication settings must be a mapping")
-    merge(redis, supplied.get("redis-ha", {}))
-    redis_config = redis.get("redis", {})
-    if not isinstance(redis_config, dict) or not isinstance(redis_config.get("config", {}), dict):
-        raise ValueError("Redis authentication configuration must be a mapping")
-    if (redis.get("auth") is not True or redis.get("existingSecret") != "application-redis-auth" or
-            redis.get("authKey") != "auth" or redis_config.get("config", {}).get("aclfile") != "/etc/redis-acl/users.acl"):
-        raise ValueError("Preserve the complete authenticated Redis profile from config/application-data-values.yaml")
-    mounts = redis_config.get("extraVolumeMounts", [])
-    volumes = redis.get("extraVolumes", [])
-    if not isinstance(mounts, list) or not isinstance(volumes, list):
-        raise ValueError("Redis ACL volumes and mounts must be lists")
-    if ({"name": "application-redis-acl", "mountPath": "/etc/redis-acl", "readOnly": True} not in mounts or
-            {"name": "application-redis-acl", "secret": {"secretName": "application-redis-auth"}} not in volumes):
-        raise ValueError("The authenticated Redis ACL volume and mount must be preserved")
-    return {"applicationData": selected, "redis-ha": {
-        "auth": True, "existingSecret": "application-redis-auth", "authKey": "auth",
-        "redis": {"config": {"aclfile": redis_config["config"]["aclfile"]}, "extraVolumeMounts": mounts},
-        "extraVolumes": volumes}}
+    return {"applicationData": selected, "redis-ha": redis_auth_profile(previous, supplied)}
+
+
+def cutover_profiles(profile, supplied, postgres, kafka):
+    """Add the verified PostgreSQL and Kafka HA cutover records to the profile."""
+    for label, key, record in (("PostgreSQL", "postgresHa", postgres),
+                               ("Kafka", "kafkaHa", kafka or {})):
+        phase = record.get("phase", "")
+        if phase and phase != "active":
+            raise ValueError(f"{label} HA migration is unfinished; finish or abort it before running the installer")
+        if phase == "active":
+            profile[key] = json.loads(record[key])
+        if key in supplied and supplied[key] != profile.get(key):
+            raise ValueError(f"The supplied {label} profile differs from the verified cutover record")
+
+
+def check_ha_ready(profile):
+    if not (profile.get("postgresHa", {}).get("enabled") and profile.get("postgresHa", {}).get("active")):
+        raise ValueError("Complete the PostgreSQL HA prepare/migrate (or fresh)/cutover workflow first; see docs/guides/high-availability.md")
+    if not (profile.get("kafkaHa", {}).get("enabled") is True and
+            profile["kafkaHa"].get("phase") == "active" and
+            not profile["kafkaHa"].get("bootstrap", False)):
+        raise ValueError("Complete the Kafka HA migration and verification first; see docs/guides/kafka-ha.md")
+
+
+def check_node_fencing(fencing):
+    if not isinstance(fencing, dict) or type(fencing.get("enabled")) is not bool:
+        raise ValueError("nodeFencing.enabled must be a boolean")
+    if fencing["enabled"] and (not fencing.get("inventorySecret") or
+                               not fencing.get("nodeNames")):
+        raise ValueError("Enabled node fencing requires inventorySecret and explicit nodeNames")
 
 
 def resolve(topology, postgres, requested, supplied=None, kafka=None, previous=None):
@@ -92,28 +127,12 @@ def resolve(topology, postgres, requested, supplied=None, kafka=None, previous=N
     if not isinstance(supplied, dict):
         raise ValueError("PLATFORM_HA_VALUES_FILE must contain a mapping")
     profile.update(shared_data_profile(previous or {}, supplied))
-    for label, key, record in (("PostgreSQL", "postgresHa", postgres),
-                               ("Kafka", "kafkaHa", kafka or {})):
-        phase = record.get("phase", "")
-        if phase and phase != "active":
-            raise ValueError(f"{label} HA migration is unfinished; finish or abort it before running the installer")
-        if phase == "active":
-            profile[key] = json.loads(record[key])
-        if key in supplied and supplied[key] != profile.get(key):
-            raise ValueError(f"The supplied {label} profile differs from the verified cutover record")
-    if mode == "true" and not (profile.get("postgresHa", {}).get("enabled") and profile.get("postgresHa", {}).get("active")):
-        raise ValueError("Complete the PostgreSQL HA prepare/migrate (or fresh)/cutover workflow first; see docs/guides/high-availability.md")
-    if mode == "true" and not (profile.get("kafkaHa", {}).get("enabled") is True and
-                               profile["kafkaHa"].get("phase") == "active" and
-                               not profile["kafkaHa"].get("bootstrap", False)):
-        raise ValueError("Complete the Kafka HA migration and verification first; see docs/guides/kafka-ha.md")
+    cutover_profiles(profile, supplied, postgres, kafka)
+    if mode == "true":
+        check_ha_ready(profile)
     fencing = supplied.get("nodeFencing", (previous or {}).get("nodeFencing"))
     if fencing is not None:
-        if not isinstance(fencing, dict) or type(fencing.get("enabled")) is not bool:
-            raise ValueError("nodeFencing.enabled must be a boolean")
-        if fencing["enabled"] and (not fencing.get("inventorySecret") or
-                                   not fencing.get("nodeNames")):
-            raise ValueError("Enabled node fencing requires inventorySecret and explicit nodeNames")
+        check_node_fencing(fencing)
         profile["nodeFencing"] = fencing
     return profile
 

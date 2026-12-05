@@ -137,10 +137,10 @@ class Checkpoint(unittest.TestCase):
                 mock.patch.object(checkpoint.subprocess, "Popen", FakeDump):
             dump = checkpoint.database_dump(Path(name) / "dumps", "cp-20261124-100000")
             path = Path(dump["path"])
-            self.assertEqual("cp-20261124-100000-postgresql.sql.gz", path.name)
-            self.assertEqual("0o600", oct(path.stat().st_mode & 0o777))
-            self.assertEqual(b"CREATE ROLE admin;\n", gzip.decompress(path.read_bytes()))
-            self.assertEqual(64, len(dump["sha256"]))
+            self.assertEqual(path.name, "cp-20261124-100000-postgresql.sql.gz")
+            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+            self.assertEqual(gzip.decompress(path.read_bytes()), b"CREATE ROLE admin;\n")
+            self.assertEqual(len(dump["sha256"]), 64)
 
 
 if __name__ == "__main__":

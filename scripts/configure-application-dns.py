@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from deployment_environments import load_inventory, environment_context, application_hostname, uses_central_tls, InventoryError
 from onboarding_services import HTTP, ServiceError
 
+CERTIFICATE_FILE, KEY_FILE = "tls.crt", "tls.key"
+
 
 def run(arguments, *, data=None):
     result = subprocess.run(arguments, input=data, text=True, capture_output=True, timeout=60)
@@ -50,7 +52,7 @@ def edge_ready(api, zone_id, hostname):
 
 
 def certificate_valid(directory, domain):
-    cert, key = directory / "tls.crt", directory / "tls.key"
+    cert, key = directory / CERTIFICATE_FILE, directory / KEY_FILE
     try:
         run(["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "2592000"])
         for name in (domain, "probe." + domain):
@@ -92,6 +94,98 @@ def verify_hostname_owner(platform_kube, target, hostname, application):
                                "use its exact --application-name for a same-application cutover, or migrate ownership explicitly")
 
 
+def verify_target(args, target, kube, platform_kube):
+    """The target kubeconfig reaches the registered cluster with verified TLS, in the environment's namespace."""
+    config = json.loads(run([*kube, "config", "view", "--minify", "-o", "json"]))
+    actual = config["clusters"][0]["cluster"]
+    expected_server = target["server"]
+    if target.get("mode", "remote") == "local":
+        platform = json.loads(run([*platform_kube, "config", "view", "--minify", "-o", "json"]))["clusters"][0]["cluster"]
+        if platform.get("insecure-skip-tls-verify"):
+            raise ServiceError("The local platform kubeconfig must verify TLS")
+        expected_server = platform["server"].rstrip("/")
+    if actual.get("server", "").rstrip("/") != expected_server or actual.get("insecure-skip-tls-verify"):
+        raise ServiceError("Target kubeconfig does not match the selected registered cluster with verified TLS")
+    namespace = json.loads(run([*kube, "get", "namespace", target["namespace"], "-o", "json"]))
+    if namespace.get("metadata", {}).get("labels", {}).get("swirl-cloud.io/application-environment") != args.environment:
+        raise ServiceError("Target namespace does not belong to the selected application environment")
+
+
+def certificate_store(target, kube, platform_kube):
+    """The kubectl command and namespace that hold the application's origin certificate Secret."""
+    certificate_kube, certificate_namespace = kube, target["namespace"]
+    if uses_central_tls(target):
+        # A branch workload must never receive the shared platform wildcard key.
+        # Only this trusted operator context can access the ingress certificate.
+        certificate_kube, certificate_namespace = platform_kube, "infra"
+        tls_store = json.loads(run([*platform_kube, "get", "tlsstore", "default", "-n", "infra", "-o", "json"]))
+        if tls_store.get("spec", {}).get("defaultCertificate", {}).get("secretName") != target["tlsSecretName"]:
+            raise ServiceError("The central Traefik default certificate does not match the registered TLS Secret")
+    return certificate_kube, certificate_namespace
+
+
+def parent_zone(api, domain):
+    zones = cf(api, "GET", "/zones?" + urlencode({"name": domain, "status": "active"}))["result"]
+    if len(zones) != 1:
+        raise ServiceError("Cloudflare token must expose exactly one active parent zone")
+    return quote(zones[0]["id"], safe="")
+
+
+def record_type(address):
+    try:
+        return "AAAA" if ipaddress.ip_address(address).version == 6 else "A"
+    except ValueError:
+        return "CNAME"
+
+
+def refuse_foreign_records(addresses, address, owner):
+    if len(addresses) > 1 or any(item.get("comment") not in (None, "", owner) or
+                                  item.get("content") != address for item in addresses):
+        raise ServiceError("Existing DNS points elsewhere or has another owner; migrate that record explicitly before onboarding")
+
+
+def reconcile_certificate(args, api, target, certificate_kube, certificate_namespace, hostname):
+    """Keep a valid origin certificate or issue one; False when --check stops after its prerequisites."""
+    with tempfile.TemporaryDirectory(prefix="application-origin-") as temporary:
+        directory = Path(temporary)
+        secret = json.loads(run([*certificate_kube, "get", "secret", target["tlsSecretName"], "-n", certificate_namespace,
+                                 "--ignore-not-found", "-o", "json"]) or "{}")
+        for key in (CERTIFICATE_FILE, KEY_FILE):
+            path = directory / key
+            path.write_bytes(base64.b64decode(secret.get("data", {}).get(key, "")))
+            path.chmod(0o600)
+        valid = certificate_valid(directory, target["domain"])
+        if not valid and secret and secret.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/managed-by") != "swirl-cloud":
+            raise ServiceError("The externally managed origin certificate is invalid or expires within 30 days; renew it explicitly before onboarding")
+        if args.check:
+            print(f"[READY] Cloudflare prerequisites for {hostname}")
+            return False
+        if not valid:
+            run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(directory / KEY_FILE)])
+            csr = run(["openssl", "req", "-new", "-key", str(directory / KEY_FILE), "-subj", "/CN=*." + target["domain"]])
+            issued = cf(api, "POST", "/certificates", {"hostnames": [target["domain"], "*." + target["domain"]],
+                "requested_validity": 365, "request_type": "origin-rsa", "csr": csr})["result"]
+            (directory / CERTIFICATE_FILE).write_text(issued["certificate"])
+            if not certificate_valid(directory, target["domain"]):
+                raise ServiceError("Cloudflare returned an invalid origin certificate")
+            resource = {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": {
+                "name": target["tlsSecretName"], "namespace": certificate_namespace, "labels": {"app.kubernetes.io/managed-by": "swirl-cloud"}},
+                "data": {key: base64.b64encode((directory / key).read_bytes()).decode() for key in (CERTIFICATE_FILE, KEY_FILE)}}
+            # Server-side apply keeps private keys out of last-applied annotations.
+            run([*certificate_kube, "apply", "--server-side", "--field-manager=application-origin", "-f", "-"], data=json.dumps(resource))
+    return True
+
+
+def publish_record(api, record_path, hostname, addresses, desired):
+    """Create or update the hostname's record, then check Cloudflare serves exactly it."""
+    path = record_path + ("/" + quote(addresses[0]["id"], safe="") if addresses else "")
+    cf(api, "PUT" if addresses else "POST", path, desired)
+    verified = cf(api, "GET", record_path + "?" + urlencode({"name": hostname, "per_page": 100}))["result"]
+    verified = [item for item in verified if item.get("type") in ("A", "AAAA", "CNAME")]
+    if len(verified) != 1 or any(verified[0].get(key) != value for key, value in desired.items()):
+        raise ServiceError("Cloudflare DNS did not converge")
+
+
 def reconcile(args):
     inventory = load_inventory(args.config, allow_partial=True)
     target = environment_context(inventory, args.environment)
@@ -106,85 +200,28 @@ def reconcile(args):
     platform_kube = ["kubectl"]
     if getattr(args, "platform_kubeconfig", None):
         platform_kube.extend(["--kubeconfig", args.platform_kubeconfig])
-    config = json.loads(run([*kube, "config", "view", "--minify", "-o", "json"]))
-    actual = config["clusters"][0]["cluster"]
-    expected_server = target["server"]
-    if target.get("mode", "remote") == "local":
-        platform = json.loads(run([*platform_kube, "config", "view", "--minify", "-o", "json"]))["clusters"][0]["cluster"]
-        if platform.get("insecure-skip-tls-verify"):
-            raise ServiceError("The local platform kubeconfig must verify TLS")
-        expected_server = platform["server"].rstrip("/")
-    if actual.get("server", "").rstrip("/") != expected_server or actual.get("insecure-skip-tls-verify"):
-        raise ServiceError("Target kubeconfig does not match the selected registered cluster with verified TLS")
-    namespace = json.loads(run([*kube, "get", "namespace", target["namespace"], "-o", "json"]))
-    if namespace.get("metadata", {}).get("labels", {}).get("swirl-cloud.io/application-environment") != args.environment:
-        raise ServiceError("Target namespace does not belong to the selected application environment")
+    verify_target(args, target, kube, platform_kube)
     if target.get("mode", "remote") == "local" and not args.certificate_only:
         verify_hostname_owner(platform_kube, target, hostname, getattr(args, "application_name", None))
-    certificate_kube, certificate_namespace = kube, target["namespace"]
-    if uses_central_tls(target):
-        # A branch workload must never receive the shared platform wildcard key.
-        # Only this trusted operator context can access the ingress certificate.
-        certificate_kube, certificate_namespace = platform_kube, "infra"
-        tls_store = json.loads(run([*platform_kube, "get", "tlsstore", "default", "-n", "infra", "-o", "json"]))
-        if tls_store.get("spec", {}).get("defaultCertificate", {}).get("secretName") != target["tlsSecretName"]:
-            raise ServiceError("The central Traefik default certificate does not match the registered TLS Secret")
+    certificate_kube, certificate_namespace = certificate_store(target, kube, platform_kube)
     api = HTTP("https://api.cloudflare.com/client/v4", {"Authorization": "Bearer " + token})
-    zones = cf(api, "GET", "/zones?" + urlencode({"name": inventory["platform"]["domain"], "status": "active"}))["result"]
-    if len(zones) != 1:
-        raise ServiceError("Cloudflare token must expose exactly one active parent zone")
-    zone_id = quote(zones[0]["id"], safe="")
+    zone_id = parent_zone(api, inventory["platform"]["domain"])
     if not args.certificate_only:
         edge_ready(api, zone_id, hostname)
     record_path = f"/zones/{zone_id}/dns_records"
     records = [] if args.certificate_only else cf(api, "GET", record_path + "?" + urlencode({"name": hostname, "per_page": 100}))["result"]
     addresses = [record for record in records if record.get("type") in ("A", "AAAA", "CNAME")]
     address = target["ingressAddress"]
-    try:
-        kind = "AAAA" if ipaddress.ip_address(address).version == 6 else "A"
-    except ValueError:
-        kind = "CNAME"
+    kind = record_type(address)
     owner = "swirl-cloud:application:" + args.environment + ":" + label
-    if len(addresses) > 1 or any(item.get("comment") not in (None, "", owner) or
-                                  item.get("content") != address for item in addresses):
-        raise ServiceError("Existing DNS points elsewhere or has another owner; migrate that record explicitly before onboarding")
-    with tempfile.TemporaryDirectory(prefix="application-origin-") as temporary:
-        directory = Path(temporary)
-        secret = json.loads(run([*certificate_kube, "get", "secret", target["tlsSecretName"], "-n", certificate_namespace,
-                                 "--ignore-not-found", "-o", "json"]) or "{}")
-        for key in ("tls.crt", "tls.key"):
-            path = directory / key
-            path.write_bytes(base64.b64decode(secret.get("data", {}).get(key, "")))
-            path.chmod(0o600)
-        valid = certificate_valid(directory, target["domain"])
-        if not valid and secret and secret.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/managed-by") != "swirl-cloud":
-            raise ServiceError("The externally managed origin certificate is invalid or expires within 30 days; renew it explicitly before onboarding")
-        if args.check:
-            print(f"[READY] Cloudflare prerequisites for {hostname}")
-            return
-        if not valid:
-            run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(directory / "tls.key")])
-            csr = run(["openssl", "req", "-new", "-key", str(directory / "tls.key"), "-subj", "/CN=*." + target["domain"]])
-            issued = cf(api, "POST", "/certificates", {"hostnames": [target["domain"], "*." + target["domain"]],
-                "requested_validity": 365, "request_type": "origin-rsa", "csr": csr})["result"]
-            (directory / "tls.crt").write_text(issued["certificate"])
-            if not certificate_valid(directory, target["domain"]):
-                raise ServiceError("Cloudflare returned an invalid origin certificate")
-            resource = {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": {
-                "name": target["tlsSecretName"], "namespace": certificate_namespace, "labels": {"app.kubernetes.io/managed-by": "swirl-cloud"}},
-                "data": {key: base64.b64encode((directory / key).read_bytes()).decode() for key in ("tls.crt", "tls.key")}}
-            # Server-side apply keeps private keys out of last-applied annotations.
-            run([*certificate_kube, "apply", "--server-side", "--field-manager=application-origin", "-f", "-"], data=json.dumps(resource))
+    refuse_foreign_records(addresses, address, owner)
+    if not reconcile_certificate(args, api, target, certificate_kube, certificate_namespace, hostname):
+        return
     if not args.certificate_only:
         if target.get("mode", "remote") == "local":
             verify_hostname_owner(platform_kube, target, hostname, getattr(args, "application_name", None))
         desired = {"name": hostname, "type": kind, "content": address, "proxied": True, "ttl": 1, "comment": owner}
-        path = record_path + ("/" + quote(addresses[0]["id"], safe="") if addresses else "")
-        cf(api, "PUT" if addresses else "POST", path, desired)
-        verified = cf(api, "GET", record_path + "?" + urlencode({"name": hostname, "per_page": 100}))["result"]
-        verified = [item for item in verified if item.get("type") in ("A", "AAAA", "CNAME")]
-        if len(verified) != 1 or any(verified[0].get(key) != value for key, value in desired.items()):
-            raise ServiceError("Cloudflare DNS did not converge")
+        publish_record(api, record_path, hostname, addresses, desired)
     print(f"[READY] {'Origin certificate' if args.certificate_only else 'DNS and origin certificate'}: {hostname} -> {target['clusterName']}")
 
 

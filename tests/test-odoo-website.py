@@ -59,8 +59,9 @@ class OdooWebsite(unittest.TestCase):
             return subprocess.CompletedProcess(args, 1, odoo.MARKER + json.dumps({"key": issued}),
                                                "Traceback " + stored + "\n" + odoo.FAILURE + "reason")
 
+        params = odoo.parameters("swirl-website", ORIGIN, None)
         with patch.object(odoo.subprocess, "run", side_effect=fail), self.assertRaises(odoo.ServiceError) as raised:
-            odoo.provision(odoo.parameters("swirl-website", ORIGIN, None))
+            odoo.provision(params)
         self.assertTrue(str(raised.exception).endswith(": reason"))
         self.assertNotIn(issued, str(raised.exception))
         self.assertNotIn(stored, str(raised.exception))
@@ -90,8 +91,9 @@ class OdooWebsite(unittest.TestCase):
     def test_chat_options_are_validated_before_reaching_odoo(self):
         for overrides in ({"notify": ["not an address"]}, {"reply_sender": ["Team <team@example.test>"]},
                           {"chat_from": "chat+x@example.test"}, {"timezone": "Mars/Olympus"}):
+            args = self.chat_args(**overrides)
             with self.assertRaises(odoo.ServiceError):
-                odoo.chat_parameters(self.chat_args(**overrides))
+                odoo.chat_parameters(args)
         params = odoo.chat_parameters(self.chat_args(), "re_secret")
         self.assertEqual(("chat@example.test", "re_secret", "Europe/Paris"),
                          (params["chatFrom"], params["smtpPassword"], params["timezone"]))
@@ -110,8 +112,9 @@ class OdooWebsite(unittest.TestCase):
             self.assertEqual("Chloé", params["persona"]["name"])
             self.assertTrue(base64.b64decode(params["persona"]["avatar"]).startswith(b"\x89PNG"))
             for name in ("jpeg", "step"):
+                args = self.chat_args(chat_persona=str(folder / f"{name}.json"))
                 with self.assertRaises(odoo.ServiceError):
-                    odoo.chat_parameters(self.chat_args(chat_persona=str(folder / f"{name}.json")))
+                    odoo.chat_parameters(args)
             self.assertNotIn("colors", params["persona"])
 
     def test_persona_colours_are_plain_hex_before_reaching_odoo_styles(self):

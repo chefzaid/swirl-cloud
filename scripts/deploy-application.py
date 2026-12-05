@@ -31,7 +31,7 @@ LABEL = "swirl-cloud/environment"
 # Unique per run: acquiring a token revokes others of the same name, which would
 # break a concurrent deployment. Tokens expire after a day if a run is killed.
 TOKEN_NAME = "swirl-cloud-deploy-" + secrets.token_hex(4)
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+VERSION = re.compile(r"\d+\.\d+\.\d+\Z", re.ASCII)
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\Z")
 
 
@@ -111,9 +111,7 @@ def wait_for_argo(name, previous, timeout=900):
     raise ServiceError(f"Argo CD did not report {name} Synced and Healthy at a new revision within {timeout // 60} minutes")
 
 
-def deploy(args):
-    apps = applications()
-    entry = apps.get(args.application)
+def check_request(args, entry):
     if not entry:
         raise ServiceError("Unknown or not environment-aware application; choose one from `list`")
     if args.environment not in entry["environments"]:
@@ -122,6 +120,59 @@ def deploy(args):
         raise ServiceError("Release versions look like 1.2.3")
     if args.ref and not REF.fullmatch(args.ref):
         raise ServiceError("Invalid branch or tag name")
+
+
+def refuse_concurrent(api, project, environment):
+    """One deployment per environment at a time; the app's resource group also serializes jobs."""
+    for status in ("created", "waiting_for_resource", "preparing", "pending", "running", "manual"):
+        for active in api.request("GET", f"/projects/{project['id']}/pipelines?status={status}&per_page=50"):
+            settings = api.request("GET", f"/projects/{project['id']}/pipelines/{active['id']}/variables")
+            if any(v["key"] == "DEPLOYMENT_ENVIRONMENT" and v["value"] == environment for v in settings):
+                raise ServiceError(f"A {environment} deployment is already {status}: {active['web_url']}")
+
+
+def describe(args, ref, commit):
+    if args.release_version:
+        return f"existing release {args.release_version} (no rebuild)"
+    return (f"{ref} at {commit['short_id']} \"{commit['title'][:60]}\" as a "
+            f"{'snapshot' if args.environment == 'int' else 'new release'}")
+
+
+def play_gates(api, project, jobs, played, approve_manual):
+    """Run the waiting manual release gates once confirmed; False when one is left for approval."""
+    for job in jobs:
+        if job["status"] == "manual" and job["id"] not in played and not job.get("allow_failure"):
+            played.add(job["id"])
+            if not confirm(f"Release gate '{job['name']}' is waiting. Run it now?", approve_manual):
+                print(f"Left for approval in GitLab: {job['web_url']}")
+                return False
+            api.request("POST", f"/projects/{project['id']}/jobs/{job['id']}/play")
+    return True
+
+
+def follow_pipeline(api, project, pipeline, args):
+    """The finished pipeline, or None when a release gate is left for approval."""
+    played, seen = set(), {}
+    deadline = time.monotonic() + args.timeout * 60
+    while time.monotonic() < deadline:
+        pipeline = api.request("GET", f"/projects/{project['id']}/pipelines/{pipeline['id']}")
+        jobs = api.request("GET", f"/projects/{project['id']}/pipelines/{pipeline['id']}/jobs?per_page=100")
+        for job in jobs:
+            if seen.get(job["id"]) != job["status"]:
+                seen[job["id"]] = job["status"]
+                print(f"  {job['stage']:>14} {job['name']}: {job['status']}", flush=True)
+        if pipeline["status"] in ("success", "failed", "canceled", "skipped"):
+            return pipeline
+        if not play_gates(api, project, jobs, played, args.approve_manual):
+            return None
+        time.sleep(10)
+    raise ServiceError(f"The pipeline did not finish within {args.timeout} minutes: {pipeline['web_url']}")
+
+
+def deploy(args):
+    apps = applications()
+    entry = apps.get(args.application)
+    check_request(args, entry)
     argo_name = entry["environments"][args.environment]["metadata"]["name"]
     before = application_state(entry["environments"][args.environment])
     token, ephemeral = gitlab_token()
@@ -133,19 +184,12 @@ def deploy(args):
             ref = args.ref or default_branch
             if args.environment != "int" and ref != default_branch:
                 raise ServiceError(f"{args.environment} deploys only from {default_branch}; use --release-version to promote a release")
-            # One deployment per environment at a time; the app's resource group also serializes jobs.
-            for status in ("created", "waiting_for_resource", "preparing", "pending", "running", "manual"):
-                for active in api.request("GET", f"/projects/{project['id']}/pipelines?status={status}&per_page=50"):
-                    settings = api.request("GET", f"/projects/{project['id']}/pipelines/{active['id']}/variables")
-                    if any(v["key"] == "DEPLOYMENT_ENVIRONMENT" and v["value"] == args.environment for v in settings):
-                        raise ServiceError(f"A {args.environment} deployment is already {status}: {active['web_url']}")
+            refuse_concurrent(api, project, args.environment)
             commit = api.request("GET", f"/projects/{project['id']}/repository/commits/{quote(ref, safe='')}")
             variables = [{"key": "PIPELINE_MODE", "value": "full"}, {"key": "DEPLOYMENT_ENVIRONMENT", "value": args.environment}]
             if args.release_version:
                 variables.append({"key": "RELEASE_VERSION", "value": args.release_version})
-            what = (f"existing release {args.release_version} (no rebuild)" if args.release_version else
-                    f"{ref} at {commit['short_id']} \"{commit['title'][:60]}\" as a "
-                    f"{'snapshot' if args.environment == 'int' else 'new release'}")
+            what = describe(args, ref, commit)
             print(f"Deploying {args.application} {what} to {args.environment} (currently {before['revision'][:8] or 'none'}, "
                   f"{before['sync']}/{before['health']}).")
             if not confirm("Start the pipeline?", args.yes):
@@ -153,27 +197,9 @@ def deploy(args):
                 return 1
             pipeline = api.request("POST", f"/projects/{project['id']}/pipeline", {"ref": ref, "variables": variables})
             print(f"Pipeline {pipeline['id']}: {pipeline['web_url']}", flush=True)
-            played, seen = set(), {}
-            deadline = time.monotonic() + args.timeout * 60
-            while time.monotonic() < deadline:
-                pipeline = api.request("GET", f"/projects/{project['id']}/pipelines/{pipeline['id']}")
-                jobs = api.request("GET", f"/projects/{project['id']}/pipelines/{pipeline['id']}/jobs?per_page=100")
-                for job in jobs:
-                    if seen.get(job["id"]) != job["status"]:
-                        seen[job["id"]] = job["status"]
-                        print(f"  {job['stage']:>14} {job['name']}: {job['status']}", flush=True)
-                if pipeline["status"] in ("success", "failed", "canceled", "skipped"):
-                    break
-                for job in jobs:
-                    if job["status"] == "manual" and job["id"] not in played and not job.get("allow_failure"):
-                        played.add(job["id"])
-                        if not confirm(f"Release gate '{job['name']}' is waiting. Run it now?", args.approve_manual):
-                            print(f"Left for approval in GitLab: {job['web_url']}")
-                            return 2
-                        api.request("POST", f"/projects/{project['id']}/jobs/{job['id']}/play")
-                time.sleep(10)
-            else:
-                raise ServiceError(f"The pipeline did not finish within {args.timeout} minutes: {pipeline['web_url']}")
+            pipeline = follow_pipeline(api, project, pipeline, args)
+            if pipeline is None:
+                return 2
             if pipeline["status"] != "success":
                 raise ServiceError(f"The pipeline ended {pipeline['status']}: {pipeline['web_url']}")
     except HTTPFailure as error:
@@ -185,6 +211,20 @@ def deploy(args):
     after = wait_for_argo(argo_name, before["revision"])
     print(f"Deployed: {argo_name} is Synced and Healthy at {after['revision'][:8]}."
           + (f" Open {min(after['urls'], key=len)}" if after["urls"] else ""))
+    return 0
+
+
+def list_applications():
+    apps = applications()
+    if not apps:
+        print("No environment-aware applications are registered.")
+    for name, entry in sorted(apps.items()):
+        print(f"{name}  ({entry['project']})")
+        for environment in ("int", "uat", "prod"):
+            if environment in entry["environments"]:
+                state = application_state(entry["environments"][environment])
+                print(f"  {environment:5} {state['revision'][:8] or '-':9} {state['sync']}/{state['health']}  "
+                      + (min(state["urls"], key=len) if state["urls"] else ""))
     return 0
 
 
@@ -203,17 +243,7 @@ def main():
     run.add_argument("--timeout", type=int, default=60, help="pipeline timeout in minutes (default 60)")
     args = parser.parse_args()
     if args.command == "list":
-        apps = applications()
-        if not apps:
-            print("No environment-aware applications are registered.")
-        for name, entry in sorted(apps.items()):
-            print(f"{name}  ({entry['project']})")
-            for environment in ("int", "uat", "prod"):
-                if environment in entry["environments"]:
-                    state = application_state(entry["environments"][environment])
-                    print(f"  {environment:5} {state['revision'][:8] or '-':9} {state['sync']}/{state['health']}  "
-                          + (min(state["urls"], key=len) if state["urls"] else ""))
-        return 0
+        return list_applications()
     return deploy(args)
 
 

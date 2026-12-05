@@ -29,7 +29,8 @@ from lib.platform_mail import MailError, check, default_port, send
 VAULT_PATH = "infra/smtp"
 HOST = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 EMAIL = re.compile(r"[a-z0-9._%+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
-USERNAME = re.compile(r"[^\s\x00-\x1f\x7f]{1,256}\Z")
+# \s already covers the control characters \t-\r and \x1c-\x1f.
+USERNAME = re.compile(r"[^\s\x00-\x08\x0e-\x1b\x7f]{1,256}\Z")
 EXTERNAL_SECRETS = (("infra", "platform-mail"), ("infra", "alertmanager-config"), ("corp", "platform-mail"))
 RESTARTED_ON_REQUEST = (("infra", "gitlab", 1800), ("corp", "odoo", 900))
 # Validates the rendered file in the running Alertmanager before it restarts;
@@ -73,6 +74,17 @@ def read_password(args):
     return value
 
 
+def sender_name(args, identity):
+    name = args.from_name
+    if name is None:
+        name = f"{identity['ORGANIZATION_NAME']} Cloud" if identity.get("ORGANIZATION_NAME") else ""
+    name = name.strip()
+    # The name lands in mail headers, JSON and YAML: printable and unquoted.
+    if len(name) > 100 or not name.isprintable() or any(character in name for character in '"<>\\'):
+        raise ServiceError("--from-name must be printable, at most 100 characters, without quotes, < > or backslashes")
+    return name
+
+
 def settings_from(args, identity, administrator_email):
     """Validate the relay settings; missing sender values default from the installation identity."""
     host = (args.host or "").strip().lower()
@@ -90,13 +102,7 @@ def settings_from(args, identity, administrator_email):
     sender = (args.sender or (f"cloud@{domain}" if domain else "")).strip().lower()
     if not EMAIL.fullmatch(sender):
         raise ServiceError("--from must be a plain email address")
-    name = args.from_name
-    if name is None:
-        name = f"{identity['ORGANIZATION_NAME']} Cloud" if identity.get("ORGANIZATION_NAME") else ""
-    name = name.strip()
-    # The name lands in mail headers, JSON and YAML: printable and unquoted.
-    if len(name) > 100 or not name.isprintable() or any(character in name for character in '"<>\\'):
-        raise ServiceError("--from-name must be printable, at most 100 characters, without quotes, < > or backslashes")
+    name = sender_name(args, identity)
     recipients = [value.strip().lower() for value in (args.alert_to or administrator_email or "").split(",") if value.strip()]
     if not recipients or len(recipients) > 10 or not all(EMAIL.fullmatch(value) for value in recipients):
         raise ServiceError("--alert-to must list one to ten email addresses, separated by commas")
@@ -196,13 +202,8 @@ def restart_alertmanager():
     return True
 
 
-def rerun_realm_reconciliation():
-    """Sync the root Application so its PostSync Keycloak reconciliation applies the settings."""
-    # A first installation configures mail before Argo CD exists; its first sync runs
-    # the reconciliation anyway.
-    if not kubectl("get", "crd", "applications.argoproj.io", "-o", "json", optional=True):
-        return False
-    name = "swirl-cloud"
+def wait_until_idle(name):
+    """Wait until Argo CD runs no operation on the Application; False when it does not exist."""
     deadline = time.monotonic() + 600
     while True:
         application = kubectl("get", "application", name, "-n", "infra", "-o", "json", optional=True)
@@ -210,10 +211,21 @@ def rerun_realm_reconciliation():
             return False
         phase = application.get("status", {}).get("operationState", {}).get("phase")
         if not application.get("operation") and phase not in ("Running", "Terminating"):
-            break
+            return True
         if time.monotonic() > deadline:
             raise ServiceError("Argo CD is still syncing; rerun with --refresh when the current sync ends")
         time.sleep(5)
+
+
+def rerun_realm_reconciliation():
+    """Sync the root Application so its PostSync Keycloak reconciliation applies the settings."""
+    # A first installation configures mail before Argo CD exists; its first sync runs
+    # the reconciliation anyway.
+    if not kubectl("get", "crd", "applications.argoproj.io", "-o", "json", optional=True):
+        return False
+    name = "swirl-cloud"
+    if not wait_until_idle(name):
+        return False
     started = datetime.now(timezone.utc).replace(microsecond=0)
     operation = {"operation": {"initiatedBy": {"username": "configure-platform-mail"},
                                "sync": {"syncStrategy": {"hook": {}}}}}
@@ -247,6 +259,41 @@ def restart_services(restart):
     return names
 
 
+def checked_settings(args, test_to):
+    """Validate the relay settings and check them against the relay; returns them with the password."""
+    if not (args.password_stdin or args.password_file):
+        raise ServiceError("Give the relay password with --password-stdin or --password-file")
+    if args.test_to and not EMAIL.fullmatch(test_to):
+        raise ServiceError("--test-to must be a plain email address")
+    password = read_password(args)
+    identity = kubectl("get", "configmap", "swirl-cloud-identity", "-n", "infra", "-o", "json", optional=True).get("data", {})
+    settings = settings_from(args, identity, "" if args.alert_to else administrator_email())
+    try:
+        check(relay(settings), password)
+    except MailError as error:
+        raise ServiceError(f"Nothing was stored: {error}") from None
+    print(f"Relay accepted the login and sender: {describe(settings)}")
+    return settings, password
+
+
+def refresh_services(settings, restart):
+    """Make the services read the stored settings (settings None: mail turned off)."""
+    refreshed = refresh_external_secrets()
+    if refreshed:
+        print("Refreshed from Vault: " + ", ".join(f"{namespace}/{name}" for namespace, name in refreshed))
+    if restart_alertmanager():
+        print("Alertmanager restarted " + ("with the email route" if settings else "without email"))
+    if rerun_realm_reconciliation():
+        print("Keycloak realm mail settings reconciled through an Argo CD sync")
+    pending = restart_services(restart)
+    if pending and restart:
+        print("Restarted: " + ", ".join(f"{namespace}/{name}" for namespace, name in pending))
+    elif pending:
+        print("GitLab and Odoo read mail settings when they start. Restart them in a quiet period:")
+        for namespace, name in pending:
+            print(f"  kubectl -n {namespace} rollout restart deployment/{name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", help="Relay host name, such as smtp.example.com")
@@ -273,18 +320,7 @@ def main():
         if any((args.host, args.username, args.password_stdin, args.password_file, args.test_to)):
             raise ServiceError("--disable takes no relay settings")
     else:
-        if not (args.password_stdin or args.password_file):
-            raise ServiceError("Give the relay password with --password-stdin or --password-file")
-        if args.test_to and not EMAIL.fullmatch(test_to):
-            raise ServiceError("--test-to must be a plain email address")
-        password = read_password(args)
-        identity = kubectl("get", "configmap", "swirl-cloud-identity", "-n", "infra", "-o", "json", optional=True).get("data", {})
-        settings = settings_from(args, identity, "" if args.alert_to else administrator_email())
-        try:
-            check(relay(settings), password)
-        except MailError as error:
-            raise ServiceError(f"Nothing was stored: {error}") from None
-        print(f"Relay accepted the login and sender: {describe(settings)}")
+        settings, password = checked_settings(args, test_to)
 
     changed = store(settings, password)
     print(f"Vault {VAULT_PATH}: " + ("updated" if changed else "unchanged"))
@@ -297,20 +333,7 @@ def main():
     password = None
     if not (changed or args.refresh):
         return
-    refreshed = refresh_external_secrets()
-    if refreshed:
-        print("Refreshed from Vault: " + ", ".join(f"{namespace}/{name}" for namespace, name in refreshed))
-    if restart_alertmanager():
-        print("Alertmanager restarted " + ("with the email route" if settings else "without email"))
-    if rerun_realm_reconciliation():
-        print("Keycloak realm mail settings reconciled through an Argo CD sync")
-    pending = restart_services(args.restart_services)
-    if pending and args.restart_services:
-        print("Restarted: " + ", ".join(f"{namespace}/{name}" for namespace, name in pending))
-    elif pending:
-        print("GitLab and Odoo read mail settings when they start. Restart them in a quiet period:")
-        for namespace, name in pending:
-            print(f"  kubectl -n {namespace} rollout restart deployment/{name}")
+    refresh_services(settings, args.restart_services)
 
 
 if __name__ == "__main__":

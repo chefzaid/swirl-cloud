@@ -15,6 +15,7 @@ CLIENT_ID = 'odoo'
 BASE_URL = 'https://odoo.__PUBLIC_DOMAIN__'
 CALLBACK = '/auth_oauth/keycloak/callback'
 SESSION_KEY = 'swirl_cloud_pkce'
+LOGIN_FAILED = '/web/login?oauth_error=2'
 
 
 def pkce_pair():
@@ -101,21 +102,21 @@ class KeycloakCodeCallback(http.Controller):
     def keycloak_callback(self, code=None, state=None, error=None, **kwargs):
         verifier = request.session.pop(SESSION_KEY, None)
         if error or not code or not state or not verifier:
-            return request.redirect('/web/login?oauth_error=2', 303)
+            return request.redirect(LOGIN_FAILED, 303)
         try:
             provider_id = int(json.loads(state)['p'])
         except (ValueError, KeyError, TypeError):
-            return request.redirect('/web/login?oauth_error=2', 303)
+            return request.redirect(LOGIN_FAILED, 303)
         provider = request.env['auth.oauth.provider'].sudo().browse(provider_id).exists()
         secret = os.environ.get('ODOO_SSO_CLIENT_SECRET', '')
         if not provider or provider.client_id != CLIENT_ID or not secret:
-            return request.redirect('/web/login?oauth_error=2', 303)
+            return request.redirect(LOGIN_FAILED, 303)
         try:
             access_token = exchange_code(provider.auth_endpoint, code, verifier, secret)
         except (requests.RequestException, ValueError):
             access_token = None
         if not access_token:
-            return request.redirect('/web/login?oauth_error=2', 303)
+            return request.redirect(LOGIN_FAILED, 303)
         # auth_oauth's own sign-in checks the state's CSRF token, validates the
         # access token at the userinfo endpoint and opens the session.
         return OAuthController().signin(access_token=access_token, state=state)

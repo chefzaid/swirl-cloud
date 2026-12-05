@@ -17,7 +17,7 @@ import re
 import sys
 
 TABLES = Path(__file__).resolve().parent / "i18n"
-TOKEN = re.compile(r"\$\(\([^)]*\)\)|\$\([^)]*\)|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?]")
+TOKEN = re.compile(r"\$\(\([^)]*\)\)|\$\([^)]*\)|\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@*#?]", re.ASCII)
 BASH_ESCAPE = re.compile(r'\\([\\"$`])')
 _loaded = {}
 

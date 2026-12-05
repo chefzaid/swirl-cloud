@@ -41,12 +41,9 @@ function recordedDates() {
 
 const results = [];
 const failures = [];
-for (const token of tokens) {
-  try {
-    results.push(await check(token));
-  } catch (error) {
-    failures.push(error.message);
-  }
+for (const outcome of await Promise.allSettled(tokens.map(check))) {
+  if (outcome.status === "fulfilled") results.push(outcome.value);
+  else failures.push(outcome.reason.message);
 }
 const alerts = results.filter((result) => result.days === null || result.days <= 30).map((result) => ({
   labels: { alertname: "PlatformTokenExpiring", severity: result.days === null || result.days <= 7 ? "critical" : "warning",

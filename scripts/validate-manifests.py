@@ -29,6 +29,7 @@ TOKEN = re.compile(r"__[A-Z][A-Z0-9_]+__")
 DIGEST = re.compile(r"@sha256:[a-f0-9]{64}$")
 FILE_MARKER = re.compile(r"^( *)# swirl-cloud:file (\S+)$", re.M)
 BINARY_FILE = re.compile(r"\.(png|ico|jpe?g|gif|webp)$")
+ONBOARDING_APPLICATION = "infra/argocd/application.yaml"
 
 
 def inline_files(text):
@@ -70,7 +71,14 @@ def comparable(doc):
     return {**doc, "data": data}
 
 
-def source_inputs():
+def markdown_links(path, text):
+    for target in re.findall(r"\[[^\]]*\]\(([^\s)]+)\)", text):
+        if not target.startswith(("http:", "https:", "mailto:", "#")):
+            require((path.parent / target.split("#")[0]).exists(), f"{path.relative_to(ROOT)}: broken link {target}")
+
+
+def source_syntax():
+    """Every tracked or new source file parses, and Markdown links resolve."""
     files = {ROOT / name for name in run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if name}
     for path in sorted(files):
         # Packaged charts and vendored images are not text sources.
@@ -84,9 +92,11 @@ def source_inputs():
         elif path.suffix == ".json":
             json.loads(text)
         elif path.suffix == ".md":
-            for target in re.findall(r"\[[^\]]*\]\(([^\s)]+)\)", text):
-                if not target.startswith(("http:", "https:", "mailto:", "#")):
-                    require((path.parent / target.split("#")[0]).exists(), f"{path.relative_to(ROOT)}: broken link {target}")
+            markdown_links(path, text)
+
+
+def platform_contract():
+    """config/platform.env's properties, each declared once, with every listed manifest present."""
     contract = {}
     for line in (ROOT / "config/platform.env").read_text().splitlines():
         if not line or line.startswith("#"):
@@ -100,6 +110,11 @@ def source_inputs():
             require(len(paths) == len(set(paths)), f"Duplicate manifest in {name}")
             for manifest in paths:
                 require((ROOT / "k8s" / manifest).is_file(), f"{name}: missing {manifest}")
+    return contract
+
+
+def source_resources():
+    """The manifests' documents, files inlined, each meeting the workload and image digest policy."""
     resources = []
     for group in GROUPS:
         for path in (ROOT / "k8s" / group).glob("*.yaml"):
@@ -108,6 +123,13 @@ def source_inputs():
                 for image in images(doc):
                     require(DIGEST.search(image), f"{path.name}: image must have an immutable digest: {image}")
                 resources.append(doc)
+    return resources
+
+
+def source_inputs():
+    source_syntax()
+    contract = platform_contract()
+    resources = source_resources()
     index(resources)
     alert_policy(resources)
     runner_priority(resources)
@@ -144,12 +166,12 @@ def profile_label(ha, apps, phase, shared_data):
     return label
 
 
-def render_profile(output, env, ha, apps, phase, shared_data):
-    """Render and check one profile. It writes only output/<label>*, passes its settings
-    to each command explicitly and keeps no state, so profiles can run side by side."""
-    label = profile_label(ha, apps, phase, shared_data)
-    stage = output / label
-    flag = lambda value: str(value).lower()
+def flag(value):
+    return str(value).lower()
+
+
+def profile_environment(env, ha, apps, phase, shared_data):
+    """The profile's render settings, and the SOC host it forwards to (empty for none)."""
     profile_env = dict(env, HIGH_AVAILABILITY_ENABLED=flag(ha))
     if shared_data and not ha:
         profile_env["PORTAL_LANGUAGE"] = "fr"  # One profile proves the French portal renders the same both ways.
@@ -159,6 +181,11 @@ def render_profile(output, env, ha, apps, phase, shared_data):
     if soc_host:  # One profile forwards every source to a SOC with its own CA.
         profile_env.update(SOC_SYSLOG_HOST=soc_host, SOC_SYSLOG_CA_FILE=str(ROOT / "config/cloudflare-origin-ca.pem"),
                            SOC_SYSLOG_SOURCES="identity,kubernetes-audit,vault-audit,detection,host-journal")
+    return profile_env, soc_host
+
+
+def migration_values(phase, shared_data):
+    """Values for the HA migration phase and shared application data (empty for neither)."""
     migration = {}
     if phase:
         migration = yaml.safe_load((ROOT / "config/postgres-ha-values.yaml").read_text())
@@ -171,6 +198,52 @@ def render_profile(output, env, ha, apps, phase, shared_data):
         migration["applicationData"]["kafkaBrokers"] = [
             {"id": ordinal, "host": "100.100.0.10", "port": 30940 + ordinal}
             for ordinal in range(3 if phase == "active" else 1)]
+    return migration
+
+
+def gitops_values(helm):
+    """The Application's Helm values with its parameters applied, as Argo CD passes them."""
+    values = dict(helm["valuesObject"])
+    for parameter in helm["parameters"]:
+        target = values
+        parts = parameter["name"].split(".")
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+        value = parameter["value"]
+        if not parameter.get("forceString") and value in ("true", "false"):
+            value = value == "true"
+        target[parts[-1]] = value
+    return values
+
+
+def installer_parity(stage, runtime, apps, label):
+    """Every installer manifest of the profile matches its GitOps render."""
+    for group in (*GROUPS, "ha"):
+        for path in (stage / "k8s" / group).glob("*.yaml"):
+            if (not apps and (group == "corp" or path.name in {"corp-namespace.yaml", "descheduler.yaml"})) or path.name == "descheduler-run-job.yaml":
+                continue
+            for doc in documents(path.read_text()):
+                require(comparable(runtime.get(identity(doc))) == comparable(doc), f"{label}: installer/GitOps mismatch in {path.relative_to(stage)}: {identity(doc)}")
+
+
+def rendered_resource_policy(runtime, owned, ha, apps, label):
+    for doc in runtime.values():
+        # Vendored dependencies own their image schema. Enforce our digest
+        # policy on platform-owned resources; lint renders dependencies too.
+        if identity(doc) in owned:
+            for image in images(doc):
+                require(DIGEST.search(image), f"{label}: unpinned rendered image {image}")
+        if not ha and apps:
+            embedded_syntax(doc)
+
+
+def render_profile(output, env, ha, apps, phase, shared_data):
+    """Render and check one profile. It writes only output/<label>*, passes its settings
+    to each command explicitly and keeps no state, so profiles can run side by side."""
+    label = profile_label(ha, apps, phase, shared_data)
+    stage = output / label
+    profile_env, soc_host = profile_environment(env, ha, apps, phase, shared_data)
+    migration = migration_values(phase, shared_data)
     if migration:
         migration_file = output / f"{label}-values.json"
         migration_file.write_text(json.dumps(migration))
@@ -184,16 +257,7 @@ def render_profile(output, env, ha, apps, phase, shared_data):
         "--descheduler-enabled", flag(apps), env=profile_env)
     application = yaml.safe_load((stage / "k8s/addons/swirl-cloud-application.yaml").read_text())
     helm = application["spec"]["source"]["helm"]
-    values = dict(helm["valuesObject"])
-    for parameter in helm["parameters"]:
-        target = values
-        parts = parameter["name"].split(".")
-        for part in parts[:-1]:
-            target = target.setdefault(part, {})
-        value = parameter["value"]
-        if not parameter.get("forceString") and value in ("true", "false"):
-            value = value == "true"
-        target[parts[-1]] = value
+    values = gitops_values(helm)
     value_file = stage / "gitops-values.json"
     value_file.write_text(json.dumps(values))
     options = ["--namespace", "infra"]
@@ -216,20 +280,8 @@ def render_profile(output, env, ha, apps, phase, shared_data):
              if "# Source: swirl-cloud/templates/" in block for doc in documents(block)}
     require(any(doc["kind"] == "Namespace" and doc["metadata"]["name"] == "apps" for doc in runtime.values()), f"{label}: missing apps foundation")
     require(any(doc["kind"] == "Deployment" and doc["metadata"]["name"] == "odoo" for doc in runtime.values()) == apps, f"{label}: incorrect Odoo scope")
-    for group in (*GROUPS, "ha"):
-        for path in (stage / "k8s" / group).glob("*.yaml"):
-            if (not apps and (group == "corp" or path.name in {"corp-namespace.yaml", "descheduler.yaml"})) or path.name == "descheduler-run-job.yaml":
-                continue
-            for doc in documents(path.read_text()):
-                require(comparable(runtime.get(identity(doc))) == comparable(doc), f"{label}: installer/GitOps mismatch in {path.relative_to(stage)}: {identity(doc)}")
-    for doc in runtime.values():
-        # Vendored dependencies own their image schema. Enforce our digest
-        # policy on platform-owned resources; lint renders dependencies too.
-        if identity(doc) in owned:
-            for image in images(doc):
-                require(DIGEST.search(image), f"{label}: unpinned rendered image {image}")
-        if not ha and apps:
-            embedded_syntax(doc)
+    installer_parity(stage, runtime, apps, label)
+    rendered_resource_policy(runtime, owned, ha, apps, label)
     (output / f"{label}.yaml").write_text(rendered)
     return f"[PASS] {label}: Helm lint, {len(runtime)} wired resources and installer/GitOps parity"
 
@@ -252,7 +304,7 @@ def render_in_worker(output, env, profile):
 def validation_jobs():
     """Profiles rendered at once: VALIDATION_JOBS, default 1 so a run on a live platform host stays throttled."""
     value = os.environ.get("VALIDATION_JOBS") or "1"
-    require(re.fullmatch(r"[1-9][0-9]*", value), f"VALIDATION_JOBS must be a positive integer, not {value!r}")
+    require(re.fullmatch(r"[1-9]\d*", value, re.ASCII), f"VALIDATION_JOBS must be a positive integer, not {value!r}")
     return min(int(value), len(PROFILES))
 
 
@@ -292,9 +344,9 @@ def render_onboarding(output):
     fixture = output / "onboarding"
     (fixture / "infra/k8s").mkdir(parents=True)
     (fixture / "infra/argocd").mkdir()
-    app_path = fixture / "infra/argocd/application.yaml"
+    app_path = fixture / ONBOARDING_APPLICATION
     settings_path = fixture / "infra/onboarding-values.json"
-    contract = {"application": "infra/argocd/application.yaml", "files": ["infra/argocd/application.yaml"]}
+    contract = {"application": ONBOARDING_APPLICATION, "files": [ONBOARDING_APPLICATION]}
     application = {
         "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
         "metadata": {"name": "fixture"},

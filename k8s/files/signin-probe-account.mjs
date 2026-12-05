@@ -40,18 +40,18 @@ await api("PUT", `/users/${user.id}`, { ...profile, id: user.id });
 await api("PUT", `/users/${user.id}/reset-password`, { type: "password", value: process.env.PROBE_PASSWORD, temporary: false });
 await api("DELETE", `/attack-detection/brute-force/users/${user.id}`);
 
-for (const group of (await api("GET", `/users/${user.id}/groups`)) || []) {
+await Promise.all(((await api("GET", `/users/${user.id}/groups`)) || []).map(async (group) => {
   await api("DELETE", `/users/${user.id}/groups/${group.id}`);
   console.log(`Removed the probe account from group ${group.name}.`);
-}
+}));
 const mappings = (await api("GET", `/users/${user.id}/role-mappings`)) || {};
 const extra = (mappings.realmMappings || []).filter((role) => role.name !== `default-roles-${realm.toLowerCase()}`);
 if (extra.length) {
   await api("DELETE", `/users/${user.id}/role-mappings/realm`, extra);
   console.log(`Removed realm roles ${extra.map((role) => role.name).join(", ")} from the probe account.`);
 }
-for (const [client, entry] of Object.entries(mappings.clientMappings || {})) {
+await Promise.all(Object.entries(mappings.clientMappings || {}).map(async ([client, entry]) => {
   await api("DELETE", `/users/${user.id}/role-mappings/clients/${entry.id}`, entry.mappings);
   console.log(`Removed ${client} roles from the probe account.`);
-}
+}));
 console.log("The sign-in probe account is ready.");

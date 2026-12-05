@@ -12,6 +12,10 @@ ENVIRONMENTS = {"int": "testing", "uat": "staging", "prod": "production"}
 SHARED_NAMESPACE = "apps"
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\Z")
+CLUSTER_LOCAL_DNS = ".svc.cluster.local"
+KAFKA_BROKER = "Kafka broker"
+# Tailscale's node addresses (the RFC 6598 shared address space).
+TAILSCALE_ADDRESSES = ipaddress.ip_network("100.64.0.0/10")
 
 
 class InventoryError(ValueError):
@@ -73,19 +77,20 @@ def port(value, label):
     return value
 
 
-def validate_services(services, gateway, *, local):
-    fields(services, {"postgres", "redis", "kafka", "vault", "registry", "keycloak"},
-           {"postgres", "redis", "kafka", "vault", "registry", "keycloak"}, "shared services")
+def validate_datastores(services, local):
     for name in ("postgres", "redis"):
         fields(services[name], {"host", "port", "tls"}, {"host", "port"}, name)
         host(services[name]["host"], name)
-        if local and not services[name]["host"].endswith(".svc.cluster.local"):
+        if local and not services[name]["host"].endswith(CLUSTER_LOCAL_DNS):
             raise InventoryError("Local PostgreSQL and Redis must use cluster-local service DNS")
         port(services[name]["port"], name)
         if "tls" in services[name] and type(services[name]["tls"]) is not bool:
             raise InventoryError(f"{name}.tls must be boolean")
         if services[name].get("tls"):
             raise InventoryError("Managed datastore listeners use authenticated plaintext inside Tailscale; TLS listeners are not configured")
+
+
+def validate_kafka(services):
     fields(services["kafka"], {"bootstrapServers", "brokers", "securityProtocol"}, {"bootstrapServers"}, "kafka")
     bootstrap = services["kafka"]["bootstrapServers"]
     if not isinstance(bootstrap, str) or not bootstrap:
@@ -95,31 +100,46 @@ def validate_services(services, gateway, *, local):
         try:
             if not parsed.hostname or parsed.port is None or parsed.path or parsed.username:
                 raise ValueError()
-            host(parsed.hostname, "Kafka broker")
-            port(parsed.port, "Kafka broker")
+            host(parsed.hostname, KAFKA_BROKER)
+            port(parsed.port, KAFKA_BROKER)
         except ValueError:
             raise InventoryError("Kafka bootstrapServers must contain comma-separated host:port endpoints") from None
     protocol = services["kafka"].setdefault("securityProtocol", "SASL_PLAINTEXT")
     if protocol != "SASL_PLAINTEXT":
         raise InventoryError("The managed Kafka listener requires SASL_PLAINTEXT inside the verified Tailscale transport")
+
+
+def validate_kafka_brokers(services):
     if "brokers" in services["kafka"]:
         brokers = services["kafka"]["brokers"]
         if not isinstance(brokers, list) or not brokers:
             raise InventoryError("Kafka brokers must be a nonempty list")
         identities = set()
         for broker in brokers:
-            fields(broker, {"id", "host", "port"}, {"id", "host", "port"}, "Kafka broker")
+            fields(broker, {"id", "host", "port"}, {"id", "host", "port"}, KAFKA_BROKER)
             if type(broker["id"]) is not int or broker["id"] < 0 or broker["id"] in identities:
                 raise InventoryError("Kafka broker IDs must be unique nonnegative integers")
             identities.add(broker["id"])
-            host(broker["host"], "Kafka broker")
-            port(broker["port"], "Kafka broker")
+            host(broker["host"], KAFKA_BROKER)
+            port(broker["port"], KAFKA_BROKER)
+
+
+def validate_vault(services, gateway, local):
     fields(services["vault"], {"url", "caSecretName"}, {"url"}, "vault")
     services["vault"]["url"] = endpoint(services["vault"]["url"], "Vault")
-    if urlparse(services["vault"]["url"]).scheme == "http" and urlparse(services["vault"]["url"]).hostname != (gateway or {}).get("address") and not (local and urlparse(services["vault"]["url"]).hostname.endswith(".svc.cluster.local")):
+    if urlparse(services["vault"]["url"]).scheme == "http" and urlparse(services["vault"]["url"]).hostname != (gateway or {}).get("address") and not (local and urlparse(services["vault"]["url"]).hostname.endswith(CLUSTER_LOCAL_DNS)):
         raise InventoryError("Plain HTTP Vault must use the encrypted private gateway")
     if services["vault"].get("caSecretName") and not LABEL.fullmatch(services["vault"]["caSecretName"]):
         raise InventoryError("Vault caSecretName must be a Kubernetes name")
+
+
+def validate_services(services, gateway, *, local):
+    fields(services, {"postgres", "redis", "kafka", "vault", "registry", "keycloak"},
+           {"postgres", "redis", "kafka", "vault", "registry", "keycloak"}, "shared services")
+    validate_datastores(services, local)
+    validate_kafka(services)
+    validate_kafka_brokers(services)
+    validate_vault(services, gateway, local)
     fields(services["registry"], {"host", "mirrorEndpoint"}, {"host", "mirrorEndpoint"}, "registry")
     host(services["registry"]["host"], "Registry hostname")
     services["registry"]["mirrorEndpoint"] = endpoint(services["registry"]["mirrorEndpoint"], "Registry mirror")
@@ -130,8 +150,8 @@ def validate_services(services, gateway, *, local):
     return services
 
 
-def validate_inventory(document, *, allow_partial=False):
-    data = copy.deepcopy(document)
+def validate_platform(data, allow_partial):
+    """Check the inventory's version, platform and declared targets; whether any target is remote."""
     fields(data, {"version", "platform", "environments"}, {"version", "platform", "environments"}, "inventory")
     if type(data["version"]) is not int or data["version"] != 1:
         raise InventoryError("Unsupported deployment inventory version")
@@ -148,123 +168,178 @@ def validate_inventory(document, *, allow_partial=False):
         raise InventoryError("Platform domains must be fully qualified DNS names")
     if platform["domain"] == platform["internalDomain"]:
         raise InventoryError("Public and private platform domains must differ")
+    return remote
+
+
+def validate_gateway(gateway):
+    """The gateway's Tailscale node networks."""
+    fields(gateway, {"address", "nodeCIDRs", "transport", "interface", "nodeName"},
+           {"address", "nodeCIDRs", "transport"}, "private service gateway")
+    try:
+        address = ipaddress.ip_address(gateway["address"])
+        if address.version != 4 or address not in TAILSCALE_ADDRESSES:
+            raise ValueError()
+        if not isinstance(gateway["nodeCIDRs"], list) or not gateway["nodeCIDRs"]:
+            raise ValueError()
+        networks = [ipaddress.ip_network(cidr, strict=True) for cidr in gateway["nodeCIDRs"]]
+        if any(network.version != 4 or not network.subnet_of(TAILSCALE_ADDRESSES) for network in networks):
+            raise ValueError()
+        if not any(address in network for network in networks):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise InventoryError("Gateway address and nodeCIDRs must identify the platform's Tailscale nodes") from None
+    if gateway["transport"] != "tailscale" or gateway.setdefault("interface", "tailscale0") != "tailscale0":
+        raise InventoryError("Shared plaintext services require the verified Tailscale transport")
+    if "nodeName" in gateway and (not isinstance(gateway["nodeName"], str) or not LABEL.fullmatch(gateway["nodeName"])):
+        raise InventoryError("Gateway nodeName must identify a registered Kubernetes node")
+    return networks
+
+
+def validate_cluster(environment, target):
+    """Check the target's mode and Argo CD destination; whether it is local."""
+    mode = target.setdefault("mode", "remote")
+    if mode not in ("local", "remote"):
+        raise InventoryError("Target mode must be local or remote")
+    local = mode == "local"
+    if local:
+        target.setdefault("clusterName", "in-cluster")
+        target.setdefault("server", "https://kubernetes.default.svc")
+    if not isinstance(target.get("clusterName"), str) or not LABEL.fullmatch(target["clusterName"]):
+        raise InventoryError("Each deployment target needs a valid clusterName")
+    target["server"] = endpoint(target.get("server"), environment + " API", https=True)
+    if local and (target["clusterName"] != "in-cluster" or target["server"] != "https://kubernetes.default.svc"):
+        raise InventoryError("Local targets use the existing in-cluster Argo destination")
+    if not local and (target["clusterName"] == "in-cluster" or urlparse(target["server"]).hostname == "kubernetes.default.svc"):
+        raise InventoryError("Use mode local to deploy into the shared platform cluster")
+    return local
+
+
+def claim_cluster(target, local, claimed):
+    for value, seen in ((target["clusterName"], claimed["names"]), (target["server"], claimed["servers"])):
+        if value in seen and not (local and seen[value] == "local"):
+            raise InventoryError("Remote targets require distinct cluster names and API endpoints")
+        seen[value] = target["mode"]
+
+
+def validate_namespace(environment, target, local):
+    namespace = target.setdefault("namespace", SHARED_NAMESPACE if environment == "prod" or not local else "apps-" + environment)
+    if (not isinstance(namespace, str) or not LABEL.fullmatch(namespace) or namespace in {"default", "infra", "corp", "gitlab-runners"}
+            or namespace.startswith(("kube-", "gitlab-runners-"))):
+        raise InventoryError("Use an application namespace; platform namespaces are reserved")
+    if local and namespace == SHARED_NAMESPACE and environment != "prod":
+        raise InventoryError("Only local prod runs in the shared apps namespace; int and uat need dedicated namespaces")
+    if shared_namespace(target) and "resourceQuota" in target:
+        raise InventoryError("The shared apps namespace has no environment quota; remove prod resourceQuota")
+    return namespace
+
+
+def validate_domain(environment, target, platform):
+    """The target's hostname settings, domain, TLS secret and SecretStore names."""
+    style = platform["hostnameStyle"]
+    suffix = "-" + environment if style == "suffix" and environment != "prod" else ""
+    if target.setdefault("hostnameSuffix", suffix) != suffix or target.setdefault("hostnameStyle", style) != style:
+        raise InventoryError("Target hostname settings must match the platform hostnameStyle")
+    domain = platform["domain"] if environment == "prod" or style == "suffix" else environment + "." + platform["domain"]
+    if target.setdefault("domain", domain) != domain:
+        raise InventoryError(f"{environment} domain must be {domain}; shared service domains remain unchanged")
+    target.setdefault("tlsSecretName", domain.replace(".", "-") + "-tls")
+    target.setdefault("secretStoreName", "vault-backend-" + environment)
+    for key in ("tlsSecretName", "secretStoreName"):
+        if not isinstance(target[key], str) or not LABEL.fullmatch(target[key]):
+            raise InventoryError("Secret and store names must be Kubernetes DNS labels")
+
+
+def validate_target_services(target, platform, gateway, *, local, remote):
+    if "services" in target:
+        validate_services(target["services"], gateway, local=local)
+        if not local and target["services"] != platform["services"]:
+            raise InventoryError("Remote targets must use the shared gateway service endpoints")
+        if local and gateway and target["services"]["kafka"] != platform["services"]["kafka"]:
+            raise InventoryError("Mixed targets must use the shared advertised Kafka broker endpoints")
+    elif local:
+        if remote or (gateway and not platform["services"]["postgres"]["host"].endswith(CLUSTER_LOCAL_DNS)):
+            raise InventoryError("Mixed inventories require local target.services with cluster-local endpoints")
+        validate_services(platform["services"], gateway, local=True)
+
+
+def validate_quota(target):
+    if "resourceQuota" in target:
+        quota = target["resourceQuota"]
+        allowed = {"requests.cpu", "limits.cpu", "requests.memory", "limits.memory", "pods", "persistentvolumeclaims", "requests.storage", "services"}
+        if not isinstance(quota, dict) or not quota or set(quota) - allowed or any(not isinstance(v, str) or not re.fullmatch(r"[1-9]\d*(?:[.]\d+)?(?:m|Ki|Mi|Gi|Ti)?", v, re.ASCII) for v in quota.values()):
+            raise InventoryError("resourceQuota must contain positive Kubernetes resource quantities")
+
+
+def allocate_node_networks(environment, target, allocated):
+    for cidr in target["nodeCIDRs"]:
+        network = ipaddress.ip_network(cidr, strict=True)
+        if network.version != 4 or not network.subnet_of(TAILSCALE_ADDRESSES):
+            raise ValueError()
+        if any(owner != environment and network.overlaps(existing) for owner, existing in allocated):
+            raise InventoryError("Separate clusters require disjoint Tailscale nodeCIDRs")
+        allocated.append((environment, network))
+
+
+def validate_networks(environment, target, local, allocated):
+    try:
+        network = ipaddress.ip_network(target["podCIDR"], strict=True)
+        if network.version != 4 or not network.is_private:
+            raise ValueError()
+        if local:
+            if "nodeCIDRs" in target or "encryptedTransportInterface" in target:
+                raise InventoryError("Local targets reuse platform networking; omit remote node and interface settings")
+            return
+        if target.setdefault("encryptedTransportInterface", "tailscale0") != "tailscale0":
+            raise InventoryError("Application nodes must reach shared services over tailscale0")
+        if not isinstance(target.get("nodeCIDRs"), list) or not target["nodeCIDRs"]:
+            raise ValueError()
+        allocate_node_networks(environment, target, allocated)
+    except (ValueError, TypeError):
+        raise InventoryError(f"{environment} requires a private podCIDR and, for remote targets, limited nodeCIDRs") from None
+
+
+def validate_target(environment, target, platform, gateway, remote, claimed):
+    fields(target, {"mode", "clusterName", "server", "namespace", "domain", "ingressAddress", "podCIDR", "nodeCIDRs", "tlsSecretName", "encryptedTransportInterface", "secretStoreName", "services", "resourceQuota", "hostnameSuffix", "hostnameStyle"},
+           {"ingressAddress", "podCIDR"}, environment)
+    local = validate_cluster(environment, target)
+    claim_cluster(target, local, claimed)
+    namespace = validate_namespace(environment, target, local)
+    destination = (target["server"], namespace)
+    if destination in claimed["destinations"]:
+        raise InventoryError("Environments sharing a cluster require distinct namespaces")
+    claimed["destinations"].add(destination)
+    validate_domain(environment, target, platform)
+    store_identity = (target["server"], target["secretStoreName"])
+    if store_identity in claimed["stores"]:
+        raise InventoryError("Environments sharing a cluster require distinct SecretStores")
+    claimed["stores"].add(store_identity)
+    if local:
+        if claimed["podCIDR"] and target["podCIDR"] != claimed["podCIDR"]:
+            raise InventoryError("Local environments must use the same platform podCIDR")
+        claimed["podCIDR"] = target["podCIDR"]
+    validate_target_services(target, platform, gateway, local=local, remote=remote)
+    validate_quota(target)
+    host(target["ingressAddress"], environment + " ingress")
+    validate_networks(environment, target, local, claimed["allocated"])
+
+
+def validate_inventory(document, *, allow_partial=False):
+    data = copy.deepcopy(document)
+    remote = validate_platform(data, allow_partial)
+    platform, targets = data["platform"], data["environments"]
     gateway = platform.get("gateway")
     networks = []
     if remote and gateway is None:
         raise InventoryError("Remote targets require a platform Tailscale gateway")
     if gateway is not None:
-        fields(gateway, {"address", "nodeCIDRs", "transport", "interface", "nodeName"},
-               {"address", "nodeCIDRs", "transport"}, "private service gateway")
-        try:
-            address = ipaddress.ip_address(gateway["address"])
-            if address.version != 4 or address not in ipaddress.ip_network("100.64.0.0/10"):
-                raise ValueError()
-            if not isinstance(gateway["nodeCIDRs"], list) or not gateway["nodeCIDRs"]:
-                raise ValueError()
-            networks = [ipaddress.ip_network(cidr, strict=True) for cidr in gateway["nodeCIDRs"]]
-            if any(network.version != 4 or not network.subnet_of(ipaddress.ip_network("100.64.0.0/10")) for network in networks):
-                raise ValueError()
-            if not any(address in network for network in networks):
-                raise ValueError()
-        except (ValueError, TypeError):
-            raise InventoryError("Gateway address and nodeCIDRs must identify the platform's Tailscale nodes") from None
-        if gateway["transport"] != "tailscale" or gateway.setdefault("interface", "tailscale0") != "tailscale0":
-            raise InventoryError("Shared plaintext services require the verified Tailscale transport")
-        if "nodeName" in gateway and (not isinstance(gateway["nodeName"], str) or not LABEL.fullmatch(gateway["nodeName"])):
-            raise InventoryError("Gateway nodeName must identify a registered Kubernetes node")
+        networks = validate_gateway(gateway)
     validate_services(platform["services"], gateway, local=gateway is None)
-    names, servers, destinations, stores = {}, {}, set(), set()
-    local_pod_cidr = None
-    allocated = [("platform", network) for network in networks]
+    # What earlier targets already use: cluster names, API servers, namespaces,
+    # SecretStores, the local pod network and Tailscale node networks.
+    claimed = {"names": {}, "servers": {}, "destinations": set(), "stores": set(), "podCIDR": None,
+               "allocated": [("platform", network) for network in networks]}
     for environment, target in targets.items():
-        fields(target, {"mode", "clusterName", "server", "namespace", "domain", "ingressAddress", "podCIDR", "nodeCIDRs", "tlsSecretName", "encryptedTransportInterface", "secretStoreName", "services", "resourceQuota", "hostnameSuffix", "hostnameStyle"},
-               {"ingressAddress", "podCIDR"}, environment)
-        mode = target.setdefault("mode", "remote")
-        if mode not in ("local", "remote"):
-            raise InventoryError("Target mode must be local or remote")
-        local = mode == "local"
-        if local:
-            target.setdefault("clusterName", "in-cluster")
-            target.setdefault("server", "https://kubernetes.default.svc")
-        if not isinstance(target.get("clusterName"), str) or not LABEL.fullmatch(target["clusterName"]):
-            raise InventoryError("Each deployment target needs a valid clusterName")
-        target["server"] = endpoint(target.get("server"), environment + " API", https=True)
-        if local and (target["clusterName"] != "in-cluster" or target["server"] != "https://kubernetes.default.svc"):
-            raise InventoryError("Local targets use the existing in-cluster Argo destination")
-        if not local and (target["clusterName"] == "in-cluster" or urlparse(target["server"]).hostname == "kubernetes.default.svc"):
-            raise InventoryError("Use mode local to deploy into the shared platform cluster")
-        for value, seen in ((target["clusterName"], names), (target["server"], servers)):
-            if value in seen and not (local and seen[value] == "local"):
-                raise InventoryError("Remote targets require distinct cluster names and API endpoints")
-            seen[value] = mode
-        namespace = target.setdefault("namespace", SHARED_NAMESPACE if environment == "prod" or not local else "apps-" + environment)
-        if (not isinstance(namespace, str) or not LABEL.fullmatch(namespace) or namespace in {"default", "infra", "corp", "gitlab-runners"}
-                or namespace.startswith(("kube-", "gitlab-runners-"))):
-            raise InventoryError("Use an application namespace; platform namespaces are reserved")
-        if local and namespace == SHARED_NAMESPACE and environment != "prod":
-            raise InventoryError("Only local prod runs in the shared apps namespace; int and uat need dedicated namespaces")
-        if shared_namespace(target) and "resourceQuota" in target:
-            raise InventoryError("The shared apps namespace has no environment quota; remove prod resourceQuota")
-        destination = (target["server"], namespace)
-        if destination in destinations:
-            raise InventoryError("Environments sharing a cluster require distinct namespaces")
-        destinations.add(destination)
-        suffix = "-" + environment if style == "suffix" and environment != "prod" else ""
-        if target.setdefault("hostnameSuffix", suffix) != suffix or target.setdefault("hostnameStyle", style) != style:
-            raise InventoryError("Target hostname settings must match the platform hostnameStyle")
-        domain = platform["domain"] if environment == "prod" or style == "suffix" else environment + "." + platform["domain"]
-        if target.setdefault("domain", domain) != domain:
-            raise InventoryError(f"{environment} domain must be {domain}; shared service domains remain unchanged")
-        target.setdefault("tlsSecretName", domain.replace(".", "-") + "-tls")
-        target.setdefault("secretStoreName", "vault-backend-" + environment)
-        for key in ("tlsSecretName", "secretStoreName"):
-            if not isinstance(target[key], str) or not LABEL.fullmatch(target[key]):
-                raise InventoryError("Secret and store names must be Kubernetes DNS labels")
-        store_identity = (target["server"], target["secretStoreName"])
-        if store_identity in stores:
-            raise InventoryError("Environments sharing a cluster require distinct SecretStores")
-        stores.add(store_identity)
-        if local:
-            if local_pod_cidr and target["podCIDR"] != local_pod_cidr:
-                raise InventoryError("Local environments must use the same platform podCIDR")
-            local_pod_cidr = target["podCIDR"]
-        if "services" in target:
-            validate_services(target["services"], gateway, local=local)
-            if not local and target["services"] != platform["services"]:
-                raise InventoryError("Remote targets must use the shared gateway service endpoints")
-            if local and gateway and target["services"]["kafka"] != platform["services"]["kafka"]:
-                raise InventoryError("Mixed targets must use the shared advertised Kafka broker endpoints")
-        elif local:
-            if remote or (gateway and not platform["services"]["postgres"]["host"].endswith(".svc.cluster.local")):
-                raise InventoryError("Mixed inventories require local target.services with cluster-local endpoints")
-            validate_services(platform["services"], gateway, local=True)
-        if "resourceQuota" in target:
-            quota = target["resourceQuota"]
-            allowed = {"requests.cpu", "limits.cpu", "requests.memory", "limits.memory", "pods", "persistentvolumeclaims", "requests.storage", "services"}
-            if not isinstance(quota, dict) or not quota or set(quota) - allowed or any(not isinstance(v, str) or not re.fullmatch(r"[1-9][0-9]*(?:[.][0-9]+)?(?:m|Ki|Mi|Gi|Ti)?", v) for v in quota.values()):
-                raise InventoryError("resourceQuota must contain positive Kubernetes resource quantities")
-        host(target["ingressAddress"], environment + " ingress")
-        try:
-            network = ipaddress.ip_network(target["podCIDR"], strict=True)
-            if network.version != 4 or not network.is_private:
-                raise ValueError()
-            if local:
-                if "nodeCIDRs" in target or "encryptedTransportInterface" in target:
-                    raise InventoryError("Local targets reuse platform networking; omit remote node and interface settings")
-                continue
-            if target.setdefault("encryptedTransportInterface", "tailscale0") != "tailscale0":
-                raise InventoryError("Application nodes must reach shared services over tailscale0")
-            if not isinstance(target.get("nodeCIDRs"), list) or not target["nodeCIDRs"]:
-                raise ValueError()
-            for cidr in target["nodeCIDRs"]:
-                network = ipaddress.ip_network(cidr, strict=True)
-                if network.version != 4 or not network.subnet_of(ipaddress.ip_network("100.64.0.0/10")):
-                    raise ValueError()
-                if any(owner != environment and network.overlaps(existing) for owner, existing in allocated):
-                    raise InventoryError("Separate clusters require disjoint Tailscale nodeCIDRs")
-                allocated.append((environment, network))
-        except (ValueError, TypeError):
-            raise InventoryError(f"{environment} requires a private podCIDR and, for remote targets, limited nodeCIDRs") from None
+        validate_target(environment, target, platform, gateway, remote, claimed)
     return data
 
 

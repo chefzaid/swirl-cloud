@@ -161,7 +161,7 @@ class ProfileSources(unittest.TestCase):
     def test_portal_opens_only_viewable_services_to_the_profile(self):
         rules = json.loads((ROOT / "k8s/files/portal-access.json").read_text())
         opened = {name for name, groups in rules["groups"].items() if PROFILE in ([groups] if isinstance(groups, str) else groups)}
-        self.assertTrue({"Grafana", "Argo CD", "Kafka UI"} <= opened)
+        self.assertLessEqual({"Grafana", "Argo CD", "Kafka UI"}, opened)
         self.assertFalse(opened & {"Portainer", "DBGate", "Longhorn", "Vault", "Keycloak", "Mailpit"})
 
 

@@ -59,10 +59,10 @@ class KeycloakKeys(unittest.TestCase):
         keys.realm_components = lambda realm: ("id", components)
         keys.platform_realm = lambda: "staff"
         rows = age.keycloak_keys(datetime(2026, 11, 24, tzinfo=timezone.utc), 365, keys)
-        self.assertEqual(["keycloak master rsa-generated-20250101", "keycloak master aes-generated",
-                          "keycloak staff rsa-generated-20250101", "keycloak staff aes-generated"], [r["path"] for r in rows])
-        self.assertEqual([True, False, True, False], [r["overdue"] for r in rows])
-        self.assertEqual("never rotated", rows[1]["updated"])
+        self.assertEqual([r["path"] for r in rows], ["keycloak master rsa-generated-20250101", "keycloak master aes-generated",
+                                                     "keycloak staff rsa-generated-20250101", "keycloak staff aes-generated"])
+        self.assertEqual([r["overdue"] for r in rows], [True, False, True, False])
+        self.assertEqual(rows[1]["updated"], "never rotated")
 
 
 if __name__ == "__main__":

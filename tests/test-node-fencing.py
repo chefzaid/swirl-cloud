@@ -89,7 +89,7 @@ class FencingFixture(unittest.TestCase):
         self.bmc=FakeRedfish(self.entry,Path('.'))
 
     def run_fence(self, apply=True):
-        with patch.object(F.time,'sleep',lambda _: None):
+        with patch.object(F.time,'sleep',return_value=None):
             return F.run(self.inventory,Path('.'),self.kube,lambda *_: self.bmc,apply=apply,now=lambda:NOW)
 
     def posts(self): return [r for r in self.bmc.requests if r[0]=='POST']
@@ -271,8 +271,9 @@ class InputTests(FencingFixture):
             with self.subTest(url=url),self.assertRaises(F.Refusal): F.https_url(url)
 
     def test_redirect_handler_never_forwards_authorization(self):
+        handler=F.NoRedirect()
         with self.assertRaisesRegex(F.Refusal,'redirects'):
-            F.NoRedirect().redirect_request(None,None,302,'','', 'https://evil.test/')
+            handler.redirect_request(None,None,302,'','', 'https://evil.test/')
 
     def test_https_certificate_validation_is_mandatory(self):
         context=ssl.create_default_context()

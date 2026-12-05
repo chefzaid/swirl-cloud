@@ -115,7 +115,7 @@ class Snapshot(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is needed")
     def test_without_the_duties_configmap_nothing_is_recorded(self):
-        self.assertEqual([], [doc for _, doc in self.snapshot() if doc["kind"] == "duty"])
+        self.assertEqual([doc for _, doc in self.snapshot() if doc["kind"] == "duty"], [])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed")
     def test_the_hour_is_recorded_once_with_its_alert_noise(self):

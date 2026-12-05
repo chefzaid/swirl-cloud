@@ -42,9 +42,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SIGNATURE_NAMESPACE = "swirl-cloud-release"
-IMAGE = re.compile(r"""image:\s*["']?([a-z0-9.-]+(?::[0-9]+)?/[^\s"'@]+@sha256:[a-f0-9]{64})""")
+IMAGE = re.compile(r"""image:\s*["']?([a-z0-9.-]+(?a::\d+)?/[^\s"'@]+@sha256:[a-f0-9]{64})""")
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z")
 LICENCES = "config/third-party-licences.yaml"
+PLATFORM_ENV = "config/platform.env"
 EXCEPTIONS = "k8s/files/vulnerability-exceptions.yaml"
 LICENCE_FIELDS = {"name", "licence", "source", "customer_use", "obligations", "maintainer", "jurisdiction",
                   "end_of_life", "support_source"}
@@ -52,7 +53,11 @@ LICENCE_FIELDS = {"name", "licence", "source", "customer_use", "obligations", "m
 END_OF_LIFE = re.compile(r"\d{4}-\d{2}-\d{2}\Z|no-date\Z|latest-only\Z|unverified\Z")
 CHANNEL = "stable"
 SUPPORT_MONTHS_AFTER_NEXT = 3
-SPDX_EXPRESSION = re.compile(r"(?:LicenseRef-)?[A-Za-z0-9.+-]+(?: (?:AND|OR|WITH) (?:LicenseRef-)?[A-Za-z0-9.+-]+)*\Z")
+# SPDX identifiers joined by AND, OR or WITH; the character class covers LicenseRef-<id> too.
+SPDX_EXPRESSION = re.compile(r"[A-Za-z0-9.+-]+(?: (?:AND|OR|WITH) [A-Za-z0-9.+-]+)*\Z")
+CHART_DEFAULT_IMAGE = "(chart default image)"
+SOURCE_PROPERTY = "swirl-cloud:source"
+MANUAL_STEPS = "Manual steps"
 
 
 def git(*args, **kwargs):
@@ -91,7 +96,7 @@ def values_images(data, path, source, found):
             repository = str(data.get("repository", ""))
             registry = str(data.get("registry", ""))
             chart = Path(source).stem.removesuffix("-values")
-            name = "/".join(part for part in (registry, repository) if part) or f"{chart} chart {'.'.join(path) or 'image'} (chart default image)"
+            name = "/".join(part for part in (registry, repository) if part) or f"{chart} chart {'.'.join(path) or 'image'} {CHART_DEFAULT_IMAGE}"
             found[(name, digest)] = {"name": name, "version": tag, "digest": digest, "source": source}
         for key, value in data.items():
             values_images(value, path + [str(key)], source, found)
@@ -100,31 +105,41 @@ def values_images(data, path, source, found):
             values_images(item, path, source, found)
 
 
+def file_images(path, text, images):
+    """Images of one file, on image lines or as Helm values fields."""
+    for reference in IMAGE.findall(text):
+        name, tag, digest = split_image(reference)
+        images.setdefault((name, digest), {"name": name, "version": tag, "digest": digest, "source": path})
+    if path.endswith((".yaml", ".yml")) and (path.startswith("config/") or path == "k8s/values.yaml"):
+        try:
+            for document in yaml.safe_load_all(text):
+                values_images(document, [], path, images)
+        except yaml.YAMLError:
+            pass
+
+
+def env_settings(text):
+    return {key: value for key, value in (line.split("=", 1) for line in text.splitlines()
+                                          if "=" in line and not line.startswith("#"))}
+
+
 def inventory(ref=None):
     images = {}
     platform = {}
     for path, text in files_at(ref):
-        for reference in IMAGE.findall(text):
-            name, tag, digest = split_image(reference)
-            images.setdefault((name, digest), {"name": name, "version": tag, "digest": digest, "source": path})
-        if path.endswith((".yaml", ".yml")) and (path.startswith("config/") or path == "k8s/values.yaml"):
-            try:
-                for document in yaml.safe_load_all(text):
-                    values_images(document, [], path, images)
-            except yaml.YAMLError:
-                pass
-        if path == "config/platform.env":
-            platform = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+        file_images(path, text, images)
+        if path == PLATFORM_ENV:
+            platform = env_settings(text)
     # The Argo CD image is pinned beside its chart version rather than on an image line.
     argocd = platform.get("DEFAULT_ARGOCD_IMAGE_TAG", "")
     if "@sha256:" in argocd:
         tag, digest = argocd.split("@", 1)
         images.setdefault(("quay.io/argoproj/argocd", digest), {"name": "quay.io/argoproj/argocd", "version": tag,
-                                                                 "digest": digest, "source": "config/platform.env"})
+                                                                 "digest": digest, "source": PLATFORM_ENV})
     chart = yaml.safe_load(git("show", f"{ref}:k8s/Chart.yaml") if ref else (ROOT / "k8s/Chart.yaml").read_text())
     charts = [{"name": d["name"], "version": d["version"], "source": d.get("repository", "")} for d in chart.get("dependencies", [])]
     charts += [{"name": key.removeprefix("DEFAULT_").removesuffix("_CHART_VERSION").lower().replace("_", "-"),
-                "version": value, "source": "config/platform.env"}
+                "version": value, "source": PLATFORM_ENV}
                for key, value in platform.items() if key.endswith("_CHART_VERSION")]
     tools = [{"name": "k3s", "version": platform.get("DEFAULT_K3S_INSTALL_VERSION", "")},
              {"name": "helm", "version": platform.get("DEFAULT_HELM_VERSION", ""),
@@ -144,14 +159,14 @@ def purl(image):
 def sbom(items, timestamp):
     components = [{"type": "container", "name": i["name"], "version": i["version"] or i["digest"],
                    "hashes": [{"alg": "SHA-256", "content": i["digest"].split(":", 1)[1]}], "purl": purl(i),
-                   "properties": [{"name": "swirl-cloud:source", "value": i["source"]}]} for i in items["images"]
-                  if not i["name"].endswith("(chart default image)")]
+                   "properties": [{"name": SOURCE_PROPERTY, "value": i["source"]}]} for i in items["images"]
+                  if not i["name"].endswith(CHART_DEFAULT_IMAGE)]
     components += [{"type": "application", "name": i["name"], "version": i["version"] or i["digest"],
                     "hashes": [{"alg": "SHA-256", "content": i["digest"].split(":", 1)[1]}],
-                    "properties": [{"name": "swirl-cloud:source", "value": i["source"]}]} for i in items["images"]
-                   if i["name"].endswith("(chart default image)")]
+                    "properties": [{"name": SOURCE_PROPERTY, "value": i["source"]}]} for i in items["images"]
+                   if i["name"].endswith(CHART_DEFAULT_IMAGE)]
     components += [{"type": "application", "name": f"helm-chart:{c['name']}", "version": c["version"],
-                    "properties": [{"name": "swirl-cloud:source", "value": c["source"]}]} for c in items["charts"]]
+                    "properties": [{"name": SOURCE_PROPERTY, "value": c["source"]}]} for c in items["charts"]]
     components += [{"type": "application", "name": t["name"], "version": t["version"],
                     **({"hashes": [{"alg": "SHA-256", "content": h} for h in t["hashes"].values() if h]} if t.get("hashes") else {})}
                    for t in items["tools"]]
@@ -163,10 +178,27 @@ def sbom(items, timestamp):
 
 def component_names(items):
     """The component names sbom() writes, in its order, each once."""
-    chart_default = [i["name"] for i in items["images"] if i["name"].endswith("(chart default image)")]
-    pinned = [i["name"] for i in items["images"] if not i["name"].endswith("(chart default image)")]
+    chart_default = [i["name"] for i in items["images"] if i["name"].endswith(CHART_DEFAULT_IMAGE)]
+    pinned = [i["name"] for i in items["images"] if not i["name"].endswith(CHART_DEFAULT_IMAGE)]
     return list(dict.fromkeys(pinned + chart_default + [f"helm-chart:{c['name']}" for c in items["charts"]]
                               + [t["name"] for t in items["tools"]]))
+
+
+def record_problem(name, record, records):
+    """What is wrong with one register record, or None."""
+    if name in records:
+        return f"{name}: recorded twice"
+    if not name or not LICENCE_FIELDS <= set(record) or not set(record) <= LICENCE_FIELDS | {"notes"}:
+        return f"{name or record}: needs exactly {', '.join(sorted(LICENCE_FIELDS))} and optional notes"
+    if not SPDX_EXPRESSION.match(str(record["licence"])) or record["customer_use"] not in ("allowed", "decision-needed") \
+            or not str(record["source"]).startswith("https://") or not str(record["obligations"]).strip():
+        return (f"{name}: licence must be an SPDX expression, customer_use allowed or decision-needed, "
+                "source an https URL and obligations non-empty")
+    if not END_OF_LIFE.match(str(record["end_of_life"])) or not str(record["support_source"]).startswith("https://") \
+            or not str(record["maintainer"]).strip() or not str(record["jurisdiction"]).strip():
+        return (f"{name}: end_of_life must be a quoted date, no-date, latest-only or unverified, "
+                "support_source an https URL, and maintainer and jurisdiction non-empty")
+    return None
 
 
 def licence_register(items, text):
@@ -175,18 +207,9 @@ def licence_register(items, text):
     records, problems = {}, []
     for record in (yaml.safe_load(text) or {}).get("components") or []:
         name = record.get("name") if isinstance(record, dict) else None
-        if name in records:
-            problems.append(f"{name}: recorded twice")
-        elif not name or not LICENCE_FIELDS <= set(record) or not set(record) <= LICENCE_FIELDS | {"notes"}:
-            problems.append(f"{name or record}: needs exactly {', '.join(sorted(LICENCE_FIELDS))} and optional notes")
-        elif not SPDX_EXPRESSION.match(str(record["licence"])) or record["customer_use"] not in ("allowed", "decision-needed") \
-                or not str(record["source"]).startswith("https://") or not str(record["obligations"]).strip():
-            problems.append(f"{name}: licence must be an SPDX expression, customer_use allowed or decision-needed, "
-                            "source an https URL and obligations non-empty")
-        elif not END_OF_LIFE.match(str(record["end_of_life"])) or not str(record["support_source"]).startswith("https://") \
-                or not str(record["maintainer"]).strip() or not str(record["jurisdiction"]).strip():
-            problems.append(f"{name}: end_of_life must be a quoted date, no-date, latest-only or unverified, "
-                            "support_source an https URL, and maintainer and jurisdiction non-empty")
+        problem = record_problem(name, record, records)
+        if problem:
+            problems.append(problem)
         if name:
             records[name] = record
     names = component_names(items)
@@ -235,7 +258,7 @@ def vex(items, text, timestamp):
     """OpenVEX 0.2.0 statements for the exceptions still valid at the release time, one per image and finding;
     an exception for an image the release does not ship stops the build, since it would describe nothing."""
     day = timestamp[:10]
-    images = [i for i in items["images"] if not i["name"].endswith("(chart default image)")]
+    images = [i for i in items["images"] if not i["name"].endswith(CHART_DEFAULT_IMAGE)]
     statements, stale = [], []
     for entry in (yaml.safe_load(text) or {}).get("exceptions") or []:
         if entry["expires"] < day:
@@ -308,10 +331,38 @@ UPGRADE_NOTES_DIR = "docs/upgrade-notes"
 
 def platform_settings(ref):
     try:
-        text = git("show", f"{ref}:config/platform.env") if ref else (ROOT / "config/platform.env").read_text()
+        text = git("show", f"{ref}:{PLATFORM_ENV}") if ref else (ROOT / PLATFORM_ENV).read_text()
     except subprocess.CalledProcessError:
         return {}
-    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+    return env_settings(text)
+
+
+def tool_notes(old, new):
+    tools = {t["name"]: t["version"] for t in old["tools"]}
+    notes = []
+    for tool in new["tools"]:
+        if tools.get(tool["name"]) != tool["version"] and tool["name"] == "k3s":
+            notes.append(f"K3s {tools.get('k3s') or 'unknown'} → {tool['version']}: upgrade the nodes one at a time, one "
+                         "Kubernetes minor at a time ([image updates](docs/operations.md#image-updates)).")
+        elif tools.get(tool["name"]) != tool["version"]:
+            notes.append(f"{tool['name']} {tools.get(tool['name']) or 'unknown'} → {tool['version']} on the control plane.")
+    return notes
+
+
+def image_notes(old, new):
+    versions = {}
+    for image in old["images"]:
+        versions.setdefault(image["name"], set()).add(image["version"])
+    updated = []
+    for image in new["images"]:
+        previous = versions.get(image["name"], set())
+        if image["version"] and previous and image["version"] not in previous:
+            checked = CHECKED_UPDATES.get(image["name"], "")
+            updated.append(f"{image['name']} {' / '.join(sorted(v for v in previous if v)) or '-'} → {image['version']}"
+                           + (f" (check {checked} first: [image updates](docs/operations.md#image-updates))" if checked else ""))
+    if not updated:
+        return []
+    return ["Images, applied by Argo CD on its next sync: " + "; ".join(sorted(set(updated))) + "."]
 
 
 def upgrade_notes(since, until=None):
@@ -328,39 +379,27 @@ def upgrade_notes(since, until=None):
     if contract[0] != contract[1]:
         notes.append(f"The deployment contract changes from {contract[0]} to {contract[1]}: run this release's "
                      "`./install.sh` (or `ansible/deploy.yml`) on the bootstrap control plane; earlier playbooks refuse it.")
-    tools = {t["name"]: t["version"] for t in old["tools"]}
-    for tool in new["tools"]:
-        if tools.get(tool["name"]) != tool["version"] and tool["name"] == "k3s":
-            notes.append(f"K3s {tools.get('k3s') or 'unknown'} → {tool['version']}: upgrade the nodes one at a time, one "
-                         "Kubernetes minor at a time ([image updates](docs/operations.md#image-updates)).")
-        elif tools.get(tool["name"]) != tool["version"]:
-            notes.append(f"{tool['name']} {tools.get(tool['name']) or 'unknown'} → {tool['version']} on the control plane.")
-    charts = {c["name"]: c["version"] for c in old["charts"] if c["source"] == "config/platform.env"}
+    notes += tool_notes(old, new)
+    charts = {c["name"]: c["version"] for c in old["charts"] if c["source"] == PLATFORM_ENV}
     changed = [f"{c['name']} {charts.get(c['name'], 'new')} → {c['version']}" for c in new["charts"]
-               if c["source"] == "config/platform.env" and charts.get(c["name"]) != c["version"]]
+               if c["source"] == PLATFORM_ENV and charts.get(c["name"]) != c["version"]]
     if changed:
         notes.append("Charts the installer manages: " + ", ".join(changed) + "; rerun `./install.sh`, which upgrades "
                      "them (Argo CD does not).")
-    versions = {}
-    for image in old["images"]:
-        versions.setdefault(image["name"], set()).add(image["version"])
-    updated = []
-    for image in new["images"]:
-        previous = versions.get(image["name"], set())
-        if image["version"] and previous and image["version"] not in previous:
-            checked = CHECKED_UPDATES.get(image["name"], "")
-            updated.append(f"{image['name']} {' / '.join(sorted(v for v in previous if v)) or '-'} → {image['version']}"
-                           + (f" (check {checked} first: [image updates](docs/operations.md#image-updates))" if checked else ""))
-    if updated:
-        notes.append("Images, applied by Argo CD on its next sync: " + "; ".join(sorted(set(updated))) + ".")
+    notes += image_notes(old, new)
     try:
         manual = (git("show", f"{until}:{UPGRADE_NOTES_DIR}/{new['version']}.md") if until else
                   (ROOT / UPGRADE_NOTES_DIR / f"{new['version']}.md").read_text())
     except (subprocess.CalledProcessError, FileNotFoundError):
         manual = ""
     if manual.strip():
-        notes.append("Manual steps for this release:\n\n" + manual.strip())
+        notes.append(f"{MANUAL_STEPS} for this release:\n\n" + manual.strip())
     return notes or ["No component, contract or K3s change: Argo CD applies the release on its next sync."]
+
+
+def note_lines(notes):
+    """Upgrade notes as list items; the manual steps keep their own paragraphs."""
+    return [f"- {note}" if not note.startswith(MANUAL_STEPS) else note for note in notes]
 
 
 def write_file(path, content):
@@ -378,7 +417,8 @@ def bundle(ref, output_dir, sign_key):
     except subprocess.CalledProcessError:
         raise SystemExit(f"{ref} has no {LICENCES}; bundles need the licence register") from None
     third_party = notices(items, register)
-    day = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc).date().isoformat()
+    committed = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc)
+    day = committed.date().isoformat()
     past = past_end_of_life(licence_register(items, register), day)
     if past:
         raise SystemExit(f"Components past end of life on {day}, the release date; update them first: "
@@ -388,7 +428,7 @@ def bundle(ref, output_dir, sign_key):
     except subprocess.CalledProcessError:
         exceptions = ""
     version = items["version"]
-    timestamp = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc).isoformat()
+    timestamp = committed.isoformat()
     vex_document = json.dumps(vex(items, exceptions, timestamp), indent=2)
     previous = latest_tag(f"{commit}^") if git("rev-list", "--count", commit).strip() != "1" else None
     name = f"swirl-cloud-{version}"
@@ -407,11 +447,10 @@ def bundle(ref, output_dir, sign_key):
                                                  for i in items["images"]))
     notes = [f"# Swirl Cloud {version}", "", f"Commit `{commit}`, {timestamp}.", "",
              f"## Changes since {previous or 'the first commit'}", ""] + [f"- {s}" for s in changelog(previous, commit)]
-    notes += ["", "## Upgrade notes", ""] + [f"- {note}" if not note.startswith("Manual steps") else note
-                                              for note in upgrade_notes(previous, commit)]
+    notes += ["", "## Upgrade notes", ""] + note_lines(upgrade_notes(previous, commit))
     notes += ["", "## Components", "", f"{len(items['images'])} pinned images, {len(items['charts'])} Helm charts, "
               + ", ".join(f"{t['name']} {t['version']}" for t in items["tools"]) + "; see `sbom.cdx.json` and `images.txt`."]
-    released = datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit)), timezone.utc).date()
+    released = committed.date()
     periods = support_periods([r for r in tagged_releases() if r[0] != version] + [(version, released)])
     support_policy = {"channel": CHANNEL, "policy": f"each release is supported until {SUPPORT_MONTHS_AFTER_NEXT} months "
                       "after the next release", "releases": periods}
@@ -437,7 +476,7 @@ def verify(path, allowed_signers, signer):
             with tarfile.open(path) as archive:
                 archive.extractall(directory, filter="data")
             path = next(p for p in Path(directory).iterdir() if p.is_dir())
-        listed = dict(reversed(line.split("  ", 1)) for line in (path / "SHA256SUMS").read_text().splitlines())
+        listed = {name: digest for digest, name in (line.split("  ", 1) for line in (path / "SHA256SUMS").read_text().splitlines())}
         present = {p.name for p in path.iterdir() if p.is_file()} - {"SHA256SUMS", "SHA256SUMS.sig"}
         problems = [f"unlisted: {p}" for p in sorted(present - set(listed))] + [f"missing: {p}" for p in sorted(set(listed) - present)]
         problems += [f"altered: {p}" for p in sorted(present & set(listed))
@@ -470,14 +509,46 @@ def prepare(version):
     chart_path.write_text(text)
     previous = latest_tag()
     entry = [f"## {version} ({datetime.now(timezone.utc):%Y-%m-%d})", ""] + [f"- {s}" for s in changelog(previous)] + [""]
-    entry += ["### Upgrade notes", ""] + [f"- {note}" if not note.startswith("Manual steps") else note
-                                          for note in upgrade_notes(previous)] + [""]
+    entry += ["### Upgrade notes", ""] + note_lines(upgrade_notes(previous)) + [""]
     changelog_path = ROOT / "CHANGELOG.md"
     existing = changelog_path.read_text() if changelog_path.exists() else "# Changelog\n\nPlatform releases; see docs/guides/releases.md.\n\n"
     head, _, rest = existing.partition("\n## ")
     changelog_path.write_text(head.rstrip("\n") + "\n\n" + "\n".join(entry) + ("\n## " + rest if rest else ""))
     print(f"Set version {version} in k8s/Chart.yaml and added it to CHANGELOG.md (changes since {previous or 'the first commit'}).\n"
           f"Review, then: git add k8s/Chart.yaml CHANGELOG.md && git commit -m 'Release {version}' && git tag -a v{version} -m 'Swirl Cloud {version}'")
+
+
+def show_inventory():
+    items = inventory()
+    print(f"Swirl Cloud {items['version']}: {len(items['images'])} images, {len(items['charts'])} charts")
+    for image in items["images"]:
+        print(f"  image  {image['name']}:{image['version'] or '-'}@{image['digest'][:19]}...  ({image['source']})")
+    for chart in items["charts"]:
+        print(f"  chart  {chart['name']} {chart['version']}")
+    for tool in items["tools"]:
+        print(f"  tool   {tool['name']} {tool['version']}")
+
+
+def write_sbom(output):
+    document = json.dumps(sbom(inventory(), datetime.now(timezone.utc).replace(microsecond=0).isoformat()), indent=2)
+    if output:
+        output.write_text(document + "\n")
+    else:
+        print(document)
+
+
+def check_support():
+    report, current = support(inventory(), (ROOT / LICENCES).read_text(), datetime.now(timezone.utc).date().isoformat())
+    print(report, end="")
+    return 0 if current else 1
+
+
+def show_versions():
+    periods = support_periods(tagged_releases())
+    if not periods:
+        print("No release tagged yet.")
+    for period in reversed(periods):
+        print(f"{period['version']:<12} {period['released']}  {period['channel']}  {support_text(period)}")
 
 
 def main():
@@ -506,40 +577,22 @@ def main():
     verify_parser.add_argument("--signer", default="release")
     args = parser.parse_args()
     if args.command == "inventory":
-        items = inventory()
-        print(f"Swirl Cloud {items['version']}: {len(items['images'])} images, {len(items['charts'])} charts")
-        for image in items["images"]:
-            print(f"  image  {image['name']}:{image['version'] or '-'}@{image['digest'][:19]}...  ({image['source']})")
-        for chart in items["charts"]:
-            print(f"  chart  {chart['name']} {chart['version']}")
-        for tool in items["tools"]:
-            print(f"  tool   {tool['name']} {tool['version']}")
+        show_inventory()
     elif args.command == "sbom":
-        document = json.dumps(sbom(inventory(), datetime.now(timezone.utc).replace(microsecond=0).isoformat()), indent=2)
-        if args.output:
-            args.output.write_text(document + "\n")
-        else:
-            print(document)
+        write_sbom(args.output)
     elif args.command == "notices":
         print(notices(inventory(), (ROOT / LICENCES).read_text()), end="")
     elif args.command == "vex":
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         print(json.dumps(vex(inventory(), (ROOT / EXCEPTIONS).read_text(), now), indent=2))
     elif args.command == "support":
-        report, current = support(inventory(), (ROOT / LICENCES).read_text(), datetime.now(timezone.utc).date().isoformat())
-        print(report, end="")
-        return 0 if current else 1
+        return check_support()
     elif args.command == "versions":
-        periods = support_periods(tagged_releases())
-        if not periods:
-            print("No release tagged yet.")
-        for period in reversed(periods):
-            print(f"{period['version']:<12} {period['released']}  {period['channel']}  {support_text(period)}")
+        show_versions()
     elif args.command == "changelog":
         print("\n".join(f"- {s}" for s in changelog(args.since or latest_tag())))
     elif args.command == "upgrade-notes":
-        print("\n".join(f"- {note}" if not note.startswith("Manual steps") else note
-                        for note in upgrade_notes(args.since or latest_tag())))
+        print("\n".join(note_lines(upgrade_notes(args.since or latest_tag()))))
     elif args.command == "prepare":
         prepare(args.version)
     elif args.command == "bundle":

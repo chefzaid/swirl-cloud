@@ -347,8 +347,9 @@ class CertificateTests(unittest.TestCase):
                 page=2 if "page=2" in path else 1
                 return {"success":True,"result_info":{"total_pages":2},"result":[
                     {"status":"pending_validation" if page==1 else "active","hosts":["*.int.example.com"]}]}
-        dns.edge_ready(API(),"zone","demo.int.example.com")
-        with self.assertRaises(ServiceError): dns.edge_ready(API(),"zone","demo.uat.example.com")
+        api = API()
+        dns.edge_ready(api,"zone","demo.int.example.com")
+        with self.assertRaises(ServiceError): dns.edge_ready(api,"zone","demo.uat.example.com")
 
 
 class DeliveryBoundaryTests(unittest.TestCase):
@@ -477,7 +478,7 @@ class DeliveryBoundaryTests(unittest.TestCase):
         manager.kubectl = kubectl
         with self.assertRaisesRegex(ServiceError, "another delivery target or repository"):
             manager.reconcile()
-        self.assertEqual([], applied)
+        self.assertEqual(applied, [])
 
     def test_local_delivery_binds_namespace_even_when_cluster_name_is_shared(self):
         inventory = local_inventory()
@@ -520,8 +521,8 @@ class DeliveryBoundaryTests(unittest.TestCase):
         pod = resources[1]["spec"]["template"]["spec"]
         # Its own manager account, in its own namespace, where its jobs run too.
         self.assertEqual(pod["serviceAccountName"], "runner-manager")
-        self.assertEqual({"gitlab-runners-7"}, {item["metadata"]["namespace"] for item in resources})
-        self.assertEqual(["gitlab-runners-7", "gitlab-runners-7"], [runner["kubernetes"]["namespace"] for runner in config["runners"]])
+        self.assertEqual({item["metadata"]["namespace"] for item in resources}, {"gitlab-runners-7"})
+        self.assertEqual([runner["kubernetes"]["namespace"] for runner in config["runners"]], ["gitlab-runners-7", "gitlab-runners-7"])
         self.assertTrue(all("persistentVolumeClaim" not in volume for volume in pod["volumes"]))
 
     def test_unprotected_default_branch_and_active_legacy_jobs_refuse_migration(self):
@@ -624,23 +625,23 @@ class DeliveryBoundaryTests(unittest.TestCase):
         manager = self.manager({env: environment_context(INVENTORY, env) for env in ("int", "prod")})
         foundation = {(item["kind"], item["metadata"]["name"]): item for item in manager.foundation()}
         namespace = foundation[("Namespace", "gitlab-runners-7")]
-        self.assertEqual("baseline", namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"])
+        self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "baseline")
         # The shared runner namespace's hostPath ban (deny-hostpath-on-isolated-namespaces) holds here too.
-        self.assertEqual("true", namespace["metadata"]["labels"]["security.example.com/deny-hostpath"])
+        self.assertEqual(namespace["metadata"]["labels"]["security.example.com/deny-hostpath"], "true")
         self.assertNotIn("namespace", namespace["metadata"])
-        self.assertEqual({"podSelector": {}, "policyTypes": ["Ingress"]}, foundation[("NetworkPolicy", "default-deny-ingress")]["spec"])
-        self.assertEqual([{"kubernetes.io/metadata.name": "infra"}],
-                         [source["namespaceSelector"]["matchLabels"] for rule in foundation[("NetworkPolicy", "allow-prometheus")]["spec"]["ingress"]
-                          for source in rule["from"]])
+        self.assertEqual(foundation[("NetworkPolicy", "default-deny-ingress")]["spec"], {"podSelector": {}, "policyTypes": ["Ingress"]})
+        self.assertEqual([source["namespaceSelector"]["matchLabels"] for rule in foundation[("NetworkPolicy", "allow-prometheus")]["spec"]["ingress"]
+                          for source in rule["from"]],
+                         [{"kubernetes.io/metadata.name": "infra"}])
         role, binding = foundation[("Role", "runner-manager")], foundation[("RoleBinding", "runner-manager")]
-        self.assertEqual("gitlab-runners-7", role["metadata"]["namespace"])
+        self.assertEqual(role["metadata"]["namespace"], "gitlab-runners-7")
         self.assertIn("secrets", {resource for rule in role["rules"] for resource in rule["resources"]})
-        self.assertEqual([{"kind": "ServiceAccount", "name": "runner-manager", "namespace": "gitlab-runners-7"}], binding["subjects"])
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": "runner-manager", "namespace": "gitlab-runners-7"}])
         documents = manager.permissions()
         accounts = [item for item in documents if item["kind"] == "ServiceAccount"]
-        self.assertEqual({"gitlab-runners-7"}, {item["metadata"]["namespace"] for item in accounts})
+        self.assertEqual({item["metadata"]["namespace"] for item in accounts}, {"gitlab-runners-7"})
         for binding in (item for item in documents if item["kind"] == "RoleBinding"):
-            self.assertEqual({"gitlab-runners-7"}, {subject["namespace"] for subject in binding["subjects"]})
+            self.assertEqual({subject["namespace"] for subject in binding["subjects"]}, {"gitlab-runners-7"})
         self.assertFalse([item for item in documents + list(foundation.values())
                           if item["metadata"].get("namespace") == "gitlab-runners"])
 
@@ -682,17 +683,17 @@ class DeliveryBoundaryTests(unittest.TestCase):
         jobs.append({"id": 3})
         with self.assertRaisesRegex(ServiceError, "Finish or cancel"):
             manager.reconcile()
-        self.assertEqual([], deleted)
+        self.assertEqual(deleted, [])
         jobs.clear()
         with patch("application_delivery.HTTP", return_value=SimpleNamespace(request=lambda _m, _p, data: {"id": int(data["token"][-1])})):
             manager.reconcile()
         # The tokens carried over without new registrations, and the shared namespace keeps nothing of the project.
         moved = objects[("secret", "gitlab-project-7", "gitlab-runners-7")]["data"]
-        self.assertEqual("glrt-old-2", base64.b64decode(moved["release-token"]).decode())
-        self.assertEqual({("deployment", "gitlab-project-7"), ("secret", "gitlab-project-7"), ("configmap", "gitlab-project-7"),
-                          ("serviceaccount", "gitlab-project-7-int"), ("serviceaccount", "gitlab-project-7-release")},
-                         {(kind, name) for kind, name, namespace in deleted if namespace == "gitlab-runners"})
-        self.assertEqual("runner-manager", objects[("deployment", "gitlab-project-7", "gitlab-runners-7")]["spec"]["template"]["spec"]["serviceAccountName"])
+        self.assertEqual(base64.b64decode(moved["release-token"]).decode(), "glrt-old-2")
+        self.assertEqual({(kind, name) for kind, name, namespace in deleted if namespace == "gitlab-runners"},
+                         {("deployment", "gitlab-project-7"), ("secret", "gitlab-project-7"), ("configmap", "gitlab-project-7"),
+                          ("serviceaccount", "gitlab-project-7-int"), ("serviceaccount", "gitlab-project-7-release")})
+        self.assertEqual(objects[("deployment", "gitlab-project-7", "gitlab-runners-7")]["spec"]["template"]["spec"]["serviceAccountName"], "runner-manager")
 
     def test_a_namespace_held_by_another_project_is_refused(self):
         manager = self.manager()
@@ -708,7 +709,7 @@ class DeliveryBoundaryTests(unittest.TestCase):
         manager.kubectl = kubectl
         with self.assertRaisesRegex(ServiceError, "belongs to another project"):
             manager.reconcile()
-        self.assertEqual([], applied)
+        self.assertEqual(applied, [])
 
 
 class DeploymentCommand(unittest.TestCase):

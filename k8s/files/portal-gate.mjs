@@ -96,8 +96,9 @@ let versionsCache = { at: 0, value: null };
 function kubernetes(path) {
   return new Promise((resolve, reject) => {
     const secure = KUBERNETES.protocol === "https:";
+    const token = readFileSync(`${SERVICE_ACCOUNT}/token`, "utf8").trim();
     const options = { host: KUBERNETES.hostname, port: KUBERNETES.port || (secure ? 443 : 80), path, method: "GET", timeout: 10000,
-      headers: { Accept: "application/json", Authorization: `Bearer ${readFileSync(`${SERVICE_ACCOUNT}/token`, "utf8").trim()}` } };
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` } };
     if (secure) options.ca = readFileSync(`${SERVICE_ACCOUNT}/ca.crt`);
     const request = (secure ? https : http).request(options, (response) => {
       const chunks = [];
@@ -146,7 +147,10 @@ async function tileVersions(host) {
         + `${encodeURIComponent(service.podSelector)}&fieldSelector=status.phase%3DRunning`).catch(() => ({ items: [] }));
       version = mostCommon((pods.items || []).map(podVersion));
     }
-    if (version) (versions[group.name] ||= {})[service.name] = version;
+    if (version) {
+      versions[group.name] ||= {};
+      versions[group.name][service.name] = version;
+    }
   })));
   return versions;
 }
@@ -165,7 +169,10 @@ function passThrough(req, res) {
     res.writeHead(response.statusCode, response.headers);
     response.pipe(res);
   });
-  proxied.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  proxied.on("error", () => {
+    if (!res.headersSent) res.writeHead(502);
+    res.end();
+  });
   req.pipe(proxied);
 }
 
@@ -174,7 +181,7 @@ function passThrough(req, res) {
 function classify(service, groupName, groups) {
   if (rules.applicationGroups.includes(groupName) || rules.open.includes(service.name)) return "open";
   // A rule names one group, or several that each open it (an access group and a profile).
-  const member = (names) => [].concat(names).some((name) => groups.includes(name));
+  const member = (names) => [names].flat().some((name) => groups.includes(name));
   if (rules.groupAccess[groupName]) return member(rules.groupAccess[groupName]) ? "open" : null;
   const needed = rules.groups[service.name];
   if (!needed) return null;
@@ -198,9 +205,10 @@ function icon(name) {
 
 function noticeList(notices, language) {
   if (!notices.length) return "";
+  const platform = language === "fr" ? "Plateforme" : "Platform";
   return `<div class="notices" role="status">${notices.map((notice) => {
     const now = Date.parse(notice.starts) <= Date.now();
-    return `<p class="notice${now ? " now" : ""}"><strong>${escape(notice.service === "*" ? (language === "fr" ? "Plateforme" : "Platform") : notice.service)}</strong> `
+    return `<p class="notice${now ? " now" : ""}"><strong>${escape(notice.service === "*" ? platform : notice.service)}</strong> `
       + `<time data-start="${escape(notice.starts)}" data-end="${escape(notice.ends)}">${escape(notice.starts.slice(0, 16).replace("T", " "))} - ${escape(notice.ends.slice(11, 16))} UTC</time> `
       + `<span>${escape((language === "fr" && notice.fr) || notice.en)}</span></p>`;
   }).join("")}</div>`;
@@ -209,12 +217,15 @@ function noticeList(notices, language) {
 function page(sections, person, text, language, nonce, notices = []) {
   const cards = (section) => section.services.map((service) => {
     const locked = service.state === "locked";
+    const mailSubject = `${text.subject}: ${service.name}`;
+    const mailBody = `${text.body} ${service.name}. (${person})`;
     const href = locked
-      ? `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(`${text.subject}: ${service.name}`)}&body=${encodeURIComponent(`${text.body} ${service.name}. (${person})`)}`
+      ? `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(mailBody)}`
       : service.href;
+    const badge = locked ? `<span class="badge">${escape(text.locked)}</span>` : "";
     return `<li><a class="card${locked ? " locked" : ""}" href="${escape(href)}"${locked ? "" : ' target="_blank" rel="noreferrer"'}>`
       + `<span class="tile">${icon(service.icon)}</span><span class="what"><span class="name">${escape(service.name)}</span>`
-      + `<span class="about">${escape(service.description)}</span>${locked ? `<span class="badge">${escape(text.locked)}</span>` : ""}</span></a></li>`;
+      + `<span class="about">${escape(service.description)}</span>${badge}</span></a></li>`;
   }).join("");
   const masks = [...new Set(sections.flatMap((section) => section.services.map((service) => mdiName(service.icon))).filter(Boolean))]
     .map((name) => {

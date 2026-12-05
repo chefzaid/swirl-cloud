@@ -28,6 +28,10 @@ from elastic_shell import ES_CURL  # noqa: E402
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
 SYSTEM_WRITERS = ("system:serviceaccount:", "system:node:", "system:k3s-supervisor", "system:kube-",
                   "system:apiserver")
+TIMESTAMP = "@timestamp"
+INSTANT_QUERY = "/api/v1/query"
+IDENTITY_INDEX = "identity-audit-*"
+AUDIT_USER = "user.username"
 ALERT_KEYS = ("namespace", "deployment", "statefulset", "pod", "instance", "service", "control", "node", "resource",
               "persistentvolumeclaim", "name", "user", "username", "administrator")
 
@@ -67,7 +71,7 @@ def elasticsearch(index, body):
 
 
 def window_filter(start, end):
-    return {"range": {"@timestamp": {"gte": start.isoformat(), "lte": end.isoformat()}}}
+    return {"range": {TIMESTAMP: {"gte": start.isoformat(), "lte": end.isoformat()}}}
 
 
 def alerts(start, end, step):
@@ -88,7 +92,7 @@ def alerts(start, end, step):
 
 def availability_prometheus(start, end):
     seconds = max(int((end - start).total_seconds()), 60)
-    rows = prometheus("/api/v1/query", query=f'avg by (instance) (avg_over_time(probe_success{{job="availability-probes"}}[{seconds}s]))',
+    rows = prometheus(INSTANT_QUERY, query=f'avg by (instance) (avg_over_time(probe_success{{job="availability-probes"}}[{seconds}s]))',
                       time=f"{end.timestamp():.0f}")
     return {r["metric"]["instance"]: float(r["value"][1]) for r in rows}
 
@@ -102,23 +106,23 @@ def availability_reports(start, end):
 
 def restarts_and_syncs(start, end):
     seconds = max(int((end - start).total_seconds()), 60)
-    restarts = prometheus("/api/v1/query", query=f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[{seconds}s])) >= 1",
+    restarts = prometheus(INSTANT_QUERY, query=f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[{seconds}s])) >= 1",
                           time=f"{end.timestamp():.0f}")
-    syncs = prometheus("/api/v1/query", query=f'sum by (name, phase) (increase(argocd_app_sync_total[{seconds}s])) >= 0.5',
+    syncs = prometheus(INSTANT_QUERY, query=f'sum by (name, phase) (increase(argocd_app_sync_total[{seconds}s])) >= 0.5',
                        time=f"{end.timestamp():.0f}")
     return ([f"{r['metric']['namespace']}/{r['metric']['pod']}: {float(r['value'][1]):.0f} restart(s)" for r in restarts],
             [f"{r['metric']['name']}: {float(r['value'][1]):.0f} sync(s), {r['metric']['phase']}" for r in syncs])
 
 
 def identity(start, end):
-    failures = elasticsearch("identity-audit-*", {"size": 0, "query": {"bool": {"filter": [
+    failures = elasticsearch(IDENTITY_INDEX, {"size": 0, "query": {"bool": {"filter": [
         {"term": {"keycloak.type": "LOGIN_ERROR"}}, window_filter(start, end)]}},
         "aggs": {"users": {"terms": {"field": "keycloak.username", "size": 10}},
                  "addresses": {"terms": {"field": "keycloak.ipAddress", "size": 10}}}})
-    logins = elasticsearch("identity-audit-*", {"size": 0, "query": {"bool": {"filter": [
+    logins = elasticsearch(IDENTITY_INDEX, {"size": 0, "query": {"bool": {"filter": [
         {"term": {"keycloak.type": "LOGIN"}}, window_filter(start, end)]}},
         "aggs": {"users": {"terms": {"field": "keycloak.username", "size": 20}}}})
-    admin = elasticsearch("identity-audit-*", {"size": 0, "query": {"bool": {"filter": [
+    admin = elasticsearch(IDENTITY_INDEX, {"size": 0, "query": {"bool": {"filter": [
         {"term": {"event_category": "admin"}}, window_filter(start, end)],
         "must_not": [{"term": {"keycloak.operationType": "ACTION"}}]}},
         "aggs": {"changes": {"multi_terms": {"terms": [{"field": "keycloak.operationType"}, {"field": "keycloak.resourceType"}], "size": 20}}}})
@@ -131,29 +135,29 @@ def identity(start, end):
 def kubernetes_audit(start, end):
     writes = elasticsearch("kubernetes-audit-*", {"size": 0, "query": {"bool": {"filter": [
         {"terms": {"verb": ["create", "update", "patch", "delete"]}}, window_filter(start, end)],
-        "must_not": [{"wildcard": {"requestURI": "*dryRun*"}}] + [{"prefix": {"user.username": p}} for p in SYSTEM_WRITERS]}},
-        "aggs": {"users": {"terms": {"field": "user.username", "size": 10},
+        "must_not": [{"wildcard": {"requestURI": "*dryRun*"}}] + [{"prefix": {AUDIT_USER: p}} for p in SYSTEM_WRITERS]}},
+        "aggs": {"users": {"terms": {"field": AUDIT_USER, "size": 10},
                            "aggs": {"objects": {"terms": {"field": "objectRef.resource", "size": 8}}}}}})
     secrets = elasticsearch("kubernetes-audit-*", {"size": 0, "query": {"bool": {"filter": [
         {"term": {"objectRef.resource": "secrets"}}, {"terms": {"verb": ["get", "list", "watch"]}}, window_filter(start, end)],
-        "must_not": [{"prefix": {"user.username": p}} for p in SYSTEM_WRITERS]}},
-        "aggs": {"users": {"terms": {"field": "user.username", "size": 10}}}})
+        "must_not": [{"prefix": {AUDIT_USER: p}} for p in SYSTEM_WRITERS]}},
+        "aggs": {"users": {"terms": {"field": AUDIT_USER, "size": 10}}}})
     return {"writes": [(b["key"], b["doc_count"], ", ".join(f"{o['key']} {o['doc_count']}" for o in b["objects"]["buckets"]))
                        for b in writes["aggregations"]["users"]["buckets"]],
             "secret_reads": [(b["key"], b["doc_count"]) for b in secrets["aggregations"]["users"]["buckets"]]}
 
 
 def findings(start, end):
-    response = elasticsearch("security-findings-*", {"size": 200, "sort": [{"@timestamp": "asc"}],
+    response = elasticsearch("security-findings-*", {"size": 200, "sort": [{TIMESTAMP: "asc"}],
                                                      "query": {"bool": {"filter": [window_filter(start, end)]}}})
-    return [{"time": parse_time(hit["_source"]["@timestamp"]), "alert": hit["_source"].get("alertname"),
+    return [{"time": parse_time(hit["_source"][TIMESTAMP]), "alert": hit["_source"].get("alertname"),
              "severity": hit["_source"].get("severity", ""), "description": hit["_source"].get("description", "")}
             for hit in response["hits"]["hits"]]
 
 
 def kubernetes_events(start, end):
     """Warning events (evictions, out-of-memory kills, failed mounts and probes), one line per reason and object."""
-    response = elasticsearch("kubernetes-logs-events-*", {"size": 500, "sort": [{"@timestamp": "asc"}],
+    response = elasticsearch("kubernetes-logs-events-*", {"size": 500, "sort": [{TIMESTAMP: "asc"}],
                                                           "query": {"bool": {"filter": [{"term": {"type": "Warning"}},
                                                                                         window_filter(start, end)]}}})
     seen = {}
@@ -162,7 +166,7 @@ def kubernetes_events(start, end):
         target = source.get("involvedObject") or {}
         name = "/".join(filter(None, (target.get("namespace"), target.get("kind"), target.get("name"))))
         entry = seen.setdefault((source.get("reason"), name), {
-            "time": parse_time(source["@timestamp"]), "reason": source.get("reason", ""), "object": name,
+            "time": parse_time(source[TIMESTAMP]), "reason": source.get("reason", ""), "object": name,
             "message": " ".join(str(source.get("message", "")).split())[:200].replace("|", "/"), "count": 0})
         entry["count"] += 1
     return list(seen.values())
@@ -172,7 +176,7 @@ def collect(start, end):
     evidence, errors = {}, []
     retained = True
     try:
-        oldest = prometheus("/api/v1/query", query="min_over_time(prometheus_tsdb_lowest_timestamp_seconds[1h])")
+        oldest = prometheus(INSTANT_QUERY, query="min_over_time(prometheus_tsdb_lowest_timestamp_seconds[1h])")
         retained = bool(oldest) and float(oldest[0]["value"][1]) <= start.timestamp()
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         errors.append(f"Prometheus retention: {error}")
@@ -193,6 +197,39 @@ def collect(start, end):
     return evidence
 
 
+def endpoint_lines(availability, degraded):
+    """The affected endpoints: the degraded ones, worst first, or that all stayed available."""
+    if degraded:
+        return (["| Endpoint | Availability in the window |", "|---|---|"]
+                + [f"| {e} | {r:.2%} |" for e, r in sorted(degraded.items(), key=lambda item: item[1])])
+    return [f"All {len(availability)} probed endpoints stayed available." if availability else "No availability data."]
+
+
+def timeline_lines(evidence, fired, end):
+    """Timeline rows, oldest first: alerts, security findings and Kubernetes warning events."""
+    events = []
+    for alert in fired:
+        events.append((alert["first"], f"{alert['alert']} ({alert['severity']}) firing: {alert['context'] or 'cluster'}", "Prometheus"))
+        if alert["last"] < end - timedelta(minutes=2):
+            events.append((alert["last"], f"{alert['alert']} last firing", "Prometheus"))
+    for finding in evidence.get("findings", []):
+        events.append((finding["time"], f"{finding['alert']} ({finding['severity']}): {finding['description']}", "Security detection"))
+    for event in evidence.get("events", []):
+        repeats = f", {event['count']} times" if event["count"] > 1 else ""
+        events.append((event["time"], f"{event['reason']} on {event['object'] or 'the cluster'}{repeats}: {event['message']}", "Kubernetes events"))
+    return [f"| {fmt(t)} | {text} | {source} |" for t, text, source in sorted(events, key=lambda e: e[0])] or ["| | No alerts fired in the window. | |"]
+
+
+def identity_lines(ident):
+    """The identity section: failed and successful logins and Keycloak admin changes."""
+    return ["", "## Identity", "",
+            f"Failed logins: {ident.get('failed_logins', 'unknown')}"
+            + (" (" + ", ".join(f"{u} {c}" for u, c in ident.get("failed_users", [])) + ")" if ident.get("failed_users") else "")
+            + (", from " + ", ".join(f"{a} {c}" for a, c in ident.get("failed_addresses", [])) if ident.get("failed_addresses") else "") + ".",
+            "", "Successful logins: " + (", ".join(f"{u} {c}" for u, c in ident.get("logins", [])) or "none") + ".",
+            "", "Keycloak admin changes: " + (", ".join(f"{k} {c}" for k, c in ident.get("admin_changes", [])) or "none") + "."]
+
+
 def render(title, start, end, aware, evidence):
     availability = evidence.get("availability", {})
     degraded = {endpoint: ratio for endpoint, ratio in availability.items() if ratio is not None and ratio < 0.999}
@@ -208,23 +245,9 @@ def render(title, start, end, aware, evidence):
              f"| NIS2 final report (one month after the notification) | {fmt(final)} |",
              f"| GDPR personal data breach notification (72 h), if personal data is involved | {fmt(notification)} |", "",
              "## Affected endpoints", ""]
-    if degraded:
-        lines += ["| Endpoint | Availability in the window |", "|---|---|"]
-        lines += [f"| {e} | {r:.2%} |" for e, r in sorted(degraded.items(), key=lambda item: item[1])]
-    else:
-        lines.append(f"All {len(availability)} probed endpoints stayed available." if availability else "No availability data.")
+    lines += endpoint_lines(availability, degraded)
     lines += ["", "## Timeline", "", "| Time (UTC) | Event | Source |", "|---|---|---|"]
-    events = []
-    for alert in fired:
-        events.append((alert["first"], f"{alert['alert']} ({alert['severity']}) firing: {alert['context'] or 'cluster'}", "Prometheus"))
-        if alert["last"] < end - timedelta(minutes=2):
-            events.append((alert["last"], f"{alert['alert']} last firing", "Prometheus"))
-    for finding in evidence.get("findings", []):
-        events.append((finding["time"], f"{finding['alert']} ({finding['severity']}): {finding['description']}", "Security detection"))
-    for event in evidence.get("events", []):
-        repeats = f", {event['count']} times" if event["count"] > 1 else ""
-        events.append((event["time"], f"{event['reason']} on {event['object'] or 'the cluster'}{repeats}: {event['message']}", "Kubernetes events"))
-    lines += [f"| {fmt(t)} | {text} | {source} |" for t, text, source in sorted(events, key=lambda e: e[0])] or ["| | No alerts fired in the window. | |"]
+    lines += timeline_lines(evidence, fired, end)
     if not evidence.get("prometheus_covers_window"):
         lines += ["", "Prometheus no longer holds this window; alerts, restarts and syncs are missing and availability comes"
                       " from the hourly platform reports."]
@@ -235,13 +258,7 @@ def render(title, start, end, aware, evidence):
     lines += ["", "Kubernetes writes by people (dry-runs excluded): " +
               ("; ".join(f"{u} {c} ({objects})" for u, c, objects in kube.get("writes", [])) or "none") + ".",
               "", "Secret reads by people: " + ("; ".join(f"{u} {c}" for u, c in kube.get("secret_reads", [])) or "none") + "."]
-    ident = evidence.get("identity", {})
-    lines += ["", "## Identity", "",
-              f"Failed logins: {ident.get('failed_logins', 'unknown')}"
-              + (" (" + ", ".join(f"{u} {c}" for u, c in ident.get("failed_users", [])) + ")" if ident.get("failed_users") else "")
-              + (", from " + ", ".join(f"{a} {c}" for a, c in ident.get("failed_addresses", [])) if ident.get("failed_addresses") else "") + ".",
-              "", "Successful logins: " + (", ".join(f"{u} {c}" for u, c in ident.get("logins", [])) or "none") + ".",
-              "", "Keycloak admin changes: " + (", ".join(f"{k} {c}" for k, c in ident.get("admin_changes", [])) or "none") + "."]
+    lines += identity_lines(evidence.get("identity", {}))
     if evidence.get("errors"):
         lines += ["", "## Not collected", ""] + [f"- {error}" for error in evidence["errors"]]
     affected = ", ".join(sorted(degraded)) or "[services affected]"

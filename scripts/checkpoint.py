@@ -37,6 +37,9 @@ CLASS = "longhorn-snapshot"
 LABEL = "swirl-cloud.io/checkpoint"
 EXPIRES = "swirl-cloud.io/checkpoint-expires-at"
 MAX_HOURS = 14 * 24
+REQUEST_TIMEOUT = "--request-timeout=60s"
+# The key of the ConfigMap that records a checkpoint.
+RECORD_FILE = "checkpoint.json"
 
 
 def run(*command, stdin=None, check=True):
@@ -47,7 +50,7 @@ def run(*command, stdin=None, check=True):
 
 
 def kubectl_json(*args):
-    return json.loads(run("kubectl", "--request-timeout=60s", *args, "-o", "json").stdout)
+    return json.loads(run("kubectl", REQUEST_TIMEOUT, *args, "-o", "json").stdout)
 
 
 def snapshot_name(checkpoint, claim):
@@ -82,7 +85,7 @@ def releases():
 
 
 def argocd():
-    result = run("kubectl", "--request-timeout=60s", "-n", "infra", "get", "application", "swirl-cloud", "-o", "json", check=False)
+    result = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "application", "swirl-cloud", "-o", "json", check=False)
     if result.returncode:
         return {}
     app = json.loads(result.stdout)
@@ -102,7 +105,7 @@ def record(checkpoint, expires, data):
     return {"apiVersion": "v1", "kind": "ConfigMap",
             "metadata": {"name": f"checkpoint-{checkpoint}", "namespace": "infra", "labels": {LABEL: checkpoint},
                          "annotations": {EXPIRES: expires}},
-            "data": {"checkpoint.json": json.dumps(data, indent=2, sort_keys=True)}}
+            "data": {RECORD_FILE: json.dumps(data, indent=2, sort_keys=True)}}
 
 
 def wait_ready(items, timeout):
@@ -122,10 +125,10 @@ def wait_ready(items, timeout):
 
 
 def load(checkpoint):
-    result = run("kubectl", "--request-timeout=60s", "-n", "infra", "get", "configmap", f"checkpoint-{checkpoint}", "-o", "json", check=False)
+    result = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "configmap", f"checkpoint-{checkpoint}", "-o", "json", check=False)
     if result.returncode:
         raise SystemExit(f"No checkpoint {checkpoint} (./install.sh --checkpoint list).")
-    return json.loads(json.loads(result.stdout)["data"]["checkpoint.json"])
+    return json.loads(json.loads(result.stdout)["data"][RECORD_FILE])
 
 
 def database_dump(directory, checkpoint):
@@ -216,7 +219,7 @@ def main():
         if not maps:
             print("No checkpoints.")
         for item in sorted(maps, key=lambda m: m["metadata"]["name"]):
-            data = json.loads(item["data"]["checkpoint.json"])
+            data = json.loads(item["data"][RECORD_FILE])
             print(f"{data['id']}  expires {data['expires'][:16].replace('T', ' ')}  {len(data['snapshots'])} volume(s)  "
                   f"{data['argocd'].get('revision', '')[:12]}  {data['label']}")
     return 0

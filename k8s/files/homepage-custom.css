@@ -283,9 +283,9 @@ html body #__next {
   row-gap: 1.25rem;
 }
 
-.services-group {
+html .services-group {
   margin: 0 0.25rem;
-  padding: 1rem 1.25rem 0.75rem !important;
+  padding: 1rem 1.25rem 0.75rem;
   border: 1px solid var(--swirl-line);
   border-radius: 0.875rem;
   background: var(--swirl-panel);
@@ -425,12 +425,12 @@ html body #__next {
   height: 2.6rem;
 }
 
-.k8s-status,
-.docker-status,
-.service-ping > div,
-.service-site-monitor > div {
-  padding: 0 !important;
-  background: transparent !important;
+html .k8s-status,
+html .docker-status,
+html .service-ping > div,
+html .service-site-monitor > div {
+  padding: 0;
+  background: transparent;
 }
 
 .k8s-status > div,

@@ -17,14 +17,18 @@ def reviewed_group(name):
     return name == "platform-admins" or name.startswith("access-")
 
 
-def sheets(review, grants, realm, owner_map=None):
-    """{group: Markdown sheet} for every access group with members in the platform realm."""
-    owner_map = owners() if owner_map is None else owner_map
+def active_grants(grants):
+    """{(user, group): grant} for every grant but guest ones."""
     active = {}
     for grant in grants:
         group = grant.get("group") or "platform-admins"
         if (grant.get("kind") or "admin") != "guest":
             active[(grant["user"], group)] = grant
+    return active
+
+
+def group_members(review, realm):
+    """{group: [identity]} for the platform realm's members of each reviewed group."""
     members = {}
     for identity in review["identities"]:
         if identity["system"] != "Keycloak" or identity["scope"] != realm:
@@ -33,6 +37,21 @@ def sheets(review, grants, realm, owner_map=None):
             group = path.strip("/")
             if reviewed_group(group):
                 members.setdefault(group, []).append(identity)
+    return members
+
+
+def member_line(person, grant):
+    held = f"grant since {grant['granted_at'][:10]}" if grant else "permanent member"
+    return (f"| {person['identity']} | {person['email']} | {'active' if person['active'] else 'disabled'} | {held} | "
+            f"{grant.get('approved_by', '') if grant else ''} | {grant['expires_at'][:10] if grant else ''} | "
+            f"{person['last_activity'] or 'not recorded'} | |")
+
+
+def sheets(review, grants, realm, owner_map=None):
+    """{group: Markdown sheet} for every access group with members in the platform realm."""
+    owner_map = owners() if owner_map is None else owner_map
+    active = active_grants(grants)
+    members = group_members(review, realm)
     result = {}
     for group, people in sorted(members.items()):
         owner = owner_map.get(group) or "the platform administrators"
@@ -42,11 +61,7 @@ def sheets(review, grants, realm, owner_map=None):
                  "| Person | Email | Status | Held | Approved by | Ends | Last activity | Keep / Revoke |",
                  "|---|---|---|---|---|---|---|---|"]
         for person in sorted(people, key=lambda p: p["identity"]):
-            grant = active.get((person["identity"], group))
-            held = f"grant since {grant['granted_at'][:10]}" if grant else "permanent member"
-            lines.append(f"| {person['identity']} | {person['email']} | {'active' if person['active'] else 'disabled'} | {held} | "
-                         f"{grant.get('approved_by', '') if grant else ''} | {grant['expires_at'][:10] if grant else ''} | "
-                         f"{person['last_activity'] or 'not recorded'} | |")
+            lines.append(member_line(person, active.get((person["identity"], group))))
         lines += ["", f"Reviewer ({owner}): ____________________  Date: ____________  Signature: ____________________", ""]
         result[group] = "\n".join(lines)
     return result

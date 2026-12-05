@@ -45,6 +45,30 @@ def merged(resources, override):
     return result
 
 
+def workload_requests(spec, override, quantity):
+    """Total requests per replica of a workload's containers, with the profile's overrides merged."""
+    total = {"cpu": 0.0, "memory": 0.0}
+    for container in ((spec.get("template") or {}).get("spec") or {}).get("containers") or []:
+        resources = merged(container.get("resources"), (override.get(container.get("name")) or {}).get("resources"))
+        for key, value in requests_of(resources, quantity).items():
+            total[key] += value
+    return total
+
+
+def document_workloads(documents, entries, quantity):
+    """((namespace, kind, name), (replicas, total requests per replica)) of the documents' workloads."""
+    for document in documents:
+        if not isinstance(document, dict) or document.get("kind") not in WORKLOADS:
+            continue
+        meta = document.get("metadata") or {}
+        spec = document.get("spec") or {}
+        override = (entries.get(f"{document['kind']}/{meta.get('name')}") or {}).get("containers") or {}
+        total = workload_requests(spec, override, quantity)
+        replicas = spec.get("replicas", 1)
+        if isinstance(replicas, int):
+            yield (meta.get("namespace", "infra"), document["kind"], meta.get("name")), (replicas, total)
+
+
 def rendered_workloads(root, manifests, quantity, apps_enabled=True):
     """{(namespace, kind, name): (replicas, total requests per replica)} of DIR's platform;
     corp/ renders only with the company applications (appsEnabled)."""
@@ -58,20 +82,7 @@ def rendered_workloads(root, manifests, quantity, apps_enabled=True):
             documents = list(yaml.safe_load_all(path.read_text()))
         except yaml.YAMLError:
             continue
-        for document in documents:
-            if not isinstance(document, dict) or document.get("kind") not in WORKLOADS:
-                continue
-            meta = document.get("metadata") or {}
-            spec = document.get("spec") or {}
-            override = (entries.get(f"{document['kind']}/{meta.get('name')}") or {}).get("containers") or {}
-            total = {"cpu": 0.0, "memory": 0.0}
-            for container in ((spec.get("template") or {}).get("spec") or {}).get("containers") or []:
-                resources = merged(container.get("resources"), (override.get(container.get("name")) or {}).get("resources"))
-                for key, value in requests_of(resources, quantity).items():
-                    total[key] += value
-            replicas = spec.get("replicas", 1)
-            if isinstance(replicas, int):
-                found[(meta.get("namespace", "infra"), document["kind"], meta.get("name"))] = (replicas, total)
+        found.update(document_workloads(documents, entries, quantity))
     return found
 
 
@@ -103,6 +114,14 @@ def schedulable(node):
     return not node.get("spec", {}).get("unschedulable") and not any(t.get("effect") in ("NoSchedule", "NoExecute") for t in taints)
 
 
+def take_daemon_set_pod(hosts, pod, requests):
+    """DaemonSet pods run per node: their requests come off their node's allocatable."""
+    host = hosts.get(pod.get("spec", {}).get("nodeName"))
+    if host:
+        for key in host:
+            host[key] -= requests[key]
+
+
 def compute_budget(workloads, nodes, pods, replica_sets, quantity):
     """{"need": {...}, "nodes": {node: usable}, "after_loss": {...}, "lost": node} in cores and bytes."""
     hosts = {n["metadata"]["name"]: {"cpu": cpu(n["status"]["allocatable"]["cpu"]),
@@ -121,10 +140,7 @@ def compute_budget(workloads, nodes, pods, replica_sets, quantity):
             continue
         requests = pod_requests(pod, quantity)
         if workload[1] == "DaemonSet":
-            host = hosts.get(pod.get("spec", {}).get("nodeName"))
-            if host:
-                for key in host:
-                    host[key] -= requests[key]
+            take_daemon_set_pod(hosts, pod, requests)
             continue
         for key in need:
             need[key] += requests[key]
@@ -135,6 +151,20 @@ def compute_budget(workloads, nodes, pods, replica_sets, quantity):
     lost = max(hosts, key=lambda name: (hosts[name]["memory"], hosts[name]["cpu"])) if hosts else None
     after = {key: sum(h[key] for name, h in hosts.items() if name != lost) for key in ("cpu", "memory")}
     return {"need": need, "nodes": hosts, "after_loss": after, "lost": lost}
+
+
+def schedulable_space(longhorn_nodes):
+    """{node: Longhorn's schedulable disk space} of the nodes that accept replicas."""
+    space = {}
+    for node in longhorn_nodes:
+        if not node["spec"].get("allowScheduling", True):
+            continue
+        disks = node["spec"].get("disks") or {}
+        statuses = (node.get("status") or {}).get("diskStatus") or {}
+        space[node["metadata"]["name"]] = sum(
+            float(statuses.get(name, {}).get("storageMaximum", 0)) - float(disk.get("storageReserved", 0))
+            for name, disk in disks.items() if disk.get("allowScheduling", True))
+    return space
 
 
 def storage_budget(volumes, longhorn_nodes, claims, quantity):
@@ -153,15 +183,7 @@ def storage_budget(volumes, longhorn_nodes, claims, quantity):
         bytes_ = max(size(volume["spec"]["size"]), quantity(claims[claim]) if claim in claims else 0)
         need += bytes_ * volume["spec"].get("numberOfReplicas", 1)
     need += sum(quantity(value) * copies_default for name, value in claims.items() if name not in seen)
-    space = {}
-    for node in longhorn_nodes:
-        if not node["spec"].get("allowScheduling", True):
-            continue
-        disks = node["spec"].get("disks") or {}
-        statuses = (node.get("status") or {}).get("diskStatus") or {}
-        space[node["metadata"]["name"]] = sum(
-            float(statuses.get(name, {}).get("storageMaximum", 0)) - float(disk.get("storageReserved", 0))
-            for name, disk in disks.items() if disk.get("allowScheduling", True))
+    space = schedulable_space(longhorn_nodes)
     lost = max(space, key=space.get) if space else None
     return {"need": need, "after_loss": sum(v for name, v in space.items() if name != lost), "lost": lost,
             "hosts": len(space), "copies": copies_default}

@@ -77,6 +77,12 @@ def series_text(series):
     return f"{shown or 'value'} ({series['value'][1]})"
 
 
+def check_status(present, failing):
+    if failing["result"]:
+        return FAIL
+    return PASS if present["result"] else NO_EVIDENCE
+
+
 def evaluate(catalog, prometheus):
     """Return one result per control, with the raw query responses for the evidence pack."""
     results = []
@@ -89,7 +95,7 @@ def evaluate(catalog, prometheus):
                 present, failing = prometheus.query(check["present"]), prometheus.query(check["failing"])
                 # Keep every failing series but only a sample of the presence proof.
                 entry.update(present={"series": len(present["result"]), "sample": present["result"][:5]}, failing=failing,
-                             status=FAIL if failing["result"] else PASS if present["result"] else NO_EVIDENCE,
+                             status=check_status(present, failing),
                              details=[series_text(s) for s in failing["result"]][:10])
             except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
                 entry.update(status=NO_EVIDENCE, details=[f"query failed: {error}"])
@@ -211,6 +217,12 @@ def trivy_compliance():
     return summary
 
 
+def duty_status(overdue):
+    if overdue == -1:
+        return "never done"
+    return f"overdue by {overdue} days" if overdue is not None else "done"
+
+
 def duty_records(now, duties=None):
     """The control calendar's periodic duties (config/control-calendar.yaml) with
     their last recorded completion, for the evidence pack."""
@@ -228,7 +240,7 @@ def duty_records(now, duties=None):
                      "evidence": duty.get("evidence", ""), "done_by": duty.get("done_by", ""),
                      "last_done": last.strftime("%Y-%m-%dT%H:%M:%SZ") if last else None,
                      "recorded_by": done.get("by"), "note": done.get("note"),
-                     "status": "never done" if overdue == -1 else f"overdue by {overdue} days" if overdue is not None else "done"})
+                     "status": duty_status(overdue)})
     return {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "duties": rows}
 
 
@@ -238,7 +250,7 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
     name = f"swirl-cloud-evidence-{stamp}"
     files = {
         "report.json": json.dumps({"generated_at": generated.isoformat(), "platform": platform, "frameworks": summary,
-                                   "controls": [{k: v for k, v in r.items()} for r in results]}, indent=2),
+                                   "controls": [dict(r) for r in results]}, indent=2),
         "report.md": render_markdown(results, summary, generated, platform),
         "controls.yaml": catalog_text,
         "history.json": json.dumps(history, indent=2),
@@ -324,6 +336,18 @@ def verify_pack(archive_path, allowed_signers, signer):
         return result.returncode
 
 
+def evidence_pack(args, prometheus, catalog_text, results, summary, generated, platform):
+    try:
+        history = prometheus.query_range("swirl_cloud_compliance_control_status", args.history_hours)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        history = {"error": str(error)}
+    path, digest = write_pack(args.output_dir, catalog_text, results, summary, generated, platform, history,
+                              args.sign_key, args.access_review, args.isms_documents, args.change_log_since)
+    print(f"\nEvidence pack: {path}\nManifest SHA-256: {digest}"
+          f"{' (signed)' if args.sign_key else ''}. Verify with: {Path(sys.argv[0]).name} --verify {path}",
+          file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
@@ -369,15 +393,7 @@ def main():
     else:
         print(render_text(results, summary, generated))
     if args.evidence_pack:
-        try:
-            history = prometheus.query_range("swirl_cloud_compliance_control_status", args.history_hours)
-        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
-            history = {"error": str(error)}
-        path, digest = write_pack(args.output_dir, catalog_text, results, summary, generated, platform, history,
-                                  args.sign_key, args.access_review, args.isms_documents, args.change_log_since)
-        print(f"\nEvidence pack: {path}\nManifest SHA-256: {digest}"
-              f"{' (signed)' if args.sign_key else ''}. Verify with: {Path(sys.argv[0]).name} --verify {path}",
-              file=sys.stderr)
+        evidence_pack(args, prometheus, catalog_text, results, summary, generated, platform)
     total = counts(results)
     return 1 if args.strict and (total[FAIL] or total[NO_EVIDENCE]) else 0
 

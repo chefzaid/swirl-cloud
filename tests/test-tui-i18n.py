@@ -70,7 +70,7 @@ class Translation(unittest.TestCase):
             groups = re.compile(pattern).groups
             used = {int(n) for n in re.findall(r"\\(\d)", template)}
             with self.subTest(pattern=pattern):
-                self.assertTrue(used <= set(range(1, groups + 1)), "the template names a group the pattern lacks")
+                self.assertLessEqual(used, set(range(1, groups + 1)), "the template names a group the pattern lacks")
                 self.assertEqual(groups, len(used), "a captured value is dropped from the translation")
 
     def test_every_entry_is_used_by_the_hub(self):

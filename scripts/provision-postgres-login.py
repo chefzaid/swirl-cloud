@@ -67,6 +67,11 @@ def holder(role, applications):
     return None
 
 
+def own_role(role, base, owner, environment):
+    """Whether a role is named after the application, or is the environment's own role."""
+    return role == owner if environment else (role == base or role.startswith(base + "_"))
+
+
 def names(application, adopt, environment=None, claimed=()):
     """The login's name and the roles it may adopt, refused unless each is the
     application's own: named after it, not one of the platform's, and not named
@@ -83,7 +88,7 @@ def names(application, adopt, environment=None, claimed=()):
     if base in PLATFORM_ROLES:
         raise ServiceError(f"{application} is a platform name; its database roles are the platform's")
     for role in adopt:
-        own = role == owner if environment else (role == base or role.startswith(base + "_"))
+        own = own_role(role, base, owner, environment)
         if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) or role in PLATFORM_ROLES or role == login or not own:
             allowed = owner if environment else f"{base} or {base}_..."
             raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")

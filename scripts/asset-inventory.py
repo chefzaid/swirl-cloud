@@ -28,8 +28,9 @@ EXTERNAL_SERVICES = ROOT / "docs/guides/external-services.md"
 OWNER, DATA_CLASS, CRITICALITY = "swirl-cloud.io/owner", "swirl-cloud.io/data-classification", "swirl-cloud.io/criticality"
 PLATFORM_NAMESPACES = {"infra", "kube-system", "longhorn-system", "host-agents", "gitlab-runners", "cnpg-system"}
 # Each version-2 project's runners (scripts/lib/application_delivery.py).
-PROJECT_RUNNERS = re.compile(r"gitlab-runners-[1-9][0-9]*")
+PROJECT_RUNNERS = re.compile(r"gitlab-runners-[1-9]\d*", re.ASCII)
 WORKLOAD_KINDS = "deployments,statefulsets,daemonsets,cronjobs"
+NOT_SET = "not set"
 COLUMNS = {
     "servers": ["name", "roles", "cpu", "memory_gib", "architecture", "os", "kernel", "kubelet", "internal_ip",
                 "region", "zone", "owner"],
@@ -74,7 +75,7 @@ def classify(namespace, labels):
     owner = labels.get(OWNER) or labels.get("app.kubernetes.io/part-of") or ("platform" if platform_namespace(namespace) else "")
     derived = environment_criticality(namespace)
     criticality = labels.get(CRITICALITY) or (f"{derived} (derived)" if derived else "")
-    return owner or "not set", labels.get(DATA_CLASS) or "not set", criticality or "not set"
+    return owner or NOT_SET, labels.get(DATA_CLASS) or NOT_SET, criticality or NOT_SET
 
 
 def servers(nodes):
@@ -185,7 +186,7 @@ def render_text(inventory):
                            ("external_services", "External services")):
         rows = inventory[section]
         lines.append(f"{title}: {len(rows)}")
-        unowned = sum(row.get("owner") == "not set" for row in rows)
+        unowned = sum(row.get("owner") == NOT_SET for row in rows)
         if unowned:
             lines.append(f"  {unowned} without an owner label ({OWNER})")
     lines.append(f"Staff devices: {inventory['staff_devices']}")

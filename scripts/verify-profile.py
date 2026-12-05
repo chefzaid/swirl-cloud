@@ -42,6 +42,7 @@ EXPECTED_GROUPS = {"platform-readers", "access-portal"}
 DEMO_ORGANIZATION = "Read-only demo"
 TOKEN_FILE = "/var/lib/swirl-cloud/vault-bootstrap-token"
 KAFKA_READ_ACTIONS = {"VIEW", "MESSAGES_READ", "ANALYSIS_VIEW"}
+KAFKA_UI = "Kafka UI"
 
 
 def run(*command, stdin=None, timeout=300):
@@ -126,7 +127,12 @@ def argocd():
     for label, args, expected in ARGOCD_CHECKS:
         out = kubectl("-n", "infra", "exec", "deploy/argocd-server", "--", "argocd", "admin", "settings", "rbac", "can", GROUP, *args,
                       "--namespace", "infra")
-        observed = "Yes" if out.strip().endswith("Yes") else "No" if out.strip().endswith("No") else out.strip()[:60]
+        if out.strip().endswith("Yes"):
+            observed = "Yes"
+        elif out.strip().endswith("No"):
+            observed = "No"
+        else:
+            observed = out.strip()[:60]
         rows.append(row("Argo CD", label, expected, observed))
     return rows
 
@@ -189,7 +195,7 @@ echo "PRIVILEGES $(api -H "es-security-runas-user: $user" -X POST localhost:9200
 
 def elasticsearch(user):
     out = kubectl("-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", ES_CURL + ELASTIC, stdin=f"{user}\n")
-    lines = dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+    lines = {key: value for key, _, value in (line.partition(" ") for line in out.splitlines() if " " in line)}
     account = json.loads(lines.get("USER", "{}")).get(user)
     if not account:
         return [row("Elasticsearch", f"Kibana user {user}", "platform_reader", "no user yet (the sync runs every 5 minutes)")]
@@ -210,9 +216,9 @@ def kafka_ui():
     env = {e["name"]: e.get("value") for e in deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])}
     index = next((key.split("_")[2] for key, value in env.items() if re.fullmatch(r"RBAC_ROLES_\d+_NAME", key) and value == GROUP), None)
     if index is None:
-        return [row("Kafka UI", "read-only role", "present", "missing")]
+        return [row(KAFKA_UI, "read-only role", "present", "missing")]
     actions = sorted({value for key, value in env.items() if re.fullmatch(rf"RBAC_ROLES_{index}_PERMISSIONS_\d+_ACTIONS_\d+", key)})
-    return [row("Kafka UI", "actions beyond viewing", "none", ", ".join(a for a in actions if a not in KAFKA_READ_ACTIONS) or "none")]
+    return [row(KAFKA_UI, "actions beyond viewing", "none", ", ".join(a for a in actions if a not in KAFKA_READ_ACTIONS) or "none")]
 
 
 GITLAB = r'''
@@ -298,7 +304,7 @@ def platform_settings():
 def verify(user, checks=None):
     realm, domain, group_path = platform_settings() if checks is None else ("realm", "example.com", "group")
     checks = checks or [("Keycloak", lambda: keycloak(user, realm)), ("Kubernetes", lambda: kubernetes(user)), ("Argo CD", argocd),
-                        ("Grafana", lambda: grafana(user)), ("Elasticsearch", lambda: elasticsearch(user)), ("Kafka UI", kafka_ui),
+                        ("Grafana", lambda: grafana(user)), ("Elasticsearch", lambda: elasticsearch(user)), (KAFKA_UI, kafka_ui),
                         ("GitLab", lambda: gitlab(user, group_path)), ("SonarQube", sonarqube), ("Vault", vault),
                         ("Vaultwarden", lambda: vaultwarden(f"{user}@{domain}"))]
     rows = []

@@ -22,14 +22,15 @@ const lists = [
   ["/apis/snapshot.storage.k8s.io/v1/volumesnapshots", (m) => `/apis/snapshot.storage.k8s.io/v1/namespaces/${m.namespace}/volumesnapshots/${m.name}`],
   ["/api/v1/namespaces/infra/configmaps", (m) => `/api/v1/namespaces/infra/configmaps/${m.name}`],
 ];
-let deleted = 0;
-for (const [path, itemPath] of lists) {
-  for (const item of (await call("GET", path + selector)).items || []) {
-    const expires = Date.parse(item.metadata.annotations?.[expiresKey] || "");
-    if (Number.isNaN(expires) || expires > now) continue;
-    await call("DELETE", itemPath(item.metadata));
-    console.log(`Deleted expired ${item.kind || "object"} ${item.metadata.namespace}/${item.metadata.name} (checkpoint ${item.metadata.labels[label]}).`);
-    deleted += 1;
-  }
+const expired = (item) => {
+  const expires = Date.parse(item.metadata.annotations?.[expiresKey] || "");
+  return !(Number.isNaN(expires) || expires > now);
+};
+// The lists and the deletions are independent of each other, so they run concurrently.
+const responses = await Promise.all(lists.map(([path]) => call("GET", path + selector)));
+const deletions = lists.flatMap(([, itemPath], index) => (responses[index].items || []).filter(expired).map((item) => [item, itemPath(item.metadata)]));
+await Promise.all(deletions.map(([, path]) => call("DELETE", path)));
+for (const [item] of deletions) {
+  console.log(`Deleted expired ${item.kind || "object"} ${item.metadata.namespace}/${item.metadata.name} (checkpoint ${item.metadata.labels[label]}).`);
 }
-console.log(`${deleted} expired checkpoint object(s) deleted.`);
+console.log(`${deletions.length} expired checkpoint object(s) deleted.`);

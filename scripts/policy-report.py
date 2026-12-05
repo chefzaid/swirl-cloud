@@ -77,6 +77,48 @@ def kubectl(*args, stdin=None):
     return subprocess.run(["kubectl", "--request-timeout=60s", *args], input=stdin, capture_output=True, text=True, timeout=120)
 
 
+def namespace_results(namespace, production):
+    """Every workload of one namespace, submitted as a dry run, with what it violates."""
+    budgets = []
+    if namespace in production:
+        listing = kubectl("get", "poddisruptionbudgets.policy", "-n", namespace, "-o", "json")
+        budgets = json.loads(listing.stdout)["items"] if listing.returncode == 0 else []
+    listing = kubectl("get", KINDS, "-n", namespace, "-o", "json")
+    if listing.returncode:
+        raise SystemExit(listing.stderr.strip())
+    results = []
+    for item in json.loads(listing.stdout)["items"]:
+        for field in ("status",):
+            item.pop(field, None)
+        item["metadata"].pop("managedFields", None)
+        result = kubectl("replace", "--dry-run=server", "-f", "-", stdin=json.dumps(item))
+        violations = [m.group(2) for line in result.stderr.splitlines() if (m := WARNING.match(line.strip()))]
+        if namespace in production:
+            violations += availability_findings(item, budgets)
+        results.append({"namespace": namespace, "kind": item["kind"], "name": item["metadata"]["name"],
+                        "violations": violations,
+                        "error": "" if result.returncode == 0 else result.stderr.strip().splitlines()[-1]})
+    return results
+
+
+def print_markdown(header, rules, failing):
+    print(f"# Application policy report\n\n{header}\n\n| Rule | Workloads |\n|---|---|")
+    print("\n".join(f"| {rule} | {count} |" for rule, count in rules.most_common()))
+    print("\n| Namespace | Workload | Violations |\n|---|---|---|")
+    for r in failing:
+        print(f"| {r['namespace']} | {r['kind']} {r['name']} | {'; '.join(r['violations']) or r['error']} |")
+
+
+def print_text(header, rules, failing):
+    print(header)
+    for rule, count in rules.most_common():
+        print(f"  {count:3}  {rule}")
+    for r in failing:
+        print(f"\n{r['namespace']}/{r['kind']}/{r['name']}")
+        for violation in r["violations"] or [r["error"]]:
+            print(f"  - {violation}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
@@ -88,24 +130,7 @@ def main():
                              "-o", "jsonpath={.items[*].metadata.name}").stdout.split())
     results = []
     for namespace in namespaces:
-        budgets = []
-        if namespace in production:
-            listing = kubectl("get", "poddisruptionbudgets.policy", "-n", namespace, "-o", "json")
-            budgets = json.loads(listing.stdout)["items"] if listing.returncode == 0 else []
-        listing = kubectl("get", KINDS, "-n", namespace, "-o", "json")
-        if listing.returncode:
-            raise SystemExit(listing.stderr.strip())
-        for item in json.loads(listing.stdout)["items"]:
-            for field in ("status",):
-                item.pop(field, None)
-            item["metadata"].pop("managedFields", None)
-            result = kubectl("replace", "--dry-run=server", "-f", "-", stdin=json.dumps(item))
-            violations = [m.group(2) for line in result.stderr.splitlines() if (m := WARNING.match(line.strip()))]
-            if namespace in production:
-                violations += availability_findings(item, budgets)
-            results.append({"namespace": namespace, "kind": item["kind"], "name": item["metadata"]["name"],
-                            "violations": violations,
-                            "error": "" if result.returncode == 0 else result.stderr.strip().splitlines()[-1]})
+        results += namespace_results(namespace, production)
     rules = Counter(v.rsplit(": ", 1)[0] for r in results for v in r["violations"])
     failing = [r for r in results if r["violations"] or r["error"]]
     if args.format == "json":
@@ -113,19 +138,9 @@ def main():
         return 0
     header = f"{len(results)} application workloads in {len(namespaces)} namespaces; {len(failing)} violate a policy."
     if args.format == "markdown":
-        print(f"# Application policy report\n\n{header}\n\n| Rule | Workloads |\n|---|---|")
-        print("\n".join(f"| {rule} | {count} |" for rule, count in rules.most_common()))
-        print("\n| Namespace | Workload | Violations |\n|---|---|---|")
-        for r in failing:
-            print(f"| {r['namespace']} | {r['kind']} {r['name']} | {'; '.join(r['violations']) or r['error']} |")
+        print_markdown(header, rules, failing)
     else:
-        print(header)
-        for rule, count in rules.most_common():
-            print(f"  {count:3}  {rule}")
-        for r in failing:
-            print(f"\n{r['namespace']}/{r['kind']}/{r['name']}")
-            for violation in r["violations"] or [r["error"]]:
-                print(f"  - {violation}")
+        print_text(header, rules, failing)
     return 0
 
 

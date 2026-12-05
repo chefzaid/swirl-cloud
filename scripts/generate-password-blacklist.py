@@ -51,8 +51,7 @@ def entries():
     numbers = YEARS + SEQUENCES
     found = set()
     for word, number, symbol in product(WORDS, numbers, SYMBOLS):
-        for candidate in (word + number + symbol, word + symbol + number):
-            found.add(candidate)
+        found.update((word + number + symbol, word + symbol + number))
     # Keyboard walks and repeats that pass the policy with a capital.
     for walk in ("qwerty", "azerty", "qwertyuiop", "azertyuiop", "asdfgh", "zxcvbn", "1qaz2wsx", "1q2w3e4r", "a1b2c3d4"):
         for number, symbol in product(["123", "1234", "123456", "2025", "2026"], SYMBOLS):

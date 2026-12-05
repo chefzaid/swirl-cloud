@@ -92,8 +92,7 @@ def load_json(path):
     return value
 
 
-def validate_contract(root):
-    contract = load_json(local_path(root, CONTRACT))
+def check_version(contract):
     allowed = {"version", "application", "inputs", "files", "replacements", "registry",
                "vault", "keycloak", "dns", "bootstrap", "postgres", "pipeline", "readiness", "deployment"}
     if contract.get("version") not in (1, 2) or set(contract) - allowed:
@@ -103,6 +102,9 @@ def validate_contract(root):
         validate_declaration(contract)
     elif "deployment" in contract:
         raise OnboardingError("Multiple deployment environments require contract version 2")
+
+
+def check_postgres(contract):
     postgres = contract.get("postgres")
     if postgres is not None:
         # The application creates its own database and role; it asks only for a
@@ -113,6 +115,9 @@ def validate_contract(root):
         if (not isinstance(postgres, dict) or set(postgres) - {"adoptRoles"} or not isinstance(roles, list)
                 or not all(isinstance(role, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) for role in roles)):
             raise OnboardingError("postgres may only list adoptRoles, the application's existing PostgreSQL roles")
+
+
+def check_files(root, contract):
     app_path = contract.get("application")
     if app_path not in ("infra/argocd/application.yaml", "argocd/application.yaml"):
         raise OnboardingError("Declare one supported Argo CD Application path")
@@ -125,6 +130,9 @@ def validate_contract(root):
         local_path(root, name)
         if name in (CONTRACT, SETTINGS) or name.endswith((".pem", ".key", ".env")):
             raise OnboardingError("Contract, settings and credential files cannot be replacement targets")
+
+
+def check_inputs(contract):
     inputs = contract.get("inputs", [])
     if not isinstance(inputs, list):
         raise OnboardingError("inputs must be a list")
@@ -139,6 +147,9 @@ def validate_contract(root):
         names.add(item["name"])
         if item.get("secret") and item.get("default", ""):
             raise OnboardingError("Secret inputs cannot have committed default values")
+
+
+def check_replacements(contract):
     sources = set()
     if not isinstance(contract.get("replacements", []), list):
         raise OnboardingError("replacements must be a list")
@@ -148,6 +159,9 @@ def validate_contract(root):
                 or not isinstance(binding["to"], str) or binding["from"] in sources):
             raise OnboardingError("Invalid or duplicate public configuration replacement")
         sources.add(binding["from"])
+
+
+def check_pipeline(contract):
     pipeline = contract.get("pipeline", {})
     if not isinstance(pipeline, dict):
         raise OnboardingError("pipeline must be an object")
@@ -163,6 +177,10 @@ def validate_contract(root):
             raise OnboardingError("Pipeline variables must contain public configuration only")
     if set(variables) & {"ONBOARDING_EXPECTED_SHA", "ONBOARDING_RUN_ID"} or variables.get("SONAR_SCAN_ONLY") == "true":
         raise OnboardingError("Onboarding must run delivery with an orchestrator-owned expected revision")
+
+
+def check_local_declarations(root, contract):
+    """The bootstrap and Keycloak files the contract names exist in the repository."""
     if not isinstance(contract.get("bootstrap", []), list):
         raise OnboardingError("bootstrap must be a list")
     for name in contract.get("bootstrap", []):
@@ -170,6 +188,10 @@ def validate_contract(root):
     keycloak = contract.get("keycloak")
     if keycloak:
         local_path(root, keycloak.get("file") if isinstance(keycloak, dict) else None)
+
+
+def check_platform_declarations(contract):
+    """What the platform provides the application: readiness checks, registry, Vault and DNS."""
     if not isinstance(contract.get("readiness"), dict):
         raise OnboardingError("readiness must be an object")
     deployments = contract.get("readiness", {}).get("deployments", [])
@@ -183,6 +205,18 @@ def validate_contract(root):
     if (not isinstance(contract.get("dns"), dict) or not isinstance(contract["dns"].get("hosts"), list)
             or not contract["dns"]["hosts"] or any(not isinstance(host, str) for host in contract["dns"]["hosts"])):
         raise OnboardingError("Declare the application's DNS hosts")
+
+
+def validate_contract(root):
+    contract = load_json(local_path(root, CONTRACT))
+    check_version(contract)
+    check_postgres(contract)
+    check_files(root, contract)
+    check_inputs(contract)
+    check_replacements(contract)
+    check_pipeline(contract)
+    check_local_declarations(root, contract)
+    check_platform_declarations(contract)
     return contract
 
 
@@ -207,6 +241,40 @@ def public_context(runner, slug, project):
     }
 
 
+def input_value(name, item, secret, context, previous, supplied, interactive):
+    """The input as supplied, else as typed when interactive, else its default (for public
+    inputs, the value saved by an earlier run)."""
+    default = expand(item.get("default", ""), context)
+    if not secret:
+        default = previous.get("context", {}).get(name, default)
+    value = supplied.get(name)
+    if value is None and interactive:
+        label = item.get("label", name)
+        if secret:
+            value = getpass.getpass(f"{label} (leave empty to retain/skip): ")
+        else:
+            value = input(f"{label} [{default}]: ") or default
+    if value is None:
+        value = default
+    return value
+
+
+def check_input_value(name, item, value):
+    if not isinstance(value, str) or "\x00" in value or len(value) > 16384:
+        raise OnboardingError(f"Invalid input value: {name}")
+    if not value and item.get("required", True):
+        raise OnboardingError(f"Missing required input: {name}; supply a per-repository inputs file")
+    kind = item.get("type", "string")
+    if kind == "subdomain" and value and value != "@" and not LABEL.fullmatch(value):
+        raise OnboardingError(f"{name} must be one DNS label, or @ for the zone apex")
+    if kind == "cidrs" and value:
+        try:
+            for part in value.split(","):
+                ipaddress.ip_network(part.strip(), strict=False)
+        except ValueError as error:
+            raise OnboardingError(f"{name} must contain comma-separated IP networks") from error
+
+
 def collect_inputs(contract, base, previous, supplied, interactive):
     context, secrets = dict(base), {}
     definitions = {item["name"]: item for item in contract.get("inputs", [])}
@@ -216,31 +284,8 @@ def collect_inputs(contract, base, previous, supplied, interactive):
         if name in base:
             raise OnboardingError(f"Application input cannot override platform context: {name}")
         secret = item.get("secret", False)
-        default = expand(item.get("default", ""), context)
-        if not secret:
-            default = previous.get("context", {}).get(name, default)
-        value = supplied.get(name)
-        if value is None and interactive:
-            label = item.get("label", name)
-            if secret:
-                value = getpass.getpass(f"{label} (leave empty to retain/skip): ")
-            else:
-                value = input(f"{label} [{default}]: ") or default
-        if value is None:
-            value = default
-        if not isinstance(value, str) or "\x00" in value or len(value) > 16384:
-            raise OnboardingError(f"Invalid input value: {name}")
-        if not value and item.get("required", True):
-            raise OnboardingError(f"Missing required input: {name}; supply a per-repository inputs file")
-        kind = item.get("type", "string")
-        if kind == "subdomain" and value and value != "@" and not LABEL.fullmatch(value):
-            raise OnboardingError(f"{name} must be one DNS label, or @ for the zone apex")
-        if kind == "cidrs" and value:
-            try:
-                for part in value.split(","):
-                    ipaddress.ip_network(part.strip(), strict=False)
-            except ValueError as error:
-                raise OnboardingError(f"{name} must contain comma-separated IP networks") from error
+        value = input_value(name, item, secret, context, previous, supplied, interactive)
+        check_input_value(name, item, value)
         (secrets if secret else context)[name] = value
         if name == "APP_SUBDOMAIN":
             context["APP_HOST"] = base["PUBLIC_DOMAIN"] if value == "@" else value + "." + base["PUBLIC_DOMAIN"]
@@ -249,7 +294,9 @@ def collect_inputs(contract, base, previous, supplied, interactive):
     return context, secrets
 
 
-def render(root, contract, context, previous):
+def replacements(contract, context, previous):
+    """{current text: new text} for the public files, and {declared text: new text} to save;
+    the current text is what the previous run wrote, or the declared text on a first run."""
     substitutions, bindings = {}, {}
     for item in contract.get("replacements", []):
         original = item["from"]
@@ -259,6 +306,10 @@ def render(root, contract, context, previous):
             raise OnboardingError("Previous public settings produce ambiguous replacements; review the app's contract")
         substitutions[old] = new
         bindings[original] = new
+    return substitutions, bindings
+
+
+def replace_in_files(root, contract, substitutions):
     pattern = re.compile("|".join(re.escape(key) for key in sorted(substitutions, key=len, reverse=True))) if substitutions else None
     for name in contract["files"]:
         path = local_path(root, name)
@@ -266,6 +317,10 @@ def render(root, contract, context, previous):
         updated = pattern.sub(lambda match: substitutions[match[0]], source) if pattern else source
         if source != updated:
             path.write_text(updated)
+
+
+def load_application(root, contract):
+    """The repository's one Argo CD Application: a plain repository-local source deployed to apps."""
     app_path = local_path(root, contract["application"])
     documents = list(yaml.safe_load_all(app_path.read_text()))
     if len(documents) != 1 or not isinstance(documents[0], dict):
@@ -284,6 +339,13 @@ def render(root, contract, context, previous):
     source_path = local_path(root, source["path"], existing=False)
     if not source_path.is_dir():
         raise OnboardingError("Argo CD source directory is missing")
+    return app_path, app, spec, source
+
+
+def render(root, contract, context, previous):
+    substitutions, bindings = replacements(contract, context, previous)
+    replace_in_files(root, contract, substitutions)
+    app_path, app, spec, source = load_application(root, contract)
     old_revision = source.get("targetRevision", "HEAD")
     allowed_revisions = ["HEAD", context["DEFAULT_BRANCH"]]
     previous_branch = previous.get("context", {}).get("DEFAULT_BRANCH")
@@ -439,15 +501,10 @@ def delivery_status(jobs, required):
     return {name: latest.get(name, {}).get("status", "missing") for name in required}
 
 
-def project_allows(project, app):
-    spec = project.get("spec", {})
-    source = app["spec"]["source"]["repoURL"]
-    patterns = spec.get("sourceRepos", [])
-    allowed_source = any(not item.startswith("!") and fnmatchcase(source, item) for item in patterns)
-    denied_source = any(item.startswith("!") and fnmatchcase(source, item[1:]) for item in patterns)
-    destination = app["spec"]["destination"]
+def destination_matches(destinations, destination):
+    """Whether an AppProject destination admits the Application's, and whether one denies it."""
     matches, denied = False, False
-    for item in spec.get("destinations", []):
+    for item in destinations:
         server, namespace = item.get("server", ""), item.get("namespace", "")
         if not server and item.get("name") in ("in-cluster", "*"):
             server = destination["server"]
@@ -456,6 +513,16 @@ def project_allows(project, app):
                 denied = True
             else:
                 matches = True
+    return matches, denied
+
+
+def project_allows(project, app):
+    spec = project.get("spec", {})
+    source = app["spec"]["source"]["repoURL"]
+    patterns = spec.get("sourceRepos", [])
+    allowed_source = any(not item.startswith("!") and fnmatchcase(source, item) for item in patterns)
+    denied_source = any(item.startswith("!") and fnmatchcase(source, item[1:]) for item in patterns)
+    matches, denied = destination_matches(spec.get("destinations", []), app["spec"]["destination"])
     if not allowed_source or denied_source or not matches or denied:
         raise OnboardingError("The Argo CD AppProject does not permit this repository and apps destination")
 
@@ -469,20 +536,28 @@ def check_role(role):
     if not isinstance(rules, list) or set(role) - {"apiVersion", "kind", "metadata", "rules"}:
         raise OnboardingError("A bootstrap Role must only list rules")
     for rule in rules:
-        if not isinstance(rule, dict) or set(rule) - {"apiGroups", "resources", "verbs", "resourceNames"}:
-            raise OnboardingError("Bootstrap Role rules may only name apiGroups, resources, verbs and resourceNames")
-        groups, resources, verbs = rule.get("apiGroups"), rule.get("resources"), rule.get("verbs")
-        if not (string_list(resources) and string_list(verbs) and isinstance(groups, list) and groups
-                and all(isinstance(group, str) for group in groups)):
-            raise OnboardingError("Bootstrap Role rules need explicit apiGroups, resources and verbs")
-        if "resourceNames" in rule and not string_list(rule["resourceNames"]):
-            raise OnboardingError("Bootstrap Role resourceNames must be a list of names")
-        for group in groups:
-            for resource in resources:
-                allowed = BOOTSTRAP_RULES.get((group, resource), set())
-                if not set(verbs) <= allowed:
-                    raise OnboardingError(f"A bootstrap Role may not grant {','.join(sorted(set(verbs) - allowed))} on "
-                                          f"{resource}{'.' + group if group else ''}; ask the platform operator")
+        check_rule(rule)
+
+
+def check_rule(rule):
+    if not isinstance(rule, dict) or set(rule) - {"apiGroups", "resources", "verbs", "resourceNames"}:
+        raise OnboardingError("Bootstrap Role rules may only name apiGroups, resources, verbs and resourceNames")
+    groups, resources, verbs = rule.get("apiGroups"), rule.get("resources"), rule.get("verbs")
+    if not (string_list(resources) and string_list(verbs) and isinstance(groups, list) and groups
+            and all(isinstance(group, str) for group in groups)):
+        raise OnboardingError("Bootstrap Role rules need explicit apiGroups, resources and verbs")
+    if "resourceNames" in rule and not string_list(rule["resourceNames"]):
+        raise OnboardingError("Bootstrap Role resourceNames must be a list of names")
+    check_rule_grants(groups, resources, verbs)
+
+
+def check_rule_grants(groups, resources, verbs):
+    for group in groups:
+        for resource in resources:
+            allowed = BOOTSTRAP_RULES.get((group, resource), set())
+            if not set(verbs) <= allowed:
+                raise OnboardingError(f"A bootstrap Role may not grant {','.join(sorted(set(verbs) - allowed))} on "
+                                      f"{resource}{'.' + group if group else ''}; ask the platform operator")
 
 
 # The instance runner's job account: a version-1 pipeline may watch its own
@@ -528,6 +603,26 @@ def check_external_secret(resource, application):
         raise OnboardingError(f"A bootstrap ExternalSecret may only read {prefix}... through vault-backend")
 
 
+def check_bootstrap_resource(resource):
+    """A supported kind and API version, a valid name, and apps as its namespace (or itself)."""
+    if not isinstance(resource, dict) or resource.get("kind") not in BOOTSTRAP_API:
+        raise OnboardingError("Bootstrap files may only contain Namespace, Role, RoleBinding and ExternalSecret resources")
+    if resource.get("apiVersion") != BOOTSTRAP_API[resource["kind"]]:
+        raise OnboardingError(f"A bootstrap {resource['kind']} must use {BOOTSTRAP_API[resource['kind']]}")
+    metadata = resource.get("metadata")
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("name"), str) or not LABEL.match(metadata["name"]):
+        raise OnboardingError("Bootstrap resources need a valid metadata.name")
+    if resource["kind"] == "Namespace":
+        if metadata != {"name": "apps"} or set(resource) - {"apiVersion", "kind", "metadata"}:
+            raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
+    elif metadata.setdefault("namespace", "apps") != "apps":
+        if resource["kind"] == "ExternalSecret" and metadata["namespace"] == "infra":
+            raise OnboardingError(f"Application bootstrap resources must stay in apps: ExternalSecret {metadata['name']} "
+                                  "is in infra, and onboarding creates the Argo CD repository credential itself; "
+                                  "remove that file from bootstrap")
+        raise OnboardingError("Application bootstrap resources must stay in apps")
+
+
 def bootstrap_resources(root, contract, application=None):
     """The version-1 bootstrap resources, refused unless each only adds to apps
     what an application needs: no other namespace, no secrets, workloads or RBAC
@@ -539,23 +634,7 @@ def bootstrap_resources(root, contract, application=None):
         except yaml.YAMLError as error:
             raise OnboardingError(f"Bootstrap file {name} is not valid YAML") from error
         for resource in loaded:
-            if not isinstance(resource, dict) or resource.get("kind") not in BOOTSTRAP_API:
-                raise OnboardingError("Bootstrap files may only contain Namespace, Role, RoleBinding and ExternalSecret resources")
-            if resource.get("apiVersion") != BOOTSTRAP_API[resource["kind"]]:
-                raise OnboardingError(f"A bootstrap {resource['kind']} must use {BOOTSTRAP_API[resource['kind']]}")
-            metadata = resource.get("metadata")
-            if not isinstance(metadata, dict) or not isinstance(metadata.get("name"), str) or not LABEL.match(metadata["name"]):
-                raise OnboardingError("Bootstrap resources need a valid metadata.name")
-            if resource["kind"] == "Namespace":
-                if metadata != {"name": "apps"} or set(resource) - {"apiVersion", "kind", "metadata"}:
-                    raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
-            else:
-                if metadata.setdefault("namespace", "apps") != "apps":
-                    if resource["kind"] == "ExternalSecret" and metadata["namespace"] == "infra":
-                        raise OnboardingError(f"Application bootstrap resources must stay in apps: ExternalSecret {metadata['name']} "
-                                              "is in infra, and onboarding creates the Argo CD repository credential itself; "
-                                              "remove that file from bootstrap")
-                    raise OnboardingError("Application bootstrap resources must stay in apps")
+            check_bootstrap_resource(resource)
             resources.append(resource)
     roles = {item["metadata"]["name"]: item for item in resources if item["kind"] == "Role"}
     for resource in resources:
@@ -566,6 +645,67 @@ def bootstrap_resources(root, contract, application=None):
         elif resource["kind"] == "ExternalSecret" and application is not None:
             check_external_secret(resource, application)
     return resources
+
+
+def render_manifests(root, app):
+    """The Application's manifests, rendered from its Kustomize directory or Helm chart."""
+    source = root / app["spec"]["source"]["path"]
+    if (source / "kustomization.yaml").is_file() or (source / "kustomization.yml").is_file():
+        command = ["kubectl", "kustomize", str(source)]
+    elif (source / "Chart.yaml").is_file():
+        command = ["helm", "template", app["metadata"]["name"], str(source), "--namespace", "apps"]
+    else:
+        raise OnboardingError("Declare a repository-local Kustomize directory or Helm chart")
+    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise OnboardingError("Application manifests do not render; run its local deployment checks")
+    return result.stdout
+
+
+def require_security_project_path(base, contract):
+    """The platform's helper-image project path, asked for when the contract uses it and
+    the environment does not set it; it must be a GitLab project path."""
+    if "{{PLATFORM_SECURITY_PROJECT_PATH}}" in json.dumps(contract) and not base["PLATFORM_SECURITY_PROJECT_PATH"]:
+        if os.environ.get("REPOSITORY_NONINTERACTIVE") != "true":
+            base["PLATFORM_SECURITY_PROJECT_PATH"] = input("Shared platform helper-image project path (group/project/security): ").strip()
+        if not base["PLATFORM_SECURITY_PROJECT_PATH"]:
+            raise OnboardingError("Set PLATFORM_SECURITY_PROJECT_PATH to the installed platform's helper-image path")
+    if base["PLATFORM_SECURITY_PROJECT_PATH"] and not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", base["PLATFORM_SECURITY_PROJECT_PATH"]):
+        raise OnboardingError("PLATFORM_SECURITY_PROJECT_PATH must be a GitLab project/image path")
+
+
+def saved_settings(root):
+    """The settings an earlier run saved in the repository, empty on a first run."""
+    settings_path = local_path(root, SETTINGS, existing=False)
+    previous = load_json(settings_path) if settings_path.exists() else {}
+    if previous and (previous.get("version") != 1 or not isinstance(previous.get("context"), dict)
+                     or not isinstance(previous.get("bindings"), dict)
+                     or any(not isinstance(value, str) or not value for value in previous["bindings"].values())):
+        raise OnboardingError("Unsupported saved onboarding settings version")
+    return previous
+
+
+def served_hosts(root, contract, previous_context):
+    """The hosts the application served before this run: from its saved settings, else
+    from the Ingresses in its public Kubernetes files."""
+    if previous_context:
+        return expand(contract["dns"]["hosts"], previous_context)
+    hosts = []
+    for filename in contract["files"]:
+        if filename.endswith((".yaml", ".yml")) and "/k8s/" in filename:
+            for document in yaml.safe_load_all(local_path(root, filename).read_text()):
+                if isinstance(document, dict) and document.get("kind") == "Ingress":
+                    hosts.extend(rule.get("host") for rule in document.get("spec", {}).get("rules", []) if rule.get("host"))
+    return hosts
+
+
+def cloudflare_token():
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+    if not token and os.environ.get("REPOSITORY_NONINTERACTIVE") != "true":
+        token = getpass.getpass("Cloudflare token for application DNS (input hidden): ")
+    if not token:
+        raise OnboardingError("Set CLOUDFLARE_API_TOKEN to configure the declared DNS records")
+    return token
 
 
 class Onboarding:
@@ -595,12 +735,23 @@ class Onboarding:
 
     def validate_local(self, checkout, contract, app):
         if self.environments:
-            return self.environments.validate(checkout, contract, app)
+            return self.environments.validate(checkout)
         root = checkout.root
         ci = local_path(root, ".gitlab-ci.yml").read_text()
         if not isinstance(yaml.load(ci, Loader=yaml.BaseLoader), dict):
             raise OnboardingError("Missing or invalid .gitlab-ci.yml")
         self.bootstrap_resources(root, contract, app["metadata"]["name"])
+        self.check_apps_platform()
+        project = self.kubectl("get", "appproject", app["spec"]["project"], "-n", "infra", "-o", "json")
+        project_allows(project, app)
+        self.kubectl("apply", "--dry-run=server", "-f", "-", resource=app)
+        for document in yaml.safe_load_all(render_manifests(root, app)):
+            if document and document.get("kind") == "Ingress":
+                self.check_ingress(document, contract)
+        return ci
+
+    def check_apps_platform(self):
+        """The shared apps namespace, its default-deny policy and the Vault secret store are in place."""
         namespace = self.kubectl("get", "namespace", "apps", "-o", "json")
         if (namespace.get("status", {}).get("phase") != "Active"
                 or namespace.get("metadata", {}).get("labels", {}).get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted")):
@@ -609,41 +760,31 @@ class Onboarding:
         store = self.kubectl("get", "clustersecretstore", "vault-backend", "-o", "json")
         if not any(item.get("type") == "Ready" and item.get("status") == "True" for item in store.get("status", {}).get("conditions", [])):
             raise OnboardingError("The platform Vault External Secrets store is not Ready")
-        project = self.kubectl("get", "appproject", app["spec"]["project"], "-n", "infra", "-o", "json")
-        project_allows(project, app)
-        self.kubectl("apply", "--dry-run=server", "-f", "-", resource=app)
-        source = root / app["spec"]["source"]["path"]
-        if (source / "kustomization.yaml").is_file() or (source / "kustomization.yml").is_file():
-            command = ["kubectl", "kustomize", str(source)]
-        elif (source / "Chart.yaml").is_file():
-            command = ["helm", "template", app["metadata"]["name"], str(source), "--namespace", "apps"]
-        else:
-            raise OnboardingError("Declare a repository-local Kustomize directory or Helm chart")
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
-        if result.returncode:
-            raise OnboardingError("Application manifests do not render; run its local deployment checks")
-        for document in yaml.safe_load_all(result.stdout):
-            if document and document.get("kind") == "Ingress":
-                ingress = document.get("spec", {})
-                if ingress.get("ingressClassName"):
-                    self.kubectl("get", "ingressclass", ingress["ingressClassName"], "-o", "json")
-                for rule in document.get("spec", {}).get("rules", []):
-                    if rule.get("host") not in contract["dns"]["hosts"]:
-                        raise OnboardingError("An application Ingress hostname is missing from its DNS declaration")
-                for tls in ingress.get("tls", []):
-                    secret = self.kubectl("get", "secret", tls["secretName"], "-n", "apps", "-o", "json")
-                    if secret.get("type") != "kubernetes.io/tls" or not all(secret.get("data", {}).get(key) for key in ("tls.crt", "tls.key")):
-                        raise OnboardingError("The platform must provision the application TLS certificate before onboarding")
-                    certificate = base64.b64decode(secret["data"]["tls.crt"]).decode()
-                    current = subprocess.run(["openssl", "x509", "-noout", "-checkend", "0"],
-                                             input=certificate, capture_output=True, text=True, timeout=10)
-                    for host in tls.get("hosts", []):
-                        # OpenSSL 3.5 stops after -checkend, so the host check needs its own call.
-                        checked = subprocess.run(["openssl", "x509", "-noout", "-checkhost", host],
-                                                 input=certificate, capture_output=True, text=True, timeout=10)
-                        if current.returncode or checked.returncode or "does match certificate" not in checked.stdout:
-                            raise OnboardingError("The platform TLS certificate is expired or does not cover an application hostname")
-        return ci
+
+    def check_ingress(self, document, contract):
+        """An application Ingress uses an existing class, declared hosts and a valid platform certificate."""
+        ingress = document.get("spec", {})
+        if ingress.get("ingressClassName"):
+            self.kubectl("get", "ingressclass", ingress["ingressClassName"], "-o", "json")
+        for rule in document.get("spec", {}).get("rules", []):
+            if rule.get("host") not in contract["dns"]["hosts"]:
+                raise OnboardingError("An application Ingress hostname is missing from its DNS declaration")
+        for tls in ingress.get("tls", []):
+            self.check_tls_secret(tls)
+
+    def check_tls_secret(self, tls):
+        secret = self.kubectl("get", "secret", tls["secretName"], "-n", "apps", "-o", "json")
+        if secret.get("type") != "kubernetes.io/tls" or not all(secret.get("data", {}).get(key) for key in ("tls.crt", "tls.key")):
+            raise OnboardingError("The platform must provision the application TLS certificate before onboarding")
+        certificate = base64.b64decode(secret["data"]["tls.crt"]).decode()
+        current = subprocess.run(["openssl", "x509", "-noout", "-checkend", "0"],
+                                 input=certificate, capture_output=True, text=True, timeout=10)
+        for host in tls.get("hosts", []):
+            # OpenSSL 3.5 stops after -checkend, so the host check needs its own call.
+            checked = subprocess.run(["openssl", "x509", "-noout", "-checkhost", host],
+                                     input=certificate, capture_output=True, text=True, timeout=10)
+            if current.returncode or checked.returncode or "does match certificate" not in checked.stdout:
+                raise OnboardingError("The platform TLS certificate is expired or does not cover an application hostname")
 
     def bootstrap_resources(self, root, contract, application=None):
         return bootstrap_resources(root, contract, application)
@@ -659,16 +800,20 @@ class Onboarding:
                                   + (result.stderr.strip().splitlines() or ["unknown error"])[-1][:300])
         print(result.stdout.strip(), flush=True)
 
+    def registered_environments(self):
+        """The deployment environments' names from the platform's inventory, none without one."""
+        document = self.kubectl("get", "configmap", "deployment-environments", "-n", "infra", "--ignore-not-found", "-o", "json")
+        if not document:
+            return []
+        try:
+            return list(json.loads(document["data"]["environments.json"]).get("environments", {}))
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise OnboardingError("The deployment inventory cannot be read") from error
+
     def check_name_claim(self, name, context, project):
         """Refuse an application name whose Argo CD Application, bare or for any
         registered environment, deploys another repository."""
-        environments = []
-        document = self.kubectl("get", "configmap", "deployment-environments", "-n", "infra", "--ignore-not-found", "-o", "json")
-        if document:
-            try:
-                environments = list(json.loads(document["data"]["environments.json"]).get("environments", {}))
-            except (KeyError, TypeError, ValueError, AttributeError) as error:
-                raise OnboardingError("The deployment inventory cannot be read") from error
+        environments = self.registered_environments()
         permitted_hosts = {urlparse(context["GITLAB_REPOSITORY_URL"]).hostname, urlparse(self.runner.public_url).hostname}
         for candidate, environment in [(name, None), *((name + "-" + environment, environment) for environment in environments)]:
             existing = self.kubectl("get", "application", candidate, "-n", "infra", "--ignore-not-found", "-o", "json")
@@ -782,14 +927,17 @@ class Onboarding:
             status = current.get("status", {})
             if (status.get("sync", {}).get("revision") == expected_revision
                     and status.get("sync", {}).get("status") == "Synced" and status.get("health", {}).get("status") == "Healthy"):
-                if self.environments:
-                    self.environments.wait_deployments(contract)
-                else:
-                    for deployment in contract["readiness"]["deployments"]:
-                        self.kubectl("rollout", "status", "deployment/" + deployment, "-n", "apps", "--timeout=120s")
+                self.wait_rollouts(contract)
                 return status.get("sync", {}).get("revision", "")
             time.sleep(10)
         raise OnboardingError("Application did not become Synced/Healthy; rerun after resolving its rollout")
+
+    def wait_rollouts(self, contract):
+        if self.environments:
+            self.environments.wait_deployments(contract)
+        else:
+            for deployment in contract["readiness"]["deployments"]:
+                self.kubectl("rollout", "status", "deployment/" + deployment, "-n", "apps", "--timeout=120s")
 
     def recover_pipeline(self, project_id, state, save):
         intent = state.get("pipeline_intent")
@@ -835,54 +983,115 @@ class Onboarding:
         state.pop("paused_application")
         save()
 
-    def run(self, slug, project):
-        cluster = self.kubectl("get", "namespace", "kube-system", "-o", "json")["metadata"]["uid"]
-        base = public_context(self.runner, slug, project)
+    def clone_url(self, project):
         clone_url = os.environ.get("GITLAB_URL", self.runner.public_url).rstrip("/") + "/" + project["path_with_namespace"] + ".git"
         parsed_url = urlparse(clone_url)
         if parsed_url.scheme not in ("https", "http") or not parsed_url.hostname or parsed_url.username or parsed_url.password or parsed_url.query or parsed_url.fragment:
             raise OnboardingError("GitLab clone access must use an HTTP(S) URL without embedded credentials")
+        return clone_url
+
+    def select_environment(self, checkout, contract, resolved, context, app, settings):
+        """For version 2, the deployment environment this run configures and its Application."""
+        self.environments = None
+        if contract["version"] == 2:
+            from environment_onboarding import EnvironmentOnboarding
+            from deployment_environments import InventoryError
+            try:
+                self.environments = EnvironmentOnboarding(self, checkout, resolved, context)
+            except InventoryError as error:
+                raise OnboardingError(str(error)) from error
+            app = self.environments.application(app)
+            settings["deploymentInventory"] = self.environments.inventory
+            settings["deploymentEnvironment"] = self.environments.environment
+        return app
+
+    def require_finished_pipeline(self, project_id, state, configuration):
+        """Settings change only once the pipeline of the previous settings has finished."""
+        if state.get("pipeline_id") and state.get("configuration") != configuration:
+            pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
+            if pipeline["status"] not in ("failed", "canceled", "success", "skipped"):
+                raise OnboardingError("An earlier onboarding pipeline is still active; finish it before changing settings")
+
+    def reusable_pipeline(self, project_id, state, configuration, changed, checkout, sha):
+        """The recorded pipeline when it already releases this configuration and revision
+        (retried if it failed), else None."""
+        reuse = False
+        if state.get("pipeline_id") and state.get("pipeline_configuration") == configuration:
+            previous_pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
+            reuse = (not changed and checkout.release_head(previous_pipeline) == sha) or sha == state.get("pipeline_sha")
+            if not reuse and previous_pipeline["status"] not in ("failed", "canceled", "success", "skipped"):
+                raise OnboardingError("An earlier onboarding pipeline is still active for another source revision")
+        if not reuse:
+            return None
+        pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
+        if pipeline.get("sha") != state.get("pipeline_sha"):
+            raise OnboardingError("Saved pipeline identity no longer matches its source revision")
+        if pipeline["status"] == "failed":
+            self.api.call("POST", f"projects/{project_id}/pipelines/{pipeline['id']}/retry")
+        elif pipeline["status"] in ("canceled", "skipped"):
+            return None
+        return pipeline
+
+    def start_pipeline(self, project, checkout, sha, configuration, resolved, state, save):
+        """A new delivery pipeline for this revision, its request journaled so an interrupted run can recover it."""
+        project_id = project["id"]
+        if checkout.remote_head() != sha:
+            raise OnboardingError("The source branch changed before release; rerun to configure its latest revision")
+        intent = {"id": str(uuid.uuid4()), "sha": sha, "configuration": configuration}
+        state["pipeline_intent"] = intent
+        save()
+        variables = {**resolved["pipeline"]["variables"], "ONBOARDING_EXPECTED_SHA": sha, "ONBOARDING_RUN_ID": intent["id"]}
+        if self.environments:
+            variables["DEPLOYMENT_ENVIRONMENT"] = self.environments.environment
+        pipeline = self.api.call("POST", f"projects/{project_id}/pipeline", {
+            "ref": project["default_branch"], "variables": [{"key": key, "value": value} for key, value in variables.items()]})
+        state.update(pipeline_id=pipeline["id"], pipeline_sha=pipeline["sha"], pipeline_configuration=configuration)
+        state.pop("pipeline_intent")
+        save()
+        if pipeline["sha"] != sha:
+            self.api.call("POST", f"projects/{project_id}/pipelines/{pipeline['id']}/cancel")
+            raise OnboardingError("Pipeline selected a different revision and was canceled; rerun")
+        return pipeline
+
+    def verify_release(self, checkout, pipeline, project_id, resolved, app, state, save):
+        """Wait for the delivery jobs, then for the Application to run the release they produced."""
+        state["phase"] = "pipeline"
+        save()
+        print(f"[PIPELINE] {pipeline['web_url']}", flush=True)
+        self.wait_pipeline(project_id, pipeline["id"], resolved["pipeline"]["jobs"])
+        release_head = checkout.release_head(pipeline)
+        if not release_head:
+            raise OnboardingError("The branch tip is not a verified output of this onboarding pipeline; rerun for its current source")
+        state["head_after_release"] = release_head
+        save()
+        runtime_revision = release_head
+        if self.environments:
+            app = self.environments.release_application(checkout, release_head)
+            runtime_revision = app["spec"]["source"]["targetRevision"]
+        revision = self.wait_application(app, resolved, runtime_revision)
+        if checkout.remote_head() != release_head:
+            raise OnboardingError("The source changed during rollout verification; rerun for its current revision")
+        state.update(phase="complete", deployed_revision=revision)
+        state.pop("paused_application", None)
+        save()
+
+    def run(self, slug, project):
+        cluster = self.kubectl("get", "namespace", "kube-system", "-o", "json")["metadata"]["uid"]
+        base = public_context(self.runner, slug, project)
+        clone_url = self.clone_url(project)
         with journal(project, cluster) as (state, save), Checkout(clone_url, project["default_branch"], os.environ["GITLAB_ADMIN_TOKEN"]) as checkout:
             self.recover_pipeline(project["id"], state, save)
             self.restore_unpublished_pause(checkout, state, save)
             contract = validate_contract(checkout.root)
-            if "{{PLATFORM_SECURITY_PROJECT_PATH}}" in json.dumps(contract) and not base["PLATFORM_SECURITY_PROJECT_PATH"]:
-                if os.environ.get("REPOSITORY_NONINTERACTIVE") != "true":
-                    base["PLATFORM_SECURITY_PROJECT_PATH"] = input("Shared platform helper-image project path (group/project/security): ").strip()
-                if not base["PLATFORM_SECURITY_PROJECT_PATH"]:
-                    raise OnboardingError("Set PLATFORM_SECURITY_PROJECT_PATH to the installed platform's helper-image path")
-            if base["PLATFORM_SECURITY_PROJECT_PATH"] and not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", base["PLATFORM_SECURITY_PROJECT_PATH"]):
-                raise OnboardingError("PLATFORM_SECURITY_PROJECT_PATH must be a GitLab project/image path")
-            settings_path = local_path(checkout.root, SETTINGS, existing=False)
-            previous = load_json(settings_path) if settings_path.exists() else {}
-            if previous and (previous.get("version") != 1 or not isinstance(previous.get("context"), dict)
-                             or not isinstance(previous.get("bindings"), dict)
-                             or any(not isinstance(value, str) or not value for value in previous["bindings"].values())):
-                raise OnboardingError("Unsupported saved onboarding settings version")
-            previous_context = previous.get("context", {})
-            previous_hosts = expand(contract["dns"]["hosts"], previous_context) if previous_context else []
-            if not previous_context:
-                for filename in contract["files"]:
-                    if filename.endswith((".yaml", ".yml")) and "/k8s/" in filename:
-                        for document in yaml.safe_load_all(local_path(checkout.root, filename).read_text()):
-                            if isinstance(document, dict) and document.get("kind") == "Ingress":
-                                previous_hosts.extend(rule.get("host") for rule in document.get("spec", {}).get("rules", []) if rule.get("host"))
+            require_security_project_path(base, contract)
+            previous = saved_settings(checkout.root)
+            previous_hosts = served_hosts(checkout.root, contract, previous.get("context", {}))
             context, secrets = collect_inputs(contract, base, previous, self.supplied_inputs(slug),
                                               os.environ.get("REPOSITORY_NONINTERACTIVE") != "true")
             app, settings = render(checkout.root, contract, context, previous)
             resolved = expand(contract, context)
             context = {**context, "APPLICATION_NAME": app["metadata"]["name"], "PREVIOUS_HOSTS": previous_hosts}
-            self.environments = None
-            if contract["version"] == 2:
-                from environment_onboarding import EnvironmentOnboarding
-                from deployment_environments import InventoryError
-                try:
-                    self.environments = EnvironmentOnboarding(self, checkout, resolved, context)
-                except InventoryError as error:
-                    raise OnboardingError(str(error)) from error
-                app = self.environments.application(app)
-                settings["deploymentInventory"] = self.environments.inventory
-                settings["deploymentEnvironment"] = self.environments.environment
+            app = self.select_environment(checkout, contract, resolved, context, app, settings)
             print(f"[SETUP] {slug}@{checkout.sha[:12]} -> {', '.join(resolved['dns']['hosts'])}", flush=True)
             ci = self.validate_local(checkout, resolved, app)
             # Before anything is written: the name is this repository's under every
@@ -890,12 +1099,7 @@ class Onboarding:
             # since Vault paths, databases, alert rules and delivery rights follow it.
             self.check_name_claim(context["APPLICATION_NAME"], context, project)
             existing = self.kubectl("get", "application", app["metadata"]["name"], "-n", "infra", "--ignore-not-found", "-o", "json")
-            cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
-            if not cf_token and os.environ.get("REPOSITORY_NONINTERACTIVE") != "true":
-                cf_token = getpass.getpass("Cloudflare token for application DNS (input hidden): ")
-            if not cf_token:
-                raise OnboardingError("Set CLOUDFLARE_API_TOKEN to configure the declared DNS records")
-            secrets["CLOUDFLARE_API_TOKEN"] = cf_token
+            secrets["CLOUDFLARE_API_TOKEN"] = cloudflare_token()
             services = self.environments.services(secrets) if self.environments else Services(self.api, self.kubectl, context, secrets)
             services.preflight(resolved, checkout.root)
             services.claim_name()
@@ -909,10 +1113,7 @@ class Onboarding:
                 self.api.call("PUT", f"projects/{project_id}", {"builds_access_level": previous_builds})
                 raise OnboardingError("GitLab rejected the rendered pipeline configuration")
             configuration = digest(settings)
-            if state.get("pipeline_id") and state.get("configuration") != configuration:
-                pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
-                if pipeline["status"] not in ("failed", "canceled", "success", "skipped"):
-                    raise OnboardingError("An earlier onboarding pipeline is still active; finish it before changing settings")
+            self.require_finished_pipeline(project_id, state, configuration)
             paths = [*contract["files"], contract["application"], SETTINGS]
             if self.environments:
                 paths.extend(self.environments.paths)
@@ -946,54 +1147,8 @@ class Onboarding:
             services.publish_dns(resolved)
             state["phase"] = "provisioned"
             save()
-            reuse = False
-            if state.get("pipeline_id") and state.get("pipeline_configuration") == configuration:
-                previous_pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
-                reuse = (not changed and checkout.release_head(previous_pipeline) == sha) or sha == state.get("pipeline_sha")
-                if not reuse and previous_pipeline["status"] not in ("failed", "canceled", "success", "skipped"):
-                    raise OnboardingError("An earlier onboarding pipeline is still active for another source revision")
-            if reuse:
-                pipeline = self.api.call("GET", f"projects/{project_id}/pipelines/{state['pipeline_id']}")
-                if pipeline.get("sha") != state.get("pipeline_sha"):
-                    raise OnboardingError("Saved pipeline identity no longer matches its source revision")
-                if pipeline["status"] == "failed":
-                    self.api.call("POST", f"projects/{project_id}/pipelines/{pipeline['id']}/retry")
-                elif pipeline["status"] in ("canceled", "skipped"):
-                    reuse = False
-            if not reuse:
-                if checkout.remote_head() != sha:
-                    raise OnboardingError("The source branch changed before release; rerun to configure its latest revision")
-                intent = {"id": str(uuid.uuid4()), "sha": sha, "configuration": configuration}
-                state["pipeline_intent"] = intent
-                save()
-                variables = {**resolved["pipeline"]["variables"], "ONBOARDING_EXPECTED_SHA": sha, "ONBOARDING_RUN_ID": intent["id"]}
-                if self.environments:
-                    variables["DEPLOYMENT_ENVIRONMENT"] = self.environments.environment
-                pipeline = self.api.call("POST", f"projects/{project_id}/pipeline", {
-                    "ref": project["default_branch"], "variables": [{"key": key, "value": value} for key, value in variables.items()]})
-                state.update(pipeline_id=pipeline["id"], pipeline_sha=pipeline["sha"], pipeline_configuration=configuration)
-                state.pop("pipeline_intent")
-                save()
-                if pipeline["sha"] != sha:
-                    self.api.call("POST", f"projects/{project_id}/pipelines/{pipeline['id']}/cancel")
-                    raise OnboardingError("Pipeline selected a different revision and was canceled; rerun")
-            state["phase"] = "pipeline"
-            save()
-            print(f"[PIPELINE] {pipeline['web_url']}", flush=True)
-            self.wait_pipeline(project_id, pipeline["id"], resolved["pipeline"]["jobs"])
-            release_head = checkout.release_head(pipeline)
-            if not release_head:
-                raise OnboardingError("The branch tip is not a verified output of this onboarding pipeline; rerun for its current source")
-            state["head_after_release"] = release_head
-            save()
-            runtime_revision = release_head
-            if self.environments:
-                app = self.environments.release_application(checkout, release_head)
-                runtime_revision = app["spec"]["source"]["targetRevision"]
-            revision = self.wait_application(app, resolved, runtime_revision)
-            if checkout.remote_head() != release_head:
-                raise OnboardingError("The source changed during rollout verification; rerun for its current revision")
-            state.update(phase="complete", deployed_revision=revision)
-            state.pop("paused_application", None)
-            save()
+            pipeline = self.reusable_pipeline(project_id, state, configuration, changed, checkout, sha)
+            if pipeline is None:
+                pipeline = self.start_pipeline(project, checkout, sha, configuration, resolved, state, save)
+            self.verify_release(checkout, pipeline, project_id, resolved, app, state, save)
             print(f"[READY] {slug}: required delivery jobs succeeded; Application is Synced/Healthy and deployments are available", flush=True)

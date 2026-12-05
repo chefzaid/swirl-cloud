@@ -40,6 +40,7 @@ SOURCES = {"identity": ("identity-audit-*", None), "kubernetes": ("kubernetes-au
            "gitlab": ("kubernetes-logs-v2-*", {"term": {"kubernetes.container_name": "gitlab-audit-log"}}),
            "host": ("kubernetes-logs-host-*", None)}
 PAGE = 2000
+MANIFEST = "MANIFEST.json"
 
 
 def elasticsearch(method, path, body=None):
@@ -108,7 +109,7 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
     if sealed and sealed[-1].name > day.isoformat():
         raise SystemExit(f"{day} is before the last sealed day ({sealed[-1].name}); sealing it would break the chain")
     earlier = [d for d in sealed if d.name < day.isoformat()]
-    previous = sha256(earlier[-1] / "MANIFEST.json") if earlier else None
+    previous = sha256(earlier[-1] / MANIFEST) if earlier else None
     partial = output / f".{day.isoformat()}.partial"
     partial.mkdir(mode=0o700, exist_ok=True)
     files = {}
@@ -118,9 +119,9 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
         files[target.name]["sha256"] = sha256(target)
     manifest = {"day": day.isoformat(), "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "previous_manifest_sha256": previous, "previous_day": earlier[-1].name if earlier else None, "files": files}
-    (partial / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    (partial / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     if sign_key:
-        (signer or ssh_sign)(sign_key, partial / "MANIFEST.json")
+        (signer or ssh_sign)(sign_key, partial / MANIFEST)
     for path in partial.iterdir():
         path.chmod(0o400)
     partial.rename(directory)
@@ -132,40 +133,57 @@ def ssh_sign(key, path):
                    stdin=subprocess.DEVNULL)
 
 
+def chain_problems(directory, manifest, previous):
+    """The manifest names its own day and links to the previous day's manifest."""
+    problems = []
+    expected_previous = sha256(previous / MANIFEST) if previous else None
+    if manifest.get("day") != directory.name:
+        problems.append(f"{directory.name}: the manifest is for {manifest.get('day')}")
+    if manifest.get("previous_manifest_sha256") != expected_previous or manifest.get("previous_day") != (previous.name if previous else None):
+        problems.append(f"{directory.name}: does not follow {previous.name if previous else 'nothing'} (a day was removed or changed)")
+    return problems
+
+
+def file_problems(directory, manifest):
+    """Files the manifest does not list, and listed files missing or changed."""
+    problems = []
+    listed = manifest.get("files", {})
+    present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig"}
+    for name in sorted(present - set(listed)):
+        problems.append(f"{directory.name}: {name} is not in the manifest")
+    for name, entry in sorted(listed.items()):
+        if not (directory / name).exists():
+            problems.append(f"{directory.name}: {name} is missing")
+        elif sha256(directory / name) != entry.get("sha256"):
+            problems.append(f"{directory.name}: {name} was changed")
+    return problems
+
+
+def signature_problems(directory, allowed_signers, signer_id):
+    """The day's manifest is signed by an allowed signer."""
+    signature = directory / "MANIFEST.json.sig"
+    if not signature.exists():
+        return [f"{directory.name}: unsigned"]
+    with (directory / MANIFEST).open("rb") as manifest_file:
+        result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer_id,
+                                 "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True)
+    return [f"{directory.name}: the signature does not verify"] if result.returncode else []
+
+
 def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence"):
     """Problems found across every sealed day, oldest first (empty when intact)."""
     problems, previous = [], None
     for directory in days(output):
         try:
-            manifest = json.loads((directory / "MANIFEST.json").read_text())
+            manifest = json.loads((directory / MANIFEST).read_text())
         except (OSError, ValueError):
             problems.append(f"{directory.name}: manifest missing or unreadable")
             previous = None
             continue
-        expected_previous = sha256(previous / "MANIFEST.json") if previous else None
-        if manifest.get("day") != directory.name:
-            problems.append(f"{directory.name}: the manifest is for {manifest.get('day')}")
-        if manifest.get("previous_manifest_sha256") != expected_previous or manifest.get("previous_day") != (previous.name if previous else None):
-            problems.append(f"{directory.name}: does not follow {previous.name if previous else 'nothing'} (a day was removed or changed)")
-        listed = manifest.get("files", {})
-        present = {p.name for p in directory.iterdir()} - {"MANIFEST.json", "MANIFEST.json.sig"}
-        for name in sorted(present - set(listed)):
-            problems.append(f"{directory.name}: {name} is not in the manifest")
-        for name, entry in sorted(listed.items()):
-            if not (directory / name).exists():
-                problems.append(f"{directory.name}: {name} is missing")
-            elif sha256(directory / name) != entry.get("sha256"):
-                problems.append(f"{directory.name}: {name} was changed")
+        problems += chain_problems(directory, manifest, previous)
+        problems += file_problems(directory, manifest)
         if allowed_signers:
-            signature = directory / "MANIFEST.json.sig"
-            if not signature.exists():
-                problems.append(f"{directory.name}: unsigned")
-            else:
-                with (directory / "MANIFEST.json").open("rb") as manifest_file:
-                    result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer_id,
-                                             "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True)
-                if result.returncode:
-                    problems.append(f"{directory.name}: the signature does not verify")
+            problems += signature_problems(directory, allowed_signers, signer_id)
         previous = directory
     return problems
 

@@ -297,7 +297,7 @@ class InstallInputs(unittest.TestCase):
                 patch.object(hub, "run_logged", side_effect=lambda title, command, env: seen.update(env) or (0, None)):
             hub.import_repositories(None, {"REPOSITORY_SOURCE": "github", "GITHUB_USERNAME": "example",
                                            "GITHUB_ADMIN_TOKEN_FILE": str(token), "GITHUB_REPOSITORIES": "app"})
-        self.assertEqual(seen.get("GITHUB_ADMIN_TOKEN"), "github-token")
+        self.assertEqual("github-token", seen.get("GITHUB_ADMIN_TOKEN"))
         self.assertNotIn("GITHUB_ADMIN_TOKEN_FILE", seen)
 
     def test_credential_checks_test_secrets_read_from_protected_files(self):
@@ -313,8 +313,8 @@ class InstallInputs(unittest.TestCase):
                                                     "PLATFORM_MAIL_PASSWORD_FILE": str(secret)})
         finally:
             tui_checks.smtp_relay = original
-        self.assertEqual(results, [("PASS", "SMTP relay", "ok")])
-        self.assertEqual(seen.get("PLATFORM_MAIL_PASSWORD"), "relay-password")
+        self.assertEqual([("PASS", "SMTP relay", "ok")], results)
+        self.assertEqual("relay-password", seen.get("PLATFORM_MAIL_PASSWORD"))
 
 
 if __name__ == "__main__":
