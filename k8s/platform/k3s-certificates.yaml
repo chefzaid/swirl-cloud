@@ -65,9 +65,11 @@ spec:
             requests:
               cpu: 5m
               memory: 32Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 100m
               memory: 128Mi
+              ephemeral-storage: 1Gi
           volumeMounts:
             - name: script
               mountPath: /opt/k3s-certificates

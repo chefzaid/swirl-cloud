@@ -604,9 +604,11 @@ spec:
             requests:
               cpu: 10m
               memory: 16Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 100m
               memory: 64Mi
+              ephemeral-storage: 2Gi
           # Zammad's search password is read into a file here.
           volumeMounts:
             - name: tmp
@@ -1199,6 +1201,7 @@ spec:
           requests:
             memory: "768Mi"
             cpu: "100m"
+            ephemeral-storage: 64Mi
         securityContext:
           runAsNonRoot: true
           runAsUser: 1000
@@ -1470,9 +1473,11 @@ spec:
           limits:
             memory: "2Gi"
             cpu: "1"
+            ephemeral-storage: 2Gi
           requests:
             memory: "1Gi"
             cpu: "100m"
+            ephemeral-storage: 64Mi
         securityContext:
           runAsNonRoot: true
           runAsUser: 1000
@@ -1518,9 +1523,11 @@ spec:
           limits:
             memory: "64Mi"
             cpu: "100m"
+            ephemeral-storage: 2Gi
           requests:
             memory: "16Mi"
             cpu: "5m"
+            ephemeral-storage: 64Mi
         securityContext:
           runAsNonRoot: true
           runAsUser: 10001

@@ -908,9 +908,11 @@ spec:
             requests:
               cpu: 50m
               memory: 64Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 500m
               memory: 256Mi
+              ephemeral-storage: 1Gi
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
@@ -1081,9 +1083,11 @@ spec:
             requests:
               cpu: 20m
               memory: 32Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 200m
               memory: 128Mi
+              ephemeral-storage: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -1231,9 +1235,11 @@ spec:
             requests:
               cpu: 25m
               memory: 64Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 200m
               memory: 192Mi
+              ephemeral-storage: 1Gi
           securityContext:
             runAsUser: 0
             runAsGroup: 0

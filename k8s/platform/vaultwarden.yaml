@@ -314,9 +314,11 @@ spec:
             requests:
               cpu: 20m
               memory: 64Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 512Mi
+              ephemeral-storage: 2Gi
           volumeMounts:
             - name: data
               mountPath: /data

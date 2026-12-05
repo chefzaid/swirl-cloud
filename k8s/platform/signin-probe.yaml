@@ -110,6 +110,7 @@ spec:
             requests:
               cpu: 10m
               memory: 48Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 200m
               memory: 128Mi
@@ -190,6 +191,7 @@ spec:
             requests:
               cpu: 10m
               memory: 48Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: 200m
               memory: 128Mi
