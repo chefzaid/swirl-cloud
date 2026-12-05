@@ -216,6 +216,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0034: Application Analytics and Monitoring (proposed)](./adr/0034-application-analytics-and-monitoring.md)
 - [ADR 0035: Outbound Traffic of Applications Through an Egress Proxy (proposed)](./adr/0035-application-egress.md)
 - [ADR 0036: Refuse Other Namespaces in `infra` Unless a Service Lists Them](./adr/0036-infra-ingress.md)
+- [ADR 0037: Projects, a Namespace per Project and Environment (proposed)](./adr/0037-project-tenancy.md)
 
 ## Superseded ADRs
 
