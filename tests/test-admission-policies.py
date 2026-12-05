@@ -5,6 +5,7 @@ binding, and the baseline and application packs admit and refuse what their
 messages say."""
 import copy
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -15,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cel_subset import Parser, admit  # noqa: E402
 
 DOMAIN = "swirlit.dev"
+RENDER_VALUES = (f"publicDomain={DOMAIN},internalDnsZone=internal.example.com,"
+                 "gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example")
 
 
 def chart_documents():
@@ -118,6 +121,30 @@ class Baseline(unittest.TestCase):
         self.assertTrue(admit(policy, pod())[0])
         self.assertTrue(admit(policy, pod([{"name": "tmp", "emptyDir": {}}]))[0])
         self.assertFalse(admit(policy, pod([{"name": "src", "gitRepo": {"repository": "https://example.invalid/x.git"}}]))[0])
+
+    def test_external_name_services_stay_in_infra(self):
+        """Traefik follows ExternalName Services, and infra admits Traefik (ADR 0036):
+        elsewhere one would publish any infra service on an application host."""
+        name = "swirl-cloud-no-external-name-services"
+        policy = POLICIES[name]
+
+        def service(**spec):
+            return {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "s", "namespace": "apps"}, "spec": spec}
+
+        self.assertTrue(admit(policy, service(type="ClusterIP", selector={"app": "shop"}, ports=[{"port": 80}]))[0])
+        self.assertTrue(admit(policy, service(clusterIP="None", selector={"app": "shop"}))[0])
+        allowed, message = admit(policy, service(type="ExternalName", externalName="prometheus.infra.svc.cluster.local"))
+        self.assertFalse(allowed)
+        self.assertIn("ExternalName", message)
+        self.assertEqual(BINDINGS[name]["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(BINDINGS[name]["spec"]["matchResources"], {"namespaceSelector": {"matchExpressions": [
+            {"key": "kubernetes.io/metadata.name", "operator": "NotIn", "values": ["infra"]}]}})
+        rendered = subprocess.run(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--set", RENDER_VALUES],
+                                  capture_output=True, text=True, check=True).stdout
+        external = [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in yaml.safe_load_all(rendered)
+                    if d and d["kind"] == "Service" and d["spec"].get("type") == "ExternalName"]
+        self.assertIn(("infra", "longhorn-frontend"), external)
+        self.assertEqual([s for s in external if s[0] != "infra"], [])
 
 
 class ApplicationPack(unittest.TestCase):

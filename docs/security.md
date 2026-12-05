@@ -123,6 +123,14 @@ parentheses, which cannot widen the host; `HostSNI` for TCP; UDP routes are
 refused). Version-2 environments also keep each Ingress to their own
 hostnames ([deployment](deployment.md#pipelines-and-outputs)).
 
+Traefik follows an `ExternalName` Service to whatever address it names, and
+`infra` admits Traefik like its own pods, so an Ingress on an application host
+backed by one could publish any `infra` service. The admission policy
+`swirl-cloud-no-external-name-services`
+([external-name-services.yaml](../k8s/base/external-name-services.yaml),
+**Deny**, every namespace but `infra`) refuses them; the platform's own route to
+Longhorn's UI keeps the only one, in `infra`.
+
 Odoo is not behind Cloudflare Access: its login page, Live Chat endpoints and the
 website chat frame (`/platform_crm_intake/chat/<id>`) are public by design. Chat
 starts share the login rate limit, the website's lead intake key can only create

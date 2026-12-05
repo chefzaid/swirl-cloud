@@ -1,0 +1,37 @@
+# Traefik follows an ExternalName Service to whatever address it names (it is
+# allowed for the platform's own Longhorn route, platform/ingress.yaml). From
+# another namespace, a Service naming prometheus.infra.svc.cluster.local and an
+# Ingress on an application host would publish that infra service through
+# Traefik, which infra admits like any of its own pods (ADR 0036). So only infra
+# keeps ExternalName Services; tests/test-admission-policies.py checks the chart's
+# own stay there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-no-external-name-services
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  validations:
+    - expression: "!has(object.spec.type) || object.spec.type != 'ExternalName'"
+      message: "Outside infra a Service may not be of type ExternalName: Traefik would follow it to any address, platform services included"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-no-external-name-services
+spec:
+  policyName: swirl-cloud-no-external-name-services
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [infra]
