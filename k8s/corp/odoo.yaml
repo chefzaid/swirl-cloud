@@ -536,9 +536,11 @@ spec:
             requests:
               cpu: 100m
               memory: 1Gi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "2"
               memory: 3Gi
+              ephemeral-storage: 3Gi
           volumeMounts:
             - name: odoo-config
               mountPath: /etc/odoo

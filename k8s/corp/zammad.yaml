@@ -273,8 +273,8 @@ spec:
             failureThreshold: 3
           securityContext: *container
           resources:
-            requests: {cpu: 150m, memory: 768Mi}
-            limits: {cpu: "2", memory: 2Gi}
+            requests: {cpu: 150m, memory: 768Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi}
           volumeMounts: *mounts
         - name: websocket
           image: ghcr.io/zammad/zammad:7.2.3-0020@sha256:b1fccf804143727a43507ebec3c9504bcbe02234de4f61e48f4514251e41ef75
@@ -294,8 +294,8 @@ spec:
             failureThreshold: 3
           securityContext: *container
           resources:
-            requests: {cpu: 20m, memory: 256Mi}
-            limits: {cpu: 500m, memory: 768Mi}
+            requests: {cpu: 20m, memory: 256Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 3Gi}
           volumeMounts: *mounts
         - name: scheduler
           image: ghcr.io/zammad/zammad:7.2.3-0020@sha256:b1fccf804143727a43507ebec3c9504bcbe02234de4f61e48f4514251e41ef75
@@ -303,8 +303,8 @@ spec:
           env: *running
           securityContext: *container
           resources:
-            requests: {cpu: 50m, memory: 512Mi}
-            limits: {cpu: "1", memory: 1536Mi}
+            requests: {cpu: 50m, memory: 512Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: "1", memory: 1536Mi, ephemeral-storage: 3Gi}
           volumeMounts: *mounts
         - name: nginx
           image: ghcr.io/zammad/zammad:7.2.3-0020@sha256:b1fccf804143727a43507ebec3c9504bcbe02234de4f61e48f4514251e41ef75
@@ -322,8 +322,8 @@ spec:
             failureThreshold: 3
           securityContext: *container
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
-            limits: {cpu: 200m, memory: 128Mi}
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 3Gi}
           volumeMounts:
             - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
             - {name: config, mountPath: /etc/nginx/sites-enabled/default, subPath: default, readOnly: true}
@@ -486,8 +486,8 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
-            limits: {cpu: 200m, memory: 128Mi}
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 2Gi}
           volumeMounts:
             - name: data
               mountPath: /data
