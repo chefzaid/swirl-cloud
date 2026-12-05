@@ -938,7 +938,8 @@ def main():
     if services["vault"].get("caSecretName"):
         ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
     probe(target, "infra", check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
-    certificate = target.get("secret", context["tlsSecretName"], context["namespace"])
+    # Fails unless the application's TLS Secret exists in its namespace.
+    target.get("secret", context["tlsSecretName"], context["namespace"])
     trust = ingress_trust(args.tls_cert)
     probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": application_hostname(context, "demo")},
           secret={CA_KEY: trust})

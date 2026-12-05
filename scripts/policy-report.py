@@ -17,7 +17,6 @@ from collections import Counter
 import json
 import re
 import subprocess
-import sys
 
 KINDS = "deployments.apps,statefulsets.apps,daemonsets.apps,cronjobs.batch"
 WARNING = re.compile(r"^Warning: Validation failed for ValidatingAdmissionPolicy '([^']+)' with binding '[^']+': (.*)$")
@@ -135,14 +134,13 @@ def main():
     failing = [r for r in results if r["violations"] or r["error"]]
     if args.format == "json":
         print(json.dumps({"workloads": len(results), "violating": len(failing), "rules": rules, "results": results}, indent=2))
-        return 0
+        return
     header = f"{len(results)} application workloads in {len(namespaces)} namespaces; {len(failing)} violate a policy."
     if args.format == "markdown":
         print_markdown(header, rules, failing)
     else:
         print_text(header, rules, failing)
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

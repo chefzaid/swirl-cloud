@@ -119,8 +119,7 @@ def file_images(path, text, images):
 
 
 def env_settings(text):
-    return {key: value for key, value in (line.split("=", 1) for line in text.splitlines()
-                                          if "=" in line and not line.startswith("#"))}
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
 
 
 def inventory(ref=None):

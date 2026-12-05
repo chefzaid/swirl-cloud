@@ -13,6 +13,7 @@ import subprocess
 from install_inputs import flag
 
 INSTALLED, MISSING, DRIFT, FAILED, SKIPPED = "installed", "missing", "drift", "failed", "skipped"
+IDENTITY_ROW = "Installation identity"
 
 
 def platform_contract(root):
@@ -158,10 +159,10 @@ def identity_row(root, values):
         installed = {}
     changed = sorted(k for k, v in installed.items() if values.get(k) and values[k] != v)
     if changed:
-        return ("Installation identity", DRIFT, "differs: " + ", ".join(changed) + " - renames are migrations, not reruns", "review first")
+        return (IDENTITY_ROW, DRIFT, "differs: " + ", ".join(changed) + " - renames are migrations, not reruns", "review first")
     if not installed:
-        return ("Installation identity", MISSING, "not recorded yet", "keep")
-    return ("Installation identity", INSTALLED, "matches the input file" if values else "recorded; no input values to compare", "keep")
+        return (IDENTITY_ROW, MISSING, "not recorded yet", "keep")
+    return (IDENTITY_ROW, INSTALLED, "matches the input file" if values else "recorded; no input values to compare", "keep")
 
 
 def plan(root, values, state_dir):

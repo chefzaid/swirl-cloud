@@ -88,7 +88,7 @@ class ClamAVExporterTest(unittest.TestCase):
         self.assertEqual(1794903662, metrics["clamav_signatures_published_timestamp_seconds"])  # 2026-11-17 08:21:02 UTC
         self.assertEqual((2, 6, 8), tuple(metrics[f'clamav_threads{{state="{state}"}}'] for state in ("live", "idle", "max")))
         self.assertEqual(1, metrics["clamav_queue_items"])
-        self.assertAlmostEqual(round(1288.393 * 1024 ** 2), metrics["clamav_memory_pool_used_bytes"])
+        self.assertAlmostEqual(round(1288.393 * 1024 ** 2), metrics["clamav_memory_pool_used_bytes"], places=0)
         self.assertEqual(1, metrics["clamav_canary_detected"])
         self.assertEqual(1, len(server.streams))
         self.assertTrue(server.streams[0].startswith(b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR"))

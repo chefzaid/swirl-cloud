@@ -305,7 +305,8 @@ def observability_settings(spec, zone, tracing, rate=None):
     off, so an application can always read the path."""
     if not tracing:
         return {"OTEL_SDK_DISABLED": "true"}
-    rate = rate if rate is not None else (0.1 if spec["environment"] == "prod" else 1.0)
+    if rate is None:
+        rate = 0.1 if spec["environment"] == "prod" else 1.0
     return {"OTEL_SDK_DISABLED": "false",
             "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://apm-gateway.{zone}:4318",
             "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
