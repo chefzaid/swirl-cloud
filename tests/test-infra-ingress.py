@@ -19,7 +19,7 @@ WAVE = "argocd.argoproj.io/sync-wave"
 # Argo CD's own components or to their metrics port.
 ARGOCD_NARROW = {"argocd-application-controller", "argocd-notifications-controller", "argocd-redis", "argocd-repo-server"}
 NEW = {"traefik-entry-points", "postgres-clients", "redis-clients", "keycloak-clients", "vault-clients", "mailpit-clients",
-       "elasticsearch-clients", "logstash-clients", "gitlab-clients", "sonarqube-clients", "prometheus-clients",
+       "apm-gateway-clients", "elasticsearch-clients", "logstash-clients", "gitlab-clients", "sonarqube-clients", "prometheus-clients",
        "grafana-clients", "postgres-ha-clients", "kafka-clients"}
 INFRA = {"podSelector": {}}
 APPLICATIONS = {"namespaceSelector": {"matchLabels": {"swirl-cloud.io/application-workloads": "true"}}}
@@ -183,14 +183,15 @@ class InfraIngress(unittest.TestCase):
                     for port in rule["ports"]:
                         self.assertIn(port["port"], listening, f"{profile}: {name} admits port {port['port']}")
 
-    def test_application_namespaces_reach_only_data_identity_and_secrets(self):
+    def test_application_namespaces_reach_only_data_identity_secrets_and_telemetry(self):
         reached = set()
         for name, policy in policies(self.docs["standard"]).items():
             for rule in policy["spec"].get("ingress", []):
                 if APPLICATIONS in rule.get("from", []):
                     reached.add((name, tuple(port["port"] for port in rule["ports"])))
         self.assertEqual(reached, {("postgres-clients", (5432,)), ("redis-clients", (6379,)), ("keycloak-clients", (8080,)),
-                                   ("vault-clients", (8200,)), ("clamav-application-access", (3310,))})
+                                   ("vault-clients", (8200,)), ("clamav-application-access", (3310,)),
+                                   ("apm-gateway-clients", (4317, 4318))})
         mailpit = policies(self.docs["standard"])["mailpit-clients"]["spec"]["ingress"][1]
         self.assertEqual(mailpit["from"][0]["namespaceSelector"]["matchExpressions"],
                          [{"key": "swirl-cloud.io/application-environment", "operator": "NotIn", "values": ["prod"]}])

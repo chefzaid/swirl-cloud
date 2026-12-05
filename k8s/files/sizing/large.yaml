@@ -105,6 +105,17 @@ manifests:
           resources:
             requests: {memory: 2Gi}
             limits: {cpu: "2", memory: 4Gi}
+    Job/elasticsearch-security-bootstrap:
+      replace:
+        # Application traces, errors and metrics (swirl-cloud-apm) for 14 days, like container logs.
+        - {from: '"min_age":"7d"', to: '"min_age":"14d"'}
+  platform/apm-gateway.yaml:
+    Deployment/apm-gateway:
+      containers:
+        apm-gateway:
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "2", memory: 1Gi}
   platform/logging-agent.yaml:
     ConfigMap/fluent-bit-config:
       replace:

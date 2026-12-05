@@ -44,6 +44,8 @@ that pair first: each step then leaves every pod at least as open as before.
         (list (list (list $applications) (list 8200))))
       (list "mailpit-clients" (dict "app" "mailpit")
         (list (list (list $nonProduction) (list 1025))))
+      (list "apm-gateway-clients" (dict "app" "apm-gateway")
+        (list (list (list $applications) (list 4317 4318))))
       (list "elasticsearch-clients" (dict "app" "elasticsearch")
         (list (list (list $hostAgents $corp $platformCi) (list 9200))))
       (list "logstash-clients" (dict "app" "logstash")

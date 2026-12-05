@@ -59,6 +59,19 @@ components:
     notes: Source is AGPL-3.0-only OR SSPL-1.0 OR Elastic-2.0 (x-pack Elastic-2.0 only); whether the pinned
       binary image is also offered under AGPL-3.0 is unverified, so the most restrictive licence is recorded.
       Decided by the owner on 2026-11-28, kept; never offered to third parties as a hosted or managed service.
+  - name: docker.elastic.co/elastic-agent/elastic-otel-collector-wolfi
+    licence: Elastic-2.0
+    source: https://github.com/elastic/elastic-agent
+    maintainer: Elastic N.V.
+    jurisdiction: Netherlands
+    end_of_life: no-date
+    support_source: https://endoflife.date/elastic-agent
+    customer_use: allowed
+    obligations: No hosted or managed service to third parties that exposes a substantial set of its features;
+      do not bypass licence keys; keep notices.
+    notes: Elastic's OpenTelemetry Collector (EDOT), built from the Elastic Agent repository (Elastic-2.0); most of
+      its components are OpenTelemetry's own (Apache-2.0), so the most restrictive licence is recorded. The APM gateway,
+      chosen by the owner with ADR 0034 on 2026-11-29; the same terms as Elasticsearch.
   - name: docker.elastic.co/logstash/logstash-wolfi
     licence: Elastic-2.0
     source: https://github.com/elastic/logstash

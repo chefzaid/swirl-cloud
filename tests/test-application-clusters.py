@@ -85,6 +85,18 @@ class ApplicationClusterSafety(unittest.TestCase):
             "ports": [{"protocol": "TCP", "port": 1025}]}])
         self.assertEqual(mailpit_rules({**context, "environment": "prod"}), [])
 
+    def test_every_environment_reaches_the_apm_gateway_only_on_otlp(self):
+        expected = [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                             "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
+                     "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]}]
+        context = environment_context(self.local_inventory(), "int")
+        for environment in ("int", "uat", "prod"):
+            policy = next(r for r in registration.namespace_foundation({**context, "environment": environment})
+                          if r["metadata"]["name"] == "application-connectivity")
+            rules = [rule for rule in policy["spec"]["egress"]
+                     if any(p.get("podSelector") == {"matchLabels": {"app": "apm-gateway"}} for p in rule.get("to", []))]
+            self.assertEqual(rules, expected, environment)
+
     def test_local_operator_credential_cannot_replace_argocd_platform_registration(self):
         context = environment_context(self.local_inventory(), "int")
         secret = registration.cluster_registration(context, {**self.platform, "caData": "ca", "server": "https://127.0.0.1:6443"}, "private")

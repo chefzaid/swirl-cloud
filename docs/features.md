@@ -94,6 +94,7 @@ pieces fit together.
 - a [mail catcher](guides/platform-mail.md#non-production-mail) for `int` and `uat`: test email is read on the portal and never reaches a real person
 - an [application mail relay](guides/platform-mail.md#application-mail) for `prod`: one login per application that may send only as its own address
 - [application-owned alerts](guides/application-onboarding.md#application-alerts): rules from the application's repository, checked to read only its own namespaces
+- [traces and errors](guides/application-observability.md): applications send OpenTelemetry to one gateway, shown in Kibana's APM views and kept 7 days
 
 ## Observability And Quality
 

@@ -150,6 +150,10 @@ def namespace_foundation(context):
                 *([{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
                             "podSelector": {"matchLabels": {"app": "mailpit"}}}],
                     "ports": [{"protocol": "TCP", "port": 1025}]}] if context["environment"] != "prod" else []),
+                # Traces, errors and metrics go to the APM gateway (OTLP gRPC and HTTP, ADR 0034).
+                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                         "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
+                 "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]},
                 {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},

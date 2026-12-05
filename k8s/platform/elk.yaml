@@ -400,6 +400,12 @@ spec:
                   name: security-detection-credentials
                   key: ELASTICSEARCH_PASSWORD
                   optional: true
+            - name: APM_GATEWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: apm-gateway-credentials
+                  key: ELASTICSEARCH_PASSWORD
+                  optional: true
           command:
             - sh
             - -c
@@ -471,7 +477,7 @@ spec:
               # no security, index or Kibana administration.
               es_curl -fsS \
                 -X PUT -H 'Content-Type: application/json' \
-                --data-binary '{"cluster":["monitor"],"indices":[{"names":["kubernetes-logs-*","kubernetes-audit-*","identity-audit-*","database-audit-*","malware-scans-*","app-logs-*","lynis-audits-*","platform-reports-*","security-findings-*"],"privileges":["read","view_index_metadata"]}],"applications":[{"application":"kibana-.kibana","privileges":["read"],"resources":["*"]}],"run_as":[],"metadata":{"managed_by":"swirl-cloud"}}' \
+                --data-binary '{"cluster":["monitor"],"indices":[{"names":["kubernetes-logs-*","kubernetes-audit-*","identity-audit-*","database-audit-*","malware-scans-*","app-logs-*","lynis-audits-*","platform-reports-*","security-findings-*","traces-*.otel-*","metrics-*.otel-*","logs-*.otel-*"],"privileges":["read","view_index_metadata"]}],"applications":[{"application":"kibana-.kibana","privileges":["read"],"resources":["*"]}],"run_as":[],"metadata":{"managed_by":"swirl-cloud"}}' \
                 "${endpoint}/_security/role/platform_reader" >/dev/null
               # Health and node statistics for Prometheus; no document access.
               es_curl -fsS \
@@ -524,6 +530,27 @@ spec:
                 "${endpoint}/security-detection-state*/_settings?allow_no_indices=true&ignore_unavailable=true" >/dev/null
               if [ -n "${SECURITY_DETECTION_PASSWORD:-}" ]; then
                 put_user security_detection "$SECURITY_DETECTION_PASSWORD" '["security_detection"]' 'Security Detection Reader'
+              fi
+              # Applications' traces, errors and metrics from the APM gateway (apm-gateway.yaml), in
+              # Elasticsearch's built-in OpenTelemetry data streams: kept 7 days like container logs
+              # (14 in the large profile) through their @custom hooks, one shard and no replica on
+              # this single node. The gateway may only add documents to those data streams.
+              es_curl -fsS \
+                -X PUT -H 'Content-Type: application/json' \
+                --data-binary '{"policy":{"phases":{"hot":{"min_age":"0ms","actions":{"rollover":{"max_age":"1d","max_primary_shard_size":"10gb"}}},"delete":{"min_age":"7d","actions":{"delete":{}}}},"_meta":{"managed_by":"swirl-cloud"}}}' \
+                "${endpoint}/_ilm/policy/swirl-cloud-apm" >/dev/null
+              for template in traces-otel@custom metrics-otel@custom logs-otel@custom; do
+                es_curl -fsS \
+                  -X PUT -H 'Content-Type: application/json' \
+                  --data-binary '{"template":{"settings":{"index.lifecycle.name":"swirl-cloud-apm","index.number_of_shards":1,"index.number_of_replicas":0}},"_meta":{"managed_by":"swirl-cloud"}}' \
+                  "${endpoint}/_component_template/${template}" >/dev/null
+              done
+              es_curl -fsS \
+                -X PUT -H 'Content-Type: application/json' \
+                --data-binary '{"cluster":["monitor"],"indices":[{"names":["traces-*.otel-*","metrics-*.otel-*","logs-*.otel-*"],"privileges":["auto_configure","create_doc"]}],"metadata":{"managed_by":"swirl-cloud"}}' \
+                "${endpoint}/_security/role/apm_writer" >/dev/null
+              if [ -n "${APM_GATEWAY_PASSWORD:-}" ]; then
+                put_user apm_gateway "$APM_GATEWAY_PASSWORD" '["apm_writer"]' 'APM Gateway Writer'
               fi
               # The help desk's search index (corp/zammad.yaml): its own indices and attachment pipeline only.
               # Its password is generated in corp; wait a minute for External Secrets to write it.

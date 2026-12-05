@@ -91,6 +91,7 @@ the registry mirror) is always admitted.
 | Vault 8200 | Application namespaces ([field encryption](guides/application-onboarding.md#field-encryption) signs in with the application's own service account) |
 | Kafka 9092 and 9094 | Without application data: `apps` and `corp`. With it, Kafka's own policies: `apps` and `corp`, and application namespaces on the SCRAM listener 9094 only |
 | Mailpit SMTP 1025 | Application namespaces other than `prod` |
+| APM gateway, OTLP 4317 and 4318 | Application namespaces ([traces and errors](guides/application-observability.md)); unauthenticated, so it only adds documents to the OpenTelemetry data streams |
 | ClamAV 3310 | Application namespaces and `corp` (its own policy) |
 | Mail relay 587 | `apps` (its own policy) |
 | Elasticsearch 9200 | `host-agents` (logs and events), `corp` (Zammad's search) and the platform repository's CI jobs |

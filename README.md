@@ -79,6 +79,7 @@ Specialized procedures:
 - [Incident response](./docs/guides/incident-response.md): incident records and NIS2/GDPR deadlines
 - [External services](./docs/guides/external-services.md): what leaves the platform
 - [Platform mail](./docs/guides/platform-mail.md): one SMTP relay for platform email
+- [Application traces and errors](./docs/guides/application-observability.md): OpenTelemetry to Kibana's APM views
 - [Odoo website](./docs/guides/odoo-website.md): website leads and Live Chat
 - [Releases](./docs/guides/releases.md): versioning, SBOM and signed bundles
 - [Exit plan](./docs/guides/exit-plan.md): operating without the vendor or moving data elsewhere
