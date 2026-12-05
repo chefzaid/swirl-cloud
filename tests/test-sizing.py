@@ -58,7 +58,8 @@ class Sizing(unittest.TestCase):
     def test_large_applies_resources_storage_and_service_settings(self):
         docs = self.docs
         self.assertEqual(container(docs[("Deployment", "infra", "gitlab")], "gitlab")["resources"]["limits"],
-                         {"cpu": "6", "memory": "16Gi"})
+                         {"cpu": "6", "memory": "16Gi", "ephemeral-storage": "8Gi"},
+                         "the profile's limits merge into the manifest's, keeping its local disk limit")
         omnibus = next(e["value"] for e in container(docs[("Deployment", "infra", "gitlab")], "gitlab")["env"]
                        if e["name"] == "GITLAB_OMNIBUS_CONFIG")
         self.assertIn("puma['worker_processes'] = 4", omnibus)

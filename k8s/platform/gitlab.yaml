@@ -379,9 +379,11 @@ spec:
             # kubelet's eviction list ahead of CI jobs (they run at priority ci-jobs).
             memory: "5Gi"
             cpu: "500m"
+            ephemeral-storage: 128Mi
           limits:
             memory: "10Gi"
             cpu: "2"
+            ephemeral-storage: 8Gi
         readinessProbe:
           httpGet:
             path: /users/sign_in
@@ -455,9 +457,11 @@ spec:
           requests:
             cpu: 5m
             memory: 8Mi
+            ephemeral-storage: 64Mi
           limits:
             cpu: 100m
             memory: 32Mi
+            ephemeral-storage: 1Gi
         volumeMounts:
         - name: gitlab-logs
           mountPath: /var/log/gitlab

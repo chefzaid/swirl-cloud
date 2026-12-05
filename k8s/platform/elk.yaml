@@ -274,9 +274,11 @@ spec:
           limits:
             memory: "2Gi"
             cpu: "1"
+            ephemeral-storage: 4Gi
           requests:
             memory: "1Gi"
             cpu: "250m"
+            ephemeral-storage: 64Mi
         securityContext:
           runAsNonRoot: true
           runAsUser: 1000

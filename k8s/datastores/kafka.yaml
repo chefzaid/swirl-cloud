@@ -111,9 +111,11 @@ spec:
           requests:
             cpu: 100m
             memory: 512Mi
+            ephemeral-storage: 64Mi
           limits:
             cpu: 500m
             memory: 1Gi
+            ephemeral-storage: 4Gi
   volumeClaimTemplates:
   - metadata:
       name: controller-data
@@ -238,9 +240,11 @@ spec:
           requests:
             cpu: 100m
             memory: 1Gi
+            ephemeral-storage: 64Mi
           limits:
             cpu: "1"
             memory: 2Gi
+            ephemeral-storage: 4Gi
       volumes:
       - name: remote-startup
         configMap:

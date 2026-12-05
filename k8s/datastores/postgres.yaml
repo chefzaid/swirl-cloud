@@ -148,9 +148,11 @@ spec:
           requests:
             cpu: 100m
             memory: 256Mi
+            ephemeral-storage: 64Mi
           limits:
             cpu: "1"
             memory: 1Gi
+            ephemeral-storage: 2Gi
       - name: postgres-exporter
         image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1@sha256:ac5ec343104fae0e2d84a27bb8d69b38430a11910c5382cad85d478d2bab713e
         # Statement time and calls per database and role; query text stays out of labels.
@@ -180,9 +182,11 @@ spec:
           requests:
             cpu: 10m
             memory: 32Mi
+            ephemeral-storage: 64Mi
           limits:
             cpu: 200m
             memory: 128Mi
+            ephemeral-storage: 1Gi
       volumes:
       - name: postgres-storage
         persistentVolumeClaim:
@@ -287,6 +291,7 @@ spec:
           requests:
             cpu: 10m
             memory: 32Mi
+            ephemeral-storage: 64Mi
           limits:
             cpu: 200m
             memory: 128Mi
