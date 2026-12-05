@@ -53,9 +53,48 @@ def database_timeouts(value):
     return arguments
 
 
+# What an application turns on in the platform's monitoring (ADR 0034), each off
+# by default: traces and exceptions through the APM gateway today; browser errors
+# and web analytics once their services exist.
+OBSERVABILITY = ("tracing", "errors", "analytics")
+NOT_YET = {"errors": "browser error tracking", "analytics": "web analytics (Matomo)"}
+
+
+def validate_observability(value, *, setting=False):
+    """The contract's observability block, or an environment's override in
+    settings.json, which may also set traceSampleRate (more than 0, at most 1)."""
+    from repository_onboarding import OnboardingError
+    if value is None:
+        return {}
+    keys = set(OBSERVABILITY) | ({"traceSampleRate"} if setting else set())
+    if not isinstance(value, dict) or set(value) - keys:
+        raise OnboardingError('"observability" takes ' + ", ".join(f'"{key}"' for key in sorted(keys)))
+    for key in OBSERVABILITY:
+        if key in value and not isinstance(value[key], bool):
+            raise OnboardingError(f'"observability.{key}" must be true or false')
+        if value.get(key) and key in NOT_YET:
+            raise OnboardingError(f'"observability.{key}" is not available yet: the platform has no {NOT_YET[key]} (TODO §53)')
+    rate = value.get("traceSampleRate")
+    if "traceSampleRate" in value and (isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 < rate <= 1):
+        raise OnboardingError('"observability.traceSampleRate" must be a number above 0 and at most 1')
+    return value
+
+
+def observability_arguments(declared, setting, environment):
+    """configure-application-data.py arguments for one environment: tracing on or off
+    and its sample rate (all requests outside prod, a tenth in prod unless set), or
+    none when neither the contract nor the environment mentions observability."""
+    if declared is None and setting is None:
+        return []
+    effective = {**validate_observability(declared), **validate_observability(setting, setting=True)}
+    rate = effective.get("traceSampleRate", 0.1 if environment == "prod" else 1.0)
+    return ["--tracing", "on" if effective.get("tracing") else "off", "--trace-sample-rate", f"{rate:g}"]
+
+
 def validate_declaration(contract):
     from repository_onboarding import OnboardingError
     declaration = dict(contract.get("deployment") or {})
+    validate_observability(declaration.pop("observability", None))
     # Mail is opt-in (TODO §28): "mail": true asks for the application relay in prod.
     mail = declaration.pop("mail", False)
     if not isinstance(mail, bool):
@@ -155,9 +194,11 @@ class EnvironmentOnboarding:
             settings_path = f"{contract['deployment']['settingsDirectory']}/{env}/settings.json"
             settings_file = local_path(checkout.root, settings_path, existing=False)
             settings = load_json(settings_file) if settings_file.exists() else {}
-            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName", "databaseTimeouts"}:
+            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName", "databaseTimeouts",
+                                "observability"}:
                 raise OnboardingError("Unknown application environment setting")
             database_timeouts(settings.get("databaseTimeouts"))
+            validate_observability(settings.get("observability"), setting=True)
             if "appSubdomain" in settings and settings["appSubdomain"] != context["APP_SUBDOMAIN"]:
                 raise OnboardingError(f"Changing {env}'s saved application label requires an explicit hostname migration; "
                                       "pinned deployments still need their existing DNS and identity callbacks")
@@ -291,6 +332,7 @@ class EnvironmentOnboarding:
             timeouts = database_timeouts(settings.get("databaseTimeouts"))
             encryption = contract["deployment"].get("fieldEncryption")
             timeouts += ["--field-encryption", encryption["serviceAccount"]] if encryption else []
+            timeouts += observability_arguments(contract["deployment"].get("observability"), settings.get("observability"), env)
             self.invoke("configure-application-data.py", "--config", str(self.checkout.root / contract["deployment"]["inventory"]),
                         "--environment", env, "--application", self.name, *adopt, *mail, *timeouts)
             client.provision(contract, checkout)

@@ -49,6 +49,13 @@ environment: in `prod` a login on the platform's application relay that may send
 only as `<app>@<domain>`, in `int` and `uat` the
 [mail catcher](platform-mail.md#non-production-mail), never a real relay
 ([application mail](platform-mail.md#application-mail)).
+An application that sends traces adds `"observability": {"tracing": true}` to
+`deployment`; an environment's `settings.json` may turn it off or on there and set
+`"traceSampleRate"` (all requests outside `prod`, a tenth in `prod` by default).
+Onboarding then writes the OpenTelemetry SDK variables for the APM gateway to Vault
+`apps/<app>/<env>/observability`, or `OTEL_SDK_DISABLED=true` when tracing is off
+([traces and errors](application-observability.md)). `errors` and `analytics` are
+refused until the platform has browser error tracking and web analytics.
 An application sets `priorityClassName` on its pods per environment: `production`
 in `prod`, `preproduction` in `uat` and `integration` in `int`
 ([workload priorities](../operations.md#node-memory-and-eviction)). Without one,
@@ -58,8 +65,8 @@ Other apps stay on version 1 until migrated; onboarding changes no source code.
 
 Onboarding commits a public copy of the central `infra/deployment-environments`
 ConfigMap inventory. Per-target `settings.json` holds the shared `appSubdomain` plus
-`trustedProxyCIDRs`, `highAvailability` and optional `databaseName` and
-`databaseTimeouts`; credentials and
+`trustedProxyCIDRs`, `highAvailability` and optional `databaseName`,
+`databaseTimeouts` and `observability`; credentials and
 kubeconfigs never enter Git. Platform domain, realm and existing target bindings
 must match (cluster migration is deliberate). Reruns reject a changed saved
 `appSubdomain`, since pinned environments still need their DNS and login callbacks.

@@ -5,6 +5,16 @@ platform's APM gateway, and Kibana's APM views show them: services, the path of
 one request across them, its time per step, and exceptions grouped per service
 beside the logs of the same request ([ADR 0034](../adr/0034-application-analytics-and-monitoring.md)).
 
+## Turn it on
+
+Version-2 applications declare `"observability": {"tracing": true}` in the
+onboarding contract's `deployment` (an environment's `settings.json` may override
+it and set `"traceSampleRate"`). Onboarding writes the variables below to Vault
+`apps/<app>/<env>/observability`; the application reads them into its
+environment with an ExternalSecret, like its data credentials. With tracing off
+the path holds only `OTEL_SDK_DISABLED=true`, so the same manifests work either
+way ([application contract](application-onboarding.md)).
+
 ## Send telemetry
 
 Use Elastic's OpenTelemetry SDKs or the standard ones (Java and Node first), set

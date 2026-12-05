@@ -297,6 +297,31 @@ def provision_mail(api, spec, domain, zone):
     return value
 
 
+def observability_settings(spec, zone, tracing, rate=None):
+    """What the application's Vault observability path holds: the standard
+    OpenTelemetry SDK variables for the APM gateway (ADR 0034), or the SDK turned
+    off, so an application can always read the path."""
+    if not tracing:
+        return {"OTEL_SDK_DISABLED": "true"}
+    rate = rate if rate is not None else (0.1 if spec["environment"] == "prod" else 1.0)
+    return {"OTEL_SDK_DISABLED": "false",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://apm-gateway.{zone}:4318",
+            "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+            "OTEL_SERVICE_NAME": spec["application"],
+            "OTEL_RESOURCE_ATTRIBUTES": f"deployment.environment.name={spec['environment']}",
+            "OTEL_TRACES_SAMPLER": "parentbased_traceidratio",
+            "OTEL_TRACES_SAMPLER_ARG": f"{rate:g}"}
+
+
+def provision_observability(api, spec, zone, tracing, rate=None):
+    expected = observability_settings(spec, zone, tracing, rate)
+    path = f"apps/{spec['application']}/{spec['environment']}/observability"
+    stored, version = Services._kv_get(api, path)
+    if stored != expected:
+        Services._kv_write(api, path, expected, version)
+    return expected
+
+
 def remove_mail(application):
     """Drop the application's relay login, for offboarding; its Vault paths go with the others."""
     current = kubectl("-n", "infra", "get", "secret", MAIL_SECRET, "--ignore-not-found", "-o", "json")
@@ -502,6 +527,10 @@ def main():
     parser.add_argument("--rotate-transit-key", action="store_true", help="With --field-encryption: rotate the key")
     parser.add_argument("--statement-timeout", type=int, metavar="SECONDS", help="End statements of this environment's role after this long")
     parser.add_argument("--lock-timeout", type=int, metavar="SECONDS", help="End lock waits of this environment's role after this long")
+    parser.add_argument("--tracing", choices=("on", "off"),
+                        help="Write the application's OpenTelemetry settings for the APM gateway, or turn its SDK off")
+    parser.add_argument("--trace-sample-rate", type=float, metavar="SHARE",
+                        help="With --tracing on: the share of requests traced (default 1 outside prod, 0.1 in prod)")
     args = parser.parse_args()
     inventory = load_inventory(args.config, allow_partial=True)
     if args.output_values and not args.prepare_auth:
@@ -512,6 +541,11 @@ def main():
     for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
         if seconds is not None and seconds <= 0:
             raise ServiceError(f"{option} must be a positive number of seconds")
+    if args.trace_sample_rate is not None and (not args.tracing or not 0 < args.trace_sample_rate <= 1):
+        raise ServiceError("--trace-sample-rate goes with --tracing and is above 0 and at most 1")
+    if (args.tracing == "on" and args.environment
+            and inventory["environments"].get(args.environment, {}).get("mode") == "remote"):
+        raise ServiceError("The APM gateway is reachable only from environments on the platform cluster")
     if args.field_encryption and not SERVICE_ACCOUNT.fullmatch(args.field_encryption):
         raise ServiceError("Field encryption needs a valid service account and namespace")
     if args.environment and args.environment not in inventory["environments"]:
@@ -571,6 +605,9 @@ def main():
         provision_kafka(api, spec)
         if args.mail:
             provision_mail(api, spec, inventory["platform"]["domain"], inventory["platform"]["internalDomain"])
+        if args.tracing:
+            provision_observability(api, spec, inventory["platform"]["internalDomain"], args.tracing == "on",
+                                    args.trace_sample_rate)
         if args.field_encryption:
             namespace = inventory["environments"][args.environment].get("namespace") or (
                 "apps" if args.environment == "prod" else "apps-" + args.environment)
@@ -578,7 +615,8 @@ def main():
             print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
         print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
               f"{'' if database_ready else ' to be created by the application with ' + spec['username'] + '_provisioner'}"
-              f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}.")
+              f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}"
+              f"{'; tracing ' + args.tracing + ' at apps/' + args.application + '/' + args.environment + '/observability' if args.tracing else ''}.")
 
 
 if __name__ == "__main__":
