@@ -133,7 +133,7 @@ pieces fit together.
 - Pod Security Admission levels per namespace
 - admission policies denying hostPath and gitRepo volumes
 - mutating admission hardening for K3s and Longhorn system controllers
-- default-deny ingress for application and corporate namespaces
+- default-deny ingress for application and corporate namespaces, and for `infra`, where other namespaces reach only the services and ports listed for them
 - every platform image pinned by digest; every workload declares token mounting and resource budgets
 
 ## Compliance Evidence
@@ -175,7 +175,7 @@ pieces fit together.
 - Offsite backups are optional and not configured on the live installation.
 - GitLab native backups are not automated.
 - Alert notifications are paused (2026-10-11). Once restored, alerts reach GitLab and, with platform mail configured, email. There is no chat or paging receiver and no public status page.
-- `infra` has no default-deny network policy or enforced Pod Security level.
+- Pods inside `infra` still reach each other freely; only connections from other namespaces are limited.
 - Remote application clusters lack central telemetry.
 
 See [TODO.md](../TODO.md) for the complete list.

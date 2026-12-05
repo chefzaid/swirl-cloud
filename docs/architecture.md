@@ -215,6 +215,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0033: Realms, a Staff Realm and a Customer Realm (proposed)](./adr/0033-realms.md)
 - [ADR 0034: Application Analytics and Monitoring (proposed)](./adr/0034-application-analytics-and-monitoring.md)
 - [ADR 0035: Outbound Traffic of Applications Through an Egress Proxy (proposed)](./adr/0035-application-egress.md)
+- [ADR 0036: Refuse Other Namespaces in `infra` Unless a Service Lists Them](./adr/0036-infra-ingress.md)
 
 ## Superseded ADRs
 
@@ -227,7 +228,6 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 Write these decisions before implementing:
 
 - offsite backup activation, key separation and scheduled restore drills
-- `infra` default-deny network policy
 - multi-factor authentication for platform administrators
 - alert routing, paging and missing platform alerts
 - HTTP intrusion detection

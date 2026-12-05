@@ -1,0 +1,140 @@
+{{- /*
+Ingress into infra (ADR 0036, docs/security.md#ingress-into-infra). Every pod in
+infra refuses connections from other namespaces unless a policy admits them:
+one below, or the service's own (Kafka, ClamAV, the mail relay, Alertmanager,
+the Vault UI theme, shared Redis HA, the application service gateway, and the
+Argo CD chart's). Pods in infra keep reaching each other. Kubelet probes, the
+API server's webhook calls and host scripts come from the node itself, which
+K3s's policy controller always admits.
+
+Each service's policy below also admits infra, so applying it before the rest
+never cuts the service off from the platform. The namespace-wide pair follows
+in a later wave (sorted allow before deny). Roll back in the same two steps,
+that pair first: each step then leaves every pod at least as open as before.
+*/ -}}
+{{- $identity := include "swirl-cloud.identity" . | fromJson }}
+{{- /* The platform repository's own CI jobs, by the labels GitLab Runner sets on
+     job pods (jobs cannot overwrite them: no pod_labels_overwrite_allowed). The
+     root namespace, not the full group path: a label value holds no "/". */}}
+{{- $platformJobs := dict "app" "gitlab-ci-job"
+      "project.runner.gitlab.com/name" (get $identity "__GITLAB_PROJECT_NAME__")
+      "project.runner.gitlab.com/root-namespace" (first (splitList "/" (get $identity "__GITLAB_GROUP_PATH__"))) }}
+{{- $infra := dict "podSelector" dict }}
+{{- $applications := dict "namespaceSelector" (dict "matchLabels" (dict "swirl-cloud.io/application-workloads" "true")) }}
+{{- $nonProduction := dict "namespaceSelector" (dict "matchLabels" (dict "swirl-cloud.io/application-workloads" "true")
+      "matchExpressions" (list (dict "key" "swirl-cloud.io/application-environment" "operator" "NotIn" "values" (list "prod")))) }}
+{{- $corp := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "corp")) }}
+{{- $hostAgents := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "host-agents")) }}
+{{- $ciJobs := list
+      (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "gitlab-runners")))
+      (dict "namespaceSelector" (dict "matchLabels" (dict "app.kubernetes.io/managed-by" "swirl-cloud-application-delivery"))) }}
+{{- $platformCi := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "gitlab-runners"))
+      "podSelector" (dict "matchLabels" $platformJobs) }}
+{{- /* name, pod labels, then each client rule: sources and TCP ports. */}}
+{{- $services := list
+      (list "traefik-entry-points" (dict "app.kubernetes.io/name" "traefik")
+        (list (list (list (dict "namespaceSelector" dict) (dict "ipBlock" (dict "cidr" "0.0.0.0/0"))) (list 8080 8444))))
+      (list "postgres-clients" (dict "app" "postgres")
+        (list (list (list $applications $corp) (list 5432))))
+      (list "redis-clients" (dict "app" "redis")
+        (list (list (list $applications) (list 6379))))
+      (list "keycloak-clients" (dict "app" "keycloak")
+        (list (list (list $applications) (list 8080))))
+      (list "vault-clients" (dict "app.kubernetes.io/name" "vault" "component" "server")
+        (list (list (list $applications) (list 8200))))
+      (list "mailpit-clients" (dict "app" "mailpit")
+        (list (list (list $nonProduction) (list 1025))))
+      (list "elasticsearch-clients" (dict "app" "elasticsearch")
+        (list (list (list $hostAgents $corp $platformCi) (list 9200))))
+      (list "logstash-clients" (dict "app" "logstash")
+        (list (list (list $hostAgents) (list 5044))))
+      (list "gitlab-clients" (dict "app" "gitlab")
+        (list (list $ciJobs (list 80 5050))))
+      (list "sonarqube-clients" (dict "app" "sonarqube")
+        (list (list $ciJobs (list 9000))))
+      (list "prometheus-clients" (dict "app" "prometheus")
+        (list (list (list $platformCi) (list 9090))))
+      (list "grafana-clients" (dict "app" "grafana")
+        (list (list (list $platformCi) (list 3000)))) }}
+{{- /* With application data (application-data.yaml), Kafka's own policies admit
+     its clients; without it, the clients Kafka had before this policy. */}}
+{{- $applicationData := (.Values.applicationData | default dict).enabled }}
+{{- if not $applicationData }}
+{{- $services = append $services (list "kafka-clients" (dict "app" "kafka")
+      (list (list (list (dict "namespaceSelector" (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" (list "apps" "corp")))))) (list 9092 9094)))) }}
+{{- end }}
+{{- /* Pods (by app label) whose own policy admits fewer infra clients or ports;
+     the gateway's comes from scripts/configure-deployment-environments.py. */}}
+{{- $narrow := list "application-service-gateway" "clamav" "mail-relay" "vault-ui-theme" }}
+{{- if $applicationData }}
+{{- $narrow = concat $narrow (list "kafka" "kafka-controller") }}
+{{- end }}
+{{- if .Values.highAvailabilityEnabled }}
+{{- $narrow = concat $narrow (list "redis-ha" "redis-ha-haproxy") }}
+{{- end }}
+{{- /* HA PostgreSQL (CloudNativePG) serves the same clients once the postgres
+     Service points at its primary; its operator calls each instance's status
+     API from cnpg-system. */}}
+{{- if (.Values.postgresHa | default dict).enabled }}
+{{- $services = append $services (list "postgres-ha-clients" (dict "cnpg.io/cluster" "postgres-ha")
+      (list (list (list $applications $corp) (list 5432))
+            (list (list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "cnpg-system")))) (list 8000)))) }}
+{{- end }}
+{{- range $service := $services }}
+{{- $ingress := list (dict "from" (list $infra)) }}
+{{- range $rule := index $service 2 }}
+{{- $ports := list }}
+{{- range $port := index $rule 1 }}
+{{- $ports = append $ports (dict "protocol" "TCP" "port" $port) }}
+{{- end }}
+{{- $ingress = append $ingress (dict "from" (index $rule 0) "ports" $ports) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ index $service 0 }}
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  podSelector:
+    matchLabels: {{ index $service 1 | toJson }}
+  policyTypes: [Ingress]
+  ingress: {{ $ingress | toJson }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-infra-internal
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  # Every infra pod may reach every other, except the pods whose own policy
+  # admits fewer infra clients or ports: this one must not widen theirs.
+  # tests/test-infra-ingress.py keeps the list equal to those policies.
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: NotIn
+        values: {{ $narrow | sortAlpha | toJson }}
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values: [argocd-application-controller, argocd-notifications-controller, argocd-redis, argocd-repo-server]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

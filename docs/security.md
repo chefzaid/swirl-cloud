@@ -12,7 +12,7 @@ revoke setup tokens after use. Container updates are in
 | --- | --- |
 | Edge | Cloudflare proxied DNS, Full (strict) Origin CA TLS, DNSSEC, WAF and login rate limits, Access in front of administration hosts. HSTS (subdomains, no preload) and `nosniff`, repeated by Traefik at the origin; apps own framing and Content Security Policy. See [DNS and ingress](dns.md#cloudflare). |
 | Host | UFW default deny, origin HTTP/HTTPS limited to Cloudflare, SSH hardening, Fail2ban, CrowdSec, Lynis and AppArmor for containerd. |
-| Cluster | Secrets encryption at rest, Pod Security Admission, admission policies denying hostPath and gitRepo volumes, hardened system controllers, default-deny ingress in application namespaces, and in `host-agents` and `gitlab-runners` with only Prometheus admitted. |
+| Cluster | Secrets encryption at rest, Pod Security Admission, admission policies denying hostPath and gitRepo volumes, hardened system controllers, default-deny ingress in application namespaces, in `host-agents` and `gitlab-runners` with only Prometheus admitted, and in `infra`, where other namespaces reach only the [services listed for them](#ingress-into-infra). |
 | Identity | Keycloak realm with brute-force protection and a [password policy](#password-policy) that refuses predictable passwords; native OIDC or OAuth2 Proxy for every administrative UI. |
 | Secrets | Vault KV-v2 with Kubernetes and OIDC auth, two audit devices, External Secrets projection, host-only recovery material. |
 | Supply chain | Every platform image pinned by digest, pinned GitHub Actions, in-cluster Trivy Operator reports. |
@@ -70,6 +70,45 @@ documents, damaged programs, potentially unwanted content and anything past its
 scan limits ([what it refuses](guides/application-onboarding.md#malware-scanning)).
 Each replica checks `database.clamav.net` every hour, its only outbound traffic;
 a refused file raises `MalwareDetected`.
+
+### Ingress into `infra`
+
+Every pod in `infra` refuses connections from other namespaces unless a policy
+admits them ([infra-ingress.yaml](../k8s/templates/infra-ingress.yaml),
+[ADR 0036](adr/0036-infra-ingress.md), `tests/test-infra-ingress.py`). Pods in
+`infra` keep reaching each other, except where a service's own policy admits
+fewer (ClamAV, the mail relay, the Vault UI theme, Kafka with application data,
+shared Redis HA, the application service gateway and Argo CD's chart policies).
+The node itself (kubelet probes, the API server's webhook calls, host scripts,
+the registry mirror) is always admitted.
+
+| Service in `infra` | Admitted from other namespaces |
+| --- | --- |
+| Traefik, web 8080 and websecure 8444 | Everyone: the internet through Cloudflare, and pods that reach a public hostname |
+| PostgreSQL 5432 (HA: CloudNativePG, the same) | Application namespaces (`swirl-cloud.io/application-workloads`) and `corp`; in HA also the operator from `cnpg-system` on 8000 |
+| Redis 6379 | Application namespaces |
+| Keycloak 8080 | Application namespaces (signing keys and token checks); its management port 9000 is not admitted |
+| Vault 8200 | Application namespaces ([field encryption](guides/application-onboarding.md#field-encryption) signs in with the application's own service account) |
+| Kafka 9092 and 9094 | Without application data: `apps` and `corp`. With it, Kafka's own policies: `apps` and `corp`, and application namespaces on the SCRAM listener 9094 only |
+| Mailpit SMTP 1025 | Application namespaces other than `prod` |
+| ClamAV 3310 | Application namespaces and `corp` (its own policy) |
+| Mail relay 587 | `apps` (its own policy) |
+| Elasticsearch 9200 | `host-agents` (logs and events), `corp` (Zammad's search) and the platform repository's CI jobs |
+| Logstash 5044 | `host-agents` (Lynis reports) |
+| GitLab 80, Registry 5050, SonarQube 9000 | CI namespaces: `gitlab-runners` and each project's `gitlab-runners-<id>` |
+| Prometheus 9090, Grafana 3000 | The platform repository's own CI jobs (`verify:delivery-platform`), by the project labels GitLab Runner puts on job pods |
+
+Everything else answers only `infra`: Alertmanager, Prometheus's lifecycle
+endpoints, Kibana, DBGate, Portainer, Homepage, MongoDB, Kafka's controller
+listener, Vaultwarden and the exporters. Argo CD's server API and its
+controllers' metrics ports keep the chart's policies, which admit every
+namespace (the API requires sign-in). Remote application clusters reach data
+services only through the application service gateway, whose policy admits
+their node addresses.
+
+A client that is not listed is refused at once (K3s's policy controller rejects
+the connection rather than dropping it). Give a new one a rule in `infra-ingress.yaml` (the test checks its port against the
+workload's container ports) rather than a separate policy.
 
 Platform hostnames (`keycloak.<domain>`, `grafana.<domain>` and the rest of
 `DEFAULT_CLOUDFLARE_HOST_LABELS`) route only to the platform. Traefik prefers the
