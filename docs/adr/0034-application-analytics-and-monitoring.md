@@ -74,11 +74,26 @@ No candidate is a standard.
   scrubbing and the purpose of each are written in the processing records, and
   the CNIL exemption for Matomo rests on the installation's own self-assessment,
   which the CNIL says does not prejudge its analysis.
-- Not verified, to check before implementation: which of these APM features
-  the free Basic licence includes (Elastic's subscription matrix could not be
-  read; its footnote says "Alerting rules based on anomaly detection or SLOs are
-  only available on Platinum and Enterprise tiers"), which Kibana alert
-  connectors Basic allows, and how Matomo signs in through Keycloak.
+- What the free Basic licence includes, from Elastic's self-managed
+  subscription matrix (read 2026-12-05, the page and its PDF of 2026-08-04):
+  - Included: APM Server, OpenTelemetry intake for traces and metrics, the APM
+    app (services, traces, errors grouped per service), distributed tracing, the
+    Java, Node, Python, .NET, Go, PHP, Ruby and RUM (JavaScript) agents, Kibana
+    Spaces, Kibana feature controls, role-based access control, API keys, and
+    Kibana alerting with the Server log and Index connectors.
+  - Not included (Platinum or Enterprise): service maps, correlations,
+    tail-based sampling, field- and document-level security, Kibana sub-feature
+    privileges, and the email, webhook, Slack, Teams and ticketing connectors.
+  - So: no service maps or correlations; sampling is decided in the
+    application's SDK (head-based), not at the gateway. A team sees only its own
+    services through a data stream per project (the OpenTelemetry attribute
+    `data_stream.namespace`) and roles with index privileges on it, both in
+    Basic, not through document-level security; that the gateway routes on that
+    attribute is checked when it is installed. New errors reach their owner
+    through the platform's own events (TODO §52), since Kibana cannot email or
+    call a webhook on Basic.
+- Not verified, to check before implementation: how Matomo signs in through
+  Keycloak.
 - The implementation is TODO §53.
 
 ## Sources
@@ -86,4 +101,4 @@ No candidate is a standard.
 Read 2026-11-29. *(V)* marks a page written by a vendor of one of the products.
 
 - Web analytics: [Plausible Community Edition](https://github.com/plausible/community-edition), [PostHog self-hosting disclaimer](https://posthog.com/docs/self-host/open-source/disclaimer) *(V)*, [wz-it comparison](https://wz-it.com/en/blog/plausible-umami-matomo-comparison/) *(V)*, [Databuddy](https://databuddy.cc/blog/best-self-hosted-web-analytics-developers-2026) *(V)*, [OpenPanel](https://openpanel.dev/articles/open-source-web-analytics) *(V)*, [CNIL, audience measurement](https://www.cnil.fr/fr/solutions-pour-la-mesure-daudience) (page dated 2025-07-04; it names no product).
-- Elastic: [OpenTelemetry with Elastic](https://www.elastic.co/docs/solutions/observability/get-started/opentelemetry/start-with-otel), [switching to OpenTelemetry](https://www.elastic.co/docs/solutions/observability/get-started/opentelemetry/switch-to-otel), [APM Server API](https://www.elastic.co/docs/solutions/observability/apm/apm-server/api), [subscriptions](https://www.elastic.co/subscriptions).
+- Elastic: [OpenTelemetry with Elastic](https://www.elastic.co/docs/solutions/observability/get-started/opentelemetry/start-with-otel), [switching to OpenTelemetry](https://www.elastic.co/docs/solutions/observability/get-started/opentelemetry/switch-to-otel), [APM Server API](https://www.elastic.co/docs/solutions/observability/apm/apm-server/api), [subscriptions](https://www.elastic.co/subscriptions) (re-read 2026-12-05 with its [PDF](https://www.elastic.co/pdf/subscriptions-2026-08-04.pdf)).
