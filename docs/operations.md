@@ -257,7 +257,10 @@ changes to their discovery or log configuration. Discovery and RBAC live in
 
 Application CI owns compilation, coverage and scanner submission. Discovery
 creates Sonar projects (private for non-public repositories), binds them to
-`SONAR_ALM_SETTING` and adds a protected, masked `SONAR_TOKEN` when absent.
+`SONAR_ALM_SETTING` and adds a protected, masked `SONAR_TOKEN` when absent. It
+covers every repository with a workload in an application namespace, and the
+platform's own repository (`PLATFORM_REPOSITORY`, its
+[`quality:sonar`](code-quality.md#sonarqube) job).
 
 | Trigger | Behavior |
 |---|---|
@@ -275,6 +278,8 @@ Each application repository must provide:
 
 - `sonar-project.properties` with `sonar.projectKey=<group>:<repository>` (path
   slashes become colons), all sources, required compiled inputs and coverage.
+  Only the platform repository may omit the key: it names no installation, and its
+  CI passes the key derived from the project path.
 - `.sonar-auto.json` naming the actual quality job:
 
   ```json

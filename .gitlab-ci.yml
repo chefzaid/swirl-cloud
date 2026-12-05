@@ -15,6 +15,9 @@ default:
 variables:
   # apk-tools 3 resolves a relative cache directory against the filesystem root.
   APK_CACHE_DIR: $CI_PROJECT_DIR/.cache/apk
+  # Platform Sonar discovery starts default-branch pipelines with this set to run
+  # only quality:sonar (docs/operations.md#source-analysis).
+  SONAR_SCAN_ONLY: "false"
 
 validate:repository:
   stage: validate
@@ -35,6 +38,10 @@ validate:repository:
     - apk add --cache-dir "$APK_CACHE_DIR" ansible-core bash coreutils findutils git grep helm jq nftables nodejs openssh-client openssh-keygen openssl prometheus py3-requests py3-yaml python3 shellcheck sqlite tzdata util-linux
   script:
     - bash scripts/validate-repository.sh
+  rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
+    - when: on_success
 
 verify:gitops:
   stage: verify
@@ -65,6 +72,8 @@ verify:gitops:
       kubectl get application swirl-cloud -n infra -o yaml >&2 || true
       exit 1
   rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 verify:delivery-platform:
@@ -111,6 +120,8 @@ verify:delivery-platform:
         http://elasticsearch.infra.svc.cluster.local:9200/kubernetes-logs-*/_count |
         jq -e '.count > 0' >/dev/null
   rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 verify:registry-write:
@@ -173,6 +184,8 @@ verify:registry-write:
         "$registry_url/v2/$repository/manifests/ci-smoke" |
         jq -e --arg digest "$config_digest" '.config.digest == $digest and (.layers | length) == 0' >/dev/null
   rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 # Non-blocking supply-chain report for artifacts the platform ships besides its
@@ -198,5 +211,46 @@ report:platform-artifacts:
     expire_in: 30 days
     paths:
       - reports/
+  rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# SonarQube analysis of the default branch (docs/code-quality.md#sonarqube). The
+# project, its analysis token (protected, so only the default branch gets it) and
+# the daily scan-only pipeline come from platform Sonar discovery. The key derives
+# from the GitLab project path. A failed submission fails the job, as a warning;
+# findings never do.
+quality:sonar:
+  stage: verify
+  needs: []
+  allow_failure: true
+  image:
+    name: "docker.io/library/node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1"
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+    SONAR_HOST_URL: http://sonarqube.infra.svc.cluster.local:9000
+    SONAR_USER_HOME: $CI_PROJECT_DIR/.cache/sonar
+    NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.cache/npm
+  cache:
+    key: swirl-cloud-sonar-v1
+    paths:
+      - .cache/sonar/cache/
+      - .cache/npm/
+    policy: pull-push
+  before_script:
+    - test -n "$SONAR_TOKEN"
+    - apt-get update -qq
+    # Git gives the scanner blame data for new-code detection.
+    - apt-get install -y -qq --no-install-recommends git ca-certificates
+    - npm install --global --no-fund @sonar/scan@5.0.2
+  script:
+    - |
+      sonar-scanner-npm \
+        -Dsonar.host.url="$SONAR_HOST_URL" \
+        -Dsonar.projectKey="$(printf '%s' "$CI_PROJECT_PATH" | tr / :)" \
+        -Dsonar.projectVersion="$CI_COMMIT_SHORT_SHA" \
+        -Dsonar.qualitygate.wait=false
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

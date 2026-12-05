@@ -2,8 +2,8 @@
 
 This repository is Bash, Python, YAML, Helm templates and Markdown. One offline
 gate enforces quality: static checks, deployment policy on rendered manifests
-and supply-chain pinning. [SonarQube](operations.md#source-analysis) serves
-application repositories, not this one.
+and supply-chain pinning. [SonarQube](#sonarqube) analyzes the default branch
+like an application repository's.
 
 ## How It Runs
 
@@ -11,7 +11,7 @@ application repositories, not this one.
 | --- | --- |
 | Local | `./scripts/validate-repository.sh` before every commit |
 | Platform CI | `validate:repository` on every branch and merge request in a digest-pinned Alpine image with an APK cache, with 8 CPUs rendering eight profiles at once ([`VALIDATION_JOBS`](testing.md#validation)) |
-| Default branch | `verify:gitops`, `verify:delivery-platform`, `verify:registry-write` after Argo CD reconciles the commit; non-blocking `report:platform-artifacts` Trivy report on vendored charts and the CI image (kept 30 days) |
+| Default branch | `verify:gitops`, `verify:delivery-platform`, `verify:registry-write` after Argo CD reconciles the commit; non-blocking `report:platform-artifacts` Trivy report on vendored charts and the CI image (kept 30 days); non-blocking `quality:sonar` [SonarQube analysis](#sonarqube) |
 
 See [testing](testing.md#test-layers) for the full layer map.
 
@@ -58,6 +58,27 @@ See [testing](testing.md#test-layers) for the full layer map.
 - retired image profiles stop rendering
 - onboarding keeps branch names as strings, follows a default-branch switch and rejects unrelated revisions
 - GitHub Actions are pinned by commit SHA
+
+## SonarQube
+
+`quality:sonar` submits the default branch to the platform SonarQube with the
+platform's quality profiles: Python, JavaScript, Kubernetes manifests and Helm
+templates, Dockerfiles, secrets and text. SonarQube has no Bash analyzer; ShellCheck
+covers shell. [`sonar-project.properties`](../sonar-project.properties) excludes the
+vendored chart archives, Dark Reader and the OCA `web_dark_mode` addon, and all
+coverage: the suites run scripts and embedded programs as subprocesses and produce
+no coverage report.
+
+The file names no project key, because the repository names no installation: the
+job derives it from the GitLab project path (`<group>:<project>`).
+[Sonar discovery](operations.md#source-analysis) treats this repository like an
+application's: it creates the project, adds the protected `SONAR_TOKEN` and starts
+a scan-only pipeline (`SONAR_SCAN_ONLY=true`, only `quality:sonar` runs) when the
+last analysis is over 24 hours old. The job fails, as a warning, only when the
+submission fails; findings and the quality gate never fail it.
+
+Fix a finding in the code. Mark it *Accepted* or *False positive* in SonarQube only
+with a comment giving the reason, as for a ShellCheck disable.
 
 ## Conventions
 

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "job": "quality:sonar",
+  "scanOnlyVariable": "SONAR_SCAN_ONLY"
+}

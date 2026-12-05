@@ -172,7 +172,7 @@ data:
       return !!date && Number.isFinite(Date.parse(date)) && now - Date.parse(date) < hours * 3600000;
     }
     
-    export async function reconcile({ gitlab, sonar, projects, now = Date.now(), log = console.log }) {
+    export async function reconcile({ gitlab, sonar, projects, platform, now = Date.now(), log = console.log }) {
       const errors = []; const candidates = []; let busy = false;
       for (const path of projects) {
         try {
@@ -228,8 +228,11 @@ data:
             log(`${path}: protected, masked project analysis token configured`);
           }
           const propsFile = await gitlab.call('GET', `projects/${id}/repository/files/sonar-project.properties?ref=${branch}`);
-          const props = propsFile ? Buffer.from(propsFile.content, 'base64').toString() : '';
-          if (!props.split('\n').some(line => line.trim() === `sonar.projectKey=${key}`)) {
+          if (!propsFile) throw new Error('Missing sonar-project.properties');
+          const keys = Buffer.from(propsFile.content, 'base64').toString().split('\n').map(line => line.trim())
+            .filter(line => line.startsWith('sonar.projectKey='));
+          // The platform repository names no installation: its CI derives the key from the project path.
+          if (!keys.includes(`sonar.projectKey=${key}`) && !(path === platform && !keys.length)) {
             throw new Error(`sonar-project.properties must declare sonar.projectKey=${key}`);
           }
           const file = await gitlab.call('GET', `projects/${id}/repository/files/.sonar-auto.json?ref=${branch}`);
@@ -285,7 +288,10 @@ data:
         process.env.GITLAB_REPOSITORY_HOSTS.split(','), namespaces);
       const gitlab = new Api(process.env.GITLAB_API_URL, { 'PRIVATE-TOKEN': process.env.GITLAB_TOKEN });
       const sonar = new Api(process.env.SONAR_HOST_URL, { Authorization: `Bearer ${process.env.SONAR_ADMIN_TOKEN}` });
-      const errors = [...result.errors, ...await reconcile({ gitlab, sonar, projects: result.projects })];
+      // The platform's own repository is analyzed like an application's.
+      const platform = process.env.PLATFORM_REPOSITORY;
+      const projects = [...new Set([...result.projects, platform])].sort();
+      const errors = [...result.errors, ...await reconcile({ gitlab, sonar, projects, platform })];
       console.log(`Application namespace coverage: ${result.projects.length} source repositories, ${errors.length} errors`);
       for (const error of errors) console.error(error);
       if (errors.length) process.exitCode = 1;
@@ -339,6 +345,8 @@ spec:
                   value: http://gitlab.__INTERNAL_DNS_ZONE__/api/v4
                 - name: GITLAB_GROUP_PATH
                   value: __GITLAB_GROUP_PATH__
+                - name: PLATFORM_REPOSITORY
+                  value: __GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__
                 - name: GITLAB_REPOSITORY_HOSTS
                   value: gitlab.__INTERNAL_DNS_ZONE__,gitlab.__PUBLIC_DOMAIN__
                 - name: SONAR_HOST_URL
