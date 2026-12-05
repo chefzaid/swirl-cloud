@@ -115,6 +115,9 @@ spec:
     metadata:
       labels:
         app: host-package-scan
+      annotations:
+        # Restarts the pod when its ConfigMap changes: the process reads it only at start.
+        checksum.swirl-cloud.io/host-package-scan: pending
     spec:
       priorityClassName: platform-background
       automountServiceAccountToken: false

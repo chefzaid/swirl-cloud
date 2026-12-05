@@ -192,6 +192,9 @@ spec:
     metadata:
       labels:
         app: vaultwarden
+      annotations:
+        # Restarts the pod when its ConfigMap changes: the process reads it only at start.
+        checksum.swirl-cloud.io/vaultwarden: pending
     spec:
       priorityClassName: platform-standard
       automountServiceAccountToken: false

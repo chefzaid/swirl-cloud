@@ -33,6 +33,9 @@ spec:
     metadata:
       labels:
         app: k3s-certificates
+      annotations:
+        # Restarts the pod when its ConfigMap changes: the process reads it only at start.
+        checksum.swirl-cloud.io/k3s-certificates: pending
     spec:
       priorityClassName: platform-background
       automountServiceAccountToken: false

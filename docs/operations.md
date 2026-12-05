@@ -687,6 +687,18 @@ same `ignoreDifferences` rule before their workloads opt in. Reloader reads
 Secrets and restarts workloads only in the listed namespaces: it never had a use
 for the cluster-wide rights a namespace selector needs. Try
 one workload at a time and check that a rotation restarts it exactly once.
+
+Platform workloads restart on a change to their own configuration through Argo CD
+instead: a ConfigMap in the chart changes the pod template that mounts it. Annotate
+the pod template with `checksum.swirl-cloud.io/<ConfigMap>: pending` and
+[resources.yaml](../k8s/templates/resources.yaml) replaces `pending` with a hash
+of that ConfigMap's data from the same manifest, so the pod restarts when the data
+changes and only then. A process that reads its script or configuration only at
+start needs it: without one, the host package scan ran a five-day-old script.
+`tests/test-config-checksums.py` requires a restart marker on every workload that
+mounts a chart ConfigMap, apart from two listed exceptions (PostgreSQL's
+initialization script, and GitLab's bootstrap scripts, which wait for a planned
+GitLab restart).
 The root Application's rule applies at the next
 `scripts/reconcile-platform-release.sh argocd` (or installer rerun).
 

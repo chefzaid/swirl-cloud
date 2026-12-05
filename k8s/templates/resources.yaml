@@ -117,6 +117,25 @@
 {{- end -}}
 {{- end -}}
 {{- $content = replace "__HA_VALUES_OBJECT__" (toJson $ha) $content -}}
+{{- /* "checksum.swirl-cloud.io/<ConfigMap>: pending" on a pod template becomes a hash of
+     that ConfigMap's data in this manifest, so a process that reads it only at start
+     restarts when it changes (tests/test-config-checksums.py). */ -}}
+{{- if contains "checksum.swirl-cloud.io/" $content -}}
+{{- $maps := dict -}}
+{{- range $document := splitList "\n---" $content -}}
+{{- $resource := $document | fromYaml -}}
+{{- if eq ($resource.kind | default "") "ConfigMap" -}}
+{{- $_ := set $maps $resource.metadata.name (dict "data" ($resource.data | default dict) "binaryData" ($resource.binaryData | default dict)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $marker := regexFindAll "checksum\\.swirl-cloud\\.io/[a-z0-9.-]+: pending" $content -1 -}}
+{{- $name := regexReplaceAll "^checksum\\.swirl-cloud\\.io/([a-z0-9.-]+): pending$" $marker "${1}" -}}
+{{- if not (hasKey $maps $name) -}}
+{{- fail (printf "%s: %s names no ConfigMap in this manifest" $path $marker) -}}
+{{- end -}}
+{{- $content = replace $marker (printf "checksum.swirl-cloud.io/%s: %q" $name (get $maps $name | toJson | sha256sum)) $content -}}
+{{- end -}}
+{{- end -}}
 {{ include "swirl-cloud.sized" (list $root $path $content) }}
 ---
 {{- end -}}
