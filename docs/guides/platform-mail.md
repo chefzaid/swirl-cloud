@@ -150,7 +150,9 @@ Mailpit accepts every message for any recipient and forwards nothing. Read them 
 `access-mailpit` ([access groups](../security.md#access-groups)); the newest
 5 000 are kept, for seven days at most, and are lost when the pod restarts.
 Production keeps the relay. It makes no outside calls: its version check is off
-and it blocks remote styles and fonts in messages.
+and it blocks remote styles and fonts in messages. Only environments other than `prod` reach its SMTP port: their own outbound
+policy (`application-connectivity`) and Mailpit's inbound one
+([ingress into `infra`](../security.md#ingress-into-infra)) both admit 1025.
 
 ## Application mail
 

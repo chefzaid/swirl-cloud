@@ -146,6 +146,10 @@ def namespace_foundation(context):
                  "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
                 {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (80, 443, 5432, 6379, 9094, 8200, 5050)]},
+                # Outside prod, application mail goes to Mailpit (configure-application-data.py).
+                *([{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                            "podSelector": {"matchLabels": {"app": "mailpit"}}}],
+                    "ports": [{"protocol": "TCP", "port": 1025}]}] if context["environment"] != "prod" else []),
                 {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},

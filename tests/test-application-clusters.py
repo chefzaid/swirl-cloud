@@ -71,6 +71,20 @@ class ApplicationClusterSafety(unittest.TestCase):
         self.assertEqual(store["spec"]["conditions"], [{"namespaces": ["apps-int"]}])
         self.assertEqual(store["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"], "external-secrets-int")
 
+    def test_only_non_production_environments_reach_mailpit(self):
+        # Outside prod, onboarding hands applications mailpit:1025 for mail; their own
+        # egress policy must let them reach it (and prod must not).
+        def mailpit_rules(context):
+            policy = next(r for r in registration.namespace_foundation(context)
+                          if r["metadata"]["name"] == "application-connectivity")
+            return [rule for rule in policy["spec"]["egress"] if {"protocol": "TCP", "port": 1025} in rule.get("ports", [])]
+        context = environment_context(self.local_inventory(), "int")
+        self.assertEqual(mailpit_rules(context), [{
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                    "podSelector": {"matchLabels": {"app": "mailpit"}}}],
+            "ports": [{"protocol": "TCP", "port": 1025}]}])
+        self.assertEqual(mailpit_rules({**context, "environment": "prod"}), [])
+
     def test_local_operator_credential_cannot_replace_argocd_platform_registration(self):
         context = environment_context(self.local_inventory(), "int")
         secret = registration.cluster_registration(context, {**self.platform, "caData": "ca", "server": "https://127.0.0.1:6443"}, "private")
