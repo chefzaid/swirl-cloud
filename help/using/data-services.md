@@ -15,7 +15,7 @@ Swirl Cloud runs shared data services so your applications do not have to run th
 | [Redis](https://redis.io/docs/) 8 | A disposable cache | A user per environment, limited to keys starting with `<app>:<env>:` |
 | [Kafka](https://kafka.apache.org/documentation/) (KRaft) | Topics and consumer groups | A SCRAM user per environment, limited to topics and groups starting with `<app>.<env>.` |
 | Vault transit | Encryption of sensitive fields, with a key that never leaves Vault | A key per application and environment |
-| ClamAV | Malware scanning of uploaded files | Reachable from application namespaces only |
+| ClamAV | Malware scanning of uploaded files | Reachable from the `apps` and `corp` namespaces; not yet from `int` and `uat` |
 
 No data service runs inside an application environment: every environment uses the shared services, with its own credentials. The platform also runs MongoDB 9, but it is not part of the application contract and accepts connections only from inside the platform's own namespace.
 
@@ -57,7 +57,14 @@ The platform logs every sign-in and every schema and role change, kept for about
 
 ## Redis
 
-Use Redis as a disposable cache and for rate-limit state, never for durable jobs: it is not backed up. The access list isolates values, not metadata: `KEYS` and `SCAN` still list other environments' key names, and `INFO` shows server statistics. Never put secrets or personal data in key names. Each user may run simple key commands (such as `GET`, `SET`, `DEL`, `EXPIRE` and `SCAN`) on its own prefix.
+Use Redis as a disposable cache, never for durable jobs: it is not backed up. Each environment's user may run only these commands, on keys under its own prefix:
+
+- `GET`, `MGET`, `SET`, `DEL`, `UNLINK` and `EXISTS`;
+- `EXPIRE`, `PEXPIRE`, `TTL` and `PTTL`;
+- `KEYS` and `SCAN`;
+- `PING`, `INFO`, `HELLO`, `SELECT`, `CLIENT SETINFO` and `CLIENT SETNAME`.
+
+Counters and scripts (`INCR`, `EVAL` and the like), lists, hashes, sets and publish/subscribe are refused. The access list isolates values, not metadata: `KEYS` and `SCAN` still list other environments' key names, and `INFO` shows server statistics. Never put secrets or personal data in key names.
 
 ## Kafka
 
@@ -76,7 +83,7 @@ For fields such as bank details or identity numbers, add `"fieldEncryption": {"s
 
 ## Scan uploaded files
 
-ClamAV scans files your application receives. Open TCP `clamav.<internal zone>:3310` and use clamd's `INSTREAM` protocol. Files up to 50 MB are accepted; Office macros, password-protected files and archives past the scan limits are refused as well as malware. Refuse a file on `FOUND`, and treat any other answer or a timeout as "cannot check now". ClamAV keeps no file, only each result, and a refused file raises the `MalwareDetected` alert.
+ClamAV scans files your application receives. In this release it is reachable from the `apps` and `corp` namespaces only; applications in the `int` and `uat` namespaces cannot reach it yet. Open TCP `clamav.<internal zone>:3310` and use clamd's `INSTREAM` protocol. Files up to 50 MB are accepted; Office macros, password-protected files and archives past the scan limits are refused as well as malware. Refuse a file on `FOUND`, and treat any other answer or a timeout as "cannot check now". ClamAV keeps no file, only each result, and a refused file raises the `MalwareDetected` alert.
 
 ## Backups of application data
 

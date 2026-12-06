@@ -25,7 +25,7 @@ The **nightly recovery archive** is one root-only `tar.gz` file with the cluster
 
 An application declares its files on its Deployment with the annotations `swirl-cloud.io/backup-sqlite` and `swirl-cloud.io/backup-files` (comma-separated absolute paths).
 
-**Not backed up:** container logs and API audit events (short retention by design), Prometheus metrics, Redis and Trivy reports (rebuildable). Kafka topics, GitLab CI artifacts, job logs and the container registry are protected only by volume backups. There is no point-in-time recovery for databases.
+**Not in the nightly archive:** container logs and API audit events (short retention by design), Prometheus metrics, Redis and Trivy reports (rebuildable), Kafka topics, GitLab CI artifacts, job logs and the container registry. Where these live on Longhorn volumes, only the daily volume backups copy them. There is no point-in-time recovery for databases.
 
 ## Where backups go
 
@@ -55,7 +55,7 @@ Set these inputs in the setup hub or your input file, then rerun the installer (
 | Backup | When | Kept |
 | --- | --- | --- |
 | Nightly archive | `BACKUP_TIME` (default 02:15 UTC), plus one per installer run | Locally the newest 7; on a backup filesystem of 400 GiB or more also the newest of each of the last 14 days, 8 weeks and 12 months. Off-site: 7 daily, 5 weekly, 12 monthly, and the last of each year for 11 years. |
-| PostgreSQL dumps | 08:15, 14:15 and 20:15 UTC | The newest 8 (`POSTGRES_DUMP_KEEP`), locally and off-site. |
+| PostgreSQL dumps | 08:15, 14:15 and 20:15 UTC | The newest 8 (`POSTGRES_DUMP_KEEP`) off-site, and locally unless `BACKUP_KEEP_LOCAL=false`. |
 | Host snapshot | Right after the archive | 7 daily, 5 weekly, 12 monthly. |
 | Volume backups | `LONGHORN_BACKUP_CRON` (default 03:15 UTC) | 14 per volume. |
 | Off-site verification | Wednesdays, 05:30 UTC | Reads a quarter of the stored data each week |
@@ -68,7 +68,7 @@ The yearly snapshots serve long-term records such as the accounting kept in Odoo
 
 - **Daily:** `./install.sh --status` shows a **Nightly backup** line. It fails when the last success is older than 26 hours (`--backup-max-age-hours`) or the last run failed. Its **First steps** section warns while the recovery kit was never exported or the archives have no off-site copy.
 - **Weekly (off-site storage only):** the verification runs `restic check` on a quarter of the repository's data (the whole repository every four weeks), then streams the newest archive and checks its SHA-256 and `tar.gz` structure without writing it to disk. It proves the archive reads back; it is not a restore.
-- **Alerts:** a missing recovery archive (36 hours), `PostgresDumpMissing` (8 hours), `LonghornVolumeBackupStale` (36 hours), a missing weekly verification (8 days) and `HostMaintenanceServiceFailed`. See [alerts and incidents](alerts-and-incidents.md).
+- **Alerts:** the recovery backup alert (no archive for 36 hours), `PostgresDumpMissing` (8 hours), `LonghornVolumeBackupStale` (36 hours), a missing weekly verification (8 days) and `HostMaintenanceServiceFailed`. See [alerts and incidents](alerts-and-incidents.md).
 
 To run a backup now, open `./install.sh` and choose **Maintenance → Run the recovery backup now**; the same menu shows failed `swirl-cloud-*` units and their logs. To list the backup timers:
 
@@ -93,7 +93,7 @@ Only a person can keep a copy that survives the server. The recovery kit is one 
 3. From the stored copy, check it matches every current key: `scripts/export-recovery-kit.sh --verify FILE`.
 4. Next morning, `./install.sh --status` must show the nightly backup as `PASS`.
 
-With `--separate-archives`, nightly archives leave out the Vault keys while they match the kit. Export a new kit after rotating Vault, Kubernetes or backup credentials, and verify it again every quarter.
+With `--separate-archives`, nightly archives leave out the Vault keys while they match the kit. Export a new kit after rotating Vault, Kubernetes or backup credentials, and verify it again every year.
 
 ## Restore a service
 
@@ -103,7 +103,7 @@ If you took a [checkpoint](../reference/commands.md#change-safely) before the ch
 
 ### Restore a volume from its backup
 
-1. If the volume is faulted, delete nothing yet: try to salvage a replica in the Longhorn UI (`https://longhorn.example.com`).
+1. If the volume is faulted, delete nothing yet: try to salvage a replica in the Longhorn UI (`https://longhorn.example.com`). When sign-in is down, open the UI through a port forward instead: `kubectl -n longhorn-system port-forward svc/longhorn-frontend 8080:80`, then `http://localhost:8080`.
 2. Turn off Argo CD's automatic sync for the application and scale the workload that uses the claim to zero.
 3. Delete the damaged Longhorn volume (never its claim), then in **Backup**, choose the volume and **Restore Latest Backup** with **Use Previous Name**, so its PersistentVolume binds again.
 4. Scale the workload back up and turn sync on again.
@@ -146,15 +146,18 @@ Errors for objects that already exist (the administrator role, the `keycloak` da
 
 ## Restore the whole installation
 
-You need access to the backup storage (add the new server's address to the NFS access list), the repository password, and your copy of the Swirl Cloud installation files. In order:
+> **Warning:** This restore has not been rehearsed end to end yet. Rehearse it yourself on a disposable server (see [test your restores](#test-your-restores)) before you rely on it.
+
+You need access to the backup storage (add the new server's address to the NFS access list), the repository password, and your copy of the Swirl Cloud installation files. Run steps 1 to 7 as root (`sudo -i`). In order:
 
 1. Install the same Ubuntu release with the disk layout recorded in the host snapshot (`disks.json`, `mdstat.txt`), then install `restic` (and `nfs-common` for NFS).
 2. Point restic at the repository: for S3, set `RESTIC_REPOSITORY` and the keys from the kit; for NFS, mount the export and set the repository folder:
 
    ```bash
-   sudo mount -t nfs -o vers=3,nolock backup.example.com:/export /mnt/backup
+   mkdir -p /mnt/backup
+   mount -t nfs -o vers=3,nolock backup.example.com:/export /mnt/backup
    export RESTIC_REPOSITORY=/mnt/backup/swirl-cloud/restic
-   export RESTIC_PASSWORD='<from the recovery kit>'
+   read -rsp 'Backup repository password: ' RESTIC_PASSWORD; echo; export RESTIC_PASSWORD
    restic snapshots
    ```
 
@@ -165,11 +168,13 @@ You need access to the backup storage (add the new server's address to the NFS a
    ```
 
    Copy `/home`, `/root`, `/usr/local`, `/opt`, `/var/spool/cron`, `/var/lib/swirl-cloud` (Vault's unseal key and token) and the Kubernetes server state folder. Copy `/etc` except `fstab`, `mdadm/mdadm.conf` and `netplan` when the hardware changed. Reinstall the packages listed in `packages-manual.txt`.
-4. Put the consistent datastore copy the snapshot staged under `run/` back as the server's datastore (a multi-server cluster restores its first server from the etcd snapshot with its original token, as `RESTORE.txt` describes), then start the Kubernetes service. Its binary, unit and configuration came back with `/usr/local` and `/etc`.
-5. Longhorn starts with its volumes faulted. Scale the workloads down and [restore each volume](#restore-a-volume-from-its-backup) under its previous name. Excluded cache volumes are recreated empty.
+
+   Restore the newest platform archive too (`restic restore <id> --target /root/archive`, with the `<id>` that `restic snapshots` lists), check it against its `.sha256` file and extract it into a scratch folder: the next steps refer to its `RESTORE.txt`.
+4. Put the consistent datastore copy the snapshot staged under `run/` back as the server's datastore (for a multi-server cluster, `RESTORE.txt` describes restoring the first server from the etcd snapshot with its original token; that sequence is untested), then start the Kubernetes service. Its binary, unit and configuration came back with `/usr/local` and `/etc`.
+5. Longhorn starts with its volumes faulted. Scale the workloads down and [restore each volume](#restore-a-volume-from-its-backup) under its previous name, through the port forward: sign-in is not running yet. Excluded cache volumes are recreated empty.
 6. Vault starts from its restored volume and `swirl-cloud-vault-unseal.service` unseals it. Scale the workloads back up.
-7. Restore any database that does not start cleanly from the newest archive (`restic restore`), following its `RESTORE.txt`.
-8. Run `./install.sh --status`, fix every `FAIL`, and export a new recovery kit.
+7. Restore any database that does not start cleanly from the archive you extracted in step 3, following its `RESTORE.txt`.
+8. Leave the root shell (`exit`): the installer refuses to run as root. As your regular user, run `./install.sh --status`, fix every `FAIL`, and export a new recovery kit.
 
 The archive alone also rebuilds a cluster on a fresh installation: restore it from restic, check it against its `.sha256` file, and follow its `RESTORE.txt`. To move to new servers on purpose, see [move to a new server](../migration/move-to-a-new-server.md).
 

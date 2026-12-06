@@ -11,7 +11,7 @@ This page lists the commands an administrator runs by hand: the installer and it
 
 - Run commands from your copy of the Swirl Cloud installation files, on a control plane, as a regular user with `sudo` rights. `./install.sh` refuses to run as root.
 - Never pass a password or token as a command argument. Commands read secrets from hidden prompts, standard input (`--secrets-stdin`, `--password-stdin`) or a file only you can read.
-- Commands that only report (`--status`, `--plan`, the reports) change nothing and are safe to run any time.
+- Commands that only report (`--status`, `--plan`, the reports) change nothing on the platform except their own status records, and are safe to run any time.
 
 ## install.sh
 

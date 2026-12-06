@@ -15,7 +15,7 @@ Swirl Cloud installs its own Kubernetes cluster on servers that you rent or own.
 | --- | --- |
 | Operating system | Ubuntu LTS, tested on Ubuntu 26.04 LTS. The setup hub warns on other distributions. |
 | Architecture | x86_64. GitLab is available for amd64 only; aarch64 passes the host check but is untested. |
-| Topology | One server, or three or more control planes with the high-availability profile. The number of control planes must be odd (1, 3, 5, ...). |
+| Topology | One server, or three or more control planes with the high-availability profile (not yet drill-tested on three servers). The number of control planes must be odd (1, 3, 5, ...). |
 | Access | A non-root user with `sudo` (passwordless for unattended runs). The installer refuses to run as root. |
 | Clock | Synchronized with NTP: certificates and the cluster datastore need accurate time. |
 | Tools | `python3`, `git` and `curl`. The setup hub offers to install `python3` and `whiptail` if they are missing. |
@@ -60,7 +60,7 @@ Kubernetes places workloads by what they reserve, not by what they use. Keep res
 
 Ports 80, 443 and 6443 must be free on the first server before installation.
 
-If the server sits behind a router on a local network, forward TCP 80 and 443 to the first server's local address and give the installer your public IPv4 address (`CLOUDFLARE_ORIGIN_IP`). Rerun the Cloudflare configuration when a dynamic address changes.
+If the server sits behind a router on a local network, forward TCP 80 and 443 to the first server's local address and give the installer your public IPv4 address in the `CLOUDFLARE_ORIGIN_IP` environment variable: export it before you start `./install.sh`, because the input file does not accept it. Rerun the Cloudflare configuration when a dynamic address changes.
 
 With high availability, public traffic arrives through outbound Cloudflare Tunnel connections instead, so the servers need no inbound web port.
 
@@ -80,7 +80,7 @@ On that network, control planes exchange the Kubernetes API (TCP 6443) and the c
 
 You need a domain whose DNS zone you can hand over to Cloudflare. The installer publishes one host name per service (`gitlab.example.com`, `grafana.example.com` and the others in [the components list](components.md)), issues the origin certificate and turns on DNSSEC.
 
-- Before an unattended installation, delegate the domain's name servers to Cloudflare and enable DNSSEC at your registrar. The interactive setup pauses and shows the values to enter.
+- Before an unattended installation, delegate the domain's name servers to Cloudflare, turn on DNSSEC for the zone in Cloudflare and publish its DS record at your registrar. The interactive setup pauses and shows the values to enter.
 - The zone apex (`example.com` itself) is left alone unless you opt in, so your website can stay where it is.
 - Application addresses such as `demo-int.example.com` are covered by the standard wildcard certificate. Nested addresses such as `demo.int.example.com` need Advanced or Custom certificate coverage in Cloudflare, prepared in advance.
 
@@ -108,7 +108,7 @@ You also give the email addresses allowed through Cloudflare Access to the admin
 
 ### Email relay
 
-Platform email (alerts, Keycloak password resets, GitLab notifications, Odoo mail) goes through one SMTP relay that you choose: your mail provider's submission server or a transactional email service. It needs a login, TLS (port 465 with implicit TLS or 587 with STARTTLS), and must accept any sender in your domain, because Odoo sends as its users. Verify the domain at the provider with SPF and DKIM. Without a relay, alerts reach only GitLab and nobody can reset a forgotten password by email. See [Email from the platform and applications](../using/email.md).
+Platform email (alerts, Keycloak password resets, GitLab notifications, Odoo mail) goes through one SMTP relay that you choose: your mail provider's submission server or a transactional email service. It needs a login, TLS (port 465 with implicit TLS or 587 with STARTTLS), and must accept any sender in your domain, because Odoo sends as its users. Verify the domain at the provider with SPF and DKIM. Without a relay, nobody can reset a forgotten password by email and alerts cannot be emailed. In this release alert notifications are paused in any case: alerts show in Grafana, Prometheus and Alertmanager only. See [Email from the platform and applications](../using/email.md).
 
 ### Off-site backup storage
 

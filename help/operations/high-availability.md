@@ -58,6 +58,7 @@ Run each step from a control plane, in this order. Keep migration journals, dump
    ```bash
    export HIGH_AVAILABILITY_ENABLED=true
    STATE_DIR=/var/backups/swirl-cloud/postgres-ha-migration   # private, durable, outside Git
+   sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" "$STATE_DIR"
    python3 scripts/configure-postgres-ha.py prepare --state-dir "$STATE_DIR"
    python3 scripts/configure-postgres-ha.py migrate --state-dir "$STATE_DIR" --maintenance
    python3 scripts/configure-postgres-ha.py cutover --state-dir "$STATE_DIR" \
@@ -65,7 +66,7 @@ Run each step from a control plane, in this order. Keep migration journals, dump
    ```
 
    Before cutover, `abort` reconnects the original database. After cutover, never restart the old database as a rollback: it lacks the new commits.
-3. **Move Kafka** with `scripts/configure-kafka-ha.py`: `prepare` (changes nothing, writes manifests to review), then `migrate --maintenance --backup-confirmed`, then `verify`, each with a private `--state-dir` and `--desired-values` from your rendered installation values. It is a one-way migration: upgrade Kafka to the pinned image first, back up its data, and stop producers and consumers.
+3. **Move Kafka** with `scripts/configure-kafka-ha.py`: `prepare` (changes nothing, writes manifests to review), then `migrate --maintenance --backup-confirmed`, both with a private `--state-dir` and `--desired-values` from your rendered installation values, then `verify`, which needs neither. It is a one-way migration: upgrade Kafka to the pinned image first, back up its data, and stop producers and consumers. Afterwards producers must use `acks=all`: check each application before you start.
 4. **Move Vault** to three voters, then copy its recovery material to every control plane:
 
    ```bash
@@ -84,7 +85,7 @@ Run each step from a control plane, in this order. Keep migration journals, dump
    ```
 
    (Ansible reconciliation with `-e configure_cloudflare=true` does the same.) This moves public traffic to the tunnel once connectors are Ready on three control planes, and sets the storage safety policy, restarting each control plane in turn. Shared Redis starts empty; caches rebuild.
-6. **Turn on availability for each application** following its own repository's guide: replicas on separate servers, readiness probes and disruption budgets.
+6. **Move each application to the tunnel**, then turn on its availability. Servers no longer accept public web traffic directly, so rerun `./add-repos.sh` for each application: its hostnames become proxied CNAME records to the tunnel. Then follow the application's own repository guide: replicas on separate servers, readiness probes and disruption budgets.
 
 The mode is recorded in the cluster, so later installer, Ansible and enrollment runs keep it. They refuse an unfinished migration or an implicit downgrade.
 

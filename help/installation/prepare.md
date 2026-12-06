@@ -15,7 +15,7 @@ The first server becomes the first *control plane*: it runs the Kubernetes API a
 | --- | --- |
 | Operating system | Ubuntu LTS, tested on Ubuntu 26.04 LTS. The setup hub warns on other distributions. |
 | Architecture | x86_64. GitLab is available for amd64 only; aarch64 passes the host check but is untested. |
-| Topology | One server, or three or more control planes with the high-availability profile ([add servers](add-servers.md)). |
+| Topology | One server, or three or more control planes with the high-availability profile, not yet drill-tested on three servers ([add servers](add-servers.md)). |
 
 | Size | CPU | Memory | Disk |
 | --- | --- | --- | --- |
@@ -30,10 +30,10 @@ Platform services alone reserve about 5.4 cores and 16 GiB, so the minimum leave
 2. Create a regular user with `sudo` rights. The installer refuses to run as `root`. For unattended installations, give the user passwordless `sudo`; otherwise the installer asks for your password when it starts.
 3. Make sure the clock is synchronized with NTP. Certificates and the cluster database need accurate time.
 4. Install `git`, `curl` and `python3` if they are missing. The setup hub offers to install `python3` and `whiptail` itself.
-5. Leave ports 80, 443 and 6443 free, and allow outbound HTTPS. The installer downloads from GitHub, Docker Hub and other container registries, `get.helm.sh` and the Ubuntu archives.
+5. Leave ports 80, 443 and 6443 free, and allow outbound HTTPS. The installer downloads from GitHub, Docker Hub and other container registries, the Kubernetes installer's download site, `get.helm.sh`, the Helm chart repositories, the Ubuntu archives and, on internet-exposed servers, the CrowdSec package repository.
 6. Check that you have a way in that does not depend on SSH, such as your provider's console, KVM or rescue mode. You need it if a firewall or network change locks you out.
 
-> **Warning:** On an internet-exposed server, the installer hardens SSH. Root login is disabled, authentication attempts are limited, Fail2ban and CrowdSec ban addresses that fail repeatedly, and only hybrid post-quantum key exchange is accepted. Use OpenSSH 8.5 or later, or PuTTY 0.78 or later, before you install, or your client will no longer connect.
+> **Warning:** On an internet-exposed server, the installer hardens SSH. Root login is disabled, authentication attempts are limited, Fail2ban and CrowdSec ban addresses that fail repeatedly, and only hybrid post-quantum key exchange is accepted. Only the user who runs the installer can sign in over SSH afterwards, so install as the account you will administer the server with. Use OpenSSH 8.5 or later, or PuTTY 0.78 or later, before you install, or your client will no longer connect.
 
 ### Internet-exposed or local
 
@@ -52,7 +52,7 @@ The installer creates records only for its own hostnames, plus one unproxied adm
 
 You can prepare the zone in one of two ways:
 
-- **Before installing (required for unattended runs):** add the domain to your Cloudflare account, replace the nameservers at your registrar with the two Cloudflare gives you, and publish the DNSSEC DS record at your registrar.
+- **Before installing (required for unattended runs):** add the domain to your Cloudflare account, replace the nameservers at your registrar with the two Cloudflare gives you, turn on DNSSEC for the zone in Cloudflare, and publish its DS record at your registrar.
 - **During an interactive installation:** the installer creates the zone if it does not exist, then pauses and shows the nameservers and the DS record to enter at your registrar. It continues once public DNS shows them. If the change has not propagated yet, rerun the installer later.
 
 Before you switch nameservers, make sure the Cloudflare zone already contains the records you rely on today, such as your website and your mail (MX) records.

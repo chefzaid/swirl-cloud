@@ -98,7 +98,7 @@ A few rules apply at run time:
 
 `int`, `uat` and `prod` run in their own namespaces on the platform cluster (`apps-int`, `apps-uat` and `apps`), or an environment gets its own application cluster. GitLab, Argo CD, Vault, the registry, Keycloak and the data services stay shared.
 
-Register each environment once, before onboarding. Copy `config/deployment-environments.example.yaml` outside the checkout, set your domain, ingress address and pod network, then run for `int`, `uat` and `prod` in turn:
+Register each environment once, before the onboarding run that first needs it. Onboarding checks certificates and DNS for every registered environment, so register `prod` only when its hostname can point at the platform (see the [checklist](#migration-checklist)). Copy `config/deployment-environments.example.yaml` outside the checkout, set your domain, ingress address and pod network, then run for `int`, `uat` and `prod` in turn:
 
 ```bash
 python3 scripts/configure-deployment-environments.py \
@@ -138,17 +138,17 @@ It succeeds only when the Application is `Synced` and `Healthy` at the new revis
 
 Each environment gets its own database and role on the shared PostgreSQL (`shop_int`, `shop_uat`, `shop_prod`). The application's setup Job creates them, signed in with a provisioning login that can manage only this application's roles. The application's credentials are in Vault at `apps/shop/<environment>/database`.
 
-To keep a production database that already exists on the shared server, for example from an earlier deployment: give ownership of it to the application's role, store its credentials at `apps/shop/prod/database`, set `"databaseName": "<name>"` in the production `settings.json`, and rerun onboarding. Adoption works for `prod` only and refuses a database without that ownership or those credentials. Onboarding never drops, empties or re-owns an existing database. An administrator can hand an existing role to the provisioning login with `scripts/provision-postgres-login.py --application shop --adopt-role ROLE`.
+To keep a production database that already exists on the shared server, for example from an earlier deployment: give ownership of it to the application's role, store its credentials at `apps/shop/prod/database`, set `"databaseName": "<name>"` in the production `settings.json`, and rerun onboarding. Adoption works for `prod` only and refuses a database without that ownership or those credentials. Onboarding never drops, empties or re-owns an existing database. An administrator can hand an existing role to the provisioning login with `scripts/provision-postgres-login.py --application shop --environment prod --adopt-role ROLE`.
 
 To load data from your previous system, restore its dump into the application's database with the standard PostgreSQL tools ([PostgreSQL documentation](https://www.postgresql.org/docs/)), signed in as the application's role, so the tables belong to it. Mind the limits on the shared server: each environment's role may hold 30 connections, and a transaction left idle for 10 minutes is ended. An environment's `settings.json` may set `"databaseTimeouts"`; a long import needs a longer statement limit, or none, in that environment. DBGate (`https://dbgate.example.com`, for platform administrators) lets you inspect the result.
 
 ### Redis and Kafka
 
-Redis keys and Kafka topics are prefixed per environment, with their own credentials in Vault. Kafka throttles each environment: 4 MiB/s produced and 8 MiB/s fetched in `int` and `uat`, 16 and 32 MiB/s in `prod`. Size bulk loads within these rates.
+Redis keys and Kafka topics are prefixed per environment, with their own credentials in Vault. Kafka throttles each environment, per broker: 4 MiB/s produced and 8 MiB/s fetched in `int` and `uat`, 16 and 32 MiB/s in `prod`. Size bulk loads within these rates.
 
 ### Files on volumes
 
-Data an application keeps on its own volume is in the nightly backup only when its Deployment declares it:
+Data an application keeps on its own volume is in the nightly archive only when its Deployment declares it (with off-site storage, the daily volume backups copy the whole volume):
 
 ```yaml
 metadata:
@@ -171,14 +171,14 @@ Any failure, including the final check for unmasked e-mail addresses and phone n
 ## Migration checklist
 
 1. Prepare the repository: contract, pipeline, Argo CD template, manifests, database setup Job and analysis files, with every secret out of Git.
-2. Register the environments and turn on authenticated data access.
+2. Register `int` and `uat` and turn on authenticated data access. Leave `prod` for the cutover: onboarding refuses a hostname record that still points at your old hosting.
 3. Choose `APP_SUBDOMAIN` and the hostname style; prepare the Cloudflare token and certificate coverage.
 4. Run `./add-repos.sh` and wait for `[READY]` in `int`.
 5. In `int`, check the application, its logs in Kibana, its dashboard in Grafana, its SonarQube analysis and its alerts.
 6. Load a copy of your data into `uat`, promote a release there and test.
-7. Plan the production cutover and announce it. Stop writes on the old system, take a final dump, load it into the production database and compare record counts.
-8. Promote the release to `prod`.
-9. Move the hostname: point the existing record at the platform's address (or delete it), rerun `./add-repos.sh` so it publishes its own record, then check HTTPS and sign-in.
+7. Plan the production cutover and announce it. Stop writes on the old system and take a final dump.
+8. Move the hostname: point the existing record at the platform's address (or delete it), register `prod`, then rerun `./add-repos.sh` so it publishes its own record and sets up the production database.
+9. Load the dump into the production database, compare record counts, promote the release to `prod`, then check HTTPS and sign-in.
 10. Declare volume backups and confirm the next nightly backup passes (`./install.sh --status`).
 11. Keep the old system untouched until everything is verified, then retire it.
 

@@ -90,7 +90,7 @@ Every connection the platform controls uses a hybrid post-quantum key exchange a
 - **GitLab signs in through Keycloak and creates new accounts blocked until approved:** nobody gets source code access by signing in.
 - **Daily registry and package cleanup, protected tags and `latest` kept:** the registry does not fill the disk.
 - **Runners per project, in their own namespace:** one project's jobs cannot read another's tokens.
-- **One central Argo CD, Keycloak sign-in, local `admin` disabled, automatic sync with self-healing:** Git is the only way to change the cluster.
+- **One central Argo CD, Keycloak sign-in, local `admin` disabled, automatic sync with self-healing:** changes made outside Git to Argo CD-managed resources are reverted.
 
 ## Data services
 

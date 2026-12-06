@@ -13,9 +13,9 @@ Swirl Cloud watches its servers, services, backups and security events and raise
 
 Alertmanager notifies once per cause: a server that is not Ready silences the alerts about what runs on it, and a critical alert silences its own warning (a full disk silences "space low").
 
-When notifications are on, every alert reaches the **Monitor → Alerts** page of the platform's GitLab project. With [platform mail](../using/email.md) configured, critical and warning alerts are also emailed to the alert recipients (`PLATFORM_MAIL_ALERT_TO`, by default the platform administrator's address), with a message when they resolve. `AlertNotificationsFailing` fires when every notification through one channel failed for an hour.
+> **Note:** Notifications ship paused: Alertmanager routes every alert to a receiver that sends nothing, so alerts show only in Grafana, Prometheus and Alertmanager. Check firing alerts every day in Grafana (`https://grafana.example.com`) as part of your routine.
 
-> **Note:** Notifications can be paused, in which case alerts show only in Grafana, Prometheus and Alertmanager. Check firing alerts every day in Grafana (`https://grafana.example.com`) as part of your routine.
+To turn notifications on, route alerts to the `gitlab` and `email` receivers in the Alertmanager configuration in your GitOps repository (`k8s/platform/monitoring.yaml`). Every alert then reaches the **Monitor → Alerts** page of the platform's GitLab project. With [platform mail](../using/email.md) configured, critical and warning alerts are also emailed to the alert recipients (`PLATFORM_MAIL_ALERT_TO`, by default the platform administrator's address), with a message when they resolve. `AlertNotificationsFailing` fires when every notification through one channel failed for an hour.
 
 Alertmanager's own API can silence any alert, so it answers only the platform's pods; administrators reach it through `kubectl port-forward`. To silence the availability alerts of a service during planned work, declare a maintenance window with a notice (see [incident response](#incident-response)).
 
@@ -51,7 +51,7 @@ Start with `./install.sh --status`: its read-only report ends each problem with 
 | `ArgoCDApplicationUnhealthy` / `OutOfSync` | A deployment is degraded or differs from Git | Read Argo CD's diff and sync error; revert manual changes |
 | `TLSCertificateExpiringSoon` / `ExpiryCritical` | A certificate ends within 14 / 3 days | Rerun the installer, which reissues the origin certificate |
 | `PlatformDateExpiring`, `PlatformTokenExpiring` | A recorded date (domain, provider token, contract) or a GitLab token of the platform's jobs ends soon | Renew the item and update its date in `k8s/files/expiry-dates.json`; for a token, rerun `scripts/configure-gitlab-ci.sh` |
-| Recovery backup missing, `PostgresDumpMissing` | No nightly archive for 36 hours / no database dump for 8 hours | Read the backup's log, fix space or storage access, run a backup ([backups](backups-and-restore.md#check-your-backups)) |
+| The recovery backup alert, `PostgresDumpMissing` | No nightly archive for 36 hours / no database dump for 8 hours | Read the backup's log, fix space or storage access, run a backup ([backups](backups-and-restore.md#check-your-backups)) |
 | `HostMaintenanceServiceFailed` | A backup, backup check, Vault unseal or file-integrity run failed | Read its journal and rerun it |
 | `NodeRebootRequired` | Updates installed a week ago need a reboot | Reboot in a quiet period after a fresh backup |
 | `HostFirewallDisabled`, `HostIntrusionPreventionDown` | The firewall, Fail2ban or CrowdSec is off | Rerun `scripts/configure-node-security.sh --apply` or restart the stopped service, then find out why |
@@ -60,7 +60,7 @@ Start with `./install.sh --status`: its read-only report ends each problem with 
 | `IdentityBruteForceThenSuccess`, `HostSSHBruteForceThenSuccess` | Failed logins, then a successful one | Contact the account owner through another channel; if it was not them, lock the account |
 | `EmergencyAccountUsed`, `NewPlatformAdministrator` | A break-glass account was used, or someone became administrator | Find who and why; if unexplained, treat it as an incident |
 | `KubernetesRBACChangedOutsideGitOps`, `KubernetesSecretReadByNewIdentity` | Permissions changed outside Git, or a new identity read secrets | Back-port intended changes to Git; otherwise revert and rotate |
-| `MalwareDetected` | ClamAV refused a file an application received | Find the uploader; treat the account as possibly compromised |
+| `MalwareDetected` | ClamAV flagged a file an application sent it for scanning | Find the uploader; treat the account as possibly compromised |
 | `SignInProbeFailing` | The test account cannot sign in, so people probably cannot either | Read the probe's log: it names the failing step |
 | `SLOAvailabilityBudgetBurnFast` / `Slow` | A public endpoint fails often enough to exhaust its monthly error budget in about 2 / 5 days | Check the endpoint's status code; roll back a causing release; record an incident |
 | `ComplianceControlRegressed` | A compliance control got worse | `./install.sh --compliance` names the check |
