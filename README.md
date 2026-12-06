@@ -48,6 +48,10 @@ nodes ([node enrollment](docs/guides/node-enrollment.md)) and enabling
 
 ## Documentation
 
+The public help center (installation, migration, use and operations, in plain
+words) is [`help/`](help/README.md), published on the company website at
+`/en/swirl-cloud/docs/`. The engineering reference:
+
 - [Features](./docs/features.md)
 - [Architecture Overview and ADR Index](./docs/architecture.md)
 - [Data Model Reference](./docs/data-model.md)

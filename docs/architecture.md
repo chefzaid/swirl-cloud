@@ -218,6 +218,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0036: Refuse Other Namespaces in `infra` Unless a Service Lists Them](./adr/0036-infra-ingress.md)
 - [ADR 0037: Projects, a Namespace per Project and Environment (proposed)](./adr/0037-project-tenancy.md)
 - [ADR 0038: Post-Quantum Key Exchange on Every Hop the Platform Controls](./adr/0038-post-quantum-transport.md)
+- [ADR 0039: A Public Help Center Written Here, Rendered by the Website](./adr/0039-public-help-center.md)
 
 ## Superseded ADRs
 

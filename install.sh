@@ -50,8 +50,9 @@ usage() {
     sed -n '3,/^set /s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
 }
 
-if [[ $EUID -eq 0 ]]; then
-    echo "[ERROR] Run ./install.sh as a regular user with sudo rights, not as root." >&2
+# Erasing the installation is the one step that runs as root (sudo ./install.sh --wipe).
+if [[ $EUID -eq 0 && "${1:-}" != --wipe ]]; then
+    echo "[ERROR] Run ./install.sh as a regular user with sudo rights, not as root (only --wipe runs as root)." >&2
     exit 1
 fi
 
