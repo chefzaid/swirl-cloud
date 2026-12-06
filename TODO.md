@@ -111,6 +111,7 @@ finding) and the risk. Agents add entries here instead of widening their change.
 - [ ] **Three inventory errors reach the operator as the wrong message** (found 2026-12-05 while fixing the Sonar findings; not reproduced live). In `validate_networks` ([deployment_environments.py](scripts/lib/deployment_environments.py)), `InventoryError` subclasses `ValueError`, so the surrounding `except (ValueError, TypeError)` replaces "Local targets reuse platform networking; omit remote node and interface settings", "Application nodes must reach shared services over tailscale0" and "Separate clusters require disjoint Tailscale nodeCIDRs" with "<env> requires a private podCIDR and, for remote targets, limited nodeCIDRs". The inventory is still refused, but the message sends the operator to the wrong field. Fix: re-raise `InventoryError` before the generic handler, with a test for each of the three messages.
 - [ ] **A failed Sonar discovery run blocks platform syncs; new `infra` pods are refused for their first seconds** (found 2026-12-05 while rolling out ephemeral-storage limits; live). Three scheduled `sonar-apps-discovery` runs (14:30, 23:15, 23:30 UTC) failed with `connect ECONNREFUSED` to the GitLab Service (10.43.255.252:80) for every project while GitLab was Ready and answering; a manual run at 23:41 succeeded. All came after `default-deny-ingress` reached `infra` (13:45, `9a17267`); the run before it succeeded. Suspected cause, not proven: K3s's network policy controller admits a new pod's IP to the `podSelector: {}` source of `gitlab-clients` only on its next sync, and discovery makes its GitLab calls within seconds of starting. Effect: Argo CD reports the CronJob Degraded, and the root Application's sync of `67f0cb6` failed twice ("waiting for healthy state", then "one or more synchronization tasks completed unsuccessfully") until a run succeeded. If no run succeeds while Argo CD retries, the revision stays unsynced. The same happens to other short-lived `infra` jobs: `security-detection` (every 5 minutes) failed at 23:45 and 23:50 with "fetch failed" for every rule while Elasticsearch, Prometheus and Alertmanager answered, and the `elasticsearch-security-bootstrap` hook logged `Failed to connect to elasticsearch.<zone>:9200 after 87 ms` on its first attempt before its retry succeeded. Fix: confirm with a pod that calls GitLab at once, then retry the first API call for a few seconds in discovery (and other start-up jobs), or wait for the policy before calling.
 - [ ] **The portal's setup steps stay up after they are done** (found 2026-12-06; live). Only `./install.sh --status` rewrites `infra/swirl-cloud-first-steps` (`publish_first_steps` in [verify-platform.py](scripts/verify-platform.py)), and the portal shows its pending steps for 35 days. Evidence: the list checked 2026-12-03 10:05 UTC still showed "Copy the nightly archives off site" on 2026-12-06, although `/etc/swirl-cloud/backup.env` had held the off-site target since 15:37 that day; a check on 2026-12-06 cleared it. Risk: administrators act on steps already done, and a step done through Keycloak or the recovery-kit script disappears only when someone reruns `--status`. Fix: refresh the list without `--status`, from a daily host timer (the recovery-kit and backup checks need root on the host) or from the scripts that complete a step, with a test that a completed step leaves the published list.
+- [ ] **§50 gives client organizations Kibana, which the licence decision rules out** (found 2026-12-06 while writing §55; roadmap only). The tenant-scoped observability item of §50 gives each client a Kibana Space and Elasticsearch document-level security, but MongoDB and Elastic are never offered to third parties as a service (owner's decision of 2026-11-28, §32). Rewrite that item as §54 and §55 now read: clients see their logs and audit events in the console, on components whose licences allow it, and Kibana stays for operators.
 
 ## Needs Input
 
@@ -1415,7 +1416,7 @@ Control plane:
 - [ ] Hosts as capacity. Hypervisor hosts enrolled through §25 report their CPU, memory, disk, GPUs and network into the database. Placement picks a host by free capacity, anti-affinity and the size's overcommit. An operator puts a host in maintenance (its VMs move off first) and retires it.
 - [ ] Access rules per resource: roles per organization and project (owner, administrator, member, viewer, billing) from §34, plus rules on tags (for example "may start and stop the VMs tagged `env=test`"), and service accounts for automation. One policy engine checks every request; a test matrix covers every role and action.
 - [ ] Quotas per project and organization: vCPU, memory, volume storage, object storage, public IPs, load balancers, GPUs and resource counts. The API checks them before it accepts an operation, and the console shows them with current use.
-- [ ] Audit events: every API call and state change recorded (who or which token, what, before and after, result), searchable per project in Kibana (scoped as in §50), kept by the retention policy and included in the evidence pack (§36).
+- [ ] Audit events: every API call and state change recorded (who or which token, what, before and after, result), searchable per project in the console (Kibana stays for operators: Elastic is never offered to third parties, §32), kept by the retention policy and included in the evidence pack (§36).
 - [ ] Metering: resource-hours per size and project, taken from the resource database, never estimated from Prometheus. Feeds quotas, cost showback (§34), the per-client billing export (§50) and the monthly report.
 - [ ] Control plane reliability: its database in the nightly archive with a restore drill; workers on two servers once there are several; a sweep that compares the database with what the hosts really run and reports drift (VMs with no owner, unattached disks nobody owns).
 
@@ -1472,10 +1473,61 @@ Operations:
 
 ### 55. Demo accounts and ordering capacity (added 2026-12-06)
 
-Comes after cloud provisioning (§54).
+Anyone can try Swirl Cloud with a small demo account, turn it into a paying
+account, and order the capacity it needs at fixed prices. Everything runs on
+cloud provisioning (§54) and starts once its first milestone, quotas, abuse
+limits and size catalogue exist. Demo and paying accounts are organizations in
+the customer realm (§47, [ADR 0033](docs/adr/0033-realms.md)), isolated from
+each other and from staff like the tenants of §50.
 
-- [ ] Demo account: anyone can create an account to try Swirl Cloud with minimal use, isolated from every other user. Builds on the tenant isolation of §50 and its cross-tenant isolation suite, with §54's quotas and abuse limits. Done when a new demo account works within its limits and a second demo account sees nothing of it.
-- [ ] Ordering capacity: from their account, a user orders servers or compute power that scale with their needs, at fixed prices: sizes from §54's catalogue, with hypervisor hosts ordered from providers behind them (§54). Done when a user orders more capacity at a listed fixed price and their account grows onto it.
+Licence limit: MongoDB and Elastic are never offered to third parties as a
+service (owner's decision of 2026-11-28, §32). So no account gets Kibana,
+Elasticsearch or MongoDB. Accounts see their logs, metrics and audit events in
+the console, on components whose licences allow it (checked by the legal review
+of §32).
+
+Demo accounts:
+
+- [ ] **Demo terms:** what a demo account gets and for how long, kept as data that the operator changes without a release. The sizes are the smallest of §54's catalogue, for example one small VM, one volume, one small PostgreSQL database, one bucket and one sample application. Demo accounts get shared CPU only, no GPU, and no public IPv4 address (IPv6, names under a demo zone and HTTP through the platform's ingress). They also have a duration (for example 14 days) and a suspension after some idle time. Only one demo is allowed per verified email address and per company.
+- [ ] Sign-up: a "Try Swirl Cloud" page linked from the website, using the customer realm's self-registration (§47). It requires a verified email address and bot protection without a non-EU captcha service. The person accepts the demo terms and the acceptable use policy, and sign-ups are rate-limited per address and network. The control plane then creates the organization, a starter project with the demo quota, and the sample application from a golden-path template (§35) at `<app>.<org>.<demo zone>`. Done when a new email address gets a working demo, with its sample application reachable, without anyone at Swirl doing anything.
+- [ ] Guided first steps in the console: create a VM and open SSH to it, push a change to the sample application and see it deployed, create a database and a bucket, and read the project's metrics and activity log. Each step links to its help center page. Done when a test user goes through every step without help.
+- [ ] Separate demo pool: demo accounts run on their own hypervisor hosts (or their own cluster), never on the servers of paying customers or of the platform. §54's abuse limits are tighter there: no outbound mail, a low outbound rate limit, and detection of mining and scanning with automatic suspension. A suspended demo stops, and its owner is told why.
+- [ ] End of a demo: reminder emails before expiry (platform mail, [ADR 0029](docs/adr/0029-platform-transactional-mail.md)), the account stops on its end date, and its data is deleted after a grace period, as recorded in the processing records (§36). An operator can extend a demo.
+- [ ] Turning a demo into a paying account keeps its resources. The owner completes the paying account below, the organization leaves the demo pool (its VMs and volumes move to the paying hosts), and its quota becomes the capacity it ordered. Done when a demo's VM, database and sample application keep running through the change.
+- [ ] Before demo sign-up opens to the public, three conditions hold:
+  - The isolation suite of §50 passes with two demo canaries.
+  - The penetration test of the tenant boundary (§54) is closed.
+  - The hosting duties are in place: an abuse contact, a notice-and-action channel under the Digital Services Act (Art. 16), and the sign-up identification data that French law asks hosts to keep, all checked by the legal review of §43.
+- [ ] Demo funnel: sign-ups, accounts reaching each first step, conversions to paid, and the reasons people give at expiry. The control plane counts them with no outside tracker and shows them to the owner on a dashboard. Feeds the market validation of §44.
+
+Ordering capacity:
+
+- [ ] **ADR — billing:** how monthly invoices are made and paid. Odoo Community, already installed, has invoicing but no subscriptions (that module is Enterprise only). So either the control plane writes each month's invoice into Odoo through its API from §54's metering, or a billing component (for example Lago, open source) holds the plans. Also decide:
+  - payment by card and SEPA direct debit through an EU payment provider that Odoo supports (for example Mollie)
+  - billing monthly in advance, with mid-month changes charged by the day
+  - prices in EUR
+  - VAT, with reverse charge for EU businesses whose number VIES confirms
+  - electronic invoices (§40)
+  - whether consumers may buy, or only companies
+- [ ] Paying account: company name and number checked against the French company register or VIES, billing address and contacts, a payment method, and acceptance of the terms of service, the acceptable use policy, the data processing agreement (§43) and the service levels (§38). The organization roles of §54 decide who may order (the billing role).
+- [ ] Price list from §54's size catalogue: every size with its fixed monthly price, shown with and without VAT in the console before each order, and published on the website (the pricing page is swirl-website work). A price change is announced in advance by email and never changes the current month.
+- [ ] Ordering:
+  - The user chooses a size, a quantity and a region, sees the monthly price and the delivery time, and confirms.
+  - The control plane creates the resources. When the region has no room, it first orders a host (§54). It tells the user when the resources are ready.
+  - Each order is an Odoo sales order and an audit event.
+  - An order not yet delivered can be cancelled at no cost.
+- [ ] Growing with needs:
+  - A user resizes a VM, a database or a cluster up or down, and adds volumes, buckets or nodes. Each change is charged at its listed price from the day it happens.
+  - Optional automatic growth: a project sets a monthly ceiling. Node pools and VM groups (managed Kubernetes, §54) grow in listed steps when busy and shrink when idle, never past the ceiling, with an email at each step.
+  - Capacity planning tells the owner when a project nears its quota.
+  - Done when a project grows under load, stops at its ceiling, and the month's invoice matches the listed prices of what ran.
+- [ ] Dedicated servers: an organization orders whole servers for itself alone (the dedicated tier of §50). The fixed monthly price includes the provider's setup fee and follows the provider's minimum term, and the delivery time is shown before the order. Once the servers are delivered, that organization's resources run on them, and nobody else's do.
+- [ ] Capacity promise: an order is accepted only when the region has room or a host has been ordered for it. Each region keeps a reserve for growth and for a host failure. When neither is possible, the order waits with an estimated date rather than overcommitting a host beyond the size's ratio.
+- [ ] Billing in the console: this month's charges so far, the next invoice, past invoices (PDF and electronic), the payment method, and cost per project and tag.
+- [ ] Unpaid invoices and leaving:
+  - An unpaid invoice leads to reminders, then suspension (resources stopped, data kept), then deletion, but only after a written notice and an export (§42).
+  - A customer can cancel at any time from the console, effective at the end of the paid month, with no exit fee.
+  - The switching terms of §43 apply (Data Act: no switching charges from 2027-01-12).
 
 ---
 
@@ -1573,4 +1625,4 @@ and web analytics with Matomo (§53, added 2026-11-29).
 | P3 | Data warehouse and BI, internal tools builder, company search, meeting notes, translation, document capture, telephony, IoT and edge sites, dev workspaces, platform undo and phone approvals | Module catalog (§40), AI gateway (§41) and self-service claims (§34) first; each with SSO, backups and a restore test | §45 |
 | P3 | Branded Tenant Admin UI, BYO-IdP/SCIM per client, multi-client white-label portal, tenant-scoped observability/compliance packs, consent-based operator support, per-client billing metering and sovereign tenant export | Multi-client tenancy ADR, declarative Tenant contract and platform API (§35) first; verified with two canary clients and a standalone tenant restore drill | §50 |
 | P3 | Tenant object storage, managed PostgreSQL clusters, managed Kubernetes, CI runners in VMs, AI inference, the OpenTofu provider and hosts ordered from providers | The first milestone of §54; object storage ADR (§31), provider modules (§33), AI gateway (§41) | §54 |
-| P3 | Demo accounts and ordering servers or compute power at fixed prices | Cloud provisioning (§54) first, once the owner has detailed it; demo accounts isolated like the tenants of §50 | §54–55 |
+| P3 | Demo accounts and fixed-price capacity orders | The first milestone, quotas, abuse limits and size catalogue of §54; demo canaries passing the isolation suite (§50); the billing ADR; the legal review and contract documents of §43 | §55 |
