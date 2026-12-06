@@ -36,6 +36,7 @@ set_zone_value() {
     local path="$1"
     local desired_value="$2"
     local description="$3"
+    local method="${4:-PATCH}"
     local setting_file response current_value
 
     response="$(cf_request GET "/zones/$ZONE_ID/$path")"
@@ -48,7 +49,7 @@ set_zone_value() {
 
     setting_file="$WORK_DIR/setting-${path//\//-}.json"
     jq -n --arg value "$desired_value" '{value:$value}' > "$setting_file"
-    response="$(cf_request PATCH "/zones/$ZONE_ID/$path" "$setting_file")"
+    response="$(cf_request "$method" "/zones/$ZONE_ID/$path" "$setting_file")"
     require_success "$response" "Setting $description"
     info "Set $description to $desired_value."
 }

@@ -107,9 +107,14 @@ tlsStore:
   default:
     defaultCertificate:
       secretName: __TLS_SECRET_NAME__
+# Hybrid post-quantum key exchange only (ADR 0038): a recorded session cannot be
+# decrypted later by a quantum computer. Cloudflare and cloudflared offer
+# X25519MLKEM768 to the origin; TLS 1.2 has no hybrid groups. Go chooses among
+# these by its own preference, so the list is a set.
 tlsOptions:
   default:
-    minVersion: VersionTLS12
+    minVersion: VersionTLS13
+    curvePreferences: [X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024]
 extraObjects:
   # GitLab/Rack also reads the forwarded chain; it shares this edge list
   # instead of keeping a second hard-coded Cloudflare list.

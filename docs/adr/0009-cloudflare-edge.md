@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-13
-- Amended: 2026-09-06, 2026-09-10, 2026-09-23, 2026-10-08, 2026-10-14
+- Amended: 2026-09-06, 2026-09-10, 2026-09-23, 2026-10-08, 2026-10-14, 2026-12-06
 
 ## Context
 
@@ -37,7 +37,9 @@ configurator reconciles only its own rule there (2026-10-08).
 
 Cloudflare supplies edge TLS, WAF, rate limiting and Access at no extra
 infrastructure cost, and Origin CA certificates remove renewal automation. Locking
-the origin prevents bypassing the edge.
+the origin prevents bypassing the edge. Since 2026-12-06 the Origin CA certificate
+is ECDSA for three years and origin connections use post-quantum key exchange only
+([ADR 0038](0038-post-quantum-transport.md)).
 
 ## Consequences
 

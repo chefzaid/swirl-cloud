@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Guard the Cloudflare origin helpers without Cloudflare: an origin certificate is
 # reused only when Cloudflare's origin CA issued it for the zone and its wildcard,
-# it is valid for 30 more days and matches its key; the origin lock adds the
+# it is valid for 30 more days, has an ECDSA P-256 key (an RSA one is replaced,
+# ADR 0038) and matches its key; the origin lock adds the
 # current proxy networks before removing old ones and the open web rules; Traefik
 # must trust exactly the current networks on both entry points and never
 # insecurely; and the local TLS fallback names every domain and leaves no key
@@ -30,21 +31,28 @@ ca() { # ca NAME SUBJECT
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "$2" -keyout "$STATE/$1.key" -out "$STATE/$1.pem" \
         -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign >/dev/null 2>&1
 }
-leaf() { # leaf NAME CA DAYS SAN
-    openssl req -newkey rsa:2048 -nodes -subj "/CN=$ZONE_NAME" -keyout "$STATE/$1.key" -out "$STATE/$1.csr" >/dev/null 2>&1
+leaf() { # leaf NAME CA DAYS SAN [KEY]: an ECDSA P-256 key unless KEY says otherwise
+    local key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1)
+    [[ -z "${5:-}" ]] || key=(-newkey "$5")
+    openssl req "${key[@]}" -nodes -subj "/CN=$ZONE_NAME" -keyout "$STATE/$1.key" -out "$STATE/$1.csr" >/dev/null 2>&1
     printf 'subjectAltName=%s\n' "$4" > "$STATE/$1.ext"
     openssl x509 -req -in "$STATE/$1.csr" -CA "$STATE/$2.pem" -CAkey "$STATE/$2.key" -CAcreateserial -days "$3" \
         -extfile "$STATE/$1.ext" -out "$STATE/$1.crt" >/dev/null 2>&1
 }
 ca origin-ca "/O=CloudFlare, Inc./OU=CloudFlare Origin CA/CN=CloudFlare Origin SSL Certificate Authority"
+ca origin-ecc-ca "/O=CloudFlare, Inc./OU=CloudFlare Origin SSL ECC Certificate Authority"
 ca other-ca "/CN=Some Other CA"
 leaf good origin-ca 365 "DNS:*.example.com,DNS:example.com"
+leaf good-ecc-ca origin-ecc-ca 1095 "DNS:*.example.com,DNS:example.com"
 leaf expiring origin-ca 10 "DNS:*.example.com,DNS:example.com"
 leaf apex-missing origin-ca 365 "DNS:*.example.com"
 leaf wildcard-missing origin-ca 365 "DNS:example.com,DNS:www.example.com"
 leaf foreign other-ca 365 "DNS:*.example.com,DNS:example.com"
+leaf rsa origin-ca 5475 "DNS:*.example.com,DNS:example.com" rsa:2048
+leaf p384 origin-ca 365 "DNS:*.example.com,DNS:example.com" ec:<(openssl ecparam -name secp384r1)
 certificate_is_usable "$STATE/good.crt" "$STATE/good.key" || fail 'A valid origin certificate is not reused'
-for name in expiring apex-missing wildcard-missing foreign; do
+certificate_is_usable "$STATE/good-ecc-ca.crt" "$STATE/good-ecc-ca.key" || fail 'A certificate from the Origin ECC CA is not reused'
+for name in expiring apex-missing wildcard-missing foreign rsa p384; do
     if certificate_is_usable "$STATE/$name.crt" "$STATE/$name.key"; then fail "Certificate '$name' is reused"; fi
 done
 if certificate_is_usable "$STATE/good.crt" "$STATE/foreign.key"; then fail 'A certificate is reused with another key'; fi

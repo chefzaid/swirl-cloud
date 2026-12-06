@@ -161,10 +161,11 @@ def reconcile_certificate(args, api, target, certificate_kube, certificate_names
             print(f"[READY] Cloudflare prerequisites for {hostname}")
             return False
         if not valid:
-            run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(directory / KEY_FILE)])
+            # ECDSA until the Origin CA issues post-quantum certificates (ADR 0038).
+            run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(directory / KEY_FILE)])
             csr = run(["openssl", "req", "-new", "-key", str(directory / KEY_FILE), "-subj", "/CN=*." + target["domain"]])
             issued = cf(api, "POST", "/certificates", {"hostnames": [target["domain"], "*." + target["domain"]],
-                "requested_validity": 365, "request_type": "origin-rsa", "csr": csr})["result"]
+                "requested_validity": 365, "request_type": "origin-ecc", "csr": csr})["result"]
             (directory / CERTIFICATE_FILE).write_text(issued["certificate"])
             if not certificate_valid(directory, target["domain"]):
                 raise ServiceError("Cloudflare returned an invalid origin certificate")

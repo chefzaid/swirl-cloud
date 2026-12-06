@@ -10,7 +10,7 @@ revoke setup tokens after use. Container updates are in
 
 | Layer | Implemented controls |
 | --- | --- |
-| Edge | Cloudflare proxied DNS, Full (strict) Origin CA TLS, DNSSEC, WAF and login rate limits, Access in front of administration hosts. HSTS (subdomains, no preload) and `nosniff`, repeated by Traefik at the origin; apps own framing and Content Security Policy. See [DNS and ingress](dns.md#cloudflare). |
+| Edge | Cloudflare proxied DNS, Full (strict) Origin CA TLS, DNSSEC, WAF and login rate limits, Access in front of administration hosts. Origin connections and SSH use hybrid post-quantum key exchange only ([below](#post-quantum-key-exchange)). HSTS (subdomains, no preload) and `nosniff`, repeated by Traefik at the origin; apps own framing and Content Security Policy. See [DNS and ingress](dns.md#cloudflare). |
 | Host | UFW default deny, origin HTTP/HTTPS limited to Cloudflare, SSH hardening, Fail2ban, CrowdSec, Lynis and AppArmor for containerd. |
 | Cluster | Secrets encryption at rest, Pod Security Admission, admission policies denying hostPath and gitRepo volumes, hardened system controllers, default-deny ingress in application namespaces, in `host-agents` and `gitlab-runners` with only Prometheus admitted, and in `infra`, where other namespaces reach only the [services listed for them](#ingress-into-infra). |
 | Identity | Keycloak realm with brute-force protection and a [password policy](#password-policy) that refuses predictable passwords; native OIDC or OAuth2 Proxy for every administrative UI. |
@@ -40,6 +40,26 @@ Known gaps are open items in [TODO.md](../TODO.md).
   own relay login. Each environment store has the same rule for its own keys
   ([application deployment clusters](deployment.md#application-deployment-clusters)).
 - Control-plane root access includes Vault recovery authority.
+
+## Post-quantum key exchange
+
+Recorded traffic must not be readable once a quantum computer exists, so every hop
+the platform controls uses a hybrid post-quantum key exchange and refuses
+classical ones ([ADR 0038](adr/0038-post-quantum-transport.md), 2026-12-06):
+
+| Hop | Key exchange | Certificate |
+| --- | --- | --- |
+| Browser to Cloudflare | X25519MLKEM768 for every client that offers it; TLS 1.2 clients (0.03 % of requests) stay classical | Cloudflare edge certificate |
+| Cloudflare to Traefik | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 only; Cloudflare sends the post-quantum key share first (`preferred`) | Origin CA, ECDSA P-256, three years |
+| cloudflared to Traefik (HA) | Same Traefik policy over loopback; the tunnel to Cloudflare prefers post-quantum | Origin CA |
+| SSH to a node | mlkem768x25519-sha256 or sntrup761x25519-sha512 only; OpenSSH 8.5 or later, PuTTY 0.78 or later | Host keys stay classical |
+| Kubernetes API | X25519MLKEM768 by Go's default; private network only | K3s CA |
+
+No certificate authority the platform can use issues post-quantum certificates
+yet; signatures only matter while a connection is made, so they move when the
+Origin CA, browsers and OpenSSH support ML-DSA. Check a hop with
+`openssl s_client -groups X25519 -tls1_3 -connect <traefik-cluster-ip>:443 -servername <host>`,
+which must fail, and the same with `-groups X25519MLKEM768`, which must connect.
 
 ## Exposure boundaries
 
@@ -151,7 +171,8 @@ ports are in [node enrollment](guides/node-enrollment.md#private-node-network).
 | Worker | UFW; no Fail2ban, CrowdSec or persistent Lynis installation. |
 
 Internet-facing control planes keep password SSH, disable root SSH and limit
-authentication attempts and connection bursts. Fail2ban escalates repeat bans;
+authentication attempts and connection bursts. Key exchange is hybrid
+post-quantum only, so a recorded login cannot reveal its password later. Fail2ban escalates repeat bans;
 CrowdSec also catches slow brute force and user enumeration. Password login on a
 public port 22 is an accepted risk (owner's decision, 2026-11-25); the
 alternatives were key-only on port 22, or key-only on `tailscale0` only with the

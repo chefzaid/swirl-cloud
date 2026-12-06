@@ -44,6 +44,7 @@ pieces fit together.
 
 - Cloudflare DNS, Origin CA TLS, DNSSEC, WAF, login rate limiting, cache rules, Smart Tiered Cache and Access
 - origin firewall that accepts web traffic only from Cloudflare
+- hybrid post-quantum key exchange (ML-KEM) only, from Cloudflare to the origin and for SSH ([ADR 0038](adr/0038-post-quantum-transport.md))
 - platform-owned Traefik: native Ingress, ForwardAuth SSO, body limits, forwarded-header normalization, and the edge's HSTS and `nosniff` headers
 - application DNS through onboarding, as A records or Tunnel CNAMEs
 - opt-in HA ingress: a Traefik and `cloudflared` pair on every control plane

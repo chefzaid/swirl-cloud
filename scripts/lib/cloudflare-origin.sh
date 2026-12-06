@@ -109,8 +109,12 @@ certificate_is_usable() {
 
     [[ -s "$cert_file" && -s "$key_file" ]] || return 1
     openssl x509 -in "$cert_file" -noout -checkend 2592000 >/dev/null 2>&1 || return 1
+    # ECDSA P-256 since ADR 0038; an older RSA certificate is replaced.
+    openssl x509 -in "$cert_file" -noout -pubkey 2>/dev/null | openssl pkey -pubin -noout -text 2>/dev/null | \
+        grep -Eq 'ASN1 OID: prime256v1|NIST CURVE: P-256' || return 1
     issuer="$(openssl x509 -in "$cert_file" -noout -issuer 2>/dev/null)"
-    [[ "$issuer" == *"CloudFlare Origin SSL Certificate Authority"* ]] || return 1
+    [[ "$issuer" == *"CloudFlare Origin SSL Certificate Authority"* || \
+       "$issuer" == *"CloudFlare Origin SSL ECC Certificate Authority"* ]] || return 1
     san="$(openssl x509 -in "$cert_file" -noout -ext subjectAltName 2>/dev/null)"
     grep -Fq "DNS:*.$ZONE_NAME" <<< "$san" || return 1
     grep -Fq "DNS:$ZONE_NAME" <<< "$san" || return 1

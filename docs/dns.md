@@ -29,7 +29,10 @@ release's server and HAProxy pods, so applications cannot reach Sentinel managem
 For the platform host inventories in [config/platform.env](../config/platform.env)
 (`DEFAULT_CLOUDFLARE_*`), the configurator reconciles proxied DNS, Origin CA TLS,
 DNSSEC, WAF and cache rules, and Keycloak-backed Access for administration. It also
-enables Smart Tiered Cache zone-wide. Apex DNS is off unless
+enables Smart Tiered Cache zone-wide. The Origin CA certificate is ECDSA P-256 for
+three years (an older RSA one is replaced on the next run), and origin
+connections open with a post-quantum key share, the only kind Traefik accepts
+([ADR 0038](adr/0038-post-quantum-transport.md)). Apex DNS is off unless
 `CLOUDFLARE_PUBLISH_APEX=true`. Applications own their DNS records, redirects
 (including apex/`www`), their cache rules in the zone's cache ruleset and their
 purges; the configurator reconciles only its own rule there.

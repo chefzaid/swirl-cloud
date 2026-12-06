@@ -3,12 +3,34 @@
 # banners, packages, kernel, audit, integrity scans, metrics and log retention.
 # Callers provide logging and root-file helpers.
 
+# Hybrid post-quantum key exchanges (ADR 0038), in OpenSSH's order. OpenSSH 8.5
+# and later, PuTTY 0.78 and later (and MobaXterm's MoTTY) offer one of them.
+SSH_POST_QUANTUM_KEX=(mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com)
+
+# The installed OpenSSH's post-quantum key exchanges, comma-separated; fails when
+# it has none.
+ssh_post_quantum_kex() {
+  local supported algorithm
+  local -a offered=()
+  supported="$(ssh -Q kex 2>/dev/null)" || return 1
+  for algorithm in "${SSH_POST_QUANTUM_KEX[@]}"; do
+    if grep -Fqx "$algorithm" <<< "$supported"; then offered+=("$algorithm"); fi
+  done
+  ((${#offered[@]} > 0)) || return 1
+  (IFS=,; printf '%s\n' "${offered[*]}")
+}
+
 configure_sshd() {
   local config_path="/etc/ssh/sshd_config.d/40-swirl-cloud-hardening.conf"
   local backup_path="/var/backups/swirl-cloud/config${config_path}.bak"
+  local kex
 
   [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
     err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
+  # A session recorded today must not reveal its password to a future quantum
+  # computer, so classical key exchange is refused.
+  kex="$(ssh_post_quantum_kex)" || \
+    err "This OpenSSH offers no post-quantum key exchange; upgrade it to 8.5 or later before hardening SSH"
 
   backup_file_if_exists "$config_path"
   write_root_file "$config_path" 0600 <<EOF
@@ -26,6 +48,7 @@ DisableForwarding yes
 PermitUserRC no
 MaxStartups 10:30:30
 PerSourceMaxStartups 3
+KexAlgorithms $kex
 EOF
 
   if ! sudo sshd -t; then

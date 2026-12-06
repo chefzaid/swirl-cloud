@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Guard the host SSH configuration without a host: the allowed users are a plain
-# list of local names, root cannot log in and forwarding is off, a configuration
+# list of local names, root cannot log in and forwarding is off, key exchange is
+# the installed OpenSSH's hybrid post-quantum methods only (none: nothing is
+# written), a configuration
 # that sshd rejects is rolled back (to the saved copy, or removed) and SSH is not
 # reloaded, and an unchanged session drop-in does not reload SSH.
 # The stubs below replace commands that the library runs through sudo.
@@ -33,6 +35,10 @@ sudo() {
     esac
 }
 systemctl() { [[ "$*" == "is-active --quiet ssh" ]]; }
+# `ssh -Q kex` of OpenSSH 10.2.
+HOST_KEX="diffie-hellman-group14-sha256 ecdh-sha2-nistp256 curve25519-sha256 curve25519-sha256@libssh.org
+sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com mlkem768x25519-sha256"
+ssh() { [[ "$*" == "-Q kex" ]] || fail "unexpected ssh $*"; tr ' ' '\n' <<< "$HOST_KEX"; }
 CONFIG=/etc/ssh/sshd_config.d/40-swirl-cloud-hardening.conf
 SESSIONS=/etc/ssh/sshd_config.d/41-swirl-cloud-sessions.conf
 
@@ -45,8 +51,22 @@ for line in 'PermitRootLogin no' 'AllowUsers ubuntu zaid.c deploy@ops' 'DisableF
             'X11Forwarding no' 'MaxAuthTries 3' 'PerSourceMaxStartups 3'; do
     grep -Fqx "$line" <<< "$config" || fail "The SSH configuration lacks: $line"
 done
+grep -Fqx 'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com' <<< "$config" || \
+    fail "Key exchange is not post-quantum only: $(grep Kex <<< "$config")"
 grep -Fqx "write $CONFIG 0600" "$LOG" || fail 'The SSH configuration is not root-only'
 grep -Fqx 'systemctl reload ssh' "$LOG" || fail 'SSH is not reloaded'
+
+# An older OpenSSH (8.9) keeps the one hybrid it has; one without any writes nothing.
+HOST_KEX="curve25519-sha256 ecdh-sha2-nistp256 sntrup761x25519-sha512@openssh.com"
+configure_sshd
+grep -Fqx 'KexAlgorithms sntrup761x25519-sha512@openssh.com' "$(host "$CONFIG")" || fail 'OpenSSH 8.9 loses its hybrid key exchange'
+HOST_KEX="curve25519-sha256 ecdh-sha2-nistp256"
+command rm -f "$(host "$CONFIG")"
+: > "$LOG"
+if (configure_sshd) 2>"$STATE/error"; then fail 'An OpenSSH without post-quantum key exchange is hardened'; fi
+grep -Fq 'no post-quantum key exchange' "$STATE/error" || fail "Unexpected error: $(cat "$STATE/error")"
+[[ ! -s "$LOG" && ! -e "$(host "$CONFIG")" ]] || fail 'A configuration is written without post-quantum key exchange'
+HOST_KEX="curve25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com mlkem768x25519-sha256"
 
 # Invalid user lists stop before anything is written.
 for users in "" "ubuntu," "ubuntu;rm" 'ubuntu $(id)' "a*b"; do

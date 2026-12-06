@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Post-quantum transport (ADR 0038). Traefik accepts TLS 1.3 with hybrid
+post-quantum key exchange only, in both ingress profiles, and names only groups
+Traefik knows (an unknown name drops the TLS options). Cloudflare opens origin
+connections with the post-quantum key share and the configurator checks it. Origin
+CA certificates are requested as ECDSA P-256, since the Origin CA issues no
+post-quantum certificate yet, and the trusted Origin CA bundle holds the ECC root
+that signs them beside the RSA one."""
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from manifest_checks import helm_layer  # noqa: E402
+
+# Traefik 3.7 pkg/tls CurveIDs entries for the hybrid groups.
+HYBRID_GROUPS = {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}
+
+
+class Traefik(unittest.TestCase):
+    def test_both_profiles_accept_only_tls13_hybrid_key_exchange(self):
+        base = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text())
+        ha = helm_layer(base, yaml.safe_load((ROOT / "config/traefik-ha-values.yaml").read_text()))
+        for profile, values in (("single node", base), ("HA", ha)):
+            with self.subTest(profile=profile):
+                options = values["tlsOptions"]["default"]
+                self.assertEqual(options["minVersion"], "VersionTLS13")
+                self.assertTrue(options["curvePreferences"])
+                self.assertLessEqual(set(options["curvePreferences"]), HYBRID_GROUPS)
+                self.assertNotIn("cipherSuites", options)
+
+
+class Cloudflare(unittest.TestCase):
+    def test_origin_connections_prefer_post_quantum_and_are_checked(self):
+        script = (ROOT / "scripts/configure-cloudflare.sh").read_text()
+        self.assertIn('set_zone_value cache/origin_post_quantum_encryption preferred '
+                      '"post-quantum key exchange to the origin" PUT', script)
+        self.assertIn('== "preferred" ]] || \\\n    error "Origin connections do not prefer post-quantum key exchange."', script)
+
+    def test_origin_certificates_are_ecdsa(self):
+        for path in ("scripts/configure-cloudflare.sh", "scripts/configure-application-dns.py"):
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text()
+                self.assertIn("origin-ecc", source)
+                self.assertNotIn("origin-rsa", source)
+                self.assertNotIn("rsa_keygen_bits", source)
+                self.assertIn("ec_paramgen_curve:P-256", source)
+
+    def test_the_origin_ca_bundle_trusts_the_ecc_root(self):
+        listing = subprocess.run(
+            "openssl crl2pkcs7 -nocrl -certfile config/cloudflare-origin-ca.pem | openssl pkcs7 -print_certs -noout",
+            shell=True, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        for unit in ("CloudFlare Origin SSL Certificate Authority", "CloudFlare Origin SSL ECC Certificate Authority"):
+            self.assertIn(f"OU={unit}", listing)
+
+
+if __name__ == "__main__":
+    unittest.main()

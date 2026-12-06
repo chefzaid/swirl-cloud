@@ -471,19 +471,21 @@ fi
 if certificate_is_usable "$origin_cert" "$origin_key"; then
     info "Reusing the valid Origin CA certificate from $INGRESS_NAMESPACE/$TLS_SECRET_NAME."
 else
-    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$origin_key" 2>/dev/null
+    # The Origin CA issues no post-quantum certificate yet (ADR 0038): ECDSA P-256,
+    # renewed every three years, until it does.
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$origin_key" 2>/dev/null
     origin_csr="$WORK_DIR/origin.csr"
     openssl req -new -key "$origin_key" -out "$origin_csr" -subj "/CN=*.$ZONE_NAME"
     certificate_request_file="$WORK_DIR/certificate-request.json"
     jq -n --rawfile csr "$origin_csr" --arg wildcard "*.$ZONE_NAME" --arg apex "$ZONE_NAME" \
-        '{hostnames:[$wildcard,$apex],requested_validity:5475,request_type:"origin-rsa",csr:$csr}' \
+        '{hostnames:[$wildcard,$apex],requested_validity:1095,request_type:"origin-ecc",csr:$csr}' \
         > "$certificate_request_file"
     certificate_response="$(cf_request POST /certificates "$certificate_request_file")"
     require_success "$certificate_response" "Origin CA certificate creation"
     jq -r '.result.certificate' <<< "$certificate_response" > "$origin_cert"
     certificate_is_usable "$origin_cert" "$origin_key" || error "Cloudflare returned an unusable Origin CA certificate."
     certificate_created=true
-    info "Created a 15-year wildcard Origin CA certificate for *.$ZONE_NAME."
+    info "Created a 3-year ECDSA wildcard Origin CA certificate for *.$ZONE_NAME."
 fi
 
 TLS_NAMESPACES=("$INGRESS_NAMESPACE")
@@ -523,6 +525,9 @@ set_zone_setting min_tls_version "$MIN_TLS_VERSION" "minimum edge TLS version"
 # Not 'zrt' (0-RTT): early data is replayable, and this zone serves logins,
 # APIs and admin actions.
 set_zone_setting tls_1_3 on "TLS 1.3 without 0-RTT"
+# Origin connections open with the hybrid post-quantum key share instead of
+# waiting for Traefik to ask for it; Traefik accepts nothing else (ADR 0038).
+set_zone_value cache/origin_post_quantum_encryption preferred "post-quantum key exchange to the origin" PUT
 set_zone_setting automatic_https_rewrites on "Automatic HTTPS Rewrites"
 set_zone_setting brotli on "Brotli compression"
 set_zone_setting http3 on "HTTP/3"
@@ -614,6 +619,11 @@ tls13_response="$(cf_request GET "/zones/$ZONE_ID/settings/tls_1_3")"
 require_success "$tls13_response" "Final TLS 1.3 verification"
 [[ "$(jq -r '.result.value' <<< "$tls13_response")" == "on" ]] || error "TLS 1.3 without 0-RTT is not enabled."
 
+origin_pq_response="$(cf_request GET "/zones/$ZONE_ID/cache/origin_post_quantum_encryption")"
+require_success "$origin_pq_response" "Final origin post-quantum verification"
+[[ "$(jq -r '.result.value' <<< "$origin_pq_response")" == "preferred" ]] || \
+    error "Origin connections do not prefer post-quantum key exchange."
+
 hsts_response="$(cf_request GET "/zones/$ZONE_ID/settings/security_header")"
 require_success "$hsts_response" "Final HSTS verification"
 if [[ "$ENABLE_HSTS" == "true" ]]; then
@@ -643,6 +653,7 @@ echo "  Node DNS:      ${NODE_FQDN:-disabled}"
 echo "  TLS mode:      Full (strict)"
 echo "  Minimum TLS:   $MIN_TLS_VERSION"
 echo "  TLS 1.3:       enabled (0-RTT disabled)"
+echo "  Origin TLS:    post-quantum key exchange (X25519MLKEM768), ECDSA certificate"
 echo "  HTTPS redirect: enabled"
 echo "  HSTS:          $([[ "$ENABLE_HSTS" == "true" ]] && echo enabled || echo disabled)"
 echo "  HTTP/3/Brotli: enabled"
