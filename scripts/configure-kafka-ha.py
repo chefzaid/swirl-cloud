@@ -294,7 +294,8 @@ class Migration:
             if not self.state.get("kafkaHa"):
                 require(sts["spec"]["replicas"] == 1, "Initial migration requires the original one-controller, one-broker deployment")
             properties = self.tool(f"{role}-0", ["cat", f"/var/lib/kafka/data/{directory}/meta.properties"])
-            props = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line and not line.startswith("#"))
+            props = {key: value for key, sep, value in (line.partition("=") for line in properties.splitlines())
+                     if sep and not key.startswith("#")}
             require(props.get("node.id") == str(node_id), "Original Kafka node identity differs")
             ids[role] = {"statefulSetUid": sts["metadata"]["uid"], "pvcUid": pvc["metadata"]["uid"], "clusterId": props.get("cluster.id")}
         require(ids["kafka"]["clusterId"] == ids["kafka-controller"]["clusterId"], "Original Kafka storage cluster identities differ")

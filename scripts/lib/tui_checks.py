@@ -39,7 +39,7 @@ def os_release():
         lines = Path("/etc/os-release").read_text().splitlines()
     except OSError:
         return {}
-    return dict(line.split("=", 1) for line in lines if "=" in line)
+    return {key: value for key, sep, value in (line.partition("=") for line in lines) if sep}
 
 
 def reachable(url):
