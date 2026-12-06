@@ -2,8 +2,9 @@
 """Guards for the First steps of ./install.sh --status: one enabled platform
 administrator leaves "Add a second platform administrator" to do, two clear it,
 a disabled second one does not count, and an unreachable Keycloak marks the
-step unknown rather than done. The result is published for the administrators'
-portal, unless nothing could be checked."""
+step unknown rather than done. Alert notifications are no step while the owner
+keeps them paused. The result is published for the administrators' portal,
+unless nothing could be checked."""
 import importlib.util
 from pathlib import Path
 import unittest
@@ -36,10 +37,11 @@ class SecondAdministrator(unittest.TestCase):
     def test_the_step(self):
         def steps(administrators):
             with mock.patch.object(verify, "enabled_administrators", return_value=administrators), \
-                    mock.patch.object(verify.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
-                    mock.patch.object(verify, "kubectl", side_effect=RuntimeError("no Alertmanager")):
+                    mock.patch.object(verify.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")):
                 return {step: done for done, step, _ in verify.first_steps()}
         self.assertFalse(steps(["zaid"])["Add a second platform administrator"])
+        self.assertEqual(["Export the recovery kit and store it off this host", "Copy the nightly archives off site",
+                          "Add a second platform administrator"], list(steps(["zaid"])))
         self.assertTrue(steps(["zaid", "bob"])["Add a second platform administrator"])
         self.assertIsNone(steps(None)["Add a second platform administrator"])
 
@@ -49,10 +51,10 @@ class Publishing(unittest.TestCase):
         from datetime import datetime, timezone
         import json
         steps = [(False, "Export the recovery kit", "scripts/export-recovery-kit.sh"), (True, "Copy the archives off site", "x"),
-                 (None, "Turn alert notifications on", "y")]
+                 (None, "Add a second platform administrator", "y")]
         with mock.patch.object(verify.subprocess, "run") as run:
             record = verify.publish_first_steps(steps, now=datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc))
-        self.assertEqual({"checked_at": "2026-11-30T10:00:00Z", "unknown": ["Turn alert notifications on"],
+        self.assertEqual({"checked_at": "2026-11-30T10:00:00Z", "unknown": ["Add a second platform administrator"],
                           "pending": [{"step": "Export the recovery kit", "command": "scripts/export-recovery-kit.sh"}]}, record)
         document = json.loads(run.call_args.kwargs["input"])
         self.assertEqual(("infra", "swirl-cloud-first-steps"), (document["metadata"]["namespace"], document["metadata"]["name"]))
