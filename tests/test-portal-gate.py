@@ -3,7 +3,8 @@
 anyone else gets only the services their access groups open, the ones they can
 ask for greyed, and nothing else of the platform, not even its names. Notices
 show only to people who can open their service, and to administrators, who
-also get each tile's running version from its pods."""
+also get each tile's running version from its pods. Without GATE_SHOW_NOTICES
+set to "true", no notice and no setup step shows to anyone."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -117,7 +118,10 @@ def free_port():
         return sock.getsockname()[1]
 
 
-class PortalGateTest(unittest.TestCase):
+class GateServer(unittest.TestCase):
+    """A gate in front of a fake Homepage, with EXTRA added to its environment."""
+    EXTRA = {}
+
     @classmethod
     def setUpClass(cls):
         cls.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Homepage)
@@ -138,7 +142,7 @@ class PortalGateTest(unittest.TestCase):
                  "GATE_RULES": str(ROOT / "k8s/files/portal-access.json"), "PORTAL_TITLE": "Example Cloud",
                  "ACCESS_CONTACT": "admin@example.com", "ACCOUNT_URL": "https://keycloak.example.com/account",
                  "SIGN_OUT_URL": "https://keycloak.example.com/oauth2/sign_out", "GATE_NOTICES": cls.notices.name,
-                 "GATE_FIRST_STEPS": cls.first_steps.name,
+                 "GATE_FIRST_STEPS": cls.first_steps.name, **cls.EXTRA,
                  "KUBERNETES_API": f"http://127.0.0.1:{cls.kubernetes.server_port}", "SERVICE_ACCOUNT_DIR": cls.account.name})
         for _ in range(50):
             try:
@@ -168,6 +172,10 @@ class PortalGateTest(unittest.TestCase):
                 return response.status, response.read().decode(), response.headers
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode(), error.headers
+
+
+class PortalGateTest(GateServer):
+    EXTRA = {"GATE_SHOW_NOTICES": "true"}
 
     def test_administrators_get_homepage_unchanged(self):
         self.assertEqual((200, json.dumps(SERVICES)), self.get("/api/services", "developers,platform-admins")[:2])
@@ -287,6 +295,22 @@ class PortalGateTest(unittest.TestCase):
                           "Cluster Management": {"K3s": "1.36.6"}}, json.loads(body))
         for groups in (None, "access-grafana"):
             self.assertEqual(404, self.get("/gate/versions.json", groups)[0])
+
+
+class NoticesOff(GateServer):
+    """The default: notices and setup steps are recorded, and nobody sees them."""
+
+    def test_nothing_shows_until_the_owner_turns_notices_on(self):
+        from datetime import datetime, timezone
+        checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        Path(self.first_steps.name).write_text(json.dumps(
+            {"checked_at": checked, "pending": [{"step": "Export the recovery kit", "command": "x"}], "unknown": []}))
+        for groups in (None, "access-grafana"):
+            _, page, _ = self.get("/", groups)
+            for hidden in ("GitLab &lt;upgrade&gt; tonight", "Network maintenance", "Grafana restarts", 'class="notices"'):
+                self.assertNotIn(hidden, page)
+        self.assertEqual((200, "[]"), self.get("/gate/notices.json", "platform-admins")[:2])
+        self.assertEqual(404, self.get("/gate/notices.json")[0])
 
 
 if __name__ == "__main__":

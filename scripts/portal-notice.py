@@ -8,7 +8,8 @@
   portal-notice.py remove ID
 
 A notice names a service as the portal lists it (or * for the whole platform).
-The portal shows it from now until it ends, to the people who can open that
+Once the owner turns notices on (GATE_SHOW_NOTICES in k8s/platform/homepage.yaml,
+off until then), the portal shows it from now until it ends, to the people who can open that
 service and to administrators, in English or French by their browser, with the
 times in their own time zone; it disappears by itself when it ends. Times
 without a zone are UTC. Notices live in the ConfigMap infra/portal-notices
@@ -261,7 +262,7 @@ def add_notice(args, notices, now):
     if args.maintenance:
         kept = [w for w in load_windows() if datetime.fromisoformat(w["ends"]) > now - KEEP_WINDOWS]
         save_windows(kept + [{key: notice[key] for key in ("id", "service", "starts", "ends", "en")}])
-    print(f"Notice {notice['id']} for {args.service} shows until {ends:%Y-%m-%d %H:%M} UTC"
+    print(f"Notice {notice['id']} for {args.service} recorded until {ends:%Y-%m-%d %H:%M} UTC"
           + (f"; emailed to {notice['emailed']} people" if args.email else "")
           + (f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."))
 

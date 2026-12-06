@@ -678,6 +678,10 @@ spec:
               key: SSO_PRIMARY_EMAIL
         - name: ACCOUNT_URL
           value: https://keycloak.__PUBLIC_DOMAIN__/auth/realms/__KEYCLOAK_REALM__/account/
+        # Notices and setup steps stay off the portal until the owner sets this
+        # to "true" (decision 2026-12-06); they keep being recorded meanwhile.
+        - name: GATE_SHOW_NOTICES
+          value: "false"
         - name: SIGN_OUT_URL
           value: https://keycloak.__PUBLIC_DOMAIN__/oauth2/sign_out?rd=https%3A%2F%2Fkeycloak.__PUBLIC_DOMAIN__%2Fauth%2Frealms%2F__KEYCLOAK_REALM__%2Fprotocol%2Fopenid-connect%2Flogout
         ports:

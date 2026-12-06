@@ -7,7 +7,8 @@
 // everyone who can open the service they name; administrators read them from
 // /gate/notices.json, which Homepage's custom script shows, as it shows each
 // tile's running version from /gate/versions.json. That list also carries the
-// setup steps the installation still owes (./install.sh --status).
+// setup steps the installation still owes (./install.sh --status). Neither shows
+// unless GATE_SHOW_NOTICES is "true": both keep being recorded meanwhile.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -26,6 +27,8 @@ const NOTICES = process.env.GATE_NOTICES || "/notices/notices.json";
 // the ConfigMap swirl-cloud-first-steps); administrators only, while fresh.
 const FIRST_STEPS = process.env.GATE_FIRST_STEPS || "/first-steps/steps.json";
 const FIRST_STEPS_DAYS = 35;
+// Off unless set to "true": the owner turns notices on, nothing else does.
+const SHOW_NOTICES = process.env.GATE_SHOW_NOTICES === "true";
 // What a person who is not an administrator may fetch besides the page itself.
 const ASSETS = /^\/(icons\/[\w.-]+|api\/config\/custom\.css)$/;
 
@@ -323,7 +326,7 @@ async function staff(req, res, groups) {
         .sort((a, b) => (a.state === "locked") - (b.state === "locked")),
     })).filter((section) => section.services.length);
     const reachable = new Set(sections.flatMap((section) => section.services.filter((service) => service.state === "open").map((service) => service.name)));
-    const notices = activeNotices().filter((notice) => notice.service === "*" || reachable.has(notice.service));
+    const notices = SHOW_NOTICES ? activeNotices().filter((notice) => notice.service === "*" || reachable.has(notice.service)) : [];
     const nonce = randomBytes(16).toString("base64");
     const person = req.headers["x-auth-request-email"] || req.headers["x-auth-request-user"] || "";
     res.writeHead(200, {
@@ -344,7 +347,7 @@ http.createServer((req, res) => {
   if (groups.includes(ADMINISTRATORS)) {
     if (req.url === "/gate/notices.json") {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "private, no-store" });
-      return res.end(JSON.stringify([...activeNotices(), ...setupSteps()]));
+      return res.end(JSON.stringify(SHOW_NOTICES ? [...activeNotices(), ...setupSteps()] : []));
     }
     if (req.url === "/gate/versions.json") {
       return cachedVersions(req.headers.host || "").then((versions) => {
