@@ -478,23 +478,42 @@ def enabled_administrators():
     return [line.split(",")[0] for line in result.stdout.splitlines() if line.strip().endswith(",true")]
 
 
+RECOVERY_KIT_STEP = "Export the recovery kit and store it off this host"
+OFF_SITE_STEP = "Copy the nightly archives off site"
+ADMINISTRATOR_STEP = "Add a second platform administrator"
+# Steps the owner of this installation chose not to take, one name per line
+# (recovery-kit, off-site-backups, second-administrator; # starts a comment).
+ACCEPTED_STEPS = Path(os.environ.get("SWIRL_CLOUD_ACCEPTED_STEPS", "/etc/swirl-cloud/accepted-steps"))
+STEP_NAMES = {"recovery-kit": RECOVERY_KIT_STEP, "off-site-backups": OFF_SITE_STEP, "second-administrator": ADMINISTRATOR_STEP}
+
+
+def accepted_steps():
+    """The steps named in ACCEPTED_STEPS; unknown names are ignored, so the step stays visible."""
+    try:
+        lines = ACCEPTED_STEPS.read_text().splitlines()
+    except OSError:
+        return set()
+    names = {line.split("#", 1)[0].strip() for line in lines}
+    return {STEP_NAMES[name] for name in names if name in STEP_NAMES}
+
+
 def first_steps():
     """Safety steps a new installation still owes, as (done, step, command); done is None when unknown."""
     def root_test(*command):
         result = subprocess.run(["sudo", "-n", *command], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
         return None if "password" in result.stderr else result.returncode == 0
     steps = [(root_test("test", "-s", "/var/lib/swirl-cloud/recovery-kit.json"),
-              "Export the recovery kit and store it off this host",
+              RECOVERY_KIT_STEP,
               "scripts/export-recovery-kit.sh --separate-archives"),
              (root_test("grep", "-Eqs", "^(RESTIC_REPOSITORY|BACKUP_NFS_EXPORT)=.", "/etc/swirl-cloud/backup.env"),
-              "Copy the nightly archives off site",
+              OFF_SITE_STEP,
               "./install.sh > Configure > Backups, then scripts/configure-k3s-backups.sh")]
     # Alert notifications are no step: the owner keeps them paused and decides
     # when they come back (TODO.md, section 14).
     # One administrator is a single point of failure for every recovery step.
     administrators = enabled_administrators()
     steps.append((None if administrators is None else len(administrators) >= 2,
-                  "Add a second platform administrator",
+                  ADMINISTRATOR_STEP,
                   "add a person to platform-admins in Keycloak (docs/security.md#access-groups)"))
     return steps
 
@@ -521,16 +540,22 @@ def publish_first_steps(steps, now=None):
 
 
 def check_first_steps(report):
-    steps = first_steps()
+    steps, accepted = first_steps(), accepted_steps()
+    # An accepted step that is not done is neither owed nor published to the portal.
+    waived = [step for done, step, _ in steps if not done and step in accepted]
+    owed = [entry for entry in steps if entry[1] not in waived]
     if any(done is not None for done, _, _ in steps):
-        publish_first_steps(steps)
-    pending = [f"{step} - {command}" for done, step, command in steps if done is False]
-    unknown = [step for done, step, _ in steps if done is None]
-    details = pending + [f"{step} - unknown (needs passwordless sudo or Keycloak)" for step in unknown]
+        publish_first_steps(owed)
+    pending = [f"{step} - {command}" for done, step, command in owed if done is False]
+    unknown = [step for done, step, _ in owed if done is None]
+    details = pending + [f"{step} - unknown (needs passwordless sudo or Keycloak)" for step in unknown] + \
+        [f"Accepted on this installation: {step}" for step in waived]
     if pending:
         report.add(WARN, FIRST_STEPS_CHECK, f"{len(pending)} of {len(steps)} safety steps still to do", details)
     elif unknown:
         report.add(WARN, FIRST_STEPS_CHECK, "could not check every safety step", details)
+    elif waived:
+        report.add(PASS, FIRST_STEPS_CHECK, f"every safety step done or accepted ({len(waived)} in {ACCEPTED_STEPS})", details)
     else:
         report.add(PASS, FIRST_STEPS_CHECK, "recovery kit exported, off-site backups and two administrators")
 

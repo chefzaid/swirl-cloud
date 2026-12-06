@@ -4,9 +4,11 @@ administrator leaves "Add a second platform administrator" to do, two clear it,
 a disabled second one does not count, and an unreachable Keycloak marks the
 step unknown rather than done. Alert notifications are no step while the owner
 keeps them paused. The result is published for the administrators' portal,
-unless nothing could be checked."""
+unless nothing could be checked. A step the owner accepted in
+/etc/swirl-cloud/accepted-steps is neither owed nor published, unless it is done."""
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -70,6 +72,45 @@ class Publishing(unittest.TestCase):
                     mock.patch.object(verify, "publish_first_steps") as publish:
                 verify.check_first_steps(report)
             self.assertEqual(published, publish.called)
+
+
+class AcceptedSteps(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "accepted-steps"
+        patch = mock.patch.object(verify, "ACCEPTED_STEPS", self.path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_names_comments_and_unknown_names(self):
+        self.assertEqual(set(), verify.accepted_steps())
+        self.path.write_text("# owner, 2026-12-06\nrecovery-kit  # kept in the backups\n\nsecond-administrator\nalerts\n")
+        self.assertEqual({verify.RECOVERY_KIT_STEP, verify.ADMINISTRATOR_STEP}, verify.accepted_steps())
+
+    def check(self, steps):
+        report = mock.Mock()
+        with mock.patch.object(verify, "first_steps", return_value=steps), \
+                mock.patch.object(verify, "publish_first_steps") as publish:
+            verify.check_first_steps(report)
+        return publish.call_args.args[0], report.add.call_args.args
+
+    def test_accepted_steps_leave_the_portal_and_the_warning(self):
+        self.path.write_text("recovery-kit\nsecond-administrator\n")
+        published, (status, _, summary, details) = self.check([
+            (False, verify.RECOVERY_KIT_STEP, "kit"), (True, verify.OFF_SITE_STEP, "off"), (None, verify.ADMINISTRATOR_STEP, "admin")])
+        self.assertEqual([(True, verify.OFF_SITE_STEP, "off")], published)
+        self.assertEqual(verify.PASS, status)
+        self.assertIn("accepted", summary)
+        self.assertEqual([f"Accepted on this installation: {verify.RECOVERY_KIT_STEP}",
+                          f"Accepted on this installation: {verify.ADMINISTRATOR_STEP}"], details)
+
+    def test_other_steps_are_still_owed(self):
+        self.path.write_text("second-administrator\n")
+        published, (status, _, summary, _) = self.check([
+            (False, verify.RECOVERY_KIT_STEP, "kit"), (True, verify.OFF_SITE_STEP, "off"), (True, verify.ADMINISTRATOR_STEP, "admin")])
+        self.assertEqual(3, len(published))
+        self.assertEqual((verify.WARN, "1 of 3 safety steps still to do"), (status, summary))
 
 
 if __name__ == "__main__":
