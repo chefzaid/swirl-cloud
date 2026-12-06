@@ -1345,6 +1345,22 @@ an entry in both sizing profiles (§26).
   - Report archiving runs as a CronJob, not on page views; the database is in the nightly archive, and Matomo gets a restore test and an entry in the sizing profiles.
   - Done when the company website's visits show in Matomo with the exemption settings checked by a script, a second application's team cannot see them, and Matomo is restored from the nightly archive.
 
+### 54. Cloud provisioning (added 2026-12-06)
+
+A large part whose scope the owner will detail. Items already in the backlog
+that touch it: the expansion onto new servers (§25), provider modules (§33),
+whose account holds a managed customer's servers (§39) and infrastructure
+through OpenTofu and elastic workers (§52).
+
+- [ ] Scope to come from the owner (requested 2026-12-06).
+
+### 55. Demo accounts and ordering capacity (added 2026-12-06)
+
+Comes after cloud provisioning (§54).
+
+- [ ] Demo account: anyone can create an account to try Swirl Cloud with minimal use, isolated from every other user. Builds on the tenant isolation of §50 and its cross-tenant isolation suite. Done when a new demo account works within its limits and a second demo account sees nothing of it.
+- [ ] Ordering capacity: from their account, a user orders servers or compute power that scale with their needs, at fixed prices. Done when a user orders more capacity at a listed fixed price and their account grows onto it.
+
 ---
 
 ## Part V — Priority index of open items
@@ -1439,3 +1455,4 @@ and web analytics with Matomo (§53, added 2026-11-29).
 | P3 | DAST, feature flags, data subject requests, awareness exercises, energy showback and new modules (wiki, signing, SaaS mailbox backup) | Module catalog (§40) and self-service claims (§34) first; each with SSO, backups and a restore test | §34–37, §40 |
 | P3 | Data warehouse and BI, internal tools builder, company search, meeting notes, translation, document capture, telephony, IoT and edge sites, dev workspaces, platform undo and phone approvals | Module catalog (§40), AI gateway (§41) and self-service claims (§34) first; each with SSO, backups and a restore test | §45 |
 | P3 | Branded Tenant Admin UI, BYO-IdP/SCIM per client, multi-client white-label portal, tenant-scoped observability/compliance packs, consent-based operator support, per-client billing metering and sovereign tenant export | Multi-client tenancy ADR, declarative Tenant contract and platform API (§35) first; verified with two canary clients and a standalone tenant restore drill | §50 |
+| P3 | Demo accounts and ordering servers or compute power at fixed prices | Cloud provisioning (§54) first, once the owner has detailed it; demo accounts isolated like the tenants of §50 | §54–55 |
