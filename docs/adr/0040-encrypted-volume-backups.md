@@ -55,5 +55,17 @@ incrementally (only the new 16 MiB written) and an old backup deleted.
   encrypted folder and new full backups, like a new restic repository.
 - `rclone serve s3` is marked experimental upstream: every update of the
   gateway image is tested with a backup and a restore before it ships.
+- Each 2 MiB block costs several round trips to the storage, so Longhorn sends
+  eight at a time: about 27 MB/s on the reference NFS export, against 6 MB/s
+  with Longhorn's default of two. The storage itself tops out near 45–50 MB/s
+  (measured with plain parallel writes; the gateway's CPU stays under a fifth of
+  a core), so the speed limit is the storage, not the encryption.
+- No backup may run past 30 minutes, even if every block changed (owner,
+  2026-12-06). The first encrypted backup of every volume (about 209 GiB) took
+  hours, so the volume backups leave out Elasticsearch (logs), Prometheus
+  (metrics) and GitLab's CI artifacts and job logs, now on their own volume
+  `gitlab-artifacts`, and a daily trim before the backups drops freed blocks. A
+  full backup of the rest is about 40 GiB, some 25 minutes at the measured
+  rate. Logs, metrics, CI artifacts and job logs are lost with the server.
 - Without the gateway, rclone alone (crypt remote, the password and the second
   password) reads the folder; Longhorn's backup format inside is unchanged.

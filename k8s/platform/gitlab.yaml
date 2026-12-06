@@ -181,8 +181,24 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      # Repositories, packages, CI artifacts and image uploads share this volume.
+      # Repositories, packages, the registry and uploads; CI artifacts have their own volume.
       storage: 40Gi
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitlab-artifacts
+  namespace: infra
+spec:
+  storageClassName: longhorn
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # CI artifacts and job logs, left out of the off-node volume backups so a
+      # full backup stays under 30 minutes (LONGHORN_BACKUP_EXCLUDE, ADR 0040).
+      storage: 20Gi
 
 ---
 apiVersion: apps/v1
@@ -219,6 +235,36 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+      # One-time move of CI artifacts and job logs from gitlab-data to their own
+      # volume. A failed copy leaves them where they were (hidden by the new
+      # mount) rather than keeping GitLab down; the log says so.
+      - name: move-artifacts
+        image: docker.io/gitlab/gitlab-ce:19.6.2-ce.0@sha256:926ff73d53698c1e3724e65a8be5cc980bd18104f87db6d8d461c6f7a84d7bba
+        command: [sh, -c]
+        args:
+          - |
+            old=/var/opt/gitlab/gitlab-rails/shared/artifacts
+            if [ -d "$old" ] && [ -n "$(ls -A "$old")" ] && [ ! -e /artifacts/.moved ]; then
+              # GitLab writes as git: the new volume's top folder keeps the old owner and mode.
+              chown --reference="$old" /artifacts && chmod --reference="$old" /artifacts
+              if cp -a "$old/." /artifacts/; then
+                touch /artifacts/.moved && find "$old" -mindepth 1 -delete && echo "Moved the CI artifacts to their own volume."
+              else
+                echo "WARNING: copying the CI artifacts failed; they stay in gitlab-data, hidden by the new volume." >&2
+              fi
+            fi
+            exit 0
+        securityContext:
+          allowPrivilegeEscalation: false
+        resources:
+          requests: {cpu: 100m, memory: 64Mi}
+          limits: {cpu: "1", memory: 256Mi}
+        volumeMounts:
+        - name: gitlab-data
+          mountPath: /var/opt/gitlab
+        - name: gitlab-artifacts
+          mountPath: /artifacts
       containers:
       - name: gitlab
         securityContext:
@@ -416,6 +462,8 @@ spec:
           mountPath: /var/log/gitlab
         - name: gitlab-data
           mountPath: /var/opt/gitlab
+        - name: gitlab-artifacts
+          mountPath: /var/opt/gitlab/gitlab-rails/shared/artifacts
         - name: sso-admin-bootstrap
           mountPath: /opt/platform/bootstrap-sso-admin
           subPath: bootstrap.sh
@@ -476,6 +524,9 @@ spec:
       - name: gitlab-data
         persistentVolumeClaim:
           claimName: gitlab-data
+      - name: gitlab-artifacts
+        persistentVolumeClaim:
+          claimName: gitlab-artifacts
       - name: sso-admin-bootstrap
         configMap:
           name: gitlab-sso-admin-bootstrap

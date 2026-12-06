@@ -328,8 +328,8 @@ on every node, roughly halving image storage. Nodes then cannot re-serve pulled
 layers, so keep recovery images off-host. Set `K3S_DISCARD_UNPACKED_LAYERS=false`
 before running the script to keep them.
 
-The weekly trim in [longhorn-maintenance.yaml](../k8s/platform/longhorn-maintenance.yaml)
-(Sunday 05:30 UTC) handles one volume at a time in the `default` and
+The daily trim in [longhorn-maintenance.yaml](../k8s/platform/longhorn-maintenance.yaml)
+(02:30 UTC, before the volume backups, so freed blocks are not backed up) handles one volume at a time in the `default` and
 `swirl-cloud` groups, skipping detached volumes while
 `allow-recurring-job-while-volume-detached` is disabled. To preserve snapshots,
 keep `remove-snapshots-during-filesystem-trim=false` and per-volume
@@ -516,7 +516,7 @@ Recovery times are unmeasured (restore drill, TODO §16).
 | Odoo filestore | `tar` in the nightly archive, taken after `pg_dumpall` | Up to 24 h, consistent with its database dump | |
 | GitLab configuration and secrets (`/etc/gitlab`), version and image | `tar` of the running container in the nightly archive (`gitlab/`) | Up to 24 h | Restore before GitLab starts against restored data, with the same image. |
 | GitLab database (issues, merge requests, CI settings), repositories, uploads, packages, LFS | GitLab's native backup (`gitlab-backup create`, `gitlab/gitlab_backup.tar`) in the nightly archive | Up to 24 h | Skipped, and the run failed, when three times the previous backup's size would break the free-space floor. Restore with the same image after `/etc/gitlab`; steps in `RESTORE.txt`. Repositories mirrored to GitHub survive there too. |
-| GitLab CI artifacts and job logs | `gitlab-data` Longhorn volume only, when off-node volume backups are active | None until then | Artifacts expire after 7 days in every application. |
+| GitLab CI artifacts and job logs | Not backed up: the `gitlab-artifacts` volume is left out of the volume backups (owner's decision, 2026-12-06) | None | Artifacts expire after 7 days in every application; a rerun pipeline makes them again. Job logs are lost with the server. |
 | Container registry | Same `gitlab-data` volume | None until then | Left out of the native backup (13 GB on 2026-11-13). Images can be rebuilt from their release tags; pinned upstream images are re-pulled. |
 | Application SQLite databases and files (Swirl Website leads, designXprint orders and artwork) | Declared by each application on its Deployment (`swirl-cloud.io/backup-sqlite`, `swirl-cloud.io/backup-files`, comma-separated absolute paths); copied in the application's own container, databases with `VACUUM INTO` | Up to 24 h | Under `application-data/apps/<namespace>/<deployment>/`, named after the path with `/` as `_`. |
 | Grafana dashboards | Provisioned from Git; user-made dashboards on the `grafana-data` volume | Git: current; volume: none until volume backups | |
@@ -529,7 +529,7 @@ Recovery times are unmeasured (restore drill, TODO §16).
 | Portainer, DBGate settings | Their volumes, with volume backups | None until then | Low value; recreated by the installer. |
 | Kubernetes PVC and Longhorn volume inventories | YAML in the nightly archive | Up to 24 h | Maps restored volumes back to claims. |
 | The server itself: `/etc`, `/root`, `/home` without build output and caches, `/usr/local`, `/opt`, crontabs, K3s server state (a consistent SQLite copy, token, certificates, manifests), Vault's unseal key and bootstrap token, installed packages, disk and address layout | restic snapshot tagged `swirl-cloud-host`, after the archive (off-node storage only) | Up to 24 h | Container images, Docker data, logs and Longhorn's replica files stay out; the staged copies are under `/run/swirl-cloud-k3s-backup/host` in the snapshot. |
-| Every Longhorn volume except `LONGHORN_BACKUP_EXCLUDE` (the runner cache, Trivy's database and ClamAV's signatures by default) | Longhorn's daily recurring backup `swirl-cloud-daily-backup` (`LONGHORN_BACKUP_CRON`, UTC; 14 kept) to the `default` BackupTarget | Up to 24 h, crash-consistent | Volumes join through Longhorn's `default` group, new ones included; an excluded volume carries only the `swirl-cloud` group, which keeps its weekly trim, and its claim the label `swirl-cloud.io/volume-backup=excluded`, which `LonghornVolumeBackupStale` skips. Databases come back as after a power cut; the archive's dumps are the consistent copy. |
+| Every Longhorn volume except `LONGHORN_BACKUP_EXCLUDE` (by default the runner cache, Trivy's database, ClamAV's signatures, and since 2026-12-06 Elasticsearch, Prometheus and GitLab's CI artifacts, so that even a full backup of the rest, about 40 GiB, stays under 30 minutes) | Longhorn's daily recurring backup `swirl-cloud-daily-backup` (`LONGHORN_BACKUP_CRON`, UTC; 14 kept) to the `default` BackupTarget | Up to 24 h, crash-consistent | Volumes join through Longhorn's `default` group, new ones included; an excluded volume carries only the `swirl-cloud` group, which keeps its weekly trim, and its claim the label `swirl-cloud.io/volume-backup=excluded`, which `LonghornVolumeBackupStale` skips. Databases come back as after a power cut; the archive's dumps are the consistent copy. |
 
 Off-node storage is either S3-compatible (`BACKUP_STORAGE=s3`) or an NFS version 3
 export (`BACKUP_STORAGE=nfs`, such as OVHcloud's Backup Storage). restic encrypts
@@ -552,7 +552,11 @@ the fixed `swirl-cloud-volume-backups`. Longhorn holds only the gateway's own ke
 gateway's Secret. Restoring a volume works as before, through the gateway: on a
 cluster rebuilt without its datastore, rerun `configure-k3s-backups.sh` with the
 same password first. Without the gateway, `rclone` with a crypt remote over the
-folder (password and that second password) reads the backups directly.
+folder (password and that second password) reads the backups directly. Each
+block costs the gateway a few round trips to the storage, so Longhorn sends eight
+at a time (`backup-concurrent-limit`): on the reference installation's NFS
+export a full backup ran at about 27 MB/s, against 6 MB/s with Longhorn's
+default of two.
 
 Credentials are root-only in `/etc/swirl-cloud/backup.env` and the gateway's
 Secret; an NFS export admits the server by address. Keep the repository

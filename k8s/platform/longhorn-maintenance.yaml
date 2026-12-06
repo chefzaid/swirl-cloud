@@ -1,11 +1,12 @@
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob
 metadata:
-  name: swirl-cloud-weekly-trim
+  name: swirl-cloud-daily-trim
   namespace: longhorn-system
 spec:
-  # Sunday at 05:30 UTC, outside the 03:15 daily backup window.
-  cron: "30 5 * * 0"
+  # Daily at 02:30 UTC, before the volume backups (03:15 UTC by default), so
+  # blocks freed by deleted files are not backed up.
+  cron: "30 2 * * *"
   task: filesystem-trim
   groups:
     # Longhorn assigns this group to volumes without an explicit schedule.
