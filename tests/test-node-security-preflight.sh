@@ -3,10 +3,10 @@
 # preflight before its first host change (the search sysctl, then the host
 # baseline, the firewall and SSH). A stub sudo records each privileged command,
 # runs none, and stops the script at the first change, so nothing here touches
-# this machine: a bad SSH_ALLOWED_USERS, CLOUDFLARE_PROXY_ONLY or node CIDR, a
-# node network with no local interface, a Tailscale node without Tailscale and a
-# private node whose SSH session is not the proven private one are refused
-# before it; a valid public control plane reaches it.
+# this machine: a bad SSH_ALLOWED_USERS, CLOUDFLARE_PROXY_ONLY, FAIL2BAN_IGNORE_IPS
+# or node CIDR, a node network with no local interface, a Tailscale node without
+# Tailscale and a private node whose SSH session is not the proven private one
+# are refused before it; a valid public control plane reaches it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
@@ -53,6 +53,7 @@ SCRIPT="$ROOT/scripts/configure-node-security.sh"
 
 refused 'SSH_ALLOWED_USERS must be' SSH_ALLOWED_USERS="alice,bob" bash "$SCRIPT" --apply
 refused 'CLOUDFLARE_PROXY_ONLY must be true or false' CLOUDFLARE_PROXY_ONLY=1 bash "$SCRIPT" --apply
+refused 'FAIL2BAN_IGNORE_IPS must list' FAIL2BAN_IGNORE_IPS="example.com" bash "$SCRIPT" --apply
 refused 'K3S_NODE_NETWORK_CIDR must be RFC1918' K3S_NODE_NETWORK_CIDR=203.0.113.0/24 bash "$SCRIPT" --apply
 refused 'Unable to find a private control-plane interface within 10.9.0.0/24' K3S_NODE_NETWORK_CIDR=10.9.0.0/24 bash "$SCRIPT" --apply
 refused 'install Tailscale before selecting' K3S_NODE_NETWORK_CIDR=100.64.0.0/10 bash "$SCRIPT" --apply

@@ -414,6 +414,7 @@ prepare_control_plane_ssh_policy
 if [[ "$SERVER_EXPOSURE" == "internet" ]]; then
   [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
     err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
+  resolve_fail2ban_ignore_ips
 fi
 [[ -z "$CLOUDFLARE_PROXY_ONLY" || "$CLOUDFLARE_PROXY_ONLY" =~ ^(true|false)$ ]] || \
   err "CLOUDFLARE_PROXY_ONLY must be true or false"

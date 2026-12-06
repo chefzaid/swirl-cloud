@@ -3,10 +3,13 @@
 # reaches the local API on standard input only, a saved key is reused only when
 # the API accepts it (the package's placeholder is not), a new bouncer is
 # registered otherwise, the bouncer drops banned sources on input and forward
-# for IPv4 and IPv6, and Fail2ban watches the configured SSH port.
+# for IPv4 and IPv6, Fail2ban watches the configured SSH port and never bans the
+# addresses in FAIL2BAN_IGNORE_IPS, which a rerun keeps.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)"
+# shellcheck source=../scripts/lib/network.sh
+source "$SCRIPT_DIR/lib/network.sh"
 # shellcheck source=../scripts/lib/intrusion-config.sh
 source "$SCRIPT_DIR/lib/intrusion-config.sh"
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
@@ -81,23 +84,44 @@ done
 python3 -c 'import sys, yaml; c = yaml.safe_load(sys.stdin); assert c["nftables"]["ipv4"]["enabled"] and c["nftables"]["ipv6"]["enabled"]' \
     <<< "$config" || fail 'The bouncer configuration is not valid YAML with both address families'
 
-# Fail2ban follows the hardened SSH port.
+# Fail2ban follows the hardened SSH port. The jail on the host is the one written
+# last here, never this machine's.
+sudo() { case "$1" in cat) cat "$STATE/${2//\//_}" 2>/dev/null ;; *) "$@" ;; esac; }
 HARDENED_SSH_PORT=2222
 write_fail2ban_config
 jail="$(written /etc/fail2ban/jail.local)"
-for line in 'port = 2222' 'enabled = true' 'banaction = ufw' 'maxretry = 3' 'bantime.increment = true'; do
+for line in 'port = 2222' 'enabled = true' 'banaction = ufw' 'maxretry = 3' 'bantime.increment = true' \
+            'ignoreip = 127.0.0.1/8 ::1'; do
     grep -Fqx "$line" <<< "$jail" || fail "The Fail2ban jail lacks: $line"
 done
+# The administrator's usual address is never banned, and a rerun without the input
+# keeps it; an empty input clears it.
+FAIL2BAN_IGNORE_IPS=$'203.0.113.7  2001:db8::/48\n198.51.100.0/24' write_fail2ban_config
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1 203.0.113.7 2001:db8::/48 198.51.100.0/24' <<< "$(written /etc/fail2ban/jail.local)" || \
+    fail "The Fail2ban jail does not ignore the configured addresses: $(grep '^ignoreip' "$STATE/_etc_fail2ban_jail.local")"
+(unset FAIL2BAN_IGNORE_IPS; write_fail2ban_config)
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1 203.0.113.7 2001:db8::/48 198.51.100.0/24' <<< "$(written /etc/fail2ban/jail.local)" || \
+    fail 'A rerun without FAIL2BAN_IGNORE_IPS drops the ignored addresses'
+FAIL2BAN_IGNORE_IPS='' write_fail2ban_config
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'An empty FAIL2BAN_IGNORE_IPS does not clear the list'
+for bad in example.com 300.1.1.1 203.0.113.0/0 203.0.113.0/33 '203.0.113.7;x' 2001:db8::/129 '*'; do
+    if (FAIL2BAN_IGNORE_IPS="$bad" write_fail2ban_config) 2>/dev/null; then fail "FAIL2BAN_IGNORE_IPS='$bad' is accepted"; fi
+done
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'A refused FAIL2BAN_IGNORE_IPS changed the jail'
 # A client that cannot agree on algorithms (an administrator's SFTP panel after the
 # post-quantum key exchange) is not counted toward a ban; password failures are.
 grep -Fqx 'ignoreregex = no matching (?:key exchange method|host key type|cipher|MAC|compression method) found' <<< "$jail" || \
     fail 'Fail2ban counts key exchange mismatches as attacks'
 if command -v fail2ban-regex >/dev/null; then
+    # Only the packaged filters: given a filter name, fail2ban-regex also reads the
+    # host's jail.local, whose own ignoreregex would come on top of this one.
+    mkdir "$STATE/fail2ban"
+    cp -r /etc/fail2ban/filter.d "$STATE/fail2ban/"
     sample="$STATE/sshd.log"
     printf '%s\n' \
         'Dec  6 13:01:01 n sshd[1]: Unable to negotiate with 203.0.113.7 port 5: no matching key exchange method found. Their offer: curve25519-sha256 [preauth]' \
         'Dec  6 13:01:03 n sshd[3]: Failed password for zaid from 198.51.100.9 port 4 ssh2' > "$sample"
-    counted="$(fail2ban-regex "$sample" 'sshd[mode=aggressive]' "$(sed -n 's/^ignoreregex = //p' <<< "$jail")" | sed -n 's/^Lines: .*, \([0-9]*\) matched.*/\1/p')"
+    counted="$(fail2ban-regex -c "$STATE/fail2ban" "$sample" 'sshd[mode=aggressive]' "$(sed -n 's/^ignoreregex = //p' <<< "$jail")" | sed -n 's/^Lines: .*, \([0-9]*\) matched.*/\1/p')"
     [[ "$counted" == 1 ]] || fail "fail2ban-regex counts $counted lines, not just the password failure"
 fi
 write_crowdsec_ssh_negotiation_whitelist

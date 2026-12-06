@@ -30,11 +30,53 @@ ensure_crowdsec_collection() {
   sudo cscli collections install "$collection" >/dev/null
 }
 
+# An address or network Fail2ban may leave alone: IPv4 or IPv6, optional prefix.
+fail2ban_ignore_entry_valid() {
+  local entry="$1" address="${1%/*}" prefix max
+
+  if valid_ipv4 "$address"; then
+    max=32
+  elif [[ "$address" =~ ^[0-9A-Fa-f:]+$ && "$address" == *:*:* ]]; then
+    max=128
+  else
+    return 1
+  fi
+  [[ "$entry" == */* ]] || return 0
+  prefix="${entry#*/}"
+  [[ "$prefix" =~ ^[0-9]{1,3}$ ]] && (( 10#$prefix >= 1 && 10#$prefix <= max ))
+}
+
+# FAIL2BAN_IGNORE_IPS lists, space-separated, the addresses or networks Fail2ban
+# never bans, such as the administrator's usual address; any other address of
+# the administrator's is banned like a stranger's. Unset, a rerun keeps the
+# jail's current list; set but empty, it clears the list. The value stays on the
+# host, never in this repository.
+resolve_fail2ban_ignore_ips() {
+  local entries entry
+  local -a list=()
+
+  if [[ -v FAIL2BAN_IGNORE_IPS ]]; then
+    entries="$FAIL2BAN_IGNORE_IPS"
+  else
+    entries="$(sudo cat /etc/fail2ban/jail.local 2>/dev/null | sed -n 's|^ignoreip = 127\.0\.0\.1/8 ::1||p' | head -n 1 || true)"
+  fi
+  read -r -a list <<< "${entries//$'\n'/ }"
+  for entry in "${list[@]}"; do
+    fail2ban_ignore_entry_valid "$entry" || \
+      err "FAIL2BAN_IGNORE_IPS must list IPv4 or IPv6 addresses or networks, space-separated: $entry"
+  done
+  FAIL2BAN_IGNORE_IPS="${list[*]}"
+}
+
 write_fail2ban_config() {
+  resolve_fail2ban_ignore_ips
   backup_file_if_exists /etc/fail2ban/jail.local
   write_root_file /etc/fail2ban/jail.local <<EOF
 # Managed by scripts/configure-node-security.sh
 [DEFAULT]
+# Never banned: loopback (the node's own addresses through ignoreself) and
+# FAIL2BAN_IGNORE_IPS.
+ignoreip = 127.0.0.1/8 ::1${FAIL2BAN_IGNORE_IPS:+ $FAIL2BAN_IGNORE_IPS}
 # Stricter SSH brute-force policy: fewer attempts, longer observation window,
 # longer bans, and exponential repeat-offender escalation.
 bantime = 24h
