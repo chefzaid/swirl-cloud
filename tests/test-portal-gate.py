@@ -197,6 +197,8 @@ class PortalGateTest(GateServer):
         for hidden in ("Portainer", "SonarQube", "K3s", "Shop UAT", "Cluster Management"):
             self.assertNotIn(hidden, page)
         self.assertIn("ada@example.com", page)
+        # The help center, for everyone.
+        self.assertIn('href="https://swirlit.dev/en/swirl-cloud/docs/" target="_blank" rel="noreferrer">Docs</a>', page)
         self.assertIn("script-src 'nonce-", headers["Content-Security-Policy"])
         self.assertEqual("private, no-store", headers["Cache-Control"])
 
@@ -238,6 +240,7 @@ class PortalGateTest(GateServer):
         _, page, _ = self.get("/", language="fr-FR,fr;q=0.9")
         self.assertIn('lang="fr"', page)
         self.assertIn("Demander l&#39;accès", page)
+        self.assertIn(">Documentation</a>", page)
         self.assertIn("subject=Demande%20d&#39;acc%C3%A8s%3A%20Grafana", page)
 
     def test_notices_show_to_who_can_open_the_service(self):

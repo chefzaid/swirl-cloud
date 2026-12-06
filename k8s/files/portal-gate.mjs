@@ -22,6 +22,8 @@ const title = process.env.PORTAL_TITLE || "Cloud";
 const contact = process.env.ACCESS_CONTACT || "";
 const accountUrl = process.env.ACCOUNT_URL || "";
 const signOutUrl = process.env.SIGN_OUT_URL || "";
+// The Swirl Cloud help center on the Swirl website (help/ in this repository), English only for now.
+const docsUrl = process.env.DOCS_URL || "https://swirlit.dev/en/swirl-cloud/docs/";
 const NOTICES = process.env.GATE_NOTICES || "/notices/notices.json";
 // Setup steps the installation still owes (./install.sh --status writes them to
 // the ConfigMap swirl-cloud-first-steps); administrators only, while fresh.
@@ -33,10 +35,10 @@ const SHOW_NOTICES = process.env.GATE_SHOW_NOTICES === "true";
 const ASSETS = /^\/(icons\/[\w.-]+|api\/config\/custom\.css)$/;
 
 const TEXT = {
-  en: { search: "Search apps and services", none: "Nothing matches.", locked: "Ask for access", account: "Account",
+  en: { search: "Search apps and services", none: "Nothing matches.", locked: "Ask for access", docs: "Docs", account: "Account",
         signOut: "Sign out", empty: "You have no service yet. Ask your administrator for access.",
         subject: "Access request", body: "Please give me access to", unavailable: "The portal is not available right now." },
-  fr: { search: "Rechercher une application ou un service", none: "Aucun résultat.", locked: "Demander l'accès", account: "Compte",
+  fr: { search: "Rechercher une application ou un service", none: "Aucun résultat.", locked: "Demander l'accès", docs: "Documentation", account: "Compte",
         signOut: "Se déconnecter", empty: "Vous n'avez encore aucun service. Demandez un accès à votre administrateur.",
         subject: "Demande d'accès", body: "Merci de me donner accès à", unavailable: "Le portail est indisponible pour le moment." },
 };
@@ -266,7 +268,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(
 ${masks}</style></head><body><main>
 <header><span class="brand"><img src="/icons/swirl.svg" alt="" width="34" height="34"><span>Swirl<i>.</i></span></span>
 <input class="find" type="search" placeholder="${escape(text.search)}" aria-label="${escape(text.search)}" autocomplete="off">
-<span class="who"><span>${escape(person)}</span>${accountUrl ? `<a href="${escape(accountUrl)}">${escape(text.account)}</a>` : ""}${signOutUrl ? `<a href="${escape(signOutUrl)}">${escape(text.signOut)}</a>` : ""}</span></header>
+<span class="who"><span>${escape(person)}</span>${docsUrl ? `<a href="${escape(docsUrl)}" target="_blank" rel="noreferrer">${escape(text.docs)}</a>` : ""}${accountUrl ? `<a href="${escape(accountUrl)}">${escape(text.account)}</a>` : ""}${signOutUrl ? `<a href="${escape(signOutUrl)}">${escape(text.signOut)}</a>` : ""}</span></header>
 ${noticeList(notices, language)}${body}<p class="none">${escape(text.none)}</p></main>
 <script nonce="${nonce}">
 (() => {

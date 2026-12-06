@@ -2,12 +2,15 @@
 // the portal's apps and services by name and description (settings.yaml
 // quicklaunch), not the web. Homepage opens Quick Launch when someone types on
 // the page; this field does the same on a click or tap, and "/" or Ctrl+K
-// (Cmd+K) open it from the keyboard. Styled in custom.css. It also shows the
-// gate's notices and each tile's running version.
+// (Cmd+K) open it from the keyboard. Beside it, a link to the Swirl Cloud help
+// center on the Swirl website. Styled in custom.css. It also shows the gate's
+// notices and each tile's running version.
 (() => {
   // "fr" for portalLanguage fr (templates/resources.yaml, scripts/render-identity.py).
   const language = "en";
   const label = language === "fr" ? "Rechercher une application ou un service" : "Search apps and services";
+  // The help center (help/ in the repository), English only for now; portal-gate.mjs links it too.
+  const docsUrl = "https://swirlit.dev/en/swirl-cloud/docs/";
 
   // Homepage's own handler opens Quick Launch on a space typed on the page body.
   function openQuickLaunch() {
@@ -32,10 +35,26 @@
     return wrapper;
   }
 
+  function docsLink() {
+    const link = document.createElement("a");
+    link.id = "swirl-docs";
+    link.href = docsUrl;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"' +
+      ' stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/>' +
+      '<path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span></span>';
+    link.querySelector("span").textContent = language === "fr" ? "Documentation" : "Docs";
+    return link;
+  }
+
   // The header renders once Homepage has loaded its widgets, and again when they change.
   function place() {
     const right = document.getElementById("information-widgets-right");
     if (right && !document.getElementById("swirl-search")) right.prepend(field());
+    const search = document.getElementById("swirl-search");
+    if (search && !document.getElementById("swirl-docs")) search.after(docsLink());
     const input = document.querySelector('[role="dialog"] dialog input');
     if (input && input.placeholder !== label) input.placeholder = label;
   }

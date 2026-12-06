@@ -192,6 +192,35 @@ html body #__next {
   text-align: center;
 }
 
+/* Docs (custom.js): the help center on the Swirl website, beside the search. */
+#swirl-docs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  margin: 0.25rem 0;
+  padding: 0 0.75rem;
+  border: 1px solid var(--swirl-line-strong);
+  border-radius: 0.5rem;
+  background: var(--swirl-card);
+  color: var(--swirl-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+#swirl-docs:hover {
+  border-color: var(--swirl-plum);
+  color: var(--swirl-plum-light);
+}
+
+#swirl-docs svg {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
 /* Quick Launch: the search dialog, as a raised panel over a dimmed page. */
 [role="dialog"] > .bg-gray-500 {
   background: #050407;
