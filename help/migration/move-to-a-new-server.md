@@ -52,7 +52,7 @@ Logs, metrics, Kafka topics and the Redis cache have no consistent copy in the a
 ### Phase 1: prepare
 
 1. Install the new server with the same Ubuntu release and a disk layout that suits its hardware. The server snapshot keeps the old layout (`disks.json`, `mdstat.txt`) for reference. Install `restic`, plus `nfs-common` for an NFS export.
-2. Announce the window on the portal, and by email to everyone who uses the platform:
+2. Announce the window by email to everyone who uses the platform (and on the portal, if you turned notices on there):
 
    ```bash
    ./install.sh --notice add --service '*' --from 2027-01-16T20:00 --until 2027-01-17T02:00 \

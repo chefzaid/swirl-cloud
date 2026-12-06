@@ -13,7 +13,7 @@ Everything is reachable from one portal at `https://cloud.example.com`, titled w
 
 | Area | What Swirl Cloud provides |
 | --- | --- |
-| Portal | A service catalog with live status, a search box and notices about maintenance, in English or French. |
+| Portal | A service catalog with live status and a search box, in English or French. |
 | Source code and CI | A self-hosted GitLab with container registry, package registry and build runners, at `gitlab.example.com`. |
 | Application delivery | A central Argo CD that deploys applications from Git into `int`, `uat` and `prod` environments. |
 | Sign-in | Keycloak single sign-on for every service, with a password policy, optional second factor and passkeys, and per-service access groups. |

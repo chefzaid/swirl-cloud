@@ -56,7 +56,7 @@ The single entry point. Without options it opens the setup hub, a terminal menu 
 | Option | What it does |
 | --- | --- |
 | `--checkpoint create\|list\|show\|delete` | Volume snapshots and deployed revisions before a risky change. `create` takes `--label`, `--hours` (default 72, at most 336), `--namespace` (repeatable) and `--dump-dir` (also a PostgreSQL dump) |
-| `--notice add\|list\|remove` | Maintenance and incident notices on the portal. `add` takes `--service`, `--from`, `--until`, `--en`, `--fr`, `--email` and `--maintenance` |
+| `--notice add\|list\|remove` | Maintenance and incident notices, by email and (once turned on) on the portal. `add` takes `--service`, `--from`, `--until`, `--en`, `--fr`, `--email` and `--maintenance` |
 | `--change-log [--since DATE]` | Changes to the platform and production, with approvers |
 
 A checkpoint is not a backup: its snapshots live on the same volumes. See [roll back a recent change](../operations/backups-and-restore.md#roll-back-a-recent-change).

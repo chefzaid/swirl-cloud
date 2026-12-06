@@ -68,7 +68,7 @@ Start with `./install.sh --status`: its read-only report ends each problem with 
 ## Incident response
 
 1. **Assess.** Open the alert's runbook and run `./install.sh --status`. If you need administrator rights you do not hold, ask for a time-limited grant (`./install.sh --admin-access grant`).
-2. **Tell the people affected.** Post a notice on the portal; `--email` also emails the people who can open the service. Times without a zone are UTC.
+2. **Tell the people affected.** Post a notice; `--email` emails the people who can open the service. The portal displays notices only once they are turned on ([the portal](../using/portal-and-accounts.md)). Times without a zone are UTC.
 
    ```bash
    ./install.sh --notice add --service GitLab --from 2026-11-20T22:00 --until 2026-11-20T23:00 \
