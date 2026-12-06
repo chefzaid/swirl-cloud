@@ -176,7 +176,8 @@ FR = {
     "Daily Longhorn volume backup (cron, UTC)": "Sauvegarde quotidienne des volumes Longhorn (cron, UTC)",
     "Volumes left out of the volume backup (namespace/claim, space-separated)":
         "Volumes exclus de la sauvegarde des volumes (espace de noms/demande, séparés par des espaces)",
-    "Caches the cluster refills by itself.": "Des caches que le cluster remplit de lui-même.",
+    "Caches, logs, metrics and CI artifacts: a full backup of the rest stays under 30 minutes.":
+        "Caches, journaux, métriques et artefacts de CI : une sauvegarde complète du reste tient en moins de 30 minutes.",
     "S3-compatible HTTPS endpoint": "Point d'accès HTTPS compatible S3",
     "S3 region": "Région S3", "Private backup bucket": "Bucket privé de sauvegarde",
     "S3 access-key ID": "Identifiant de clé d'accès S3", "S3 secret access key": "Clé d'accès secrète S3",
