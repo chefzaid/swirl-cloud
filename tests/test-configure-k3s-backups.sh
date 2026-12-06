@@ -132,6 +132,8 @@ jq -e '.spec.template.spec.containers[0] | (.image | test("^docker.io/rclone/rcl
 jq -e 'select(.kind == "List") | .items[] | select(.kind == "NetworkPolicy") | .spec.ingress == [{"from":[{"podSelector":{}}],"ports":[{"protocol":"TCP","port":8080}]}]' \
   "$STATE/applied" >/dev/null || fail 'The gateway admits more than Longhorn'
 calls | grep -q 'kubectl delete secret swirl-cloud-longhorn-backup -n longhorn-system --ignore-not-found' || fail "Longhorn's direct storage key is kept"
+calls | grep -q 'kubectl patch settings.longhorn.io backup-concurrent-limit -n longhorn-system --type=merge -p {"value":"8"}' || \
+  fail 'Longhorn sends blocks to the gateway two at a time' 
 grep -q '"cron": "15 3 \* \* \*"' "$STATE/applied" || fail 'No daily Longhorn backup job'
 calls | grep -q 'kubectl label volumes.longhorn.io pvc-cache -n longhorn-system --overwrite recurring-job-group.longhorn.io/swirl-cloud=enabled recurring-job-group.longhorn.io/default-' || \
   fail 'An excluded cache keeps the daily backup'

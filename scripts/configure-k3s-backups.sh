@@ -31,8 +31,9 @@ BACKUP_TIME="${BACKUP_TIME:-02:15 UTC}"
 # Longhorn runs its recurring jobs in UTC.
 LONGHORN_BACKUP_CRON="${LONGHORN_BACKUP_CRON:-15 3 * * *}"
 # Volumes (namespace/claim) left out of the daily volume backup: caches the
-# cluster refills by itself.
-LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1}"
+# cluster refills by itself, logs, metrics and CI artifacts, so that even a full
+# backup of the rest stays under 30 minutes (ADR 0040).
+LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1 infra/elasticsearch-data infra/prometheus-data infra/gitlab-artifacts}"
 RUN_BACKUP_NOW="${RUN_BACKUP_NOW:-true}"
 backup_environment=""
 timer_file=""
@@ -183,6 +184,9 @@ if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]] && \
   fi
   # Longhorn's direct S3 credential from before the gateway.
   kubectl delete secret swirl-cloud-longhorn-backup -n longhorn-system --ignore-not-found >/dev/null
+  # Each block costs the gateway a few round trips to the storage, so Longhorn
+  # sends eight at a time (its default, two, measured about 6 MB/s; eight, 27).
+  kubectl patch settings.longhorn.io backup-concurrent-limit -n longhorn-system --type=merge -p '{"value":"8"}' >/dev/null
   # The default group holds every volume without another recurring-job label,
   # new ones included.
   jq -n --arg cron "$LONGHORN_BACKUP_CRON" '{apiVersion:"longhorn.io/v1beta2",kind:"RecurringJob",

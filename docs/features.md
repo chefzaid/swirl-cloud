@@ -32,7 +32,7 @@ pieces fit together.
 
 ## Storage And Recovery
 
-- Longhorn default StorageClass, weekly trim and optional S3 volume backups
+- Longhorn default StorageClass, daily trim and optional encrypted volume backups
 - opt-in encrypted volumes (`longhorn-encrypted`), key held in Vault
 - daily root-only recovery archive: datastore snapshot, K3s credentials, Vault Raft snapshot, PostgreSQL and MongoDB dumps, GitLab configuration and secrets, restore instructions
 - optional restic encryption and upload with daily/weekly/monthly retention

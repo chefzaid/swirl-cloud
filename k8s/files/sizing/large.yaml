@@ -37,6 +37,8 @@ manifests:
             limits: {cpu: "6", memory: 16Gi}
     PersistentVolumeClaim/gitlab-data:
       storage: 150Gi
+    PersistentVolumeClaim/gitlab-artifacts:
+      storage: 100Gi
   platform/gitlab-runner.yaml:
     # Project runners from application delivery derive from this ConfigMap too.
     ConfigMap/gitlab-runner-config:

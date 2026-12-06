@@ -25,7 +25,7 @@ The **nightly recovery archive** is one root-only `tar.gz` file with the cluster
 
 An application declares its files on its Deployment with the annotations `swirl-cloud.io/backup-sqlite` and `swirl-cloud.io/backup-files` (comma-separated absolute paths).
 
-**Not in the nightly archive:** container logs and API audit events (short retention by design), Prometheus metrics, Redis and Trivy reports (rebuildable), Kafka topics, GitLab CI artifacts, job logs and the container registry. Where these live on Longhorn volumes, only the daily volume backups copy them. There is no point-in-time recovery for databases.
+**Not in the nightly archive:** container logs and API audit events (short retention by design), Prometheus metrics, Redis and Trivy reports (rebuildable), Kafka topics, GitLab CI artifacts, job logs and the container registry. Where these live on Longhorn volumes, only the daily volume backups copy them, and by default logs, metrics, CI artifacts and job logs are left out of those too: they are lost with the server. There is no point-in-time recovery for databases.
 
 ## Where backups go
 
@@ -49,7 +49,7 @@ Set these inputs in the setup hub or your input file, then rerun the installer (
 | `BACKUP_STORAGE=nfs` | With `BACKUP_NFS_EXPORT` (`host:/path`) and `BACKUP_NFS_PATH` (folder, default `swirl-cloud`). |
 | `BACKUP_TIME` | Daily start, `HH:MM` and a time zone, such as `06:00 Europe/Paris`. |
 | `LONGHORN_BACKUP_CRON` | Volume backup schedule, five-field cron in UTC. |
-| `LONGHORN_BACKUP_EXCLUDE` | `namespace/claim` entries left out (by default the CI runner cache, Trivy's database and ClamAV's signatures). |
+| `LONGHORN_BACKUP_EXCLUDE` | `namespace/claim` entries left out. By default the CI runner cache, Trivy's database and ClamAV's signatures, plus the log store (Elasticsearch), the metrics (Prometheus) and GitLab's CI artifacts and job logs, so that even a full backup of everything else stays under 30 minutes. |
 | `BACKUP_KEEP_LOCAL=false` | Keep no archive on the server once its upload succeeds. |
 
 ## Schedule and retention
