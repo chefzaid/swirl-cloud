@@ -77,7 +77,9 @@ Each warning ends with a `Next:` command. Grafana's dashboards show capacity, se
 
 ## Check alerts
 
-Every alert carries a link to its runbook. Alertmanager can send every alert to GitLab (**Monitor → Alerts**) and, with platform email, critical and warning alerts by email. Send a test alert that ends after five minutes:
+Every alert carries a link to its runbook. In this release alert notifications are paused: every alert goes to an Alertmanager receiver named `paused` that sends nothing, so alerts show in Grafana, Prometheus and Alertmanager only, and neither GitLab nor email receives them. Once notifications are turned on, Alertmanager sends every alert to GitLab (**Monitor → Alerts**) and, with platform email, critical and warning alerts by email.
+
+If notifications are turned on, send a test alert that ends after five minutes:
 
 ```bash
 kubectl -n infra exec deploy/alertmanager -- amtool alert add PlatformMailTest \
@@ -88,7 +90,7 @@ kubectl -n infra exec deploy/alertmanager -- amtool alert add PlatformMailTest \
 
 The email arrives about a minute later, and the resolution within 15 minutes.
 
-> **Note:** If nothing arrives, check Alertmanager's routes. A release can ship with notifications paused, routing every alert to a receiver named `paused` that sends nothing. The outage watch, deployed when Cloudflare and platform email are both configured, still checks your public endpoints from outside and emails you when they fail.
+> **Note:** The outage watch, deployed when Cloudflare and platform email are both configured, does not go through Alertmanager: it checks your public endpoints from outside and emails you when they fail.
 
 A sign-in probe also signs in through Keycloak every five minutes and raises `SignInProbeFailing` when sign-in breaks. See [Alerts and incident response](../operations/alerts-and-incidents.md).
 
@@ -175,7 +177,7 @@ If you deliberately skip a safety step, name it on its own line in `/etc/swirl-c
 - [ ] Recovery kit exported, verified, stored off the server apart from its passphrase.
 - [ ] Administrator and backup passwords in a password manager; input file protected or removed.
 - [ ] `./install.sh --status` without failures.
-- [ ] Test alert and test email received.
+- [ ] Test email received.
 - [ ] Off-site backups configured; nightly backup `PASS`.
 - [ ] First restore drill done and recorded.
 - [ ] Second administrator added; staff added to `access-portal` and the Access email list.

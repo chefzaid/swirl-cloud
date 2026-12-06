@@ -54,7 +54,7 @@ The installer configures the private interface (Netplan or ifupdown) and keeps t
 
 ### Tailscale
 
-Use an Owner, Admin, IT admin or Network admin account of your tailnet. Under **Settings → Keys**, generate a personal API access token (`tskey-api-…`, not a device auth key) with the shortest practical expiry. The installer issues one-use tagged device keys itself, merges the cluster's tags and grants into your tailnet policy, and limits cluster database traffic to control planes. Revoke the token afterwards. See the [Tailscale documentation](https://tailscale.com/kb).
+Use an Owner, Admin or Network admin account of your tailnet, because the installer changes the tailnet policy and device tags. Under **Settings → Keys**, generate a personal API access token (`tskey-api-…`, not a device auth key) with the shortest practical expiry. The installer issues one-use tagged device keys itself, merges the cluster's tags and grants into your tailnet policy, and limits cluster database traffic to control planes. Revoke the token afterwards. See the [Tailscale documentation](https://tailscale.com/kb).
 
 ### Local LAN
 
@@ -122,7 +122,7 @@ A *local join* (`--mode local`, run on the new server) joins only that machine. 
 - New servers get the exact Kubernetes version of the cluster.
 - The first additional control plane converts a single-server cluster from SQLite to embedded etcd, after backing up its database and credentials to a root-only directory under `/var/backups/swirl-cloud`.
 - Join credentials travel over standard input, never in command arguments or files.
-- Private SSH is proved before the firewall closes the provider-facing path. Afterwards, added servers accept SSH only from control planes' private addresses (for example `ssh -J admin@10.40.0.10 admin@10.40.0.20`).
+- Private SSH is proved before the firewall closes the provider-facing path. Afterwards, added servers accept SSH only from control planes' private addresses: sign in to the first server over SSH, then from there run, for example, `ssh admin@10.40.0.20`.
 - Scheduling and storage are reconciled for the new topology.
 
 ## Roles, labels and scheduling
@@ -162,11 +162,11 @@ With three or more control planes, all of them serve one private API address, so
 - **vRack or LAN:** the unused address you gave (`--api-vip`) floats between control planes; it moves when its holder stops or its API is not ready.
 - **Tailscale:** a Tailscale Service. It needs Tailscale Services enabled in your tailnet and Tailscale 1.86 or later on the control planes.
 
-The address is reachable only inside the node network. From elsewhere, use an SSH tunnel through a control plane, or a Tailscale device of an administrator.
+The address is reachable only inside the node network. To use it, sign in to the first server over SSH and run `kubectl` there (or go on from it to another control plane's private address), or use a Tailscale device of an administrator.
 
 ## Turn on high availability
 
-Adding control planes alone replicates no shared service. The opt-in high-availability profile aims to survive the loss of one server while the others keep quorum and capacity. It is not site disaster recovery, and it does not replace off-site backups.
+Adding control planes alone replicates no shared service. The opt-in high-availability profile aims to survive the loss of one server while the others keep quorum and capacity. It is not site disaster recovery, it does not replace off-site backups, and it is not yet drill-tested on three servers.
 
 | Component | With high availability |
 | --- | --- |
@@ -186,13 +186,13 @@ You need at least three `Ready` control planes and three storage-capable servers
 5. Turn on the shared profile with `HIGH_AVAILABILITY_ENABLED=true`, the reviewed profile file in `PLATFORM_HA_VALUES_FILE`, the Cloudflare inputs and the final server counts, then run `./install-control-plane.sh --yes` (or `ansible-playbook -i ansible/inventory ansible/deploy.yml -e configure_cloudflare=true` on an installed platform).
 6. Turn on availability for each application in its own repository.
 
-Then check placement, quorum and storage copies, and run a controlled one-server failure drill:
+Then check placement, quorum and storage copies with the readiness command below. It is read-only: it changes nothing and powers off no server.
 
 ```bash
 python3 scripts/verify-high-availability.py
 ```
 
-[High availability](../operations/high-availability.md) describes each step, the checks and the drill in detail.
+The controlled one-server failure drill is a separate manual step that you run afterwards, in a maintenance window. [High availability](../operations/high-availability.md) describes each step, the checks and the drill in detail.
 
 ## Learn more
 

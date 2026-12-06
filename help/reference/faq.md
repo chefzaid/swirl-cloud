@@ -37,7 +37,7 @@ On a single server, the platform stops until you rebuild it on a new server from
 
 ### Where is our data stored?
 
-On your servers: Longhorn keeps volumes on their disks, and the nightly archive is written there first. With off-site backups, archives and volume backups also go to the S3-compatible or NFS storage you choose, encrypted before they leave the server. For internet-facing installations, Cloudflare sees public web traffic decrypted at its edge. See [Security and compliance](../operations/security.md).
+On your servers: Longhorn keeps volumes on their disks, and the nightly archive is written there first. With off-site backups, archives and volume backups also go to the S3-compatible or NFS storage you choose. The archives are encrypted by restic before they leave the server; volume backups are encrypted only for volumes that use the `longhorn-encrypted` storage class, so request it for personal data. For internet-facing installations, Cloudflare sees public web traffic decrypted at its edge. See [Security and compliance](../operations/security.md).
 
 ### How much data could we lose?
 
@@ -45,7 +45,7 @@ A nightly archive holds the cluster state, a Vault snapshot, database dumps, the
 
 ### Can we leave Swirl Cloud and take our data?
 
-Yes. Everything runs from Git and standard upstream images, and nothing calls home to Swirl. You can export code with Git or GitLab's project export, images from the registry, databases as SQL or BSON dumps, users as a Keycloak realm export and secrets from Vault. Afterwards, `./install.sh --wipe` erases the installation and writes an erasure record. See [Take your data and leave](../migration/leave-swirl-cloud.md).
+Yes. Everything runs from Git and standard upstream images, and nothing calls home to Swirl. You can export code with Git or GitLab's project export, images from the registry, databases as SQL or BSON dumps, users as a Keycloak realm export and secrets from Vault. Afterwards, `sudo ./install.sh --wipe` erases the installation and writes an erasure record. See [Take your data and leave](../migration/leave-swirl-cloud.md).
 
 ## Security and compliance
 
@@ -77,7 +77,7 @@ There is one release channel, `stable`. Each release gets security fixes until t
 
 ### Will we know when something breaks?
 
-Prometheus alert rules cover capacity, workloads, storage, backups, certificates, security and availability, and each alert has a runbook. Alerts appear in GitLab and, once you configure an email relay, critical and warning alerts arrive by email. There is no chat or paging integration and no public status page yet. See [Alerts and incident response](../operations/alerts-and-incidents.md).
+Prometheus alert rules cover capacity, workloads, storage, backups, certificates, security and availability, and each alert has a runbook. In this release, alert notifications are paused: alerts show in Grafana, Prometheus and Alertmanager, but nothing is sent, so check firing alerts in Grafana every day. There is no chat or paging integration and no public status page yet. See [Alerts and incident response](../operations/alerts-and-incidents.md).
 
 ### Can our developers deploy their own applications?
 

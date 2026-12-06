@@ -18,8 +18,8 @@ Everything is reachable from one portal at `https://cloud.example.com`, titled w
 | Application delivery | A central Argo CD that deploys applications from Git into `int`, `uat` and `prod` environments. |
 | Sign-in | Keycloak single sign-on for every service, with a password policy, optional second factor and passkeys, and per-service access groups. |
 | Secrets | HashiCorp Vault holds every credential and delivers it to applications through External Secrets. |
-| Storage | Longhorn volumes on your servers' disks, with optional encryption and daily off-site backups. |
-| Databases and messaging | Shared PostgreSQL, Redis, Kafka and MongoDB, with separate logins per environment, plus malware scanning for uploaded files. |
+| Storage | Longhorn volumes on your servers' disks, with optional encryption and optional daily off-site backups. |
+| Databases and messaging | Shared PostgreSQL, Redis, Kafka and MongoDB, with separate PostgreSQL, Redis and Kafka logins per environment, plus malware scanning for uploaded files. |
 | Monitoring | Prometheus and Grafana for metrics and alerts; Elasticsearch and Kibana for logs, audit trails and application traces. |
 | Security | Host firewall and intrusion protection, vulnerability scanning, admission policies, audit logs and compliance evidence for NIS2, ISO/IEC 27001, DORA, GDPR and CIS. |
 | Company services | Odoo ERP and CRM, an IT help desk, a staff password manager and email for the platform and your applications. |
@@ -74,7 +74,7 @@ Git is the source of truth. Argo CD continuously applies what is in the Git repo
 
 - **Your servers.** The platform runs on servers in your name, rented from any provider or on your own premises. One server is enough to start; you can add servers and turn on high availability later.
 - **Your domain.** Every address uses your domain, and the DNS zone stays in your Cloudflare account.
-- **Your data.** Databases, files, code and logs stay on your servers. Off-site backups go to storage you choose, encrypted before they leave the server.
+- **Your data.** Databases, files, code and logs stay on your servers. Off-site backups go to storage you choose. Recovery archives are encrypted before they leave the server; volume backups are copied to the same storage without that encryption.
 - **Your keys.** Vault keys and backup passwords are exported in an encrypted recovery kit that you keep. When Swirl installs the platform for you, every key is handed over and Swirl keeps no copy, unless a managed-service contract says otherwise.
 - **Your independence.** Nothing in the running platform calls home to Swirl, and vendor usage reports are switched off in GitLab, Grafana, Kibana, SonarQube, Portainer, Longhorn, Traefik and Odoo. A documented exit plan explains how to keep running without Swirl or move your data elsewhere.
 

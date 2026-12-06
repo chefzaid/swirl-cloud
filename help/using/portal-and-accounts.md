@@ -14,7 +14,7 @@ The portal at `https://cloud.example.com` is the starting page for everyone. It 
 What a person sees depends on who they are:
 
 - **Administrators** see the full dashboard: every platform service, live Kubernetes status, cluster usage, pod status and the version each application runs. Setup steps the installation still owes, such as exporting the recovery kit, appear at the top.
-- **Everyone else** sees the production applications, GitLab, Odoo and the help desk (which decide access themselves), the services their access groups open, and greyed tiles for the services they could ask for, each linking to an access request email to the first administrator. Nothing else about the platform reaches their browser.
+- **Everyone else** sees the production applications, GitLab, Odoo, the help desk and the password manager (which decide access themselves), the services their access groups open, and greyed tiles for the services they could ask for, each linking to an access request email to the first administrator. Nothing else about the platform reaches their browser.
 
 A search box in the header filters the portal's apps and services (click it, or press `/` or Ctrl+K); it does not search the web. The staff portal page and the sign-in pages appear in English or French, following the browser's language.
 

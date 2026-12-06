@@ -9,16 +9,16 @@ This page gives administrators an overview of the security controls Swirl Cloud 
 
 ## Edge protection
 
-Public traffic reaches the platform only through [Cloudflare](https://developers.cloudflare.com/). The installer configures proxied DNS, DNSSEC, Full (strict) TLS with a Cloudflare Origin CA certificate, WAF and login rate limits, and HSTS (subdomains, no preload) with `nosniff`, which Traefik repeats at the origin.
+Public web traffic reaches the platform only through [Cloudflare](https://developers.cloudflare.com/); SSH is the one service that answers directly on the servers' public addresses. The installer configures proxied DNS, DNSSEC, Full (strict) TLS with a Cloudflare Origin CA certificate, WAF and login rate limits, and HSTS (subdomains, no preload) with `nosniff`, which Traefik repeats at the origin.
 
 - **Cloudflare Access** sits in front of every administration host, backed by Keycloak, so a person needs both an Access session and a Keycloak session.
 - **Origin lock:** on a single server, the firewall admits web traffic only from Cloudflare's networks. In high-availability mode the origin has no public web listener: outbound Cloudflare Tunnel connectors deliver traffic over loopback.
-- Registry clients cannot answer browser challenges, so bot protection is relaxed for the registry host only; other WAF, rate-limit and TLS controls stay on.
+- Registry clients cannot answer browser challenges, so the installer turns off Cloudflare's basic Bot Fight Mode for the whole zone (it allows no per-host exceptions) and skips Super Bot Fight Mode for the registry host only; other WAF, rate-limit and TLS controls stay on.
 - An optional daily **exposure check** runs from outside (on GitHub's runners) and fails when anything but SSH answers on the servers' public addresses, an administration host skips the sign-in gate, or DNSSEC does not validate.
 
 ## Encryption in transit
 
-Recorded traffic must stay unreadable once quantum computers exist, so every hop the platform controls uses a **hybrid post-quantum key exchange** and refuses classical ones. A hybrid holds while either half holds: the lattice half against a quantum computer, the elliptic-curve half against a lattice break.
+Recorded traffic must stay unreadable once quantum computers exist, so the hops the platform controls use a **hybrid post-quantum key exchange**. Cloudflare to Traefik and SSH to an internet-facing control plane refuse classical key exchanges; browsers that offer no hybrid still connect to Cloudflare, and the private hops pick a hybrid by default. A hybrid holds while either half holds: the lattice half against a quantum computer, the elliptic-curve half against a lattice break.
 
 | Hop | Key exchange |
 | --- | --- |
@@ -37,6 +37,7 @@ Clients need OpenSSH 8.5 or PuTTY 0.78 or later. `SSH_CLASSICAL_KEX_FALLBACK=tru
 | Kubernetes Secrets in the cluster datastore | Yes, secrets encryption |
 | Volumes with the `longhorn-encrypted` storage class | Yes, LUKS2 per volume, including replicas, snapshots and backups |
 | Off-site archives and host snapshots | Yes, restic encrypts before upload |
+| Off-site volume backups | No, except `longhorn-encrypted` volumes |
 | Vault's storage | Yes, Vault's barrier encryption |
 | Everything else on the server: other volumes (databases, GitLab), local archives, images, logs | No |
 
@@ -82,7 +83,7 @@ Kubernetes admission rules check workloads before they run:
 
 | Server | Controls |
 | --- | --- |
-| Internet-facing control plane | UFW (default deny), SSH hardening (no root login, attempt limits), [Fail2ban](https://github.com/fail2ban/fail2ban), [CrowdSec](https://docs.crowdsec.net/), monthly Lynis audit |
+| Internet-facing control plane | UFW (default deny), SSH hardening (no root login, attempt limits; password login stays enabled), [Fail2ban](https://github.com/fail2ban/fail2ban), [CrowdSec](https://docs.crowdsec.net/), monthly Lynis audit |
 | Private control plane | UFW, Lynis |
 | Worker | UFW |
 
@@ -93,7 +94,7 @@ Every server also gets a baseline: login banner, password quality rules, kernel 
 ./scripts/configure-node-security.sh --host-baseline  # baseline only, firewall untouched
 ```
 
-To exempt your own address from bans, rerun `--apply` with `BAN_EXEMPT_IPS='<address>'`. Workers are audited from the control plane with `swirl-cloud-audit-nodes`; results appear in Kibana's **Lynis Security Audits** dashboard.
+To exempt your own address from bans, rerun `--apply` with `BAN_EXEMPT_IPS='<address>'`. Control-plane audit results appear in Kibana's **Lynis Security Audits** dashboard. Workers are audited from a control plane with `swirl-cloud-audit-nodes`, which collects their reports into `~/.local/state/swirl-cloud/lynis-reports` there.
 
 ## Vulnerability scanning
 
@@ -104,7 +105,7 @@ To exempt your own address from bans, rerun `--apply` with `BAN_EXEMPT_IPS='<add
 ./install.sh --vulnerability-report --package log4j-core
 ```
 
-Accepted findings go in `k8s/files/vulnerability-exceptions.yaml`, with an owner, a reason and an expiry at most 92 days away. ClamAV scans files applications receive and refuses malware.
+Accepted findings go in `k8s/files/vulnerability-exceptions.yaml`, with an owner, a reason and an expiry at most 92 days away. ClamAV scans the files an application sends it; the application must send them and refuse what ClamAV flags.
 
 ## Detection and SOC forwarding
 
@@ -126,12 +127,12 @@ Swirl Cloud evaluates a catalog of controls continuously and maps them to NIS2, 
 ```bash
 ./install.sh --compliance --framework nis2               # status for one framework
 ./install.sh --compliance --evidence-pack --sign-key ~/.ssh/id_ed25519
-scripts/configure-evidence-schedule.sh --run-now         # sign a pack every month
+scripts/configure-evidence-schedule.sh --run-now         # sign a pack every month and seal audit logs nightly
 ./install.sh --access-review --output-dir ~/access-reviews
 ./install.sh --duty list                                 # periodic duties and what is overdue
 ```
 
-Audit logs are sealed every night in a signed hash chain. Other reports: `--change-log`, `--asset-inventory`, `--processing-records` (GDPR Article 30 draft), `--questionnaire caiq-v4`, `--contract-annex` and `--isms-kit` (policy, risk register, continuity plan and supplier register templates).
+Once `scripts/configure-evidence-schedule.sh` has run (the installer does not run it), audit logs are sealed every night in a signed hash chain. Other reports: `--change-log`, `--asset-inventory`, `--processing-records` (GDPR Article 30 draft), `--questionnaire caiq-v4`, `--contract-annex` and `--isms-kit` (policy, risk register, continuity plan and supplier register templates).
 
 ## Data subject requests
 

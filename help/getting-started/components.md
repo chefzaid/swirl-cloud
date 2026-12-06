@@ -16,7 +16,7 @@ Addresses use `example.com`; yours use the domain you enter at installation. Hos
 | Component | What it does in Swirl Cloud | Where to reach it | Vendor docs |
 | --- | --- | --- | --- |
 | Kubernetes | Runs every service. Swirl Cloud installs a lightweight, CNCF-certified Kubernetes distribution with secrets encrypted at rest, on one server or on three or more control planes for high availability. Cluster-only names such as `postgres.internal.example.com` resolve inside the cluster. | `kubectl` through the private API endpoint; administrators can sign in with Keycloak | [kubernetes.io](https://kubernetes.io/docs/) |
-| Longhorn | Stores volumes on your servers' disks, replicated across servers when you have several. Provides the default storage class, an encrypted storage class, snapshots and daily volume backups. | `longhorn.example.com` (Access) | [longhorn.io](https://longhorn.io/docs/) |
+| Longhorn | Stores volumes on your servers' disks, replicated across servers when you have several. Provides the default storage class, an encrypted storage class, snapshots and, when off-site backup storage is configured, daily volume backups. | `longhorn.example.com` (Access) | [longhorn.io](https://longhorn.io/docs/) |
 | Traefik | The ingress controller: routes each host name to its service, adds single sign-on in front of tools that need it, and sets security headers. | No interface | [Traefik](https://doc.traefik.io/traefik/) |
 | Cloudflare | Public DNS, edge TLS, web application firewall, rate limits and the Access sign-in gate for administration hosts. With high availability, Cloudflare Tunnel connectors carry public traffic. Optional for an internal-only installation. | Your Cloudflare account | [Cloudflare](https://developers.cloudflare.com/) |
 | Tailscale (optional) | A private network between servers in different locations or providers. Alternatives are OVHcloud vRack or an existing local network. | Your Tailscale account | [Tailscale](https://tailscale.com/kb) |
@@ -59,7 +59,7 @@ Addresses use `example.com`; yours use the domain you enter at installation. Hos
 
 | Component | What it does in Swirl Cloud | Where to reach it | Vendor docs |
 | --- | --- | --- | --- |
-| Prometheus and Alertmanager | Collect metrics, evaluate alert rules (each with an owner and a runbook) and send notifications to GitLab and, with platform mail, by email. | Through Grafana | [Prometheus](https://prometheus.io/docs/) |
+| Prometheus and Alertmanager | Collect metrics and evaluate alert rules (each with an owner and a runbook). In this release alert notifications are paused: alerts show in Grafana, Prometheus and Alertmanager only. Once notifications are turned on, they go to GitLab and, with platform mail, by email. | Through Grafana | [Prometheus](https://prometheus.io/docs/) |
 | Exporters | node-exporter (server and hardware health), kube-state-metrics (Kubernetes objects) and the blackbox exporter (availability probes of every public host). | Through Grafana | [Prometheus](https://prometheus.io/docs/) |
 | Grafana | Dashboards for Kubernetes, delivery, security, capacity, costs, service levels and compliance, plus one generated for each application. | `grafana.example.com` (Access) | [Grafana](https://grafana.com/docs/grafana/latest/) |
 | Elasticsearch, Logstash and Kibana | Store and search container logs, host journals, Kubernetes events, audit trails and host audit reports. Kibana also shows application traces and errors. | `kibana.example.com` (Access) | [Elastic](https://www.elastic.co/docs) |

@@ -43,9 +43,11 @@ Logs, metrics, Kafka topics and the Redis cache have no consistent copy in the a
 - **The backup storage admits it.** An NFS export admits servers by address, so add the new server's address to the provider's access list. S3 storage needs only the keys.
 - **The identity stays the same.** Keep the public domain, organization slug, Keycloak realm and GitLab group and repository paths. Renaming any of them is a separate migration, not part of a move.
 - **You have a Cloudflare User API token** for your zone, to switch DNS at the end.
-- **You have rehearsed it.** Run phases 3 and 5 once on a disposable server from the latest backup, without touching DNS, and time each step. Swirl Cloud does not promise a duration: it depends on how much data your backups hold and how fast your backup storage reads back. Keep the rehearsal server from writing to your backup storage: stop its restored backup timers as soon as `/etc` is back, turn off Longhorn's daily backup job (`swirl-cloud-daily-backup`) there, and shut it down when you are done.
+- **You have rehearsed it.** Run phase 3 and the checks of phase 5 once on a disposable server from the latest backup, without touching DNS, and time each step. Skip the next-morning backup check and the new recovery kit: both write to your backup storage. Swirl Cloud does not promise a duration: it depends on how much data your backups hold and how fast your backup storage reads back. Keep the rehearsal server from writing to your backup storage: stop its restored backup timers as soon as `/etc` is back, turn off Longhorn's daily backup job (`swirl-cloud-daily-backup`) there, and shut it down when you are done.
 
 ## Path 1: restore onto new servers
+
+> **Warning:** This restore path has not been rehearsed end to end yet. Rehearse it yourself on a disposable server before you rely on it.
 
 ### Phase 1: prepare
 
@@ -63,7 +65,7 @@ Logs, metrics, Kafka topics and the Redis cache have no consistent copy in the a
 
 Start once people have stopped working and running pipelines have finished.
 
-1. On the old server, run the final backup: open `./install.sh` and choose **Maintenance → Run the recovery backup now**. It writes the archive, uploads it and backs up the server itself. Keep every service running for it: the backup copies some data, such as Odoo's files and declared application files, from inside the running containers.
+1. On the old server, run the final backup: open `./install.sh` and choose **Maintenance → Run the recovery backup now**. It writes the archive, uploads it and backs up the server itself. Keep every service running for it: the backup copies some data, such as Odoo's files and declared application files, from inside the running containers. The menu does not take a PostgreSQL dump, so start a last one too: `sudo systemctl start swirl-cloud-postgres-dump.service`.
 2. Check that it completed: `./install.sh --status` shows **Nightly backup** as `PASS`. A part that fails is listed at the end of the archive's `RESTORE.txt` and fails the run; fix the cause and run it again.
 3. In the Longhorn UI (`https://longhorn.example.com`), create a fresh backup of every volume, so the restore does not fall back to the scheduled one from earlier in the day ([Longhorn documentation](https://longhorn.io/docs/)). Wait until each backup is complete.
 4. Freeze the old server so nothing writes again: turn off automatic sync on every Argo CD Application (the platform's `swirl-cloud` in `infra` and each application's), then scale the platform and application workloads to zero. Leave the server, its Kubernetes datastore and its volumes otherwise as they are: this frozen copy is your way back.
@@ -71,7 +73,7 @@ Start once people have stopped working and running pipelines have finished.
 
 ### Phase 3: rebuild on the new server
 
-Run these steps as root (`sudo -i`) on the new server.
+Run steps 1 to 9 as root (`sudo -i`) on the new server.
 
 1. Point restic at the backup repository. For an NFS export:
 
@@ -90,15 +92,16 @@ Run these steps as root (`sudo -i`) on the new server.
    restic restore latest --tag swirl-cloud-host --target /root/restore
    ```
 
-3. Copy back from `/root/restore`: `/home`, `/root`, `/usr/local`, `/opt`, `/var/spool/cron`, `/var/lib/swirl-cloud` (Vault's unseal key and bootstrap token) and the Kubernetes server state under `/var/lib/rancher/`. Copy `/etc` as well, except what belongs to the new disks and network: `fstab`, `mdadm/mdadm.conf` and `netplan`. Then reinstall with apt the packages listed in `packages-manual.txt`, which the snapshot keeps in its staging folder under `run/`, beside `disks.json`.
-4. Before starting Kubernetes, review the restored configuration for node-specific settings that described the old server (private addresses, names, join settings), as the archive's `RESTORE.txt` advises. The cluster knows its server by the old host name, which came back with `/etc`.
-5. Put the consistent copy of the datastore from the staging folder (`state.db`) in place of the Kubernetes server's database, then start the Kubernetes service with `systemctl`. A cluster on embedded etcd restores from its etcd snapshot instead, as `RESTORE.txt` describes. The Kubernetes binary, its service and its configuration came back with `/usr/local` and `/etc`.
-6. Longhorn starts with every volume faulted, because replica files are never in a backup. Turn off Argo CD's automatic sync and scale the workloads down. Then, for each volume, delete the faulted volume (never its claim) and in the Longhorn UI choose **Backup**, the volume, **Restore Latest Backup** with **Use Previous Name**, so its PersistentVolume binds again. The excluded caches are recreated empty.
-7. Vault starts from its restored volume, and `swirl-cloud-vault-unseal.service` unseals it with the restored key. Scale the workloads back up and turn automatic sync back on.
-8. If a database does not start cleanly from its volume, restore it from the archive: `restic restore` the newest platform archive snapshot into a scratch folder, check it against its `.sha256` file and follow its `RESTORE.txt` (PostgreSQL, MongoDB, the Odoo filestore, and GitLab's native backup after its `/etc/gitlab`, with the same GitLab image).
-9. Run `./install.sh --status` and fix every `FAIL`. Each problem ends with a `Next:` line naming the first command to run.
+3. Restore the newest platform archive as well: `restic snapshots` lists it beside the server snapshot. Restore it with `restic restore <id> --target /root/archive`, check the archive against its `.sha256` file, and extract it into a scratch folder. Later steps refer to its `RESTORE.txt`.
+4. Copy back from `/root/restore`: `/home`, `/root`, `/usr/local`, `/opt`, `/var/spool/cron`, `/var/lib/swirl-cloud` (Vault's unseal key and bootstrap token) and the Kubernetes server state under `/var/lib/rancher/`. Copy `/etc` as well, except what belongs to the new disks and network: `fstab`, `mdadm/mdadm.conf` and `netplan`. Then reinstall with apt the packages listed in `packages-manual.txt`, which the snapshot keeps in its staging folder under `run/`, beside `disks.json`.
+5. Before starting Kubernetes, review the restored configuration for node-specific settings that described the old server (private addresses, names, join settings), as the archive's `RESTORE.txt` advises. The cluster knows its server by the old host name, which came back with `/etc`.
+6. Put the consistent copy of the datastore from the staging folder (`state.db`) in place of the Kubernetes server's database, then start the Kubernetes service with `systemctl`. A cluster on embedded etcd restores from its etcd snapshot instead, as `RESTORE.txt` describes. The Kubernetes binary, its service and its configuration came back with `/usr/local` and `/etc`.
+7. Longhorn starts with every volume faulted, because replica files are never in a backup. Turn off Argo CD's automatic sync and scale the workloads down. The Longhorn UI's public address needs sign-in, which is not running yet, so open the UI through a port forward on the server, `kubectl -n longhorn-system port-forward svc/longhorn-frontend 8080:80`, and reach `http://localhost:8080` through an SSH tunnel. Then, for each volume, delete the faulted volume (never its claim) and in the Longhorn UI choose **Backup**, the volume, **Restore Latest Backup** with **Use Previous Name**, so its PersistentVolume binds again. The excluded caches are recreated empty.
+8. Vault starts from its restored volume, and `swirl-cloud-vault-unseal.service` unseals it with the restored key. Scale the workloads back up and turn automatic sync back on.
+9. If a database does not start cleanly from its volume, restore it from the archive you extracted in step 3, following its `RESTORE.txt` (PostgreSQL, MongoDB, the Odoo filestore, and GitLab's native backup after its `/etc/gitlab`, with the same GitLab image).
+10. Leave the root shell (`exit`): the installer refuses to run as root. As your regular user, run `./install.sh --status` and fix every `FAIL`. Each problem ends with a `Next:` line naming the first command to run.
 
-The steps above rebuild one server. For an installation with several servers, rebuild the first one this way, add the other new servers with the [enrollment assistant](../installation/add-servers.md), and rehearse that sequence on disposable servers first.
+The steps above rebuild one server. For an installation with several servers, rebuild the first one this way, then add the other new servers with the [enrollment assistant](../installation/add-servers.md). This sequence is untested: rehearse it on disposable servers before you rely on it.
 
 > **Note:** Without off-node volume backups, the nightly archive alone can still rebuild a cluster on a fresh server by following its `RESTORE.txt`, but only what the archive holds comes back. The registry, CI artifacts, Grafana dashboards made by users and undeclared application volumes stay behind.
 
@@ -183,7 +186,7 @@ Never reset etcd or reinstall a registered server. To finish a failed enrollment
 
 ## Roll back
 
-- **Before the new server has taken writes** (DNS not switched yet, or switched but nobody has worked on it): shut the new server down; on the old server, scale the workloads back up and turn Argo CD's automatic sync back on (its unseal timer unseals Vault), enable its backup timers again, and rerun `./scripts/configure-cloudflare.sh --zone example.com` there to point DNS back.
+- **Before the new server has taken writes** (DNS not switched yet, or switched but nobody has worked on it): shut the new server down; on the old server, scale the workloads back up and turn Argo CD's automatic sync back on (its unseal timer unseals Vault), enable its backup timers again, rerun `./scripts/configure-cloudflare.sh --zone example.com` there to point the platform's DNS back, and point the application records you changed in phase 4 back to the old address.
 - **After the new server has taken writes:** the frozen copy lacks them. Never restart it as a rollback. Fix the problem forward on the new server, or plan a new, verified move back.
 - **Add-servers path:** the checkpoint brings volumes and deployed revisions back (see [backups and restore](../operations/backups-and-restore.md)), and the datastore conversion keeps a backup of the previous datastore. Nothing is deleted automatically.
 

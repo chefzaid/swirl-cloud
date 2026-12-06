@@ -66,11 +66,9 @@ Every request is sampled outside `prod` and a tenth in `prod` by default; an env
 
 ## Alerts
 
-Prometheus alert rules cover capacity, workloads, jobs, storage, platform services, data stores, host health, certificates, security events and ingress. Every alert carries an `owner` label (`platform`, `security` or `application`) and links to a runbook. Alertmanager notifies once per cause: a server that is down silences the alerts of what runs on it, and a critical alert silences its own warning.
+Prometheus alert rules cover capacity, workloads, jobs, storage, platform services, data stores, host health, certificates, security events and ingress. Every alert carries an `owner` label (`platform`, `security` or `application`) and links to a runbook. Alertmanager groups alerts by cause: a server that is down silences the alerts of what runs on it, and a critical alert silences its own warning.
 
-When notifications are on, every alert reaches the GitLab **Monitor > Alerts** page of the platform's project, and, with [platform mail](email.md) configured, critical and warning alerts are emailed: one message per alert name, batched every 15 minutes while it changes, repeated daily while it fires, then a resolution message. There is no chat or paging receiver and no public status page.
-
-> **Note:** In the current release, alert notifications are paused by default: alerts appear in Alertmanager, Prometheus and Grafana but are not sent. See [alerts and incidents](../operations/alerts-and-incidents.md).
+> **Note:** In this release, alert notifications are paused: alerts show in Grafana, Prometheus and Alertmanager, but nothing is sent, neither to GitLab nor by email, even with [platform mail](email.md) configured. Check firing alerts in Grafana every day. There is no chat or paging receiver and no public status page. See [alerts and incidents](../operations/alerts-and-incidents.md).
 
 ### Your application's own alerts
 

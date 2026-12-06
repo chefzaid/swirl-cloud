@@ -5,7 +5,7 @@ order: 4
 updated: 2026-12-06
 ---
 
-Swirl Cloud sends email for alerts, password resets, GitLab notifications and Odoo, and lets your applications send mail too. This page explains how to connect the platform to a mail provider, how production applications send mail safely, and how test environments catch every message so nothing reaches a real person. You need it at installation, when you change mail provider, and when an application starts sending email.
+Swirl Cloud sends email for password resets, GitLab notifications and Odoo, and lets your applications send mail too. This page explains how to connect the platform to a mail provider, how production applications send mail safely, and how test environments catch every message so nothing reaches a real person. You need it at installation, when you change mail provider, and when an application starts sending email.
 
 ## How platform mail works
 
@@ -13,13 +13,13 @@ The platform sends through **one SMTP relay you choose**: your mail provider's s
 
 | Service | Sends |
 | --- | --- |
-| Alertmanager | Critical and warning alerts and their resolution |
+| Alertmanager | Nothing in this release: alert notifications are paused (see below) |
 | Keycloak | Password resets and email verification |
 | GitLab | Notifications such as failed pipelines, merge requests and invitations |
 | Odoo | Quotes, invoices and other messages, through its "Platform mail" outgoing server |
 | Installer | The installation report, with a link to every service |
 
-Grafana has no mail server of its own: people sign in through Keycloak, and alerts go through Alertmanager. Administrators can also email maintenance notices to the people who use a service (`./install.sh --notice add ... --email`).
+In this release, alert notifications are paused: alerts show in Grafana, Prometheus and Alertmanager, but nothing is sent, by email or otherwise. Grafana has no mail server of its own: people sign in through Keycloak. Administrators can also email maintenance notices to the people who use a service (`./install.sh --notice add ... --email`).
 
 ## Choose a relay and prepare your domain
 
@@ -31,7 +31,7 @@ The relay needs:
 
 At your provider, verify the sending domain with the SPF and DKIM records it gives you, then add those records to your DNS zone; without them, messages are likely to land in spam. When it publishes application hostnames, the platform's DNS automation keeps unrelated MX and TXT records, so your mail records stay in place.
 
-The relay sees alert texts, account emails and Odoo messages, so list it among the external services your company uses. Its sending limits are shared with anything else on the same provider account, such as a website contact form.
+The relay sees account emails, GitLab notifications and Odoo messages, so list it among the external services your company uses. Its sending limits are shared with anything else on the same provider account, such as a website contact form.
 
 ## Configure platform mail
 
@@ -119,7 +119,7 @@ This removes the stored password, clears Keycloak's mail server and leaves Alert
 | `does not offer STARTTLS` | Use `--tls ssl` or the provider's STARTTLS port |
 | `refused ... as the sender` | Verify the sender's domain at the provider or use an allowed address |
 
-If alerts do not arrive by email, check the [alert notification settings](monitoring-and-logs.md#alerts) first: only `critical` and `warning` alerts are emailed.
+No alert arrives by email in this release: alert notifications are paused, so check firing alerts in Grafana instead (see [alerts](monitoring-and-logs.md#alerts)).
 
 ## Learn more
 

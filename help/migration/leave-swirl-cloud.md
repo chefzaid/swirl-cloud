@@ -14,7 +14,7 @@ Swirl Cloud runs on your servers, under your domain, from standard open-source c
 - **The configuration.** Kubernetes manifests and Helm values are plain YAML in Git, and Argo CD applies them from the GitOps repository you chose at installation. The installation's identity (domain, organization, realm, group) is recorded in the `infra/swirl-cloud-identity` ConfigMap, and your answers to the installer in its input file.
 - **The credentials.** Vault holds the platform's secrets. Your recovery kit holds what restores Vault and Kubernetes, and the backup repository's password.
 - **The data.** The nightly archive holds the Kubernetes state, a Vault snapshot, database dumps and the Odoo filestore, on the server and, when configured, in your own off-node storage.
-- **The accounts.** The servers, the domain and its DNS, the mail relay and the backup storage are in your name.
+- **The accounts.** The servers, the domain and its DNS, the mail relay and the backup storage should be in your name: check that they are before you need them.
 
 ## Every component is standard and replaceable
 
@@ -28,7 +28,8 @@ Swirl Cloud runs on your servers, under your domain, from standard open-source c
 | Databases | PostgreSQL, MongoDB | SQL dumps, `mongodump` archives |
 | Business | Odoo | Its database dump and filestore |
 | Dashboards and evidence | Grafana, Elasticsearch | Dashboard JSON, Elasticsearch snapshots |
-| Backups | restic | An encrypted repository that the open-source restic tool reads anywhere |
+| Backups | restic | An encrypted repository of archives, dumps and server snapshots that the open-source restic tool reads anywhere |
+| Volume backups | Longhorn | Longhorn's own backup format; stored encrypted only for `longhorn-encrypted` volumes |
 | Edge | Cloudflare, Traefik | Your DNS zone stays in your Cloudflare account |
 
 ## Path 1: run it without Swirl
@@ -44,10 +45,10 @@ Use this path to keep the platform and stop depending on Swirl, for example at t
 
    Keep the kit and its passphrase in two separate places off the servers.
 2. Rotate every credential Swirl knew: the platform administrator accounts in Keycloak, the local administrator passwords (`./install.sh`, **Maintenance**, local administrator password rotation), and the GitLab, Cloudflare, Tailscale and backup tokens entered at installation. Replace a provider token at the provider, then rerun the installer with the new value.
-3. Remove Swirl's access: list time-limited grants with `./install.sh --admin-access list` and end each one with `./install.sh --admin-access revoke --user NAME`; remove Swirl's SSH keys from every server and its accounts from Keycloak, GitLab and your tailnet; make sure the provider console access is in your name.
+3. Remove Swirl's access: list time-limited grants with `./install.sh --admin-access list` and end each one with `./install.sh --admin-access revoke --user NAME` (add `--group GROUP` for a role grant, or `--guest` for a guest account's end date); remove Swirl's SSH keys from every server and its accounts from Keycloak, GitLab and your tailnet; make sure the provider console access is in your name.
 4. Keep updating: verify each new release bundle before applying it, or maintain your own fork (see [upgrades and releases](../operations/upgrades.md)).
 
-Then keep the routine: `./install.sh --status` and the nightly backup daily, the vulnerability report (`./install.sh --vulnerability-report`) weekly, an access review and a new recovery kit every quarter, and a restore drill on a disposable server every year.
+Then keep the routine: `./install.sh --status` and the nightly backup daily, the vulnerability report (`./install.sh --vulnerability-report`) weekly, an access review every quarter, a restore drill on a disposable server every six months, and a new recovery kit every year.
 
 ## Path 2: move to another platform
 
@@ -88,7 +89,7 @@ Then keep the routine: `./install.sh --status` and the nightly backup daily, the
    The wipe removes Kubernetes and every platform volume, database, key, credential and setting on every server, and writes an erasure record under `/root/swirl-cloud-erasure/`. It keeps the hosts' security baseline so the servers stay reachable and protected, and does not touch the off-node backups, Cloudflare or your provider accounts. Because the backups' password goes with the wipe, it first checks that you exported a recovery kit.
 8. **Delete the off-node backups** at the storage provider once you no longer need them, and add that date to the erasure record. Files are deleted, not overwritten: for media sanitization, have the provider wipe or reinstall the disks.
 
-> **Warning:** Keep what the law requires before you delete the off-node backups. For example, French law requires accounting records to be kept for ten years; for that reason, the backup repository keeps each year's last snapshot of the platform archive, with Odoo's database and filestore, for eleven years.
+> **Warning:** Keep what the law requires before you delete the off-node backups. The off-node backup repository keeps each year's last snapshot of the platform archive, with Odoo's database and filestore, for eleven years.
 
 ## Learn more
 

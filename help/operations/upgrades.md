@@ -17,9 +17,9 @@ A release is a Git tag `v<version>`. Versions are semantic: a **major** release 
 - every image whose version changes, with the checks it needs;
 - the release's own manual steps.
 
-Releases have one channel, `stable`. A release gets security fixes until three months after the next one, so move to the newer release within those three months. `scripts/release.py versions` lists every release with its end of support. An installation whose Argo CD follows the upstream `main` branch always runs the latest fixes.
+Releases have one channel, `stable`. A release gets security fixes until three months after the next one, so move to the newer release within those three months. `scripts/release.py versions` lists every release with its end of support. An installation whose Argo CD follows the upstream `main` branch receives the latest fixes to the resources Argo CD deploys; the components the installer manages still update only when you rerun `./install.sh`.
 
-Every third-party component has a recorded end of life: `scripts/release.py support` lists them, nearest first, and fails when one is past it. A release never ships a component that is past its end of life on the release date.
+Every third-party component has an end-of-life record: a date, no announced end, "latest release only" (the project fixes only its newest release) or not yet checked. `scripts/release.py support` lists them, nearest first, and fails when one is past its date. Building a release bundle refuses a component that is past its recorded end-of-life date on the release date.
 
 ## Verify a release bundle
 
@@ -36,7 +36,7 @@ Each release has a bundle, `swirl-cloud-<version>/`:
 | `support.json` | End of support of each release |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and an SSH signature |
 
-Check it with Swirl's release signing public key before installing:
+Before installing, verify a signed release bundle with the public key Swirl supplies with it:
 
 ```bash
 echo "release $(cat release_ed25519.pub)" > allowed_signers

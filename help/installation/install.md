@@ -11,7 +11,7 @@ This page takes you from a prepared server to a running Swirl Cloud platform: st
 
 1. Sign in to the server over SSH as your regular user with `sudo` rights, not as `root`.
 2. Put the Swirl Cloud release in a directory you own: clone your copy of the Swirl Cloud repository at the release tag, or unpack the source archive (`swirl-cloud-<version>-source.tar.gz`) from a release bundle.
-3. If you received a release bundle, verify it before installing. Use the release public key published with the product documentation:
+3. If you received a signed release bundle, verify it before installing, with the release public key that Swirl supplies with it (here `release_ed25519.pub`). Give the path of the bundle's directory or archive:
 
    ```bash
    echo "release $(cat release_ed25519.pub)" > allowed_signers
@@ -19,7 +19,7 @@ This page takes you from a prepared server to a running Swirl Cloud platform: st
    ```
 
    Verification fails when a file was changed, added or removed, or when the signature does not match.
-4. Make sure the Git repository you will give as the GitOps URL (your copy of the Swirl Cloud repository) is reachable over HTTP(S). After installation, Argo CD keeps the platform in sync with it.
+4. Make sure the Git repository you will give as the GitOps URL (your copy of the Swirl Cloud repository) is reachable over HTTP(S), and that its `main` branch contains the release you install. Argo CD follows `main`: after installation, it keeps the platform in sync with that branch.
 
 ## Start the setup hub
 
@@ -126,7 +126,7 @@ Stay at the terminal during a first installation. It may ask for your `sudo` pas
 10. Configures the platform email relay.
 11. Deploys the data stores (PostgreSQL, Kafka, Redis, MongoDB), then the platform services: Keycloak, GitLab with CI runners and registry, SonarQube, monitoring and logging, and the portal. It connects Cloudflare Access and Vault sign-in to Keycloak and sets up GitLab CI.
 12. With the `apps` scope, deploys Odoo and the IT help desk.
-13. Installs Argo CD and the platform's Argo CD Application. From then on Argo CD keeps the platform in sync with your Git repository.
+13. Installs Argo CD and the platform's Argo CD Application. From then on Argo CD keeps the platform in sync with the `main` branch of your Git repository.
 14. If selected, registers application environments, imports and deploys repositories, and deploys the Cloudflare outage watch.
 15. Verifies the platform and, with email configured, sends the report and every service link to the alert recipients.
 
