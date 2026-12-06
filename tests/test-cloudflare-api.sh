@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Guard the Cloudflare API helpers without Cloudflare: the token stays in the
 # curl config file, a failed answer stops with Cloudflare's own messages, a zone
-# setting is written only when it differs (with the method its endpoint takes),
-# and a ruleset rule is created, updated by its id, left alone when unchanged,
-# and never guessed among duplicates.
+# setting is written only when it differs, and a ruleset rule is created,
+# updated by its id, left alone when unchanged, and never guessed among
+# duplicates.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)"
@@ -48,13 +48,6 @@ ANSWERS["GET /zones/zone1/settings/min_tls_version"]='{"success":true,"result":{
 ANSWERS["PATCH /zones/zone1/settings/min_tls_version"]='{"success":true,"result":{}}'
 run set_zone_setting min_tls_version 1.2 "Minimum TLS" >/dev/null
 [[ "$(requests | tail -n 1)" == 'PATCH /zones/zone1/settings/min_tls_version {"value":"1.2"}' ]] || fail "The setting is not written: $(requests)"
-
-# Settings outside /settings take the method their endpoint documents.
-ANSWERS["GET /zones/zone1/cache/origin_post_quantum_encryption"]='{"success":true,"result":{"value":"supported"}}'
-ANSWERS["PUT /zones/zone1/cache/origin_post_quantum_encryption"]='{"success":true,"result":{"value":"preferred"}}'
-run set_zone_value cache/origin_post_quantum_encryption preferred "Origin post-quantum" PUT >/dev/null
-[[ "$(requests | tail -n 1)" == 'PUT /zones/zone1/cache/origin_post_quantum_encryption {"value":"preferred"}' ]] || \
-    fail "The PUT setting is not written: $(requests)"
 
 ANSWERS["GET /zones/zone1/settings/http3"]='{"success":false,"errors":[{"code":9109,"message":"Invalid access token"}],"messages":[]}'
 output="$(run set_zone_setting http3 on "HTTP/3")" && fail 'A failed read is accepted'

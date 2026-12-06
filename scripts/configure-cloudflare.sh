@@ -525,9 +525,10 @@ set_zone_setting min_tls_version "$MIN_TLS_VERSION" "minimum edge TLS version"
 # Not 'zrt' (0-RTT): early data is replayable, and this zone serves logins,
 # APIs and admin actions.
 set_zone_setting tls_1_3 on "TLS 1.3 without 0-RTT"
-# Origin connections open with the hybrid post-quantum key share instead of
-# waiting for Traefik to ask for it; Traefik accepts nothing else (ADR 0038).
-set_zone_value cache/origin_post_quantum_encryption preferred "post-quantum key exchange to the origin" PUT
+# Origin key exchange is left to Cloudflare's automatic key exchange (on by
+# default): it learns the origin's X25519MLKEM768, the only kind Traefik accepts
+# (ADR 0038). The deprecated origin_post_quantum_encryption value would only make
+# it lead with the obsolete Kyber draft.
 set_zone_setting automatic_https_rewrites on "Automatic HTTPS Rewrites"
 set_zone_setting brotli on "Brotli compression"
 set_zone_setting http3 on "HTTP/3"
@@ -619,11 +620,6 @@ tls13_response="$(cf_request GET "/zones/$ZONE_ID/settings/tls_1_3")"
 require_success "$tls13_response" "Final TLS 1.3 verification"
 [[ "$(jq -r '.result.value' <<< "$tls13_response")" == "on" ]] || error "TLS 1.3 without 0-RTT is not enabled."
 
-origin_pq_response="$(cf_request GET "/zones/$ZONE_ID/cache/origin_post_quantum_encryption")"
-require_success "$origin_pq_response" "Final origin post-quantum verification"
-[[ "$(jq -r '.result.value' <<< "$origin_pq_response")" == "preferred" ]] || \
-    error "Origin connections do not prefer post-quantum key exchange."
-
 hsts_response="$(cf_request GET "/zones/$ZONE_ID/settings/security_header")"
 require_success "$hsts_response" "Final HSTS verification"
 if [[ "$ENABLE_HSTS" == "true" ]]; then
@@ -653,7 +649,7 @@ echo "  Node DNS:      ${NODE_FQDN:-disabled}"
 echo "  TLS mode:      Full (strict)"
 echo "  Minimum TLS:   $MIN_TLS_VERSION"
 echo "  TLS 1.3:       enabled (0-RTT disabled)"
-echo "  Origin TLS:    post-quantum key exchange (X25519MLKEM768), ECDSA certificate"
+echo "  Origin TLS:    TLS 1.3, post-quantum key exchange only, ECDSA certificate"
 echo "  HTTPS redirect: enabled"
 echo "  HSTS:          $([[ "$ENABLE_HSTS" == "true" ]] && echo enabled || echo disabled)"
 echo "  HTTP/3/Brotli: enabled"

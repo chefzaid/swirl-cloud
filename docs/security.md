@@ -50,14 +50,16 @@ classical ones ([ADR 0038](adr/0038-post-quantum-transport.md), 2026-12-06):
 | Hop | Key exchange | Certificate |
 | --- | --- | --- |
 | Browser to Cloudflare | X25519MLKEM768 for every client that offers it; TLS 1.2 clients (0.03 % of requests) stay classical | Cloudflare edge certificate |
-| Cloudflare to Traefik | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 only; Cloudflare sends the post-quantum key share first (`preferred`) | Origin CA, ECDSA P-256, three years |
+| Cloudflare to Traefik | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 only; Cloudflare's automatic key exchange learns to lead with X25519MLKEM768, Traefik asks for it until then | Origin CA, ECDSA P-256, three years |
 | cloudflared to Traefik (HA) | Same Traefik policy over loopback; the tunnel to Cloudflare prefers post-quantum | Origin CA |
-| SSH to a node | mlkem768x25519-sha256 or sntrup761x25519-sha512 only; OpenSSH 8.5 or later, PuTTY 0.78 or later | Host keys stay classical |
+| SSH to an internet-facing control plane | mlkem768x25519-sha256 or sntrup761x25519-sha512 only; OpenSSH 8.5 or later, PuTTY 0.78 or later | Host keys stay classical |
+| SSH between nodes | Private network; OpenSSH 10 on both ends picks mlkem768x25519-sha256 by default | Host keys stay classical |
 | Kubernetes API | X25519MLKEM768 by Go's default; private network only | K3s CA |
 
-No certificate authority the platform can use issues post-quantum certificates
-yet; signatures only matter while a connection is made, so they move when the
-Origin CA, browsers and OpenSSH support ML-DSA. Check a hop with
+Signatures only matter while a connection is made, so certificates stay
+classical for now: the Origin CA issues RSA and ECDSA only, and an ML-DSA origin
+certificate from a private CA needs Cloudflare's paid Advanced Certificate Manager
+(decision pending in TODO). Check a hop with
 `openssl s_client -groups X25519 -tls1_3 -connect <traefik-cluster-ip>:443 -servername <host>`,
 which must fail, and the same with `-groups X25519MLKEM768`, which must connect.
 

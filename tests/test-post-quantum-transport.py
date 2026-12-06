@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Post-quantum transport (ADR 0038). Traefik accepts TLS 1.3 with hybrid
 post-quantum key exchange only, in both ingress profiles, and names only groups
-Traefik knows (an unknown name drops the TLS options). Cloudflare opens origin
-connections with the post-quantum key share and the configurator checks it. Origin
+Traefik knows (an unknown name drops the TLS options). The configurator leaves
+origin key exchange to Cloudflare's automatic key exchange. Origin
 CA certificates are requested as ECDSA P-256, since the Origin CA issues no
 post-quantum certificate yet, and the trusted Origin CA bundle holds the ECC root
 that signs them beside the RSA one."""
@@ -36,11 +36,11 @@ class Traefik(unittest.TestCase):
 
 
 class Cloudflare(unittest.TestCase):
-    def test_origin_connections_prefer_post_quantum_and_are_checked(self):
-        script = (ROOT / "scripts/configure-cloudflare.sh").read_text()
-        self.assertIn('set_zone_value cache/origin_post_quantum_encryption preferred '
-                      '"post-quantum key exchange to the origin" PUT', script)
-        self.assertIn('== "preferred" ]] || \\\n    error "Origin connections do not prefer post-quantum key exchange."', script)
+    def test_the_deprecated_origin_key_share_setting_is_left_alone(self):
+        # It would make Cloudflare lead with the obsolete Kyber draft, which
+        # Traefik refuses; automatic key exchange learns X25519MLKEM768 instead.
+        self.assertNotIn("set_zone_value cache/origin_post_quantum_encryption",
+                         (ROOT / "scripts/configure-cloudflare.sh").read_text())
 
     def test_origin_certificates_are_ecdsa(self):
         for path in ("scripts/configure-cloudflare.sh", "scripts/configure-application-dns.py"):

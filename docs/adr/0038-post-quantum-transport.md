@@ -40,18 +40,30 @@ State on 2026-12-06:
   A hybrid holds while either half holds: the lattice half against a quantum
   computer, the elliptic-curve half against a lattice break. Go ignores the list's
   order and prefers X25519MLKEM768, which is what Cloudflare and cloudflared send.
-- **Cloudflare** sets `origin_post_quantum_encryption` to `preferred`, so origin
-  connections open with the post-quantum key share and need no retry
-  ([configure-cloudflare.sh](../../scripts/configure-cloudflare.sh) sets and checks it).
-- **SSH** accepts only the installed OpenSSH's hybrid key exchanges
-  (mlkem768x25519-sha256, sntrup761x25519-sha512 and its `@openssh.com` name);
-  hardening stops on an OpenSSH that has none ([host-baseline.sh](../../scripts/lib/host-baseline.sh)).
-- **Certificates** cannot be post-quantum yet: the Origin CA issues RSA and ECDSA
-  only, the CA/Browser Forum has not admitted ML-DSA to public TLS, and browsers
-  trust ML-DSA only for private PKI. Origin certificates become ECDSA P-256: the
-  platform's for three years, replacing the RSA-2048 one, and applications' for one
-  year at their next renewal. The next platform certificate is then issued under
-  whatever post-quantum option exists in 2029.
+- **Cloudflare** chooses the origin key share by its automatic key exchange (on by
+  default, all plans): a scan about once a month learns the origin's preference
+  and Cloudflare then sends X25519MLKEM768 first, as it already does for the
+  application zone. Until then Traefik asks for it with a HelloRetryRequest, one
+  extra round trip per new origin connection. The deprecated
+  `origin_post_quantum_encryption` value stays at `supported`: `preferred` made
+  Cloudflare lead with the obsolete X25519Kyber768Draft00, which Go no longer
+  offers (seen live on 2026-12-06). The `pqh` compliance requirement is not set:
+  the origin already refuses classical groups, and it would also bind the zone's
+  Workers' outbound `fetch()` calls.
+- **SSH** on internet-facing control planes accepts only the installed OpenSSH's
+  hybrid key exchanges (mlkem768x25519-sha256, sntrup761x25519-sha512 and its
+  `@openssh.com` name); hardening stops on an OpenSSH that has none
+  ([host-baseline.sh](../../scripts/lib/host-baseline.sh)). Between nodes, on the
+  private network, OpenSSH 10 picks mlkem768x25519-sha256 by default.
+- **Certificates** stay classical for now. Browsers see Cloudflare's edge
+  certificate, and the CA/Browser Forum has not admitted ML-DSA to public TLS.
+  The Origin CA issues RSA and ECDSA only. Cloudflare does validate an ML-DSA
+  origin certificate from a private CA in a Custom Origin Trust Store, and Traefik
+  (Go 1.27) can serve one, but that store needs the paid Advanced Certificate
+  Manager on the zone (now on the Free plan) and replaces the zone's default
+  trusted CAs: an owner decision (TODO Needs Input). Origin certificates become
+  ECDSA P-256: the platform's for three years, replacing the RSA-2048 one, and
+  applications' for one year at their next renewal.
 - **The edge minimum stays TLS 1.2.** The clients left on it cannot do
   post-quantum key exchange either way; `CLOUDFLARE_MIN_TLS_VERSION=1.3` refuses
   them.
@@ -74,5 +86,5 @@ State on 2026-12-06:
 - Data at rest is encrypted with symmetric keys (K3s secrets, Vault, restic: AES-256)
   and is not affected.
 - Revisit if the lattice attack improves at ring degree 256 or NIST changes its
-  guidance (prefer ML-KEM-1024 hybrids), or when Cloudflare or browsers accept
-  ML-DSA or Merkle Tree certificates (reissue).
+  guidance (prefer ML-KEM-1024 hybrids), when the Origin CA issues ML-DSA, or when
+  browsers accept ML-DSA or Merkle Tree certificates (reissue).
