@@ -315,7 +315,7 @@ INPUTS = (
           when=cloudflare),
     *(Input(name, PUBLIC_ACCESS_SECTION, prompt, kind=kind, when=cloudflare) for name, prompt, kind in (
         ("CLOUDFLARE_PUBLISH_NODE_DNS", "Publish the node's unproxied administration record?", "bool"),
-        ("CLOUDFLARE_MIN_TLS_VERSION", "Minimum TLS version (for example 1.2)", "text"),
+        ("CLOUDFLARE_MIN_TLS_VERSION", "Minimum TLS version (1.3 by default)", "text"),
         ("CLOUDFLARE_ENABLE_HSTS", "Enable HSTS?", "bool"),
         ("CLOUDFLARE_HSTS_MAX_AGE", "HSTS max-age in seconds", "int"),
         ("CLOUDFLARE_ENABLE_DNSSEC", "Enable DNSSEC?", "bool"),

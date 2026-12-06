@@ -31,7 +31,9 @@ PUBLISH_NODE_DNS="${CLOUDFLARE_PUBLISH_NODE_DNS:-true}"
 INGRESS_NAMESPACE="${INGRESS_NAMESPACE:-infra}"
 INGRESS_SERVICE="${INGRESS_SERVICE:-traefik}"
 
-MIN_TLS_VERSION="${CLOUDFLARE_MIN_TLS_VERSION:-1.2}"
+# TLS 1.2 carries no post-quantum key exchange; its last clients were crawlers
+# and scanners (ADR 0038).
+MIN_TLS_VERSION="${CLOUDFLARE_MIN_TLS_VERSION:-1.3}"
 ENABLE_HSTS="${CLOUDFLARE_ENABLE_HSTS:-true}"
 HSTS_MAX_AGE="${CLOUDFLARE_HSTS_MAX_AGE:-$DEFAULT_CLOUDFLARE_HSTS_MAX_AGE}"
 ENABLE_DNSSEC="${CLOUDFLARE_ENABLE_DNSSEC:-true}"
@@ -96,7 +98,7 @@ Secret input:
 Optional environment variables:
   CLOUDFLARE_HOST_LABELS   Space-separated labels replacing the default list
   CLOUDFLARE_TLS_SECRET_NAME
-  CLOUDFLARE_MIN_TLS_VERSION       Default: 1.2
+  CLOUDFLARE_MIN_TLS_VERSION       Default: 1.3 (1.2 admits clients without post-quantum key exchange)
   CLOUDFLARE_ENABLE_HSTS           Default: true; configure-ingress.sh repeats HSTS at the origin
   CLOUDFLARE_HSTS_MAX_AGE          Seconds (default: config/platform.env)
   CLOUDFLARE_ENABLE_DNSSEC         Default: true

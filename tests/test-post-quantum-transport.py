@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Post-quantum transport (ADR 0038). Traefik accepts TLS 1.3 with hybrid
 post-quantum key exchange only, in both ingress profiles, and names only groups
-Traefik knows (an unknown name drops the TLS options). The configurator leaves
-origin key exchange to Cloudflare's automatic key exchange. Origin
+Traefik knows (an unknown name drops the TLS options). Cloudflare's edge refuses
+TLS 1.2 unless told otherwise, and origin key exchange is left to its automatic
+key exchange. Origin
 CA certificates are requested as ECDSA P-256, since the Origin CA issues no
 post-quantum certificate yet, and the trusted Origin CA bundle holds the ECC root
 that signs them beside the RSA one."""
@@ -36,6 +37,10 @@ class Traefik(unittest.TestCase):
 
 
 class Cloudflare(unittest.TestCase):
+    def test_the_edge_refuses_tls_12_by_default(self):
+        self.assertIn('MIN_TLS_VERSION="${CLOUDFLARE_MIN_TLS_VERSION:-1.3}"',
+                      (ROOT / "scripts/configure-cloudflare.sh").read_text())
+
     def test_the_deprecated_origin_key_share_setting_is_left_alone(self):
         # It would make Cloudflare lead with the obsolete Kyber draft, which
         # Traefik refuses; automatic key exchange learns X25519MLKEM768 instead.
