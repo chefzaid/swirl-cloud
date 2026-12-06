@@ -459,7 +459,11 @@ configured. It also contains a Vault Raft snapshot, logical PostgreSQL and
 MongoDB dumps and the Odoo filestore (application-data/odoo-filestore.tar.gz;
 restore it into /var/lib/odoo after the database) when those services were present; the
 sections below list what else it holds. Longhorn volume backups, once an off-node
-target is configured, hold the remaining PVC data. Restore with the same K3s minor version. Restore the
+target is configured, hold the remaining PVC data. Longhorn reads them through the
+volume backup gateway (longhorn-system/volume-backup-gateway), which decrypts them
+with the backup repository password: on a cluster rebuilt without this datastore,
+rerun scripts/configure-k3s-backups.sh with the same password before restoring
+volumes. Restore with the same K3s minor version. Restore the
 server token, encryption files, and K3s configuration (including config.yaml.d)
 before starting the restored server. Review node-specific private addresses,
 names, and join settings before reusing configuration on a replacement host.

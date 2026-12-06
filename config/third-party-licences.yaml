@@ -286,6 +286,18 @@ components:
       source of the whole service stack under SSPL (section 13).
     notes: 'MongoDB Community Server; licensing FAQ: https://mongodb.com/legal/licensing/server-side-public-license/faq.
       Decided by the owner on 2026-11-28, kept; MongoDB is never offered to customers as a service.'
+  - name: docker.io/rclone/rclone
+    licence: MIT
+    source: https://github.com/rclone/rclone
+    maintainer: rclone project (Nick Craig-Wood)
+    jurisdiction: United Kingdom
+    end_of_life: no-date
+    support_source: https://github.com/rclone/rclone/releases
+    customer_use: allowed
+    obligations: Keep the copyright and permission notice in copies.
+    notes: The volume backup gateway (ADR 0040, chosen 2026-12-06), an rclone crypt S3 endpoint that encrypts
+      Longhorn's volume backups before they leave the server; `serve s3` is marked experimental upstream, so each
+      update is tested with a backup and a restore before it ships.
   - name: docker.io/library/nginx
     licence: BSD-2-Clause
     source: https://github.com/nginx/nginx

@@ -29,7 +29,7 @@ Swirl Cloud runs on your servers, under your domain, from standard open-source c
 | Business | Odoo | Its database dump and filestore |
 | Dashboards and evidence | Grafana, Elasticsearch | Dashboard JSON, Elasticsearch snapshots |
 | Backups | restic | An encrypted repository of archives, dumps and server snapshots that the open-source restic tool reads anywhere |
-| Volume backups | Longhorn | Longhorn's own backup format; stored encrypted only for `longhorn-encrypted` volumes |
+| Volume backups | Longhorn | Longhorn's own backup format, inside an rclone crypt folder that rclone opens with your backup password |
 | Edge | Cloudflare, Traefik | Your DNS zone stays in your Cloudflare account |
 
 ## Path 1: run it without Swirl

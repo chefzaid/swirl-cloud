@@ -3,7 +3,9 @@
 # systemctl, kubectl and k3s: local backups install the runners and timers at
 # the chosen time and leave the off-node verification off; off-node settings
 # are refused when unsafe; S3 and NFS write a root-only backup.env and point
-# Longhorn at the same storage, with the excluded caches labelled; no secret
+# Longhorn at the encrypting gateway in front of the same storage (the storage's
+# keys and the repository password only in the gateway's Secret, Longhorn with
+# the gateway's own key), with the excluded caches labelled; no secret
 # appears in any command's arguments; an incomplete first archive (exit 3) is a
 # warning, any other failure stops the run; an unreachable target fails.
 set -euo pipefail
@@ -112,8 +114,24 @@ repository="$(source "$env_file"; printf '%s' "$RESTIC_REPOSITORY")"
 [[ ! -e "$STATE/pwned" ]] || fail 'Sourcing backup.env ran a command from the endpoint'
 [[ "$repository" == "s3:$crafted/backups/restic" ]] || fail "The endpoint did not read back as text: $repository"
 run "${s3[@]}" || fail "An S3 setup fails: $(cat "$STATE/out")"
-calls | grep -q '"backupTargetURL":"s3://backups@eu-west/longhorn"' || fail 'Longhorn does not back up to the bucket'
-grep -q "\"AWS_SECRET_ACCESS_KEY\": \"$SECRET_KEY\"" "$STATE/applied" || fail 'The Longhorn credential Secret lacks the key'
+calls | grep -q '"backupTargetURL":"s3://volumes@us-east-1/","credentialSecret":"swirl-cloud-volume-backup"' || \
+  fail 'Longhorn does not back up through the gateway'
+gateway="$(jq -c 'select(.kind == "Secret" and .metadata.name == "volume-backup-gateway") | .stringData' "$STATE/applied")"
+[[ "$(jq -r .RCLONE_CONFIG_STORAGE_SECRET_ACCESS_KEY <<< "$gateway")" == "$SECRET_KEY" && \
+   "$(jq -r .CRYPT_PASSWORD <<< "$gateway")" == "$PASSWORD" ]] || fail 'The gateway lacks the storage key or the repository password'
+longhorn="$(jq -c 'select(.kind == "Secret" and .metadata.name == "swirl-cloud-volume-backup") | .stringData' "$STATE/applied")"
+[[ "$(jq -r .AWS_ENDPOINTS <<< "$longhorn")" == http://volume-backup-gateway.longhorn-system.svc.cluster.local:8080 && \
+   "$(jq -r .AWS_SECRET_ACCESS_KEY <<< "$longhorn")" == "$(jq -r .S3_SECRET_KEY <<< "$gateway")" ]] || \
+  fail 'Longhorn does not use the gateway with its own key'
+if grep -Fq -e "$PASSWORD" -e "$SECRET_KEY" <<< "$longhorn"; then fail 'Longhorn holds a storage secret'; fi
+deployment="$(jq -c 'select(.kind == "List") | .items[] | select(.kind == "Deployment")' "$STATE/applied")"
+jq -e '.spec.template.spec.containers[0] | (.image | test("^docker.io/rclone/rclone:[0-9.]+@sha256:[0-9a-f]{64}$"))
+  and .securityContext.readOnlyRootFilesystem and (.securityContext.capabilities.drop == ["ALL"])
+  and any(.env[]; .name == "RCLONE_CONFIG_SECURE_REMOTE" and .value == "storage:backups/volume-backups")' <<< "$deployment" >/dev/null || \
+  fail "The gateway is not pinned, hardened or pointed at the bucket: $deployment"
+jq -e 'select(.kind == "List") | .items[] | select(.kind == "NetworkPolicy") | .spec.ingress == [{"from":[{"podSelector":{}}],"ports":[{"protocol":"TCP","port":8080}]}]' \
+  "$STATE/applied" >/dev/null || fail 'The gateway admits more than Longhorn'
+calls | grep -q 'kubectl delete secret swirl-cloud-longhorn-backup -n longhorn-system --ignore-not-found' || fail "Longhorn's direct storage key is kept"
 grep -q '"cron": "15 3 \* \* \*"' "$STATE/applied" || fail 'No daily Longhorn backup job'
 calls | grep -q 'kubectl label volumes.longhorn.io pvc-cache -n longhorn-system --overwrite recurring-job-group.longhorn.io/swirl-cloud=enabled recurring-job-group.longhorn.io/default-' || \
   fail 'An excluded cache keeps the daily backup'
@@ -124,14 +142,18 @@ calls | grep -q 'kubectl label volumes.longhorn.io pvc-cache -n longhorn-system 
 run "${s3[@]}" BACKUP_STORAGE=nfs BACKUP_NFS_EXPORT=nas.example.com:/export/backup || fail "An NFS setup fails: $(cat "$STATE/out")"
 grep -Fqx 'BACKUP_NFS_EXPORT=nas.example.com:/export/backup' "$FAKE/etc/swirl-cloud/backup.env" || fail 'The export is not recorded'
 ! grep -q RESTIC_REPOSITORY "$FAKE/etc/swirl-cloud/backup.env" || fail 'NFS records a fixed repository'
-calls | grep -q 'nfs://nas.example.com:/export/backup?nfsOptions=vers=3,nolock,soft' || fail 'Longhorn does not use the soft NFS target'
+jq -e 'select(.kind == "List") | .items[] | select(.kind == "PersistentVolume") | .spec.nfs == {"server":"nas.example.com","path":"/export/backup"}
+  and (.spec.mountOptions | index("soft") and index("vers=3"))' "$STATE/applied" >/dev/null || fail 'The gateway does not soft-mount the export'
+jq -e 'select(.kind == "List") | .items[] | select(.kind == "Deployment") | .spec.template.spec.containers[0].env[]
+  | select(.name == "RCLONE_CONFIG_SECURE_REMOTE") | .value == "/backup/swirl-cloud/volume-backups"' "$STATE/applied" >/dev/null || \
+  fail 'The encrypted volume backups are not beside the restic repository'
 
 # Longhorn not installed yet: settings written, volume backups left for the rerun.
 run "${s3[@]}" LONGHORN=no || fail 'A setup before Longhorn fails'
 grep -q 'Rerun this script after Longhorn is installed' "$STATE/out" || fail 'No rerun hint before Longhorn'
 # A target Longhorn cannot reach fails the run.
 if run "${s3[@]}" TARGET_AVAILABLE=false; then fail 'An unreachable backup target is accepted'; fi
-grep -q 'cannot reach backup target s3://backups@eu-west/longhorn' "$STATE/out" || fail "No message for an unreachable target: $(cat "$STATE/out")"
+grep -q 'cannot reach backup target s3://volumes@us-east-1/' "$STATE/out" || fail "No message for an unreachable target: $(cat "$STATE/out")"
 
 # The first archive: incomplete (exit 3) warns, any other failure stops.
 run BACKUP_EXIT=3 || fail 'An incomplete first archive stops the setup'

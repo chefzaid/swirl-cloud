@@ -37,7 +37,7 @@ On a single server, the platform stops until you rebuild it on a new server from
 
 ### Where is our data stored?
 
-On your servers: Longhorn keeps volumes on their disks, and the nightly archive is written there first. With off-site backups, archives and volume backups also go to the S3-compatible or NFS storage you choose. The archives are encrypted by restic before they leave the server; volume backups are encrypted only for volumes that use the `longhorn-encrypted` storage class, so request it for personal data. For internet-facing installations, Cloudflare sees public web traffic decrypted at its edge. See [Security and compliance](../operations/security.md).
+On your servers: Longhorn keeps volumes on their disks, and the nightly archive is written there first. With off-site backups, archives and volume backups also go to the S3-compatible or NFS storage you choose. Both are encrypted before they leave the server: the archives by restic, the volume backups by the platform's encrypting backup gateway, with your backup password. For internet-facing installations, Cloudflare sees public web traffic decrypted at its edge. See [Security and compliance](../operations/security.md).
 
 ### How much data could we lose?
 

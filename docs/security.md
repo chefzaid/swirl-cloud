@@ -526,7 +526,8 @@ returned server, a stolen chassis. What is encrypted at rest today:
 | --- | --- |
 | Kubernetes Secrets in the K3s datastore | Yes, K3s secrets encryption |
 | Volumes with StorageClass `longhorn-encrypted` ([above](#encrypted-volumes)) | Yes, LUKS2 per volume |
-| Off-node archives and volume backups | Yes, restic encrypts before upload |
+| Off-node archives and host files | Yes, restic encrypts before upload |
+| Off-node volume backups | Yes, since 2026-12-06: Longhorn writes them through the volume backup gateway, which encrypts every object with a key from the backup repository password ([backups](operations.md#backups-and-recovery), ADR 0040). Before that they were stored unencrypted. |
 | Vault's storage | Yes, Vault's own barrier encryption; its unseal key sits on the same host unless the [recovery kit](#recovery-kit) holds it |
 | Everything else on the host: the K3s datastore itself, other Longhorn volumes (databases, GitLab), local archives in `/var/backups/swirl-cloud`, images and logs | No |
 

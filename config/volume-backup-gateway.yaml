@@ -1,0 +1,3 @@
+# Image of the volume backup gateway (scripts/lib/volume-backup-gateway.sh, ADR
+# 0040). Kept here so the release's software bill of materials lists it.
+image: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466

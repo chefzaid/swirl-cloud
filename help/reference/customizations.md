@@ -66,7 +66,7 @@ Every connection the platform controls uses a hybrid post-quantum key exchange a
 ## Longhorn
 
 - **Encrypted storage class `longhorn-encrypted` (LUKS2), key held in Vault:** replicas, snapshots and backups of personal data hold only ciphertext.
-- **Daily volume backups to your off-site storage when configured, 14 kept, caches excluded:** every volume can be restored after losing a server.
+- **Daily volume backups to your off-site storage when configured, 14 kept, caches excluded, encrypted by a gateway before they leave the server:** every volume can be restored after losing a server, and the storage provider reads nothing; Longhorn alone would encrypt only the backups of encrypted volumes.
 - **Each Longhorn instance manager reserves 5 % of a server's CPU instead of Longhorn's default 12 %:** its measured use is far lower, so the rest goes to workloads.
 - **Interface reachable only through Traefik and single sign-on:** Longhorn's API has no sign-in of its own.
 

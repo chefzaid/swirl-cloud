@@ -100,7 +100,7 @@ Note the host, TLS mode, port, username and password or API key. Optionally choo
 
 ## Prepare off-site backup storage
 
-The platform writes a recovery archive every night on the server. To survive the loss of the server, add an encrypted off-site copy. Archives are encrypted with restic before they leave the server, and volume backups go to the same storage. Choose one:
+The platform writes a recovery archive every night on the server. To survive the loss of the server, add an encrypted off-site copy. Archives are encrypted with restic before they leave the server, and volume backups through an encrypting gateway, both with the backup password you choose. Choose one:
 
 - **S3-compatible object storage:** an HTTPS endpoint, a region, a private bucket, an access key ID and a secret access key.
 - **NFS version 3 export:** given as `host:/path`, for example a hosting provider's backup storage. The provider's access list must allow your server's address.

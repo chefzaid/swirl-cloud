@@ -536,12 +536,27 @@ export (`BACKUP_STORAGE=nfs`, such as OVHcloud's Backup Storage). restic encrypt
 the archives and host files before they leave the server, in one repository: in
 the bucket, or in `BACKUP_NFS_PATH/restic` on the export, which each backup and
 check mounts only while it runs, in its unit's own mount namespace (`nolock`,
-soft, so an unreachable export fails the run instead of hanging it). Longhorn
-backs the volumes up to the same storage through its `default` BackupTarget: the
-bucket, or the export's `backupstore/`. Credentials are root-only in
-`/etc/swirl-cloud/backup.env` and, for S3, the Longhorn credential Secret; an NFS
-export admits the server by address. Keep the repository password off the
-server: without it nothing restores. `BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH`
+soft, so an unreachable export fails the run instead of hanging it).
+
+Longhorn backs the volumes up to the same storage, encrypted
+([ADR 0040](adr/0040-encrypted-volume-backups.md)). It encrypts a backup only when
+its volume is encrypted, so its `default` BackupTarget is
+`s3://volumes@us-east-1/` on the volume backup gateway
+(`longhorn-system/volume-backup-gateway`, [volume-backup-gateway.sh](../scripts/lib/volume-backup-gateway.sh)):
+rclone serving S3 over an rclone crypt folder, `volume-backups/` in the bucket or
+in `BACKUP_NFS_PATH` on the export (a soft-mounted PersistentVolume), next to
+restic's. Every object, names included, is encrypted (XSalsa20-Poly1305) with a
+key derived from the backup repository password, rclone's second password being
+the fixed `swirl-cloud-volume-backups`. Longhorn holds only the gateway's own key
+(`swirl-cloud-volume-backup`); the storage's keys and the password stay in the
+gateway's Secret. Restoring a volume works as before, through the gateway: on a
+cluster rebuilt without its datastore, rerun `configure-k3s-backups.sh` with the
+same password first. Without the gateway, `rclone` with a crypt remote over the
+folder (password and that second password) reads the backups directly.
+
+Credentials are root-only in `/etc/swirl-cloud/backup.env` and the gateway's
+Secret; an NFS export admits the server by address. Keep the repository
+password off the server: without it nothing restores, archives or volumes. `BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH`
 (16 by default, 12 at least) lowers its floor as an accepted risk.
 
 OVHcloud's Backup Storage also offers FTP, but restic through rclone's FTP backend
@@ -552,7 +567,9 @@ transfer, while over NFS it read back in 78 s and a prune took 10 s.
 Since 2026-11-16, `swirl-node-01` backs up to its OVHcloud Backup Storage
 (500 GB, NFS export of `ftpback-rbx3-431`): the archive, the host files and every
 volume but the two caches daily from 06:00 Europe/Paris (Longhorn at 05:00 UTC),
-with no archive kept on the server.
+with no archive kept on the server. Until 2026-12-06 its volume backups went to
+the export's `backupstore/` unencrypted; since then they go through the gateway,
+and the unencrypted ones were deleted once every volume had an encrypted backup.
 
 `swirl-cloud-k3s-backup-verify.timer` runs
 [verify-k3s-backup.sh](../scripts/verify-k3s-backup.sh) on Wednesdays at

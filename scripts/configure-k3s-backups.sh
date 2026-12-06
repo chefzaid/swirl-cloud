@@ -3,10 +3,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/volume-backup-gateway.sh
+source "$SCRIPT_DIR/lib/volume-backup-gateway.sh"
 CONFIGURE_OFFSITE_BACKUPS="${CONFIGURE_OFFSITE_BACKUPS:-false}"
-# s3: object storage; restic stores archives and host files, Longhorn the volumes.
+# s3: object storage; restic stores archives and host files, Longhorn the volumes,
+# both encrypted (Longhorn through the volume backup gateway).
 # nfs: an NFS version 3 export (OVHcloud Backup Storage, for one), mounted only
-# while restic runs; Longhorn backs the volumes up to the same export.
+# while restic runs; the gateway writes the volume backups to the same export.
 BACKUP_STORAGE="${BACKUP_STORAGE:-s3}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-}"
 BACKUP_S3_BUCKET="${BACKUP_S3_BUCKET:-}"
@@ -14,7 +17,8 @@ BACKUP_S3_REGION="${BACKUP_S3_REGION:-}"
 BACKUP_S3_ACCESS_KEY="${BACKUP_S3_ACCESS_KEY:-}"
 BACKUP_S3_SECRET_KEY="${BACKUP_S3_SECRET_KEY:-}"
 BACKUP_NFS_EXPORT="${BACKUP_NFS_EXPORT:-}"
-# Folder of the restic repository on the export; Longhorn writes backupstore/.
+# Folder on the export for the restic repository (restic/) and the encrypted
+# volume backups (volume-backups/); Longhorn wrote backupstore/ before the gateway.
 BACKUP_NFS_PATH="${BACKUP_NFS_PATH:-swirl-cloud}"
 BACKUP_REPOSITORY_PASSWORD="${BACKUP_REPOSITORY_PASSWORD:-}"
 # Lowering it below 16 is an accepted risk: whoever holds the repository can
@@ -155,21 +159,11 @@ fi
 if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]] && \
    kubectl get namespace longhorn-system >/dev/null 2>&1 && \
    kubectl get backuptargets.longhorn.io default -n longhorn-system >/dev/null 2>&1; then
-  if [[ "$BACKUP_STORAGE" == s3 ]]; then
-    # The keys reach jq through its environment, never its arguments, which
-    # every user of the server can read in the process list.
-    export BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY
-    jq -n --arg endpoint "$BACKUP_S3_ENDPOINT" \
-      '{apiVersion:"v1",kind:"Secret",metadata:{name:"swirl-cloud-longhorn-backup",namespace:"longhorn-system"},type:"Opaque",stringData:{AWS_ACCESS_KEY_ID:$ENV.BACKUP_S3_ACCESS_KEY,AWS_SECRET_ACCESS_KEY:$ENV.BACKUP_S3_SECRET_KEY,AWS_ENDPOINTS:$endpoint,VIRTUAL_HOSTED_STYLE:"false"}}' \
-      | kubectl apply -f - >/dev/null
-    backup_target="s3://$BACKUP_S3_BUCKET@$BACKUP_S3_REGION/longhorn"
-    credential_secret=swirl-cloud-longhorn-backup
-  else
-    # Version 3 without locking, as such exports offer; a soft mount fails a
-    # backup instead of hanging Longhorn while the storage is unreachable.
-    backup_target="nfs://$BACKUP_NFS_EXPORT?nfsOptions=vers=3,nolock,soft,timeo=600,retrans=5"
-    credential_secret=""
-  fi
+  # Longhorn encrypts only the backups of encrypted volumes, so every volume
+  # backup goes through the encrypting gateway (scripts/lib/volume-backup-gateway.sh).
+  apply_volume_backup_gateway
+  backup_target="$VOLUME_BACKUP_TARGET"
+  credential_secret="$VOLUME_BACKUP_CREDENTIAL"
   # The pinned Longhorn release configures backups only through the default
   # BackupTarget resource.
   kubectl patch backuptargets.longhorn.io default -n longhorn-system --type=merge \
@@ -184,9 +178,11 @@ if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]] && \
     sleep 10
   done
   if [[ "$backup_target_available" != true ]]; then
-    echo "Longhorn cannot reach backup target ${backup_target%%\?*}; check the storage, its access list and credentials." >&2
+    echo "Longhorn cannot reach backup target ${backup_target%%\?*} (the volume backup gateway); check the gateway's log, the storage, its access list and credentials." >&2
     exit 1
   fi
+  # Longhorn's direct S3 credential from before the gateway.
+  kubectl delete secret swirl-cloud-longhorn-backup -n longhorn-system --ignore-not-found >/dev/null
   # The default group holds every volume without another recurring-job label,
   # new ones included.
   jq -n --arg cron "$LONGHORN_BACKUP_CRON" '{apiVersion:"longhorn.io/v1beta2",kind:"RecurringJob",

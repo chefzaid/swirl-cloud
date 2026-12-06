@@ -37,7 +37,7 @@ Clients need OpenSSH 8.5 or PuTTY 0.78 or later. `SSH_CLASSICAL_KEX_FALLBACK=tru
 | Kubernetes Secrets in the cluster datastore | Yes, secrets encryption |
 | Volumes with the `longhorn-encrypted` storage class | Yes, LUKS2 per volume, including replicas, snapshots and backups |
 | Off-site archives and host snapshots | Yes, restic encrypts before upload |
-| Off-site volume backups | No, except `longhorn-encrypted` volumes |
+| Off-site volume backups | Yes, through the volume backup gateway (rclone crypt), with a key from the backup password |
 | Vault's storage | Yes, Vault's barrier encryption |
 | Everything else on the server: other volumes (databases, GitLab), local archives, images, logs | No |
 

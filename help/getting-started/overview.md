@@ -74,7 +74,7 @@ Git is the source of truth. Argo CD continuously applies what is in the Git repo
 
 - **Your servers.** The platform runs on servers in your name, rented from any provider or on your own premises. One server is enough to start; you can add servers and turn on high availability later.
 - **Your domain.** Every address uses your domain, and the DNS zone stays in your Cloudflare account.
-- **Your data.** Databases, files, code and logs stay on your servers. Off-site backups go to storage you choose. Recovery archives are encrypted before they leave the server; volume backups are copied to the same storage without that encryption.
+- **Your data.** Databases, files, code and logs stay on your servers. Off-site backups go to storage you choose. Recovery archives and volume backups are encrypted before they leave the server, with the backup password you choose.
 - **Your keys.** Vault keys and backup passwords are exported in an encrypted recovery kit that you keep. When Swirl installs the platform for you, every key is handed over and Swirl keeps no copy, unless a managed-service contract says otherwise.
 - **Your independence.** Nothing in the running platform calls home to Swirl, and vendor usage reports are switched off in GitLab, Grafana, Kibana, SonarQube, Portainer, Longhorn, Traefik and Odoo. A documented exit plan explains how to keep running without Swirl or move your data elsewhere.
 
