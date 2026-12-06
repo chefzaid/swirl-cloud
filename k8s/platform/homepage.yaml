@@ -173,6 +173,14 @@ data:
             description: ERP and CRM application
             namespace: corp
             podSelector: app=odoo
+        - Resend:
+            icon: mdi-email-arrow-right-outline
+            href: https://resend.com/emails
+            description: Outgoing email from the platform and production applications
+        - Cloudflare Email Routing:
+            icon: mdi-email-arrow-left-outline
+            href: https://dash.cloudflare.com/?to=/:account/email-service/routing
+            description: Incoming email, forwarded to existing mailboxes
 
     - DevOps & Delivery:
         - GitLab:

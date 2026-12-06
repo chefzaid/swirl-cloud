@@ -237,7 +237,9 @@ Write these decisions before implementing:
 - migration of version-1 applications to the environment contract
 - installer secret resolution (Vault references) and the web front end
 - mixed vRack/Tailscale transport and API-only (`--disable-etcd`) control planes
-- directory and mail provider: Microsoft 365 versus self-hosted LDAP and mail
+- directory and mail provider, once an LDAP need is warranted: Microsoft 365 and
+  Exchange versus self-hosted LDAP and mailcow, replacing Resend and Cloudflare
+  Email Routing ([current providers](guides/platform-mail.md#current-providers))
 - password manager: Bitwarden versus Vaultwarden
 - virtualization layer: Apache CloudStack versus KubeVirt
 - S3 object storage for backups and GitLab: MinIO versus alternatives

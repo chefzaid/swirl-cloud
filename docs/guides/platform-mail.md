@@ -14,6 +14,18 @@ submission server or a transactional email service. It is off until configured
 Grafana has no mail server: users sign in through Keycloak and alerts go through
 Alertmanager.
 
+## Current providers
+
+This installation sends through [Resend](https://resend.com) and hosts no
+mailbox. Cloudflare Email Routing receives the domain's incoming mail and
+forwards it to existing mailboxes; `chat@` goes to the
+[website chat Email Worker](odoo-website.md) instead. Both have a tile in
+Homepage's Corporate group, for administrators.
+
+Both are to be replaced with Exchange or mailcow once an LDAP need is warranted:
+the mail service is chosen together with the directory
+([proposed ADRs](../architecture.md#proposed-adrs-for-roadmap-work)).
+
 ## Choose a relay
 
 The relay needs a login, TLS (implicit TLS, usually port 465, or STARTTLS, usually
