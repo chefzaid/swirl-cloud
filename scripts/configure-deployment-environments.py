@@ -174,6 +174,11 @@ def namespace_foundation(context):
                 {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                          "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
                  "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]},
+                # Uploaded files go to ClamAV before the application keeps them
+                # (application onboarding, malware scanning).
+                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                         "podSelector": {"matchLabels": {"app": "clamav"}}}],
+                 "ports": [{"protocol": "TCP", "port": 3310}]},
                 {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                     "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}],
                  "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},

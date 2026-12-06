@@ -105,8 +105,10 @@ export K3S_CONTROL_PLANE_SSH_USER=admin K3S_WORKER_SSH_USER=admin
 
 Every address in `K3S_NODE_NETWORK_CIDR` can reach the K3s API, etcd, kubelet
 and Longhorn ports: prefer a dedicated node VLAN or a narrow range without
-personal or IoT devices. Private nodes accept SSH only from control planes
-(`ssh -J admin@192.168.10.10 admin@192.168.10.20`).
+personal or IoT devices. Private nodes accept SSH only from control planes:
+sign in to a control plane, then `ssh admin@192.168.10.20` from there. An
+internet-facing control plane forwards nothing (`DisableForwarding yes`), so
+`ssh -J` and `ssh -L` through it fail.
 
 vRack and LAN traffic never uses a public default route; that interface is
 accepted only with an RFC1918 source. For internet exposure behind NAT, see
@@ -223,9 +225,10 @@ trusted device over a private channel:
 ./scripts/configure-k3s-api-endpoint.sh --kubeconfig ~/cluster-admin.yaml
 ```
 
-The VIP is reachable only inside the node network. From elsewhere, use
-`ssh -L 6443:10.40.0.5:6443 admin@<control plane>` and server
-`https://127.0.0.1:6443` (covered by every certificate). Tailscale clients
+The VIP is reachable only inside the node network. From elsewhere, run
+`kubectl` on a control plane (its kubeconfig already targets the endpoint), or
+join the node network (Tailscale); an internet-facing control plane forwards no
+port, so an `ssh -L` tunnel through it fails. Tailscale clients
 older than 1.94 need `tailscale set --accept-routes`.
 
 `./scripts/configure-k3s-api-endpoint.sh --verify` checks it from a control

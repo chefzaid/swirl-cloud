@@ -21,8 +21,8 @@ recorded (TODO §42).
 | Monthly | Read the Platform Report | [Monthly report](platform-reports.md#monthly-report) |
 | Monthly | Build the evidence pack and review controls that fail or lack evidence | [Reports and evidence packs](compliance-evidence.md#reports-and-evidence-packs) |
 | Quarterly | Access review: confirm or revoke every person's roles | [Access reviews](compliance-evidence.md#access-reviews) |
-| Quarterly | Export and verify the recovery kit again | [Operator recovery checklist](../operations.md#operator-recovery-checklist) |
-| Yearly | Restore drill on a disposable host, with measured times | [Restore after losing the host](../operations.md#restore-after-losing-the-host) |
+| Every six months | Restore drill on a disposable host, with measured times | [Restore after losing the host](../operations.md#restore-after-losing-the-host) |
+| Yearly | Export and verify the recovery kit again | [Operator recovery checklist](../operations.md#operator-recovery-checklist) |
 
 ## Updates
 
