@@ -24,6 +24,8 @@ Administrators can post a notice about a service, for example before maintenance
 
 Every service signs in through [Keycloak](https://www.keycloak.org/documentation), so a person has one username and password for the whole platform.
 
+<img src="../diagrams/request-path.svg" alt="A browser request goes through Cloudflare, the server firewall, which admits only Cloudflare, and Traefik, to the service, which opens only for members of its access group. Keycloak signs people in, directly or through OAuth2 Proxy, and Cloudflare Access asks Keycloak first for administration hosts.">
+
 | How the service signs in | Services |
 | --- | --- |
 | Directly with Keycloak (OpenID Connect) | GitLab, Grafana, Argo CD, Vault, Kafka UI, Portainer, Odoo |

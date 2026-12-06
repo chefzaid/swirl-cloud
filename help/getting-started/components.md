@@ -1,7 +1,7 @@
 ---
 title: The components and what each does
 description: Every component of the standard Swirl Cloud stack, what it does in the platform, where people reach it and where to find its vendor documentation.
-order: 2
+order: 3
 updated: 2026-12-06
 ---
 

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" width="760" height="430" font-family="DM Sans, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title>What Swirl Cloud backs up, and where</title>
+<style>
+.dg-bg{fill:#ffffff}
+.dg-box{fill:#ffffff;stroke:#c7c5ca}
+.dg-accent{fill:#f3edf9;stroke:#6a33a6}
+.dg-zone{fill:#f7f6f9;stroke:#c7c5ca}
+.dg-text{fill:#1a181f}
+.dg-muted{fill:#4f4c54}
+.dg-label{fill:#5e2b93}
+.dg-line{fill:none;stroke:#6d6a73}
+.dg-head{fill:#6d6a73}
+.dg-flow{fill:none;stroke:#6a33a6}
+.dg-flow-head{fill:#6a33a6}
+</style>
+<rect class="dg-bg" width="760" height="430"/>
+<rect class="dg-zone" x="16" y="16" width="440" height="330" rx="12" stroke-dasharray="5 4"/>
+<text class="dg-label" x="32" y="38" font-size="11" font-weight="700" letter-spacing="1.2">ON YOUR SERVERS</text>
+<rect class="dg-box" x="36" y="48" width="400" height="92" rx="8"/>
+<text class="dg-text" x="236" y="74" font-size="14" font-weight="600" text-anchor="middle">Nightly recovery archive</text>
+<text class="dg-muted" x="236" y="93" font-size="12" text-anchor="middle">Cluster state and keys, Vault snapshot, PostgreSQL,</text>
+<text class="dg-muted" x="236" y="109" font-size="12" text-anchor="middle">MongoDB, Odoo files, GitLab, application files</text>
+<text class="dg-muted" x="236" y="125" font-size="12" text-anchor="middle">By default, the newest 7 also stay on the server</text>
+<rect class="dg-box" x="36" y="154" width="400" height="44" rx="8"/>
+<text class="dg-text" x="236" y="172" font-size="13" font-weight="600" text-anchor="middle">PostgreSQL dumps</text>
+<text class="dg-muted" x="236" y="191" font-size="12" text-anchor="middle">Every six hours</text>
+<rect class="dg-box" x="36" y="212" width="400" height="44" rx="8"/>
+<text class="dg-text" x="236" y="230" font-size="13" font-weight="600" text-anchor="middle">Host snapshot</text>
+<text class="dg-muted" x="236" y="249" font-size="12" text-anchor="middle">/etc, /root, /home and server state, after the archive</text>
+<rect class="dg-box" x="36" y="270" width="400" height="56" rx="8"/>
+<text class="dg-text" x="236" y="294" font-size="13" font-weight="600" text-anchor="middle">Daily volume backups</text>
+<text class="dg-muted" x="236" y="313" font-size="12" text-anchor="middle">Every Longhorn volume, through the encrypting gateway</text>
+<polyline class="dg-flow" points="436,94 466,94 466,150 540,150" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M540 150 L531 145 L531 155 Z"/>
+<polyline class="dg-flow" points="436,176 466,176 466,150" stroke-width="1.5"/>
+<polyline class="dg-flow" points="436,234 466,234 466,176" stroke-width="1.5"/>
+<polyline class="dg-flow" points="436,298 540,298" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M540 298 L531 293 L531 303 Z"/>
+<text class="dg-muted" x="474" y="140" font-size="12" text-anchor="start">restic</text>
+<text class="dg-muted" x="462" y="288" font-size="12" text-anchor="start">rclone crypt</text>
+<rect class="dg-accent" x="540" y="100" width="204" height="240" rx="8"/>
+<text class="dg-text" x="642" y="144" font-size="14" font-weight="600" text-anchor="middle">Off-site storage</text>
+<text class="dg-muted" x="642" y="163" font-size="12" text-anchor="middle">Optional: S3 bucket</text>
+<text class="dg-muted" x="642" y="179" font-size="12" text-anchor="middle">or NFS export</text>
+<text class="dg-muted" x="642" y="195" font-size="12" text-anchor="middle"></text>
+<text class="dg-muted" x="642" y="211" font-size="12" text-anchor="middle">Encrypted before it leaves</text>
+<text class="dg-muted" x="642" y="227" font-size="12" text-anchor="middle">the server (AES-256)</text>
+<text class="dg-muted" x="642" y="243" font-size="12" text-anchor="middle"></text>
+<text class="dg-muted" x="642" y="259" font-size="12" text-anchor="middle">Archives: 7 daily, 5 weekly,</text>
+<text class="dg-muted" x="642" y="275" font-size="12" text-anchor="middle">12 monthly, 11 yearly</text>
+<text class="dg-muted" x="642" y="291" font-size="12" text-anchor="middle"></text>
+<text class="dg-muted" x="642" y="307" font-size="12" text-anchor="middle">Weekly read-back check</text>
+<rect class="dg-box" x="16" y="362" width="728" height="56" rx="8"/>
+<text class="dg-text" x="380" y="386" font-size="14" font-weight="600" text-anchor="middle">Recovery kit, kept off the server by a person</text>
+<text class="dg-muted" x="380" y="405" font-size="12" text-anchor="middle">Vault unseal key and root token, server token and backup password, encrypted with your passphrase</text>
+</svg>

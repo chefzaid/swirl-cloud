@@ -38,37 +38,11 @@ The installer, the portal and the sign-in pages work in English and French.
 
 ## How it fits together
 
-```text
-Browser or CLI
-   │
-Cloudflare: DNS, TLS, web application firewall, Access sign-in gate
-   │
-Traefik ingress on your servers
-   │
-   ├── infra: shared platform services (GitLab, Argo CD, Keycloak, Vault, data, monitoring)
-   ├── corp:  Odoo and other company applications
-   └── apps:  your applications, in int, uat and prod environments
-```
+<img src="../diagrams/platform.svg" alt="People reach Cloudflare, then the Traefik ingress on your servers, which routes to platform services, company services and your applications; Keycloak signs people in. Below them sit the data services, Vault, Longhorn storage and the servers, with encrypted backups going to optional off-site storage.">
 
-### The edge
+Public traffic reaches your servers through Cloudflare, Traefik routes each host name to its service, and Keycloak signs every person in once for all services. Kubernetes runs the shared platform services, company services such as Odoo and your applications in separate namespaces, with their data on Longhorn volumes and their credentials in Vault. Git is the source of truth: Argo CD applies it to the cluster continuously.
 
-Public traffic reaches your servers only through Cloudflare. Cloudflare publishes your DNS records, terminates TLS, filters attacks and asks for a sign-in before anyone reaches an administration tool such as Grafana or Argo CD. Your servers' firewall accepts web traffic from Cloudflare networks only. If the platform is used only inside your network, you can install it without Cloudflare.
-
-### Ingress and sign-in
-
-Traefik, the ingress controller, routes each host name (such as `grafana.example.com`) to its service. Services that support it sign in directly with Keycloak; the others sit behind a sign-in proxy. A new account opens nothing until an administrator adds it to the access group of a service.
-
-### Platform services
-
-Kubernetes runs the shared services in one namespace, company applications in another and your applications in their own. Longhorn stores their data on your servers' disks. Vault is the single place for credentials, and External Secrets copies each credential into the namespace that needs it.
-
-### Application environments
-
-Your applications run in three environments: `int` (integration), `uat` (user acceptance) and `prod` (production). By default they are separate namespaces on the same cluster, each with its own Vault store, network rules and database logins. An environment can also get its own separate application cluster. GitLab, Argo CD, Vault, the registry, Keycloak and the data services stay shared.
-
-### GitOps
-
-Git is the source of truth. Argo CD continuously applies what is in the Git repository to the cluster and reverts manual changes, so every change is a commit you can review and undo. Each application repository owns its own manifests, pipelines and deployments; the platform owns the cluster, the shared services and their host names.
+[Architecture, in five diagrams](architecture.md) follows a request, a release, a backup and a new server through the platform.
 
 ## What stays yours
 
@@ -80,6 +54,7 @@ Git is the source of truth. Argo CD continuously applies what is in the Git repo
 
 ## Learn more
 
+- [Architecture, in five diagrams](architecture.md)
 - [The components and what each does](components.md)
 - [Servers, network, domain and accounts you need](requirements.md)
 - [Run the installer](../installation/install.md)

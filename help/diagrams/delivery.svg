@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" font-family="DM Sans, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title>From commit to production</title>
+<style>
+.dg-bg{fill:#ffffff}
+.dg-box{fill:#ffffff;stroke:#c7c5ca}
+.dg-accent{fill:#f3edf9;stroke:#6a33a6}
+.dg-zone{fill:#f7f6f9;stroke:#c7c5ca}
+.dg-text{fill:#1a181f}
+.dg-muted{fill:#4f4c54}
+.dg-label{fill:#5e2b93}
+.dg-line{fill:none;stroke:#6d6a73}
+.dg-head{fill:#6d6a73}
+.dg-flow{fill:none;stroke:#6a33a6}
+.dg-flow-head{fill:#6a33a6}
+</style>
+<rect class="dg-bg" width="760" height="300"/>
+<rect class="dg-box" x="18" y="64" width="132" height="84" rx="8"/>
+<text class="dg-text" x="84" y="94" font-size="14" font-weight="600" text-anchor="middle">Commit</text>
+<text class="dg-muted" x="84" y="113" font-size="12" text-anchor="middle">pushed to</text>
+<text class="dg-muted" x="84" y="129" font-size="12" text-anchor="middle">GitLab</text>
+<polyline class="dg-flow" points="150,106 182,106" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M182 106 L173 101 L173 111 Z"/>
+<rect class="dg-box" x="182" y="64" width="132" height="84" rx="8"/>
+<text class="dg-text" x="248" y="94" font-size="14" font-weight="600" text-anchor="middle">CI pipeline</text>
+<text class="dg-muted" x="248" y="113" font-size="12" text-anchor="middle">tests, scans and</text>
+<text class="dg-muted" x="248" y="129" font-size="12" text-anchor="middle">pushes an image</text>
+<polyline class="dg-flow" points="314,106 346,106" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M346 106 L337 101 L337 111 Z"/>
+<rect class="dg-box" x="346" y="64" width="132" height="84" rx="8"/>
+<text class="dg-text" x="412" y="94" font-size="14" font-weight="600" text-anchor="middle">Git</text>
+<text class="dg-muted" x="412" y="113" font-size="12" text-anchor="middle">the image digest</text>
+<text class="dg-muted" x="412" y="129" font-size="12" text-anchor="middle">per environment</text>
+<polyline class="dg-flow" points="478,106 510,106" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M510 106 L501 101 L501 111 Z"/>
+<rect class="dg-accent" x="510" y="64" width="132" height="84" rx="8"/>
+<text class="dg-text" x="576" y="94" font-size="14" font-weight="600" text-anchor="middle">Argo CD</text>
+<text class="dg-muted" x="576" y="113" font-size="12" text-anchor="middle">deploys that</text>
+<text class="dg-muted" x="576" y="129" font-size="12" text-anchor="middle">exact commit</text>
+<polyline class="dg-flow" points="642,106 674,106" stroke-width="1.5"/>
+<path class="dg-flow-head" d="M674 106 L665 101 L665 111 Z"/>
+<rect class="dg-box" x="674" y="40" width="76" height="36" rx="8"/>
+<text class="dg-text" x="712" y="62" font-size="13" font-weight="600" text-anchor="middle">int</text>
+<rect class="dg-box" x="674" y="86" width="76" height="36" rx="8"/>
+<text class="dg-text" x="712" y="108" font-size="13" font-weight="600" text-anchor="middle">uat</text>
+<rect class="dg-box" x="674" y="132" width="76" height="36" rx="8"/>
+<text class="dg-text" x="712" y="154" font-size="13" font-weight="600" text-anchor="middle">prod</text>
+<text class="dg-label" x="18" y="30" font-size="11" font-weight="700" text-anchor="start">EVERY RELEASE</text>
+<polyline class="dg-line" points="712,172 712,212 246,212 246,148" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path class="dg-head" d="M246 148 L241 157 L251 157 Z"/>
+<text class="dg-muted" x="380" y="236" font-size="12" text-anchor="middle">Before reporting success, CI checks the exact revision, health,</text>
+<text class="dg-muted" x="380" y="254" font-size="12" text-anchor="middle">image digests and public smoke tests of the environment.</text>
+<text class="dg-muted" x="380" y="284" font-size="12" text-anchor="middle">Secrets never go in Git: Vault holds them and External Secrets delivers them.</text>
+</svg>

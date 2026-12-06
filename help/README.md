@@ -19,6 +19,12 @@ vendor's documentation for standard components.
 - No H1 in the body (the site shows `title`), sections from `##`.
 - Link to other help pages with relative `.md` paths, and to vendor
   documentation with `https://` links. Never link to repository files.
+- Diagrams are SVG files in `diagrams/`, shown on a line of their own with
+  `<img src="../diagrams/<name>.svg" alt="...">` and an alt text that says
+  what the diagram shows. The site inlines them in its own colours: colour
+  shapes and text with the `dg-*` classes (each file's `<style>` gives the
+  light colours used elsewhere), and use no ids, links, scripts or `style`
+  attributes.
 - Product wording for any customer: `example.com` domains, no names, addresses
   or decisions of a particular installation, "Kubernetes" for the cluster.
 

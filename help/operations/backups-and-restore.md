@@ -29,6 +29,8 @@ An application declares its files on its Deployment with the annotations `swirl-
 
 ## Where backups go
 
+<img src="../diagrams/backups.svg" alt="On your servers, a nightly recovery archive, six-hourly PostgreSQL dumps and a host snapshot go to off-site storage through restic, and daily volume backups go there through an encrypting gateway. Off-site storage is optional, and everything is encrypted before it leaves. A person keeps the recovery kit off the server.">
+
 Archives are written root-only under `/var/backups/swirl-cloud/` on the control plane. Off-site storage is either an **S3-compatible bucket** or an **NFS version 3 export**. [restic](https://restic.readthedocs.io/) encrypts the archives, dumps and host files (AES-256) before they leave the server, in one repository. Longhorn writes the volume backups to the same storage through the **volume backup gateway**, a small service in the cluster that encrypts every file and file name (rclone crypt) with a key derived from the same backup password, into a `volume-backups/` folder. Restoring a volume works as usual in Longhorn, through the gateway. If you rebuild a cluster without its saved state, rerun the backup configuration with the same password before restoring volumes. Without the password, neither archives nor volume backups can be read ([rclone crypt](https://rclone.org/crypt/)).
 
 Credentials are root-only in `/etc/swirl-cloud/backup.env`. An NFS export admits the server by its address and is mounted only while a backup or check runs. Use NFS rather than the FTP access some backup storage offers: reading back over FTP stalls.

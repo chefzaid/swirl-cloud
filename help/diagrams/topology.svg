@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" font-family="DM Sans, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title>One server, then high availability</title>
+<style>
+.dg-bg{fill:#ffffff}
+.dg-box{fill:#ffffff;stroke:#c7c5ca}
+.dg-accent{fill:#f3edf9;stroke:#6a33a6}
+.dg-zone{fill:#f7f6f9;stroke:#c7c5ca}
+.dg-text{fill:#1a181f}
+.dg-muted{fill:#4f4c54}
+.dg-label{fill:#5e2b93}
+.dg-line{fill:none;stroke:#6d6a73}
+.dg-head{fill:#6d6a73}
+.dg-flow{fill:none;stroke:#6a33a6}
+.dg-flow-head{fill:#6a33a6}
+</style>
+<rect class="dg-bg" width="760" height="380"/>
+<rect class="dg-zone" x="16" y="16" width="250" height="348" rx="12" stroke-dasharray="5 4"/>
+<text class="dg-label" x="32" y="38" font-size="11" font-weight="700" letter-spacing="1.2">ONE SERVER</text>
+<rect class="dg-box" x="46" y="52" width="190" height="40" rx="8"/>
+<text class="dg-text" x="141" y="76" font-size="13" font-weight="600" text-anchor="middle">Cloudflare</text>
+<polyline class="dg-line" points="141,92 141,116" stroke-width="1.5"/>
+<path class="dg-head" d="M141 116 L136 107 L146 107 Z"/>
+<rect class="dg-accent" x="46" y="116" width="190" height="190" rx="8"/>
+<text class="dg-text" x="141" y="175" font-size="14" font-weight="600" text-anchor="middle">Server</text>
+<text class="dg-muted" x="141" y="194" font-size="12" text-anchor="middle">Kubernetes control plane</text>
+<text class="dg-muted" x="141" y="210" font-size="12" text-anchor="middle">Traefik ingress</text>
+<text class="dg-muted" x="141" y="226" font-size="12" text-anchor="middle">Every platform service</text>
+<text class="dg-muted" x="141" y="242" font-size="12" text-anchor="middle">Your applications</text>
+<text class="dg-muted" x="141" y="258" font-size="12" text-anchor="middle">Longhorn volumes</text>
+<text class="dg-muted" x="141" y="330" font-size="12" text-anchor="middle">Losing the server stops services</text>
+<text class="dg-muted" x="141" y="346" font-size="12" text-anchor="middle">until you restore from backups</text>
+<rect class="dg-zone" x="282" y="16" width="462" height="348" rx="12" stroke-dasharray="5 4"/>
+<text class="dg-label" x="298" y="38" font-size="11" font-weight="700" letter-spacing="1.2">HIGH AVAILABILITY · THREE OR MORE SERVERS</text>
+<rect class="dg-box" x="302" y="52" width="420" height="40" rx="8"/>
+<text class="dg-text" x="512" y="76" font-size="13" font-weight="600" text-anchor="middle">Cloudflare Tunnel</text>
+<polyline class="dg-line" points="366,92 366,116" stroke-width="1.5"/>
+<path class="dg-head" d="M366 116 L361 107 L371 107 Z"/>
+<rect class="dg-accent" x="302" y="116" width="128" height="104" rx="8"/>
+<text class="dg-text" x="366" y="148" font-size="13" font-weight="600" text-anchor="middle">Control plane 1</text>
+<text class="dg-muted" x="366" y="167" font-size="12" text-anchor="middle">etcd member</text>
+<text class="dg-muted" x="366" y="183" font-size="12" text-anchor="middle">Traefik and tunnel</text>
+<text class="dg-muted" x="366" y="199" font-size="12" text-anchor="middle">Vault voter</text>
+<polyline class="dg-line" points="512,92 512,116" stroke-width="1.5"/>
+<path class="dg-head" d="M512 116 L507 107 L517 107 Z"/>
+<rect class="dg-accent" x="448" y="116" width="128" height="104" rx="8"/>
+<text class="dg-text" x="512" y="148" font-size="13" font-weight="600" text-anchor="middle">Control plane 2</text>
+<text class="dg-muted" x="512" y="167" font-size="12" text-anchor="middle">etcd member</text>
+<text class="dg-muted" x="512" y="183" font-size="12" text-anchor="middle">Traefik and tunnel</text>
+<text class="dg-muted" x="512" y="199" font-size="12" text-anchor="middle">Vault voter</text>
+<polyline class="dg-line" points="658,92 658,116" stroke-width="1.5"/>
+<path class="dg-head" d="M658 116 L653 107 L663 107 Z"/>
+<rect class="dg-accent" x="594" y="116" width="128" height="104" rx="8"/>
+<text class="dg-text" x="658" y="148" font-size="13" font-weight="600" text-anchor="middle">Control plane 3</text>
+<text class="dg-muted" x="658" y="167" font-size="12" text-anchor="middle">etcd member</text>
+<text class="dg-muted" x="658" y="183" font-size="12" text-anchor="middle">Traefik and tunnel</text>
+<text class="dg-muted" x="658" y="199" font-size="12" text-anchor="middle">Vault voter</text>
+<rect class="dg-box" x="302" y="236" width="420" height="40" rx="8"/>
+<text class="dg-text" x="512" y="260" font-size="13" font-weight="600" text-anchor="middle">Private network: OVHcloud vRack, Tailscale or LAN</text>
+<text class="dg-muted" x="512" y="300" font-size="12" text-anchor="middle">PostgreSQL primary and two standbys, three Kafka brokers,</text>
+<text class="dg-muted" x="512" y="318" font-size="12" text-anchor="middle">Redis with Sentinel, three Longhorn replicas per volume</text>
+<text class="dg-muted" x="512" y="346" font-size="12" text-anchor="middle">Built to survive losing one server; workers can be added</text>
+</svg>

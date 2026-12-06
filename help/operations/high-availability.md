@@ -17,6 +17,8 @@ The server itself is the limit: if it is lost, every service stops until you [re
 
 The target is to survive one server failure while the remaining servers keep quorum and capacity.
 
+<img src="../diagrams/topology.svg" alt="On one server, Cloudflare reaches a single server that runs everything; losing it stops services until a restore. With high availability, Cloudflare Tunnel reaches three or more control planes, each an etcd member, ingress and Vault voter, on a private network, with replicated PostgreSQL, Kafka, Redis and Longhorn volumes.">
+
 | Component | In the HA profile |
 | --- | --- |
 | Kubernetes | Three or more control planes with an odd embedded etcd membership; a majority must stay up. `kubectl` and joining servers use a floating API endpoint (a virtual IP on vRack or LAN, a Tailscale Service on Tailscale). |

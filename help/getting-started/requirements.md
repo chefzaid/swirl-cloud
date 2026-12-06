@@ -1,7 +1,7 @@
 ---
 title: Servers, network, domain and accounts you need
 description: The servers, sizing, network ports, domain, Cloudflare token, email relay and backup storage that a Swirl Cloud installation needs.
-order: 3
+order: 4
 updated: 2026-12-06
 ---
 
@@ -24,7 +24,7 @@ Servers you add later need Ubuntu or Debian, a unique name and address, SSH keys
 
 ## Server size
 
-These figures are for one server running every platform service plus a few applications. On such a server, the platform services alone reserve about 5.4 CPU cores and 16 GiB of memory.
+These figures are for one server running every platform service plus a few applications. For comparison, a reference installation measured in December 2026 (16 cores, 128 GiB, `large` profile) reserves about 8 CPU cores and 42 GiB of memory for the platform services alone, and uses about 45 GiB on average, applications and CI jobs included; the `standard` profile reserves less.
 
 | Size | CPU | Memory | Disk |
 | --- | --- | --- | --- |

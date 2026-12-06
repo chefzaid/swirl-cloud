@@ -18,6 +18,8 @@ The flow is:
 3. Your pipeline builds immutable images, pushes them to the registry, commits the image digests for an environment, and Argo CD reconciles that commit into the environment.
 4. The pipeline checks the exact revision, health, image digests and public smoke checks before it reports success.
 
+<img src="../diagrams/delivery.svg" alt="A commit pushed to GitLab runs a CI pipeline that tests, scans and pushes an immutable image; CI records the image digest in Git for an environment; Argo CD deploys that exact commit to int, uat or prod; CI then checks the revision, health, digests and public smoke tests.">
+
 ## The onboarding contract
 
 The contract declares which platform operations the application uses; the platform never runs scripts or playbooks from your repository. A version 2 contract, for applications with `int`, `uat` and `prod`, combines the common fields (the Argo CD template in `application`, the registry credential path, the files to render, the required pipeline jobs and readiness checks) with a `deployment` block like this:

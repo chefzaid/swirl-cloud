@@ -4,14 +4,16 @@ in sections.yaml has a folder of pages and every page belongs to a section; fron
 matter fits search results (title <= 60, description <= 160 characters) with a
 unique order and a date; the body starts at H2 because the site shows the title;
 links between pages resolve to a page and heading, and external links use https
-and never point at the repositories; and the text documents the product for any
-customer: Kubernetes rather than the distribution's name, example domains, and no
-names or addresses of a particular installation."""
+and never point at the repositories; diagrams are plain SVG files in diagrams/,
+shown with an alt text and safe for the site to inline; and the text documents the
+product for any customer: Kubernetes rather than the distribution's name, example
+domains, and no names or addresses of a particular installation."""
 from datetime import date
 import ipaddress
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ElementTree
 
 import yaml
 
@@ -27,6 +29,10 @@ FORBIDDEN = re.compile(r"\bk3s\b|swirlit\.dev|swirl\.internal|swirl-node-|swirli
 ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 REPOSITORY_LINK = re.compile(r"gitlab\.swirlit\.dev|github\.com/chefzaid")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+DIAGRAMS = HELP / "diagrams"
+# A diagram on a line of its own; the site replaces it with the inlined SVG.
+DIAGRAM = re.compile(r'<img src="\.\./diagrams/([a-z0-9-]+)\.svg" alt="([^"<>]{40,})">\Z')
+SVG = "{http://www.w3.org/2000/svg}"
 
 
 def split(path):
@@ -78,7 +84,7 @@ class HelpCenter(unittest.TestCase):
         for section in self.sections:
             self.assertEqual(set(section), {"id", "title", "description"}, section)
             self.assertRegex(section["id"], SLUG)
-        folders = {path.name for path in HELP.iterdir() if path.is_dir()}
+        folders = {path.name for path in HELP.iterdir() if path.is_dir()} - {"diagrams"}
         self.assertEqual(folders, set(ids), "every section has a folder and every folder a section")
         for section in ids:
             self.assertTrue(any(page.startswith(section + "/") for page in self.pages), f"{section} has no page")
@@ -133,6 +139,41 @@ class HelpCenter(unittest.TestCase):
                         self.assertIn(linked, targets)
                     if fragment:
                         self.assertIn(fragment, targets[linked])
+
+    def test_diagrams(self):
+        used = set()
+        for page, (_, body) in self.pages.items():
+            for line in prose(body):
+                if "<img" not in line:
+                    continue
+                with self.subTest(page=page, line=line[:80]):
+                    match = DIAGRAM.match(line)
+                    self.assertIsNotNone(match, 'a diagram is <img src="../diagrams/<name>.svg" alt="..."> on its own line')
+                    self.assertTrue((DIAGRAMS / f"{match[1]}.svg").is_file())
+                    used.add(match[1])
+        files = {path.stem for path in DIAGRAMS.glob("*")}
+        self.assertEqual(files, used, "every diagram is an SVG that a page shows")
+        for name in sorted(files):
+            with self.subTest(diagram=name):
+                self.assertRegex(name, SLUG)
+                text = (DIAGRAMS / f"{name}.svg").read_text()
+                root = ElementTree.fromstring(text)
+                self.assertEqual(root.tag, SVG + "svg")
+                self.assertIn("viewBox", root.attrib)
+                self.assertIsNotNone(root.find(SVG + "title"))
+                self.assertEqual(FORBIDDEN.findall(text), [])
+                for element in root.iter():
+                    tag = element.tag.removeprefix(SVG)
+                    # Inlined into pages under a strict content security policy:
+                    # no script, no foreign content, no links, no ids, no inline styles.
+                    self.assertNotIn(tag, {"script", "foreignObject", "a", "image", "use"})
+                    for attribute in element.attrib:
+                        name_only = attribute.split("}")[-1]
+                        self.assertFalse(name_only.startswith("on") or name_only in {"id", "href", "style"}, attribute)
+                    # Colours come from dg-* classes, which the site maps to its theme.
+                    if tag in {"rect", "path", "polyline", "line", "circle", "text"}:
+                        self.assertNotIn("fill", element.attrib, tag)
+                        self.assertNotIn("stroke", element.attrib, tag)
 
     def test_product_wording_only(self):
         for page, (matter, body) in self.pages.items():

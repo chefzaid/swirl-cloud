@@ -22,7 +22,7 @@ The first server becomes the first *control plane*: it runs the Kubernetes API a
 | Minimum (the host check passes) | 8 cores | 24 GiB | 100 GiB free |
 | Recommended | 16 cores | 64 GiB | 500 GB NVMe |
 
-Platform services alone reserve about 5.4 cores and 16 GiB, so the minimum leaves little room for your applications. Keep 30 GiB of free disk for backups and upgrades on top of your data. A server with 16 or more threads and 96 GiB or more can use the `large` sizing profile, which gives GitLab, CI jobs, databases and logging more room. See [capacity and sizing](../operations/capacity-and-costs.md).
+The platform services alone reserve a large share of a minimum server (about 8 cores and 42 GiB on a reference installation with the `large` profile), so the minimum leaves little room for your applications. Keep 30 GiB of free disk for backups and upgrades on top of your data. A server with 16 or more threads and 96 GiB or more can use the `large` sizing profile, which gives GitLab, CI jobs, databases and logging more room. See [capacity and sizing](../operations/capacity-and-costs.md).
 
 ## Set up the server
 

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 640" width="760" height="640" font-family="DM Sans, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title>Swirl Cloud at a glance</title>
+<style>
+.dg-bg{fill:#ffffff}
+.dg-box{fill:#ffffff;stroke:#c7c5ca}
+.dg-accent{fill:#f3edf9;stroke:#6a33a6}
+.dg-zone{fill:#f7f6f9;stroke:#c7c5ca}
+.dg-text{fill:#1a181f}
+.dg-muted{fill:#4f4c54}
+.dg-label{fill:#5e2b93}
+.dg-line{fill:none;stroke:#6d6a73}
+.dg-head{fill:#6d6a73}
+.dg-flow{fill:none;stroke:#6a33a6}
+.dg-flow-head{fill:#6a33a6}
+</style>
+<rect class="dg-bg" width="760" height="640"/>
+<rect class="dg-box" x="250" y="16" width="260" height="52" rx="8"/>
+<text class="dg-text" x="380" y="38" font-size="14" font-weight="600" text-anchor="middle">People and tools</text>
+<text class="dg-muted" x="380" y="57" font-size="12" text-anchor="middle">Browsers, Git and kubectl</text>
+<polyline class="dg-line" points="380,68 380,96" stroke-width="1.5"/>
+<path class="dg-head" d="M380 96 L375 87 L385 87 Z"/>
+<rect class="dg-box" x="210" y="96" width="340" height="52" rx="8"/>
+<text class="dg-text" x="380" y="118" font-size="14" font-weight="600" text-anchor="middle">Cloudflare edge</text>
+<text class="dg-muted" x="380" y="137" font-size="12" text-anchor="middle">DNS, TLS, web firewall, Access sign-in</text>
+<polyline class="dg-line" points="380,148 380,210" stroke-width="1.5"/>
+<path class="dg-head" d="M380 210 L375 201 L385 201 Z"/>
+<rect class="dg-zone" x="16" y="170" width="728" height="400" rx="12" stroke-dasharray="5 4"/>
+<text class="dg-label" x="32" y="192" font-size="11" font-weight="700" letter-spacing="1.2">YOUR SERVERS · KUBERNETES</text>
+<rect class="dg-accent" x="265" y="210" width="230" height="56" rx="8"/>
+<text class="dg-text" x="380" y="234" font-size="14" font-weight="600" text-anchor="middle">Traefik ingress</text>
+<text class="dg-muted" x="380" y="253" font-size="12" text-anchor="middle">Routes each host name</text>
+<rect class="dg-accent" x="520" y="210" width="200" height="56" rx="8"/>
+<text class="dg-text" x="620" y="234" font-size="14" font-weight="600" text-anchor="middle">Keycloak sign-in</text>
+<text class="dg-muted" x="620" y="253" font-size="12" text-anchor="middle">Single sign-on, access groups</text>
+<polyline class="dg-line" points="495,238 520,238" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path class="dg-head" d="M520 238 L511 233 L511 243 Z"/>
+<polyline class="dg-line" points="380,266 380,300" stroke-width="1.5"/>
+<path class="dg-head" d="M380 300 L375 291 L385 291 Z"/>
+<polyline class="dg-line" points="150,283 610,283" stroke-width="1.5"/>
+<polyline class="dg-line" points="150,283 150,300" stroke-width="1.5"/>
+<path class="dg-head" d="M150 300 L145 291 L155 291 Z"/>
+<polyline class="dg-line" points="610,283 610,300" stroke-width="1.5"/>
+<path class="dg-head" d="M610 300 L605 291 L615 291 Z"/>
+<rect class="dg-box" x="40" y="300" width="220" height="110" rx="8"/>
+<text class="dg-text" x="150" y="335" font-size="14" font-weight="600" text-anchor="middle">Platform services</text>
+<text class="dg-muted" x="150" y="354" font-size="12" text-anchor="middle">GitLab and Argo CD</text>
+<text class="dg-muted" x="150" y="370" font-size="12" text-anchor="middle">Grafana, Kibana, Prometheus</text>
+<text class="dg-muted" x="150" y="386" font-size="12" text-anchor="middle">Trivy, SonarQube, Portainer</text>
+<rect class="dg-box" x="280" y="300" width="200" height="110" rx="8"/>
+<text class="dg-text" x="380" y="335" font-size="14" font-weight="600" text-anchor="middle">Company services</text>
+<text class="dg-muted" x="380" y="354" font-size="12" text-anchor="middle">Odoo ERP and CRM</text>
+<text class="dg-muted" x="380" y="370" font-size="12" text-anchor="middle">Help desk</text>
+<text class="dg-muted" x="380" y="386" font-size="12" text-anchor="middle">Password manager</text>
+<rect class="dg-box" x="500" y="300" width="220" height="110" rx="8"/>
+<text class="dg-text" x="610" y="335" font-size="14" font-weight="600" text-anchor="middle">Your applications</text>
+<text class="dg-muted" x="610" y="354" font-size="12" text-anchor="middle">int, uat and prod</text>
+<text class="dg-muted" x="610" y="370" font-size="12" text-anchor="middle">deployed by Argo CD</text>
+<text class="dg-muted" x="610" y="386" font-size="12" text-anchor="middle">from their Git repositories</text>
+<rect class="dg-box" x="40" y="430" width="420" height="52" rx="8"/>
+<text class="dg-text" x="250" y="452" font-size="14" font-weight="600" text-anchor="middle">Data services</text>
+<text class="dg-muted" x="250" y="471" font-size="12" text-anchor="middle">PostgreSQL, MongoDB, Redis, Kafka, malware scanning</text>
+<rect class="dg-box" x="480" y="430" width="240" height="52" rx="8"/>
+<text class="dg-text" x="600" y="452" font-size="14" font-weight="600" text-anchor="middle">Vault and External Secrets</text>
+<text class="dg-muted" x="600" y="471" font-size="12" text-anchor="middle">Credentials for each environment</text>
+<rect class="dg-box" x="40" y="500" width="420" height="52" rx="8"/>
+<text class="dg-text" x="250" y="522" font-size="14" font-weight="600" text-anchor="middle">Longhorn storage</text>
+<text class="dg-muted" x="250" y="541" font-size="12" text-anchor="middle">Replicated volumes on your servers' disks</text>
+<rect class="dg-box" x="480" y="500" width="240" height="52" rx="8"/>
+<text class="dg-text" x="600" y="522" font-size="14" font-weight="600" text-anchor="middle">Servers</text>
+<text class="dg-muted" x="600" y="541" font-size="12" text-anchor="middle">Ubuntu or Debian, private network</text>
+<polyline class="dg-line" points="250,552 250,588" stroke-width="1.5"/>
+<path class="dg-head" d="M250 588 L245 579 L255 579 Z"/>
+<rect class="dg-box" x="130" y="588" width="240" height="44" rx="8"/>
+<text class="dg-text" x="250" y="606" font-size="13" font-weight="600" text-anchor="middle">Off-site backup storage</text>
+<text class="dg-muted" x="250" y="625" font-size="12" text-anchor="middle">Optional: S3 or NFS</text>
+<text class="dg-muted" x="400" y="606" font-size="12" text-anchor="start">Nightly archive and daily volume backups</text>
+<text class="dg-muted" x="400" y="622" font-size="12" text-anchor="start">leave the servers encrypted</text>
+</svg>
