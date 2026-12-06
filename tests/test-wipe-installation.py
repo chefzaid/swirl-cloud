@@ -242,5 +242,14 @@ class NodeScript(unittest.TestCase):
         self.assertEqual("100.64.0.9", nodes.target({"name": "t", "address": "100.64.0.9", "ssh_user": None}).split("@")[-1])
 
 
+
+class Entry(unittest.TestCase):
+    def test_install_sh_lets_only_the_wipe_run_as_root(self):
+        # The wipe needs root on this host; every other ./install.sh command refuses it.
+        text = (ROOT / "install.sh").read_text()
+        self.assertIn('if [[ $EUID -eq 0 && "${1:-}" != --wipe ]]; then', text)
+        self.assertIn("run the wipe as root (sudo ./install.sh --wipe)", (ROOT / "scripts/wipe-installation.py").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,20 @@
+# Sections of the Swirl Cloud help center, in reading order. Each page is
+# help/<section>/<page>.md; its front matter `order` sorts it inside the section.
+- id: getting-started
+  title: Getting started
+  description: What Swirl Cloud is, the components it is built from and what you need before installing.
+- id: installation
+  title: Installation
+  description: Prepare your server, domain and accounts, run the installer and add servers.
+- id: migration
+  title: Migration
+  description: Move an installation to new servers, bring your applications and data, or leave.
+- id: using
+  title: Using Swirl Cloud
+  description: The portal and accounts, deploying applications, data services, email and monitoring.
+- id: operations
+  title: Operations
+  description: Backups, upgrades, alerts, security, high availability and capacity.
+- id: reference
+  title: Reference
+  description: What Swirl Cloud changes in each component, the commands and frequent questions.
