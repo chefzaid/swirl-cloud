@@ -812,6 +812,9 @@ roles, the portal each person sees, and tickets for IT support and access.
 §49 lists technical capabilities: network, storage, builds and shared data.
 §52 lists what a developer still cannot do alone, from a comparison with a
 developer control plane, and comes first among the P2 work (Part V).
+§54 turns infrastructure into cloud resources (virtual machines, networks,
+volumes and managed services), and §55 opens demo accounts and fixed-price
+capacity orders on top of it.
 
 Recovery and operating gaps (Part V P0/P1) stay ahead of this roadmap: a product
 cannot be sold before its own backups, MFA and alerting are proven.
@@ -1345,21 +1348,134 @@ an entry in both sizing profiles (§26).
   - Report archiving runs as a CronJob, not on page views; the database is in the nightly archive, and Matomo gets a restore test and an entry in the sizing profiles.
   - Done when the company website's visits show in Matomo with the exemption settings checked by a script, a second application's team cannot see them, and Matomo is restored from the nightly archive.
 
-### 54. Cloud provisioning (added 2026-12-06)
+### 54. Cloud provisioning: infrastructure as cloud resources (added 2026-12-06)
 
-A large part whose scope the owner will detail. Items already in the backlog
-that touch it: the expansion onto new servers (§25), provider modules (§33),
-whose account holds a managed customer's servers (§39) and infrastructure
-through OpenTofu and elastic workers (§52).
+From a comparison with Ubicloud that the owner supplied on 2026-12-06 (Ubicloud's
+[control and data plane](https://www.ubicloud.com/docs/architecture/control-and-data-plane),
+read 2026-12-06). Ubicloud is an open-source infrastructure cloud: virtual
+machines, block storage, private networks, firewalls, load balancers, managed
+PostgreSQL, Kubernetes and AI inference. Its control plane keeps every resource
+in one PostgreSQL database and drives the hosts over SSH through durable
+background jobs ("strands"), on Cloud Hypervisor, SPDK, IPsec tunnels and
+nftables. Swirl Cloud has much more above that layer (delivery, identity,
+secrets, data services, observability, an ERP, compliance evidence), but it
+provisions no infrastructure as a resource. Nobody can create a server, a disk,
+a network or a database cluster through an API and get it back as an owned,
+metered object. This section adds that layer.
 
-- [ ] Scope to come from the owner (requested 2026-12-06).
+The product then has three layers:
+
+1. **Infrastructure cloud:** virtual machines, private networks, firewalls,
+   IP addresses, load balancers, block volumes and object storage.
+2. **Developer cloud:** Kubernetes clusters, PostgreSQL and other data
+   services, CI runners and AI inference, built on the first layer.
+3. **Enterprise cloud:** what exists today: sign-in, secrets, compliance,
+   monitoring, the ERP, the help desk, backups and governance.
+
+Rules for every item below:
+
+- Every resource has a desired state, an actual state, a lifecycle, an owner
+  (organization and project) and an audit history. Provisioning is
+  asynchronous and resumes after a crash; it is never a script that runs SSH
+  commands once.
+- Prices are fixed. A catalogue of sizes, each with a fixed monthly price, runs
+  on fixed-cost servers. Metering feeds quotas and showback, not usage billing
+  (differentiator 5 in Part IV). §52 already rules out spot instances and node
+  autoscalers at hyperscalers.
+- Reuse what is installed (Kubernetes, Longhorn, Vault, Keycloak,
+  CloudNativePG, Prometheus, Elasticsearch) before adding a component.
+- Ubicloud is AGPL-3.0 and Swirl Cloud GPL-3.0. Take its architecture and
+  public interfaces as inspiration; copy no code without the licence review of
+  §32.
+- Existing items stay in their sections and this one builds on them: the VM
+  ADR and the Proxmox option (§30), object storage (§31), provider modules
+  (§33), tenancy and data claims (§34), the platform API and the `swirl` CLI
+  (§35), whose account holds a managed customer's servers (§39), private AI
+  (§41), multi-client isolation (§50), infrastructure through
+  OpenTofu and elastic workers (§52). Demo accounts and capacity orders (§55)
+  come after this section.
+
+**First milestone:** through the API, a project creates a VM on its own private
+network, attaches a volume, opens one firewall port and reaches the VM through
+it. Another project cannot reach the VM. A control plane restarted halfway
+through the creation finishes it.
+
+Decisions first:
+
+- [ ] **ADR — cloud control plane:** either a resource API with its own PostgreSQL database and workers that reconcile each resource (Ubicloud's model), or Kubernetes custom resources with controllers (KubeVirt, Crossplane or our own operators) keeping state in the cluster. Compare recovery after losing the cluster, the fit with GitOps, reach across several clusters and sites, behaviour at thousands of resources, language and test strategy, and how the platform API of §35 sits on it (one API, not two). Record the resource model (organization, project, resource, operation, event), the identifiers and the state machine every resource type shares.
+- [ ] **ADR — virtualization:** extends the VM ADR of §30 from one VM service to a compute service for tenants. Options: KubeVirt on the existing Kubernetes (VMs as pods, Longhorn volumes, live migration, Multus networks); Cloud Hypervisor or QEMU/KVM driven directly on the hosts (Ubicloud); Proxmox VE or Apache CloudStack under the control plane. Compare isolation, density, live migration, GPU passthrough, Windows guests, hypervisor upgrades without VM downtime, licence and maintenance. Decide whether tenant VMs run on the platform's own servers or on dedicated hypervisor hosts: platform recovery must not depend on VMs the platform hosts (§30).
+- [ ] **ADR — tenant networking:** project networks, subnets, address management, DHCP, DNS, IPv4 and IPv6, NAT, floating IPs and security groups. Compare Kube-OVN or OVN-Kubernetes (project networks and floating IPs for KubeVirt), Cilium (with the cluster network ADR of §49) and Linux bridges with nftables and encrypted tunnels between hosts (Ubicloud: IPsec, nftables, dnsmasq). Cover traffic between servers over vRack, LAN or the internet (§25, §33) and address blocks bought from providers.
+- [ ] **ADR — object storage for tenants:** turns §31's choice into a tenant service. MinIO's community edition has been source-only and in maintenance mode since late 2025, and its repository was archived in 2026 ([InfoQ, 2025-12](https://www.infoq.com/news/2025/12/minio-s3-api-alternatives), [GitHub](https://github.com/minio/minio), read 2026-12-06). So compare Garage, SeaweedFS and Ceph RGW on S3 compatibility (versioning, lifecycle rules, bucket policies, presigned URLs), multi-tenancy, erasure coding, licence and maintenance.
+- [ ] **ADR — size catalogue and prices:** sizes for VMs, volumes, databases, clusters and buckets (vCPU, memory, disk, IOPS, transfer), shared or dedicated CPU, the overcommit of each size, fixed monthly prices, what happens when a quota is reached, and how the catalogue follows the cost of the servers underneath (dated server prices, §34). §55 sells from this catalogue.
+
+Control plane:
+
+- [ ] Resource database and API. Organizations and projects come from §34 and §50. Each resource has an identifier with a type prefix, desired and actual state, status conditions, tags, an owner, and creation and deletion times; a deleted resource keeps its data for a retention period before it is destroyed. A versioned REST API (`/v1`, OpenAPI published) behind Keycloak accepts user tokens, project service accounts and API keys (stored hashed), with idempotency keys, pagination and rate limits. A long action returns an operation that the caller polls or follows through events (§52). Done when each later resource type is added without changing the API's shape.
+- [ ] Durable job engine. Each resource's lifecycle runs as a state machine whose state lives in the database (no separate queue): one worker at a time per resource through leases, idempotent steps, retries with backoff, timeouts, cancellation, and a view of stuck jobs for an operator. Done when killing a worker at any step of a VM's creation and restarting it ends with exactly one running VM and nothing left over.
+- [ ] Hosts as capacity. Hypervisor hosts enrolled through §25 report their CPU, memory, disk, GPUs and network into the database. Placement picks a host by free capacity, anti-affinity and the size's overcommit. An operator puts a host in maintenance (its VMs move off first) and retires it.
+- [ ] Access rules per resource: roles per organization and project (owner, administrator, member, viewer, billing) from §34, plus rules on tags (for example "may start and stop the VMs tagged `env=test`"), and service accounts for automation. One policy engine checks every request; a test matrix covers every role and action.
+- [ ] Quotas per project and organization: vCPU, memory, volume storage, object storage, public IPs, load balancers, GPUs and resource counts. The API checks them before it accepts an operation, and the console shows them with current use.
+- [ ] Audit events: every API call and state change recorded (who or which token, what, before and after, result), searchable per project in Kibana (scoped as in §50), kept by the retention policy and included in the evidence pack (§36).
+- [ ] Metering: resource-hours per size and project, taken from the resource database, never estimated from Prometheus. Feeds quotas, cost showback (§34), the per-client billing export (§50) and the monthly report.
+- [ ] Control plane reliability: its database in the nightly archive with a restore drill; workers on two servers once there are several; a sweep that compares the database with what the hosts really run and reports drift (VMs with no owner, unattached disks nobody owns).
+
+Compute:
+
+- [ ] Virtual machines: create, start, stop, reboot, resize (with a restart), rebuild from an image and delete, through the API, the CLI and the console. Sizes come from the catalogue, with shared or dedicated vCPU; the boot disk is a block volume (below). When a host fails, a VM whose volume is replicated restarts on another host. Done when a VM created through the API boots and answers SSH, and after a host's power is cut it comes back on another host.
+- [ ] Images: maintained Ubuntu LTS, Debian and Rocky or AlmaLinux images, rebuilt monthly with security updates and their checksums verified. A project uploads its own image (qcow2 or raw) or makes one from a VM, and shares it within its organization.
+- [ ] cloud-init and metadata: SSH keys from the person's profile or the request, user data, hostname and network settings through a metadata service that only the VM can reach. No password login by default.
+- [ ] Console access: serial and graphical console in the browser, behind Keycloak, each session written to the audit events.
+- [ ] VM snapshots and clones, and scheduled VM backups to the off-site target (§16) with a retention per project; a backup restores into a new VM. The guest agent, when installed, freezes the file systems first.
+- [ ] Live migration for host maintenance and upgrades: updating the hypervisor stack moves the VMs off first and stops none.
+- [ ] GPU VMs: passthrough or shared GPUs on GPU hosts (§31) as sizes of their own, with GPU quotas.
+
+Networking:
+
+- [ ] Private networks per project: one or more subnets with chosen or assigned ranges, DHCP, internal DNS names (`<vm>.<network>.internal`), IPv4 and IPv6. No traffic flows between two projects' networks unless the owners of both peer them. The isolation suite of §50 gains network and VM cases.
+- [ ] Public addresses: a pool of IPv4 and IPv6 addresses from the providers (additional IPs and vRack blocks, §33), assigned to a VM or a load balancer and moved between them (floating IPs), with reverse DNS. A NAT gateway gives VMs without a public address their outbound traffic.
+- [ ] Cloud firewall: stateful inbound and outbound rules per VM, network or tag (security groups), inbound closed by default, enforced in the network layer so that settings inside a VM cannot bypass them.
+- [ ] Load balancers: TCP and UDP, public or private, with health checks and several targets (VMs or Kubernetes services). HTTP keeps the existing Traefik and Cloudflare path. Extends the TCP and UDP services of §49.
+- [ ] VPN: site-to-site tunnels (WireGuard or IPsec) between a project network and a customer's office; people reach project networks through the staff VPN (§45).
+- [ ] Abuse limits on public resources: outbound mail (port 25) closed unless granted, outbound rate limits, detection of crypto-mining and scanning, and a suspend action for an operator. Needed before any public sign-up (§55).
+
+Storage:
+
+- [ ] Block volumes: created, attached, detached, resized and deleted independently of any VM, on Longhorn first. Volume types by replica count and disk class (replicated, or local NVMe for speed); encryption per volume with keys in Vault (§46); IOPS and throughput limits per size; snapshots, clones, scheduled backups, and restore into a new volume.
+- [ ] Object storage for tenants, on the implementation of the ADR above: buckets, access keys per project, bucket policies, versioning, lifecycle rules, presigned URLs, public read on request, quotas per project, metrics per bucket, and replication or backup off site. Done when the aws CLI and one SDK create a bucket and write to it with versioning and a lifecycle rule, and a second project's keys are refused.
+
+Managed services (the developer cloud):
+
+- [ ] Managed PostgreSQL as a product, extending §34's data claims from a database on the shared server to clusters a project owns. Created through the API with a size, a version and a network, as CloudNativePG clusters with high availability and read replicas. Point-in-time recovery from WAL archived to object storage, connection pooling (PgBouncer), minor upgrades in a maintenance window the owner sets, major upgrades on request, an extension allowlist, metrics and a slow-query view per database. Reachable only from the project's networks unless the owner opens a firewall rule. Done when a database is restored to a chosen minute into a new cluster.
+- [ ] Dedicated Redis and Kafka on the same model, when a project needs its own.
+- [ ] Managed Kubernetes: clusters a project owns, on VMs in its network. Created with a version and node pools; kubeconfig through Keycloak sign-in; a cloud controller and a CSI driver so that `LoadBalancer` services and volumes come from the cloud; node pools resized within the project's quota (never ordering beyond it); version upgrades node by node. Candidates: Cluster API with its KubeVirt provider, or K3s bootstrapped by the control plane (decided in the virtualization ADR). Related to §52's ADR on existing clusters as targets.
+- [ ] CI runners in disposable VMs: GitLab jobs, and GitHub Actions for projects synced from GitHub, run in a fresh VM per job. This isolates untrusted builds better than pods and allows Docker and nested builds. Runner sizes come from the catalogue.
+- [ ] AI inference: GPU hosts discovered and scheduled (§31, §41). A project deploys an open-weight model from an allowlist with vLLM or an equivalent, served through §41's AI gateway as an OpenAI-compatible API with keys, quotas and GPU metrics.
+
+Interfaces:
+
+- [ ] Cloud console in the portal (§35): list, create and manage every resource type; the price shown before an order; quota use; an activity log per project; French and English; behind Keycloak; on the same API as everything else.
+- [ ] Resource commands in the `swirl` CLI (§35): `swirl vm create|list|ssh|delete`, `swirl network`, `swirl volume`, `swirl bucket`, `swirl db create`, `swirl k8s create|kubeconfig`.
+- [ ] OpenTofu and Terraform provider written against the OpenAPI specification and published in the OpenTofu registry, with acceptance tests against a test installation. It makes §52's infrastructure through OpenTofu work for resources inside Swirl Cloud.
+- [ ] Help center: a page per resource type with a diagram, the API reference generated from OpenAPI, and the limits of each size.
+
+Servers underneath:
+
+- [ ] Hypervisor hosts ordered from providers: the provider modules of §33 order dedicated servers (OVHcloud first), install the host image, enroll the servers as capacity (above) and return them once empty. Everything runs from the control plane, with the owner's approval for each order and a spending ceiling. Capacity planning proposes an order when a region's free capacity falls below a threshold. Feeds the capacity orders of §55.
+- [ ] Regions and zones: each server belongs to a region (a provider site) and a zone, and resources are created in a chosen region. Private networks stay inside one region until links between regions are designed.
+
+Operations:
+
+- [ ] Metrics per resource (VM CPU, memory, disk and network; volume IOPS; bucket size) in Prometheus, shown to each project only (tenant-scoped observability, §50), with default alerts the owner can change.
+- [ ] Security of the virtualization layer: hypervisor hosts hardened like the others (§4), their CVEs tracked in the vulnerability report (§37), escape from a VM treated as the main threat in the threat model, and a penetration test of the boundary between tenants before any public sign-up.
+- [ ] Sizing: the control plane, the hypervisor and the network services added to both sizing profiles (§26) and to capacity planning.
+- [ ] End-to-end tests in CI on a test host with nested virtualization: every change to the control plane runs the first milestone.
 
 ### 55. Demo accounts and ordering capacity (added 2026-12-06)
 
 Comes after cloud provisioning (§54).
 
-- [ ] Demo account: anyone can create an account to try Swirl Cloud with minimal use, isolated from every other user. Builds on the tenant isolation of §50 and its cross-tenant isolation suite. Done when a new demo account works within its limits and a second demo account sees nothing of it.
-- [ ] Ordering capacity: from their account, a user orders servers or compute power that scale with their needs, at fixed prices. Done when a user orders more capacity at a listed fixed price and their account grows onto it.
+- [ ] Demo account: anyone can create an account to try Swirl Cloud with minimal use, isolated from every other user. Builds on the tenant isolation of §50 and its cross-tenant isolation suite, with §54's quotas and abuse limits. Done when a new demo account works within its limits and a second demo account sees nothing of it.
+- [ ] Ordering capacity: from their account, a user orders servers or compute power that scale with their needs, at fixed prices: sizes from §54's catalogue, with hypervisor hosts ordered from providers behind them (§54). Done when a user orders more capacity at a listed fixed price and their account grows onto it.
 
 ---
 
@@ -1436,6 +1552,7 @@ and web analytics with Matomo (§53, added 2026-11-29).
 | P2 | Setup checklist, mail catcher for non-production, package proxy and GitLab Pages | Useful from the first installation; the mail catcher before production-like test data (§46); the proxy before strict and offline installations build software (§32–33) | §48 |
 | P2 | TCP and UDP services, private applications, the cluster network ADR and a maintained image builder | Modules that are not HTTP (video, telephony, MQTT, VPN) wait on the first; the network ADR before the expansion (§25); Kaniko's images get no more fixes | §49 |
 | P2 | Read-only profile: SonarQube once `sonar-users` holds no global permission, and the live validation | `./install.sh --verify-profile` passes for `readonly-test` | §51 |
+| P2 | Cloud control plane, virtual machines, project networks, firewall and block volumes (the first milestone of cloud provisioning) | ADRs on the control plane, virtualization, tenant networking and the size catalogue; tenancy and roles (§34, §50); a hypervisor host or a test host with nested virtualization | §54 |
 | P3 | Customer accounts realm and notices to the people affected | Realm ADR; maintenance windows as data (§4); a test customer is refused by every internal tool | §47 |
 | P3 | MariaDB, malware scanning, remote assistance, staff computer backup, equipment sign-in and cost per team | A first application or module that needs each (MariaDB moves to P2 with Matomo, §53); object storage (§31) for device backups; the directory ADR (§27) for equipment sign-in; job profiles (§47) for cost per team | §48 |
 | P3 | Volume snapshots, clean shutdown on reboot, restart on secret change, Redis and Kafka guard rails, `prod` availability rules and field encryption | Workload priorities (§46) for the shutdown order; rotation (§36) for the reloader; several servers for the availability rules | §49 |
@@ -1455,4 +1572,5 @@ and web analytics with Matomo (§53, added 2026-11-29).
 | P3 | DAST, feature flags, data subject requests, awareness exercises, energy showback and new modules (wiki, signing, SaaS mailbox backup) | Module catalog (§40) and self-service claims (§34) first; each with SSO, backups and a restore test | §34–37, §40 |
 | P3 | Data warehouse and BI, internal tools builder, company search, meeting notes, translation, document capture, telephony, IoT and edge sites, dev workspaces, platform undo and phone approvals | Module catalog (§40), AI gateway (§41) and self-service claims (§34) first; each with SSO, backups and a restore test | §45 |
 | P3 | Branded Tenant Admin UI, BYO-IdP/SCIM per client, multi-client white-label portal, tenant-scoped observability/compliance packs, consent-based operator support, per-client billing metering and sovereign tenant export | Multi-client tenancy ADR, declarative Tenant contract and platform API (§35) first; verified with two canary clients and a standalone tenant restore drill | §50 |
+| P3 | Tenant object storage, managed PostgreSQL clusters, managed Kubernetes, CI runners in VMs, AI inference, the OpenTofu provider and hosts ordered from providers | The first milestone of §54; object storage ADR (§31), provider modules (§33), AI gateway (§41) | §54 |
 | P3 | Demo accounts and ordering servers or compute power at fixed prices | Cloud provisioning (§54) first, once the owner has detailed it; demo accounts isolated like the tenants of §50 | §54–55 |
