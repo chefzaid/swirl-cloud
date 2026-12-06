@@ -49,7 +49,7 @@ classical ones ([ADR 0038](adr/0038-post-quantum-transport.md), 2026-12-06):
 
 | Hop | Key exchange | Certificate |
 | --- | --- | --- |
-| Browser to Cloudflare | X25519MLKEM768 for every client that offers it; TLS 1.2 clients (0.03 % of requests) stay classical | Cloudflare edge certificate |
+| Browser to Cloudflare | TLS 1.3 only; X25519MLKEM768 for every client that offers it | Cloudflare edge certificate (Google Trust Services, Let's Encrypt as backup) |
 | Cloudflare to Traefik | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 only; Cloudflare's automatic key exchange learns to lead with X25519MLKEM768, Traefik asks for it until then | Origin CA, ECDSA P-256, three years |
 | cloudflared to Traefik (HA) | Same Traefik policy over loopback; the tunnel to Cloudflare prefers post-quantum | Origin CA |
 | SSH to an internet-facing control plane | mlkem768x25519-sha256 or sntrup761x25519-sha512 only; OpenSSH 8.5 or later, PuTTY 0.78 or later | Host keys stay classical |

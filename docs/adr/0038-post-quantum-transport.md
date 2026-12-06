@@ -64,9 +64,11 @@ State on 2026-12-06:
   trusted CAs: an owner decision (TODO Needs Input). Origin certificates become
   ECDSA P-256: the platform's for three years, replacing the RSA-2048 one, and
   applications' for one year at their next renewal.
-- **The edge minimum stays TLS 1.2.** The clients left on it cannot do
-  post-quantum key exchange either way; `CLOUDFLARE_MIN_TLS_VERSION=1.3` refuses
-  them.
+- **The edge minimum is TLS 1.3** (owner's decision, 2026-12-06), so every
+  visitor's connection can carry the hybrid key exchange. Over seven days the TLS
+  1.2 clients were years-old Chrome user agents, WordPress and Jetpack probes
+  (the site is not WordPress) and the MJ12bot crawler; no search engine or
+  link-preview bot. `CLOUDFLARE_MIN_TLS_VERSION=1.2` admits them again.
 
 ## Consequences
 
@@ -85,6 +87,11 @@ State on 2026-12-06:
   recorded and broken later; replace them when post-quantum options exist.
 - Data at rest is encrypted with symmetric keys (K3s secrets, Vault, restic: AES-256)
   and is not affected.
+- The superseded RSA origin certificate was revoked on 2026-12-06, once no Secret,
+  ConfigMap or environment held a copy; a restore from an older backup brings it
+  back, and `configure-cloudflare.sh` then replaces it (it reissues anything but
+  ECDSA).
 - Revisit if the lattice attack improves at ring degree 256 or NIST changes its
   guidance (prefer ML-KEM-1024 hybrids), when the Origin CA issues ML-DSA, or when
-  browsers accept ML-DSA or Merkle Tree certificates (reissue).
+  browsers accept ML-DSA or Merkle Tree certificates: Let's Encrypt aims to issue
+  ML-DSA Merkle Tree Certificates for free from early February 2027 (TODO §7).
