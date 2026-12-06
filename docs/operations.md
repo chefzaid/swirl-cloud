@@ -1098,8 +1098,8 @@ Fix the cause and start the service manually
 
 Reconnect through the provider console or a private Tailscale path, then run
 `sudo fail2ban-client set sshd unbanip <address>` or
-`sudo cscli decisions delete --ip <address>`. To exempt an address from Fail2ban
-for good, rerun `FAIL2BAN_IGNORE_IPS='<address> …' ./scripts/configure-node-security.sh --apply`.
+`sudo cscli decisions delete --ip <address>`. To exempt an address from both for
+good, rerun `BAN_EXEMPT_IPS='<address> …' ./scripts/configure-node-security.sh --apply`.
 See [host policy](security.md#host-policy).
 
 ## Related Guides

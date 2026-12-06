@@ -30,8 +30,8 @@ ensure_crowdsec_collection() {
   sudo cscli collections install "$collection" >/dev/null
 }
 
-# An address or network Fail2ban may leave alone: IPv4 or IPv6, optional prefix.
-fail2ban_ignore_entry_valid() {
+# An address or network exempt from bans: IPv4 or IPv6, optional prefix.
+ban_exempt_entry_valid() {
   local entry="$1" address="${1%/*}" prefix max
 
   if valid_ipv4 "$address"; then
@@ -46,37 +46,37 @@ fail2ban_ignore_entry_valid() {
   [[ "$prefix" =~ ^[0-9]{1,3}$ ]] && (( 10#$prefix >= 1 && 10#$prefix <= max ))
 }
 
-# FAIL2BAN_IGNORE_IPS lists, space-separated, the addresses or networks Fail2ban
-# never bans, such as the administrator's usual address; any other address of
-# the administrator's is banned like a stranger's. Unset, a rerun keeps the
-# jail's current list; set but empty, it clears the list. The value stays on the
-# host, never in this repository.
-resolve_fail2ban_ignore_ips() {
+# BAN_EXEMPT_IPS lists, space-separated, the addresses or networks neither
+# Fail2ban nor CrowdSec ever bans, such as the administrator's usual address; any
+# other address of the administrator's is banned like a stranger's. Unset, a
+# rerun keeps the jail's current list; set but empty, it clears the list. The
+# value stays on the host, never in this repository.
+resolve_ban_exempt_ips() {
   local entries entry
   local -a list=()
 
-  if [[ -v FAIL2BAN_IGNORE_IPS ]]; then
-    entries="$FAIL2BAN_IGNORE_IPS"
+  if [[ -v BAN_EXEMPT_IPS ]]; then
+    entries="$BAN_EXEMPT_IPS"
   else
     entries="$(sudo cat /etc/fail2ban/jail.local 2>/dev/null | sed -n 's|^ignoreip = 127\.0\.0\.1/8 ::1||p' | head -n 1 || true)"
   fi
   read -r -a list <<< "${entries//$'\n'/ }"
   for entry in "${list[@]}"; do
-    fail2ban_ignore_entry_valid "$entry" || \
-      err "FAIL2BAN_IGNORE_IPS must list IPv4 or IPv6 addresses or networks, space-separated: $entry"
+    ban_exempt_entry_valid "$entry" || \
+      err "BAN_EXEMPT_IPS must list IPv4 or IPv6 addresses or networks, space-separated: $entry"
   done
-  FAIL2BAN_IGNORE_IPS="${list[*]}"
+  BAN_EXEMPT_IPS="${list[*]}"
 }
 
 write_fail2ban_config() {
-  resolve_fail2ban_ignore_ips
+  resolve_ban_exempt_ips
   backup_file_if_exists /etc/fail2ban/jail.local
   write_root_file /etc/fail2ban/jail.local <<EOF
 # Managed by scripts/configure-node-security.sh
 [DEFAULT]
 # Never banned: loopback (the node's own addresses through ignoreself) and
-# FAIL2BAN_IGNORE_IPS.
-ignoreip = 127.0.0.1/8 ::1${FAIL2BAN_IGNORE_IPS:+ $FAIL2BAN_IGNORE_IPS}
+# BAN_EXEMPT_IPS.
+ignoreip = 127.0.0.1/8 ::1${BAN_EXEMPT_IPS:+ $BAN_EXEMPT_IPS}
 # Stricter SSH brute-force policy: fewer attempts, longer observation window,
 # longer bans, and exponential repeat-offender escalation.
 bantime = 24h
@@ -116,6 +116,43 @@ whitelist:
   expression:
     - evt.Line.Raw contains "Unable to negotiate with" && evt.Line.Raw contains "no matching"
 EOF
+}
+
+# CrowdSec never bans BAN_EXEMPT_IPS either. A central allowlist, unlike a parser
+# whitelist, also covers the community blocklist and manual decisions; it is made
+# to hold exactly BAN_EXEMPT_IPS. A decision already in force on a newly exempt
+# address is deleted, since the allowlist only stops new ones.
+CROWDSEC_BAN_EXEMPT_ALLOWLIST=swirl-cloud-ban-exempt
+
+reconcile_crowdsec_ban_exemptions() {
+  local name="$CROWDSEC_BAN_EXEMPT_ALLOWLIST" lists="" attempt entry
+  local -a wanted=() present=()
+
+  resolve_ban_exempt_ips
+  read -r -a wanted <<< "$BAN_EXEMPT_IPS"
+  # The local API may still be starting after the restart.
+  for attempt in $(seq 15); do
+    lists="$(sudo cscli allowlists list -o raw 2>/dev/null)" && break
+    lists=""
+    sleep 2
+  done
+  [[ -n "$lists" ]] || err "Unable to read CrowdSec's allowlists"
+  if ! awk -F, -v name="$name" 'NR > 1 && $1 == name {found=1} END {exit(found ? 0 : 1)}' <<< "$lists"; then
+    sudo cscli allowlists create "$name" -d "Never banned: BAN_EXEMPT_IPS of scripts/configure-node-security.sh" >/dev/null
+  fi
+  mapfile -t present < <(sudo cscli allowlists inspect "$name" -o raw | awk -F, -v name="$name" 'NR > 1 && $1 == name {print $3}')
+  for entry in "${present[@]}"; do
+    [[ " ${wanted[*]} " == *" $entry "* ]] || sudo cscli allowlists remove "$name" "$entry" >/dev/null
+  done
+  for entry in "${wanted[@]}"; do
+    [[ " ${present[*]} " != *" $entry "* ]] || continue
+    sudo cscli allowlists add "$name" "$entry" -d BAN_EXEMPT_IPS >/dev/null
+    if [[ "$entry" == */* ]]; then
+      sudo cscli decisions delete --range "$entry" >/dev/null
+    else
+      sudo cscli decisions delete --ip "$entry" >/dev/null
+    fi
+  done
 }
 
 write_crowdsec_profiles() {

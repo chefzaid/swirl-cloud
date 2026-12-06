@@ -174,10 +174,12 @@ ports are in [node enrollment](guides/node-enrollment.md#private-node-network).
 
 Internet-facing control planes keep password SSH, disable root SSH and limit
 authentication attempts and connection bursts. Key exchange is hybrid
-post-quantum only, so a recorded login cannot reveal its password later. Fail2ban escalates repeat bans
-and never bans the addresses in `FAIL2BAN_IGNORE_IPS` (space-separated addresses
-or networks given to `configure-node-security.sh --apply`, kept on the host and on
-reruns, cleared by an empty value); CrowdSec also catches slow brute force and user enumeration. Password login on a
+post-quantum only, so a recorded login cannot reveal its password later. Fail2ban escalates repeat bans;
+CrowdSec also catches slow brute force and user enumeration. Neither bans the
+addresses in `BAN_EXEMPT_IPS` (space-separated addresses or networks given to
+`configure-node-security.sh --apply`; Fail2ban's `ignoreip` and the CrowdSec
+allowlist `swirl-cloud-ban-exempt`, which also overrides the community blocklist).
+The list stays on the host, reruns keep it and an empty value clears it. Password login on a
 public port 22 is an accepted risk (owner's decision, 2026-11-25); the
 alternatives were key-only on port 22, or key-only on `tailscale0` only with the
 provider console as break-glass. Follow

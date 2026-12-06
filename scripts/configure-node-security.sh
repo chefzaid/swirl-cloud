@@ -315,6 +315,7 @@ configure_crowdsec() {
   write_crowdsec_ssh_time_based_scenario
   sudo crowdsec -t -c /etc/crowdsec/config.yaml >/dev/null
   ensure_service crowdsec
+  reconcile_crowdsec_ban_exemptions
   write_crowdsec_bouncer_config "$(get_crowdsec_bouncer_api_key)"
   ensure_service crowdsec-firewall-bouncer
 }
@@ -414,7 +415,7 @@ prepare_control_plane_ssh_policy
 if [[ "$SERVER_EXPOSURE" == "internet" ]]; then
   [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
     err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
-  resolve_fail2ban_ignore_ips
+  resolve_ban_exempt_ips
 fi
 [[ -z "$CLOUDFLARE_PROXY_ONLY" || "$CLOUDFLARE_PROXY_ONLY" =~ ^(true|false)$ ]] || \
   err "CLOUDFLARE_PROXY_ONLY must be true or false"

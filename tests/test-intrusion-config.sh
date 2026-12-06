@@ -3,8 +3,8 @@
 # reaches the local API on standard input only, a saved key is reused only when
 # the API accepts it (the package's placeholder is not), a new bouncer is
 # registered otherwise, the bouncer drops banned sources on input and forward
-# for IPv4 and IPv6, Fail2ban watches the configured SSH port and never bans the
-# addresses in FAIL2BAN_IGNORE_IPS, which a rerun keeps.
+# for IPv4 and IPv6, Fail2ban watches the configured SSH port, and neither
+# Fail2ban nor CrowdSec bans the addresses in BAN_EXEMPT_IPS, which a rerun keeps.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)"
@@ -96,18 +96,64 @@ for line in 'port = 2222' 'enabled = true' 'banaction = ufw' 'maxretry = 3' 'ban
 done
 # The administrator's usual address is never banned, and a rerun without the input
 # keeps it; an empty input clears it.
-FAIL2BAN_IGNORE_IPS=$'203.0.113.7  2001:db8::/48\n198.51.100.0/24' write_fail2ban_config
+BAN_EXEMPT_IPS=$'203.0.113.7  2001:db8::/48\n198.51.100.0/24' write_fail2ban_config
 grep -Fqx 'ignoreip = 127.0.0.1/8 ::1 203.0.113.7 2001:db8::/48 198.51.100.0/24' <<< "$(written /etc/fail2ban/jail.local)" || \
     fail "The Fail2ban jail does not ignore the configured addresses: $(grep '^ignoreip' "$STATE/_etc_fail2ban_jail.local")"
-(unset FAIL2BAN_IGNORE_IPS; write_fail2ban_config)
+(unset BAN_EXEMPT_IPS; write_fail2ban_config)
 grep -Fqx 'ignoreip = 127.0.0.1/8 ::1 203.0.113.7 2001:db8::/48 198.51.100.0/24' <<< "$(written /etc/fail2ban/jail.local)" || \
-    fail 'A rerun without FAIL2BAN_IGNORE_IPS drops the ignored addresses'
-FAIL2BAN_IGNORE_IPS='' write_fail2ban_config
-grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'An empty FAIL2BAN_IGNORE_IPS does not clear the list'
+    fail 'A rerun without BAN_EXEMPT_IPS drops the ignored addresses'
+BAN_EXEMPT_IPS='' write_fail2ban_config
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'An empty BAN_EXEMPT_IPS does not clear the list'
 for bad in example.com 300.1.1.1 203.0.113.0/0 203.0.113.0/33 '203.0.113.7;x' 2001:db8::/129 '*'; do
-    if (FAIL2BAN_IGNORE_IPS="$bad" write_fail2ban_config) 2>/dev/null; then fail "FAIL2BAN_IGNORE_IPS='$bad' is accepted"; fi
+    if (BAN_EXEMPT_IPS="$bad" write_fail2ban_config) 2>/dev/null; then fail "BAN_EXEMPT_IPS='$bad' is accepted"; fi
 done
-grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'A refused FAIL2BAN_IGNORE_IPS changed the jail'
+grep -Fqx 'ignoreip = 127.0.0.1/8 ::1' <<< "$(written /etc/fail2ban/jail.local)" || fail 'A refused BAN_EXEMPT_IPS changed the jail'
+# CrowdSec's allowlist holds exactly BAN_EXEMPT_IPS; the stub keeps its values in
+# a file and logs each change.
+ALLOW="$STATE/allowlist"
+CSCLI_DOWN=""
+sudo() {
+    case "$1" in
+        cat) cat "$STATE/${2//\//_}" 2>/dev/null; return ;;
+        cscli) shift ;;
+        *) "$@"; return ;;
+    esac
+    case "$1 $2" in
+        'allowlists list')
+            [[ -z "$CSCLI_DOWN" ]] || return 1
+            printf 'name,description,created_at,updated_at,console_managed,size\n'
+            if [[ -f "$ALLOW" ]]; then printf 'swirl-cloud-ban-exempt,d,t,t,false,%s\n' "$(wc -l < "$ALLOW")"; fi ;;
+        'allowlists create') : > "$ALLOW"; printf 'create %s\n' "$3" >> "$LOG" ;;
+        'allowlists inspect')
+            printf 'name,description,value,comment,expiration,created_at,console_managed\n'
+            while read -r value; do printf '%s,d,%s,c,never,t,false\n' "$3" "$value"; done < "$ALLOW" ;;
+        'allowlists add') printf '%s\n' "$4" >> "$ALLOW"; printf 'add %s\n' "$4" >> "$LOG" ;;
+        'allowlists remove') grep -vxF -- "$4" "$ALLOW" > "$ALLOW.new" || true; mv "$ALLOW.new" "$ALLOW"; printf 'remove %s\n' "$4" >> "$LOG" ;;
+        'decisions delete') printf 'delete %s %s\n' "$3" "$4" >> "$LOG" ;;
+        *) printf 'unexpected cscli %s\n' "$*" >> "$LOG" ;;
+    esac
+}
+# As in a run, the jail is written first from the same value; a rerun without the
+# input takes the jail's list.
+BAN_EXEMPT_IPS='203.0.113.7 2001:db8::/48' write_fail2ban_config
+: > "$LOG"
+BAN_EXEMPT_IPS='203.0.113.7 2001:db8::/48' reconcile_crowdsec_ban_exemptions
+[[ "$(cat "$LOG")" == $'create swirl-cloud-ban-exempt\nadd 203.0.113.7\ndelete --ip 203.0.113.7\nadd 2001:db8::/48\ndelete --range 2001:db8::/48' ]] || \
+    fail "CrowdSec does not exempt the addresses: $(cat "$LOG")"
+: > "$LOG"
+(unset BAN_EXEMPT_IPS; reconcile_crowdsec_ban_exemptions)
+[[ ! -s "$LOG" ]] || fail "A rerun changes CrowdSec's allowlist: $(cat "$LOG")"
+: > "$LOG"
+BAN_EXEMPT_IPS='198.51.100.9' reconcile_crowdsec_ban_exemptions
+[[ "$(cat "$LOG")" == $'remove 203.0.113.7\nremove 2001:db8::/48\nadd 198.51.100.9\ndelete --ip 198.51.100.9' ]] || \
+    fail "CrowdSec's allowlist does not follow BAN_EXEMPT_IPS: $(cat "$LOG")"
+BAN_EXEMPT_IPS='' reconcile_crowdsec_ban_exemptions
+[[ ! -s "$ALLOW" ]] || fail "An empty BAN_EXEMPT_IPS leaves CrowdSec exemptions: $(cat "$ALLOW")"
+grep -q 'unexpected' "$LOG" && fail "Unexpected cscli call: $(cat "$LOG")"
+CSCLI_DOWN=true
+if (BAN_EXEMPT_IPS='203.0.113.7' reconcile_crowdsec_ban_exemptions) 2>/dev/null; then fail 'An unreachable CrowdSec is accepted'; fi
+grep -q 'reconcile_crowdsec_ban_exemptions' "$SCRIPT_DIR/configure-node-security.sh" || fail 'CrowdSec exemptions are never applied'
+
 # A client that cannot agree on algorithms (an administrator's SFTP panel after the
 # post-quantum key exchange) is not counted toward a ban; password failures are.
 grep -Fqx 'ignoreregex = no matching (?:key exchange method|host key type|cipher|MAC|compression method) found' <<< "$jail" || \
