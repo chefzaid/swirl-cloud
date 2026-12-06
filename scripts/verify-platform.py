@@ -489,16 +489,8 @@ def first_steps():
              (root_test("grep", "-Eqs", "^(RESTIC_REPOSITORY|BACKUP_NFS_EXPORT)=.", "/etc/swirl-cloud/backup.env"),
               "Copy the nightly archives off site",
               "./install.sh > Configure > Backups, then scripts/configure-k3s-backups.sh")]
-    try:
-        # Inside the pod: its NetworkPolicy admits only infra's pods, not the API server's proxy.
-        status = kubectl("-n", "infra", "exec", "deploy/alertmanager", "-c", "alertmanager", "--",
-                         "wget", "-qO-", "http://127.0.0.1:9093/api/v2/status")
-        # \s+\S reads each line one way only; \s+.* backtracked exponentially when no receiver followed.
-        route = re.search(r"^route:\n(?:\s+\S.*\n)*?\s+receiver: (\S+)", status["config"]["original"], re.M)
-        notifying = bool(route) and route[1].strip("'\"") != "paused"
-    except (RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
-        notifying = None
-    steps.append((notifying, "Turn alert notifications on", "docs/guides/platform-mail.md#alert-email"))
+    # Alert notifications are no step: the owner keeps them paused and decides
+    # when they come back (TODO.md, section 14).
     # One administrator is a single point of failure for every recovery step.
     administrators = enabled_administrators()
     steps.append((None if administrators is None else len(administrators) >= 2,
@@ -534,13 +526,13 @@ def check_first_steps(report):
         publish_first_steps(steps)
     pending = [f"{step} - {command}" for done, step, command in steps if done is False]
     unknown = [step for done, step, _ in steps if done is None]
-    details = pending + [f"{step} - unknown (needs passwordless sudo, the Alertmanager API or Keycloak)" for step in unknown]
+    details = pending + [f"{step} - unknown (needs passwordless sudo or Keycloak)" for step in unknown]
     if pending:
         report.add(WARN, FIRST_STEPS_CHECK, f"{len(pending)} of {len(steps)} safety steps still to do", details)
     elif unknown:
         report.add(WARN, FIRST_STEPS_CHECK, "could not check every safety step", details)
     else:
-        report.add(PASS, FIRST_STEPS_CHECK, "recovery kit exported, off-site backups, alert notifications on and two administrators")
+        report.add(PASS, FIRST_STEPS_CHECK, "recovery kit exported, off-site backups and two administrators")
 
 
 def check_duties(report):

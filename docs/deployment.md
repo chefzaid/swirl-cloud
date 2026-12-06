@@ -704,7 +704,7 @@ limit (default 26).
 | K3s certificates | one of K3s's own certificates has expired | one ends within 90 days: K3s renews them only when it restarts within 120 days of their end, so restart it in a maintenance window |
 | Nightly backup | the last success is older than 26 hours, or the last run failed | no success metric yet, or the timer is not installed |
 | Last installation | | the latest installer or playbook run failed, was interrupted or recorded no finish (shown with its last step) |
-| First steps | | the recovery kit was never exported, the nightly archives have no off-site copy, alert notifications are paused, or `platform-admins` has one enabled member; each pending step is listed with its command, and also shown to administrators at the top of the portal (ConfigMap `infra/swirl-cloud-first-steps`, refreshed by each `--status`, hidden once 35 days old) |
+| First steps | | the recovery kit was never exported, the nightly archives have no off-site copy, or `platform-admins` has one enabled member; each pending step is listed with its command, and also shown to administrators at the top of the portal (ConfigMap `infra/swirl-cloud-first-steps`, refreshed by each `--status`, hidden once 35 days old) |
 
 Each warning or failure ends with a `Next:` line naming the first command to run.
 Every installer run that reaches the pre-flight checks writes a record to
