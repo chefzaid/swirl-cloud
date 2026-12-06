@@ -55,6 +55,14 @@ State on 2026-12-06:
   `@openssh.com` name); hardening stops on an OpenSSH that has none
   ([host-baseline.sh](../../scripts/lib/host-baseline.sh)). Between nodes, on the
   private network, OpenSSH 10 picks mlkem768x25519-sha256 by default.
+  *Amended 2026-12-06 after the administrator was locked out:* Fail2ban's
+  aggressive SSH filter and CrowdSec's SSH parser counted a client that could
+  not agree on key exchange as a failed login, so the administrator's own
+  connections that lacked a hybrid banned their address (24 hours, doubling, and 7
+  days). Negotiation failures no longer count toward a ban: they carry no
+  password. `SSH_CLASSICAL_KEX_FALLBACK=true` (`configure-node-security.sh`)
+  also admits curve25519 after the hybrids for a client that has none; a rerun
+  without it keeps the server's current choice.
 - **Certificates** stay classical for now. Browsers see Cloudflare's edge
   certificate, and the CA/Browser Forum has not admitted ML-DSA to public TLS.
   The Origin CA issues RSA and ECDSA only. Cloudflare does validate an ML-DSA

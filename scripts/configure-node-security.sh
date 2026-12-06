@@ -308,6 +308,7 @@ configure_crowdsec() {
   configure_crowdsec_inotify_limits
   write_crowdsec_acquisitions
   write_crowdsec_profiles
+  write_crowdsec_ssh_negotiation_whitelist
   sudo cscli hub update >/dev/null
   ensure_crowdsec_collection crowdsecurity/linux
   ensure_crowdsec_collection crowdsecurity/sshd

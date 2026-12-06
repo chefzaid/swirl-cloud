@@ -52,8 +52,27 @@ banaction = ufw
 enabled = true
 port = $HARDENED_SSH_PORT
 filter = sshd[mode=aggressive]
+# A client that cannot agree on key exchange, cipher, MAC or host key type is
+# missing a capability, not guessing a password: the post-quantum key exchange
+# (ADR 0038) made the administrator's own client fail here and ban its address.
+ignoreregex = no matching (?:key exchange method|host key type|cipher|MAC|compression method) found
 backend = systemd
 journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+EOF
+}
+
+# CrowdSec's SSH parser counts the same negotiation failures as failed logins;
+# they never carry a password, so they do not feed its brute-force scenarios.
+write_crowdsec_ssh_negotiation_whitelist() {
+  backup_file_if_exists /etc/crowdsec/parsers/s02-enrich/swirl-cloud-ssh-negotiation.yaml
+  write_root_file /etc/crowdsec/parsers/s02-enrich/swirl-cloud-ssh-negotiation.yaml <<'EOF'
+# Managed by scripts/configure-node-security.sh
+name: swirl-cloud/ssh-negotiation-whitelist
+description: "An SSH client that cannot agree on key exchange or algorithms is not guessing a password"
+whitelist:
+  reason: "SSH algorithm negotiation failure (client capability, not authentication)"
+  expression:
+    - evt.Line.Raw contains "Unable to negotiate with" && evt.Line.Raw contains "no matching"
 EOF
 }
 

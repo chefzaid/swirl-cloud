@@ -68,6 +68,20 @@ grep -Fq 'no post-quantum key exchange' "$STATE/error" || fail "Unexpected error
 [[ ! -s "$LOG" && ! -e "$(host "$CONFIG")" ]] || fail 'A configuration is written without post-quantum key exchange'
 HOST_KEX="curve25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com mlkem768x25519-sha256"
 
+# The classical fallback, when asked, follows the hybrids; a rerun without the
+# setting keeps it, and false removes it.
+SSH_CLASSICAL_KEX_FALLBACK=true configure_sshd
+grep -Fqx 'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org' \
+    "$(host "$CONFIG")" || fail "The classical fallback is missing: $(grep Kex "$(host "$CONFIG")")"
+configure_sshd
+grep -Fq ',curve25519-sha256,curve25519-sha256@libssh.org' "$(host "$CONFIG")" || fail 'A rerun dropped the fallback the server had'
+SSH_CLASSICAL_KEX_FALLBACK=false configure_sshd
+grep -Fqx 'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com' "$(host "$CONFIG")" || \
+    fail 'false does not restore post-quantum only'
+configure_sshd
+! grep -Fq curve25519-sha256, "$(host "$CONFIG")" || fail 'A rerun added a fallback nobody asked for'
+if (SSH_CLASSICAL_KEX_FALLBACK=yes configure_sshd) 2>/dev/null; then fail 'An invalid fallback value is accepted'; fi
+
 # Invalid user lists stop before anything is written.
 for users in "" "ubuntu," "ubuntu;rm" 'ubuntu $(id)' "a*b"; do
     : > "$LOG"

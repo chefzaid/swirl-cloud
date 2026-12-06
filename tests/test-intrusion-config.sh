@@ -88,6 +88,23 @@ jail="$(written /etc/fail2ban/jail.local)"
 for line in 'port = 2222' 'enabled = true' 'banaction = ufw' 'maxretry = 3' 'bantime.increment = true'; do
     grep -Fqx "$line" <<< "$jail" || fail "The Fail2ban jail lacks: $line"
 done
+# A client that cannot agree on algorithms (an administrator's SFTP panel after the
+# post-quantum key exchange) is not counted toward a ban; password failures are.
+grep -Fqx 'ignoreregex = no matching (?:key exchange method|host key type|cipher|MAC|compression method) found' <<< "$jail" || \
+    fail 'Fail2ban counts key exchange mismatches as attacks'
+if command -v fail2ban-regex >/dev/null; then
+    sample="$STATE/sshd.log"
+    printf '%s\n' \
+        'Dec  6 13:01:01 n sshd[1]: Unable to negotiate with 203.0.113.7 port 5: no matching key exchange method found. Their offer: curve25519-sha256 [preauth]' \
+        'Dec  6 13:01:03 n sshd[3]: Failed password for zaid from 198.51.100.9 port 4 ssh2' > "$sample"
+    counted="$(fail2ban-regex "$sample" 'sshd[mode=aggressive]' "$(sed -n 's/^ignoreregex = //p' <<< "$jail")" | sed -n 's/^Lines: .*, \([0-9]*\) matched.*/\1/p')"
+    [[ "$counted" == 1 ]] || fail "fail2ban-regex counts $counted lines, not just the password failure"
+fi
+write_crowdsec_ssh_negotiation_whitelist
+whitelist="$(written /etc/crowdsec/parsers/s02-enrich/swirl-cloud-ssh-negotiation.yaml)"
+grep -Fq 'evt.Line.Raw contains "Unable to negotiate with" && evt.Line.Raw contains "no matching"' <<< "$whitelist" || \
+    fail 'CrowdSec counts key exchange mismatches as attacks'
+grep -q 'write_crowdsec_ssh_negotiation_whitelist' "$SCRIPT_DIR/configure-node-security.sh" || fail 'The whitelist is never written'
 
 # Log acquisition replaces the package's single file with the managed ones.
 write_crowdsec_acquisitions

@@ -31,6 +31,16 @@ configure_sshd() {
   # computer, so classical key exchange is refused.
   kex="$(ssh_post_quantum_kex)" || \
     err "This OpenSSH offers no post-quantum key exchange; upgrade it to 8.5 or later before hardening SSH"
+  # SSH_CLASSICAL_KEX_FALLBACK=true also admits curve25519 after the hybrids, for
+  # a client that has none (an SFTP panel, an older terminal), at the cost of
+  # classical key exchange for that client. Unset, a rerun keeps the server's
+  # current choice, so it never locks out a client that works today.
+  local fallback="${SSH_CLASSICAL_KEX_FALLBACK:-}"
+  if [[ -z "$fallback" ]]; then
+    if sudo cat "$config_path" 2>/dev/null | grep -Eq '^KexAlgorithms .*curve25519-sha256'; then fallback=true; else fallback=false; fi
+  fi
+  [[ "$fallback" =~ ^(true|false)$ ]] || err "SSH_CLASSICAL_KEX_FALLBACK must be true or false"
+  if [[ "$fallback" == true ]]; then kex+=",curve25519-sha256,curve25519-sha256@libssh.org"; fi
 
   backup_file_if_exists "$config_path"
   write_root_file "$config_path" 0600 <<EOF

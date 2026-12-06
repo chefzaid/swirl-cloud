@@ -8,6 +8,7 @@ CA certificates are requested as ECDSA P-256, since the Origin CA issues no
 post-quantum certificate yet, and the trusted Origin CA bundle holds the ECC root
 that signs them beside the RSA one."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -60,8 +61,10 @@ class Cloudflare(unittest.TestCase):
         listing = subprocess.run(
             "openssl crl2pkcs7 -nocrl -certfile config/cloudflare-origin-ca.pem | openssl pkcs7 -print_certs -noout",
             shell=True, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        # OpenSSL 3.0 prints "OU = ...", later versions "OU=...".
+        units = re.findall(r"OU\s*=\s*([^,\n]+)", listing)
         for unit in ("CloudFlare Origin SSL Certificate Authority", "CloudFlare Origin SSL ECC Certificate Authority"):
-            self.assertIn(f"OU={unit}", listing)
+            self.assertIn(unit, [found.strip() for found in units])
 
 
 if __name__ == "__main__":
