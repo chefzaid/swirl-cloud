@@ -36,6 +36,9 @@ if [[ -r "$PLATFORM_CONFIG" ]]; then
 fi
 
 WORKER_INSTALLER="$SCRIPT_DIR/install-k3s-worker.sh"
+K3S_INSTALLER_LIBRARY="$SCRIPT_DIR/lib/k3s-installer.sh"
+# shellcheck source=lib/k3s-installer.sh
+source "$K3S_INSTALLER_LIBRARY"
 K3S_APPARMOR_INSTALLER="$SCRIPT_DIR/configure-k3s-apparmor.sh"
 K3S_REGISTRY_MIRROR_SCRIPT="$SCRIPT_DIR/configure-k3s-registry-mirror.sh"
 K3S_KUBELET_MEMORY_SCRIPT="$SCRIPT_DIR/configure-k3s-kubelet-memory.sh"

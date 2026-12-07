@@ -25,6 +25,8 @@ if [[ ! -r "$NETWORK_LIBRARY" ]]; then
 fi
 # shellcheck source=scripts/lib/network.sh
 source "$NETWORK_LIBRARY"
+# shellcheck source=scripts/lib/k3s-installer.sh
+source "$SCRIPT_DIR/scripts/lib/k3s-installer.sh"
 PROMPT_LIBRARY="$SCRIPT_DIR/scripts/lib/installer-prompts.sh"
 if [[ ! -r "$PROMPT_LIBRARY" ]]; then
     echo "[ERROR] Shared installer prompt library not found: $PROMPT_LIBRARY" >&2
@@ -512,6 +514,10 @@ fi
 INSTALL_DEVELOPER_TOOLS="${INSTALL_DEVELOPER_TOOLS:-false}"
 [[ "$INSTALL_DEVELOPER_TOOLS" =~ ^(true|false)$ ]] || error "INSTALL_DEVELOPER_TOOLS must be true or false."
 decide INSTALL_K3S "Install or reinstall K3s control plane?" "$K3S_DEFAULT"
+# K3s installs only from the install script pinned for its version: refuse now, not halfway.
+if [[ "$INSTALL_K3S" == "true" ]]; then
+    k3s_installer_ready "$K3S_INSTALL_VERSION" || exit 1
+fi
 if (( WORKERS_TO_ADD > 0 )); then
     ADD_K3S_WORKERS=true
     info "$WORKERS_TO_ADD worker node(s) will be added or reconciled over SSH."
@@ -837,7 +843,9 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
 
     if [[ "$INSTALL_K3S" == "true" ]]; then
         info "Installing K3s with bundled ingress disabled; the shared Helm release owns Traefik..."
-        download_installer https://get.k3s.io k3s-install.sh k3s_installer
+        download_installer "$(k3s_installer_url "$K3S_INSTALL_VERSION")" k3s-install.sh k3s_installer
+        printf '%s  %s\n' "$(k3s_installer_checksum "$K3S_INSTALL_VERSION")" "$k3s_installer" | sha256sum --check --status || \
+            error "The K3s $K3S_INSTALL_VERSION install script does not match its pinned checksum; refusing to run it."
         k3s_server_args=(
             --disable traefik
             --node-name "$CONTROL_PLANE_NODE_NAME"

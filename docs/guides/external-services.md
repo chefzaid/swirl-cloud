@@ -32,7 +32,7 @@ Downloads only; these services learn the requesting address and what was downloa
 | `public.ecr.aws` | Amazon Web Services (United States) | HAProxy images in front of Redis in HA profiles |
 | `docker.elastic.co` | Elastic N.V. (Netherlands) | Elasticsearch, Kibana and Logstash images |
 | `cr.fluentbit.io` | Fluent Bit project | The Fluent Bit image |
-| `get.k3s.io`, GitHub releases | K3s project | K3s installer and binaries |
+| `raw.githubusercontent.com` (each release's install script, checked against a checksum pinned in `config/platform.env`), GitHub releases | K3s project | K3s installer and binaries |
 | Helm chart repositories (`charts.longhorn.io`, `helm.releases.hashicorp.com`, GitHub Pages) | Respective projects | Platform Helm charts at pinned versions |
 | Ubuntu archives | Canonical Ltd. (United Kingdom) | Operating-system packages and security updates |
 | `install.crowdsec.net`, CrowdSec package repository | CrowdSec SAS (France) | CrowdSec packages on internet-exposed hosts |

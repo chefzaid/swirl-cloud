@@ -52,6 +52,13 @@ if [[ ! -r "$PROMPT_LIBRARY" ]]; then
 fi
 # shellcheck source=lib/installer-prompts.sh
 source "$PROMPT_LIBRARY"
+K3S_INSTALLER_LIBRARY="$SCRIPT_DIR/lib/k3s-installer.sh"
+if [[ ! -r "$K3S_INSTALLER_LIBRARY" ]]; then
+    echo "[ERROR] Shared K3s installer library not found: $K3S_INSTALLER_LIBRARY" >&2
+    exit 1
+fi
+# shellcheck source=lib/k3s-installer.sh
+source "$K3S_INSTALLER_LIBRARY"
 TRANSPORT_GUIDE_LIBRARY="$SCRIPT_DIR/lib/transport-guide.sh"
 if [[ ! -r "$TRANSPORT_GUIDE_LIBRARY" ]]; then
     echo "[ERROR] Shared transport guide not found: $TRANSPORT_GUIDE_LIBRARY" >&2
@@ -415,7 +422,8 @@ if [[ "$NON_INTERACTIVE" != "true" ]]; then
     [[ -n "$NODE_LABELS" ]] || installer_prompt_value NODE_LABELS "Initial labels, comma-separated (optional)"
     [[ -n "$NODE_TAINTS" ]] || installer_prompt_value NODE_TAINTS "Initial taints, comma-separated (optional)"
     [[ -n "$NODE_NETWORK_CIDR" ]] || installer_prompt_value NODE_NETWORK_CIDR "RFC1918 node CIDR or Tailscale 100.64.0.0/10"
-    [[ -n "$K3S_VERSION" ]] || installer_prompt_value K3S_VERSION "Exact K3s version (blank to use the current stable release)"
+    [[ -n "$K3S_VERSION" ]] || installer_prompt_value K3S_VERSION \
+        "Exact K3s version, the control plane's (sudo k3s --version)" "${DEFAULT_K3S_INSTALL_VERSION:-}"
     while [[ -z "$NODE_NETWORK_CIDR" ]]; do
         installer_prompt_value NODE_NETWORK_CIDR "Trusted private node CIDR required for the node firewall (e.g. 10.0.0.0/24)"
     done
@@ -491,7 +499,11 @@ if [[ "$NODE_TRANSPORT" == "vrack" ]]; then
     [[ "$NODE_INTERFACE" != "$(ip -4 route show default | awk 'NR == 1 {for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}')" ]] || \
         error "Refusing to use the public default-route interface as OVHcloud vRack."
 fi
-[[ -z "$K3S_VERSION" || "$K3S_VERSION" != *[[:space:]]* ]] || error "The K3s version cannot contain whitespace."
+# The same K3s as the control plane, from its pinned install script: the release
+# this checkout installs unless --k3s-version names the control plane's.
+K3S_VERSION="${K3S_VERSION:-${DEFAULT_K3S_INSTALL_VERSION:-}}"
+[[ -n "$K3S_VERSION" ]] || error "Pass --k3s-version with the control plane's K3s version (sudo k3s --version)."
+k3s_installer_ready "$K3S_VERSION" || exit 1
 [[ "$HARDENING_SSH_PORT" =~ ^[0-9]+$ && "$HARDENING_SSH_PORT" -ge 1 && "$HARDENING_SSH_PORT" -le 65535 ]] || \
     error "SSH port must be an integer from 1 to 65535."
 [[ -x "$SECURITY_HARDENER" ]] || error "Security policy script not found or not executable: $SECURITY_HARDENER"
@@ -612,8 +624,7 @@ curl -kfsS --connect-timeout 10 --max-time 20 "$SERVER_URL/cacerts" >/dev/null |
 export K3S_TOKEN="$JOIN_TOKEN"
 install_sudo=("${SUDO[@]}")
 [[ ${#SUDO[@]} -eq 0 ]] || install_sudo+=(--preserve-env=K3S_TOKEN)
-install_environment=(env "K3S_URL=$SERVER_URL" "K3S_NODE_NAME=$NODE_NAME")
-[[ -z "$K3S_VERSION" ]] || install_environment+=("INSTALL_K3S_VERSION=$K3S_VERSION")
+install_environment=(env "K3S_URL=$SERVER_URL" "K3S_NODE_NAME=$NODE_NAME" "INSTALL_K3S_VERSION=$K3S_VERSION")
 
 info "Installing K3s $ENROLLMENT_ROLE '$NODE_NAME'..."
 [[ -x "$K3S_REGISTRY_MIRROR_SCRIPT" ]] || \
@@ -623,11 +634,7 @@ K3S_REGISTRY_HOST="$REGISTRY_HOST" K3S_REGISTRY_ENDPOINT="$REGISTRY_ENDPOINT" \
 INSTALLER_TEMP_DIR="$(mktemp -d /tmp/swirl-cloud-worker-installers.XXXXXX)"
 chmod 700 "$INSTALLER_TEMP_DIR"
 k3s_installer="$INSTALLER_TEMP_DIR/k3s-install.sh"
-curl --fail --location --silent --show-error \
-    --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
-    --connect-timeout 15 --max-time 180 \
-    --output "$k3s_installer" https://get.k3s.io
-chmod 700 "$k3s_installer"
+fetch_k3s_installer "$K3S_VERSION" "$k3s_installer" || exit 1
 # K3s writes its unit for every administrator's systemctl; under this script's
 # umask 077 it became 0600, and reruns keep that mode.
 "${install_sudo[@]}" "${install_environment[@]}" sh -c 'umask 022; exec sh "$@"' sh "$k3s_installer" "${agent_args[@]}"

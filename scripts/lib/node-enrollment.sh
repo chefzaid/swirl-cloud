@@ -167,7 +167,11 @@ install_worker() {
     [[ -z "$labels" ]] || worker_args+=(--labels "$labels")
     [[ -z "$taints" ]] || worker_args+=(--taints "$taints")
     [[ -z "$NODE_NETWORK_CIDR" ]] || worker_args+=(--node-network-cidr "$NODE_NETWORK_CIDR")
-    [[ -z "$K3S_VERSION" ]] || worker_args+=(--k3s-version "$K3S_VERSION")
+    # The node runs the control plane's K3s, from the install script pinned for that
+    # version here; the node checks the script against the checksum it is given.
+    local k3s_version="${K3S_VERSION:-${DEFAULT_K3S_INSTALL_VERSION:-}}"
+    k3s_installer_ready "$k3s_version" || exit 1
+    worker_args+=(--k3s-version "$k3s_version")
     remote_dir="$(ssh "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-worker.XXXXXX')"
     [[ "$remote_dir" == /tmp/swirl-cloud-worker.* ]] || error "Could not create a safe temporary directory on $target."
     printf -v quoted_dir '%q' "$remote_dir"
@@ -175,7 +179,7 @@ install_worker() {
     info "Copying the $ENROLLMENT_ROLE installer and enforced AppArmor profile to $target..."
     scp "${scp_options[@]}" "$WORKER_INSTALLER" "$K3S_APPARMOR_INSTALLER" "$K3S_REGISTRY_MIRROR_SCRIPT" "$K3S_KUBELET_MEMORY_SCRIPT" "$target:$remote_dir/scripts/"
     scp "${scp_options[@]}" "$TAILSCALE_CONFIGURATOR" "$OVH_VRACK_CONFIGURATOR" "$target:$remote_dir/scripts/"
-    scp "${scp_options[@]}" "$NETWORK_LIBRARY" "$PROMPT_LIBRARY" "$TRANSPORT_GUIDE_LIBRARY" "$target:$remote_dir/scripts/lib/"
+    scp "${scp_options[@]}" "$NETWORK_LIBRARY" "$PROMPT_LIBRARY" "$TRANSPORT_GUIDE_LIBRARY" "$K3S_INSTALLER_LIBRARY" "$target:$remote_dir/scripts/lib/"
     scp "${scp_options[@]}" "$K3S_NETWORK_CONFIGURATOR" "$target:$remote_dir/scripts/"
     scp "${scp_options[@]}" "$K3S_APPARMOR_PROFILE" "$target:$remote_dir/config/host/"
     scp "${scp_options[@]}" "$LONGHORN_HOST_CONFIGURATOR" "$target:$remote_dir/scripts/"
@@ -194,7 +198,7 @@ install_worker() {
     remote_hardener="$remote_dir/scripts/configure-node-security.sh"
     printf -v quoted_hardener '%q' "$remote_hardener"
     remote_command="chmod 700 $quoted_installer $quoted_hardener $(printf '%q' "$remote_dir/scripts/configure-k3s-apparmor.sh") $(printf '%q' "$remote_dir/scripts/configure-longhorn-host.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-registry-mirror.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-kubelet-memory.sh") $(printf '%q' "$remote_dir/scripts/configure-tailscale.sh") $(printf '%q' "$remote_dir/scripts/configure-ovh-vrack.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-control-plane-network.sh") && $quoted_installer"
-    remote_command="export K3S_REGISTRY_HOST=$(printf '%q' "$K3S_REGISTRY_HOST") K3S_REGISTRY_ENDPOINT=$(printf '%q' "$K3S_REGISTRY_ENDPOINT"); $remote_command"
+    remote_command="export K3S_REGISTRY_HOST=$(printf '%q' "$K3S_REGISTRY_HOST") K3S_REGISTRY_ENDPOINT=$(printf '%q' "$K3S_REGISTRY_ENDPOINT") K3S_INSTALL_SCRIPT_SHA256=$(printf '%q' "$(k3s_installer_checksum "$k3s_version")"); $remote_command"
     # Every node gets the same pod cap (configure-k3s-kubelet-memory.sh); unset keeps K3s's default.
     if [[ -n "${KUBELET_MAX_PODS+set}" ]]; then
         remote_command="export KUBELET_MAX_PODS=$(printf '%q' "$KUBELET_MAX_PODS"); $remote_command"

@@ -334,7 +334,11 @@ sudo cat /var/lib/rancher/k3s/server/node-token
 
 Paste it at the hidden prompt or use `--token-stdin`, never an argument.
 Control-plane joins also need `--k3s-version` (exact server version), the
-scheduling policy, and a cluster already on embedded etcd.
+scheduling policy, and a cluster already on embedded etcd. A worker joins on the
+version this checkout pins (`DEFAULT_K3S_INSTALL_VERSION` in `config/platform.env`)
+unless `--k3s-version` names the control plane's. K3s installs only from that
+release's install script, checked against its pinned checksum; another version
+needs `K3S_INSTALL_SCRIPT_SHA256`, the reviewed checksum of its script.
 
 Local mode cannot convert the datastore or check final membership. Finish the
 batch, then from the original control plane:

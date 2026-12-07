@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/install-k3s-worker.sh end to end on a fake LAN host: stub ip,
 # systemctl, dpkg, apt-get and curl, stub host configurators next to a copy of
-# the installer, and a fake K3s installer. A worker and a control plane join
+# the installer, and a fake K3s installer served from a release tag and checked
+# against its checksum (a tampered one never runs). A worker and a control plane join
 # with the expected K3s arguments; the join token reaches K3s only in its
 # environment, never in an argument; the firewall is enforced before K3s and
 # again after; only missing packages are installed; the downloaded installer is
@@ -48,18 +49,22 @@ STUB
 printf '#!/usr/bin/env bash\n[[ "$2" != jq && "$2" != nfs-common ]]\n' > "$BIN/dpkg"
 printf '#!/usr/bin/env bash\necho "apt-get $*" >> "$CALLS"\n' > "$BIN/apt-get"
 printf '#!/usr/bin/env bash\necho host1\n' > "$BIN/hostname"
+# The fake K3s installer is served from a release tag's address; its checksum
+# stands in for the pinned one (K3S_INSTALL_SCRIPT_SHA256).
+cat > "$STATE/fake-k3s-install.sh" <<'INSTALLER'
+echo "k3s-install $* url=$K3S_URL name=$K3S_NODE_NAME version=${INSTALL_K3S_VERSION:-} umask=$(umask)" >> "$CALLS"
+printf '%s' "$K3S_TOKEN" > "$STATE/token-seen"
+INSTALLER
+FAKE_SHA256="$(sha256sum "$STATE/fake-k3s-install.sh" | cut -d' ' -f1)"
+PINNED_VERSION="$(sed -n 's/^DEFAULT_K3S_INSTALL_VERSION=//p' "$ROOT/config/platform.env")"
 cat > "$BIN/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >> "$CALLS"
 case "$*" in
   *"/cacerts"*) exit 0 ;;
-  *"https://get.k3s.io"*)
+  *"https://raw.githubusercontent.com/k3s-io/k3s/v"*"%2Bk3s"*"/install.sh"*)
     while [[ "$1" != --output ]]; do shift; done
-    cat > "$2" <<'INSTALLER'
-echo "k3s-install $* url=$K3S_URL name=$K3S_NODE_NAME version=${INSTALL_K3S_VERSION:-} umask=$(umask)" >> "$CALLS"
-printf '%s' "$K3S_TOKEN" > "$STATE/token-seen"
-INSTALLER
-    ;;
+    cp "$STATE/fake-k3s-install.sh" "$2" ;;
   *) exit 7 ;;
 esac
 STUB
@@ -69,7 +74,7 @@ installers() { find /tmp -maxdepth 1 -name 'swirl-cloud-worker-installers.*' | s
 before="$(installers)"
 run() {
   rm -f "$STATE/calls" "$STATE/token-seen"; touch "$STATE/calls"
-  printf '%s\n' "$token" | env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" "${environment[@]}" \
+  printf '%s\n' "$token" | env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" K3S_INSTALL_SCRIPT_SHA256="$FAKE_SHA256" "${environment[@]}" \
     bash "$COPY/install-k3s-worker.sh" --non-interactive --token-stdin --transport lan --server-url 10.0.0.1 \
     --node-network-cidr 10.0.0.0/24 --domain Example.com "$@" > "$STATE/out" 2>&1
 }
@@ -80,7 +85,7 @@ line() { grep -m 1 -n "^$1" "$STATE/calls" | cut -d: -f1; }
 
 token="$TOKEN" environment=()
 run --node-name w1 --labels " tier=db , zone=a" --taints "dedicated=db:NoSchedule" || fail "The worker join fails: $(cat "$STATE/out")"
-grep -qx "k3s-install agent --node-ip 10.0.0.12 --flannel-iface eno2 --node-label tier=db --node-label zone=a --node-label node.swirl-cloud.io/role=worker --node-label node.swirl-cloud.io/exposure=local --node-taint dedicated=db:NoSchedule url=https://10.0.0.1:6443 name=w1 version= umask=0022" "$STATE/calls" \
+grep -qx "k3s-install agent --node-ip 10.0.0.12 --flannel-iface eno2 --node-label tier=db --node-label zone=a --node-label node.swirl-cloud.io/role=worker --node-label node.swirl-cloud.io/exposure=local --node-taint dedicated=db:NoSchedule url=https://10.0.0.1:6443 name=w1 version=$PINNED_VERSION umask=0022" "$STATE/calls" \
   || fail "Unexpected K3s arguments: $(grep k3s-install "$STATE/calls")"
 [[ "$(cat "$STATE/token-seen")" == "$TOKEN" ]] || fail 'K3s did not receive the join token'
 ! grep -q "$TOKEN" "$STATE/calls" || fail 'The join token reached an argument'
@@ -115,6 +120,13 @@ check_refusal() {
 }
 token="$TOKEN" environment=()
 check_refusal 'Reserved topology label' --node-name w1 --labels "node.swirl-cloud.io/role=control-plane"
+check_refusal 'must be an exact release' --node-name w1 --k3s-version stable
+# A script that does not match its checksum never runs.
+token="$TOKEN" environment=(K3S_INSTALL_SCRIPT_SHA256="$(printf '0%.0s' {1..64})")
+if run --node-name w1; then fail 'A tampered K3s install script was accepted'; fi
+grep -q 'does not match its pinned checksum' "$STATE/out" || fail "Expected a checksum refusal: $(cat "$STATE/out")"
+! grep -q '^k3s-install' "$STATE/calls" || fail 'A tampered K3s install script ran'
+token="$TOKEN" environment=()
 check_refusal 'Reserved topology label' --node-name w1 --labels "a=b,node-role.kubernetes.io/master=true"
 check_refusal 'Labels cannot contain an empty item' --node-name w1 --labels "a=b,,c=d"
 check_refusal 'Taints cannot contain an empty item' --node-name w1 --taints "a=b:NoSchedule, "

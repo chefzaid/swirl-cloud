@@ -6,6 +6,8 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../config/platform.env
 source "$ROOT/config/platform.env"
+# shellcheck source=lib/k3s-installer.sh
+source "$ROOT/scripts/lib/k3s-installer.sh"
 
 usage() {
     cat <<'EOF'
@@ -56,6 +58,7 @@ for command in curl jq openssl tailscale sudo ip nft; do
     command -v "$command" >/dev/null || die "Required command not found: $command"
 done
 sudo -n true || die "Passwordless sudo is required"
+k3s_installer_ready "$DEFAULT_K3S_INSTALL_VERSION" || exit 1
 work="$(mktemp -d /tmp/application-cluster-install.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 python3 - "$ROOT" "$inventory" "$environment" "$work/node-firewall.nft" > "$work/settings.json" <<'PY'
@@ -155,7 +158,7 @@ sudo systemctl restart application-cluster-firewall.service
 # The kubelet keeps memory for the host; the drop-in is in place before K3s first starts.
 "$ROOT/scripts/configure-k3s-kubelet-memory.sh"
 if [[ "$installed" == false ]]; then
-    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://get.k3s.io -o "$work/install-k3s.sh"
+    fetch_k3s_installer "$DEFAULT_K3S_INSTALL_VERSION" "$work/install-k3s.sh" || exit 1
     sudo env INSTALL_K3S_VERSION="$DEFAULT_K3S_INSTALL_VERSION" sh "$work/install-k3s.sh" server \
         --disable traefik --disable local-storage --secrets-encryption --write-kubeconfig-mode 600 \
         --node-name "$cluster_name" --node-ip "$private_ip" --advertise-address "$private_ip" \

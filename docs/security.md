@@ -15,7 +15,7 @@ revoke setup tokens after use. Container updates are in
 | Cluster | Secrets encryption at rest, Pod Security Admission, admission policies denying hostPath and gitRepo volumes, hardened system controllers, default-deny ingress in application namespaces, in `host-agents` and `gitlab-runners` with only Prometheus admitted, and in `infra`, where other namespaces reach only the [services listed for them](#ingress-into-infra). |
 | Identity | Keycloak realm with brute-force protection and a [password policy](#password-policy) that refuses predictable passwords; native OIDC or OAuth2 Proxy for every administrative UI. |
 | Secrets | Vault KV-v2 with Kubernetes and OIDC auth, two audit devices, External Secrets projection, host-only recovery material. |
-| Supply chain | Every platform image pinned by digest, pinned GitHub Actions, in-cluster Trivy Operator reports. |
+| Supply chain | Every platform image pinned by digest, pinned GitHub Actions, the Helm and K3s downloads checked against pinned checksums, in-cluster Trivy Operator reports. |
 
 Known gaps are open items in [TODO.md](../TODO.md).
 
