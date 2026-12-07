@@ -768,6 +768,8 @@ metadata:
     app.kubernetes.io/name: homepage
     app.kubernetes.io/part-of: swirl-cloud
   annotations:
+    # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
+    swirl-cloud.io/page-probe-backend: "homepage:3000"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-portal@kubernetescrd,infra-platform-body-limit@kubernetescrd
 spec:
   ingressClassName: traefik

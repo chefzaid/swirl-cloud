@@ -605,6 +605,8 @@ metadata:
   name: odoo
   namespace: corp
   annotations:
+    # Page probe (page-probe.yaml): Odoo signs in by itself; its login page loads without a session.
+    swirl-cloud.io/page-probe-path: "/web/login?oauth_error=1"
     traefik.ingress.kubernetes.io/router.middlewares: corp-odoo-body-limit@kubernetescrd,corp-odoo-forwarded-host@kubernetescrd
 spec:
   ingressClassName: traefik

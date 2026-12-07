@@ -88,6 +88,7 @@ otherwise, and link to their [runbook](alert-runbooks.md#sloavailabilitybudgetbu
 | `swirl_cloud_sli:ci_platform_failures:ratio_rate6h` | CI jobs failed by the runner, the system or a timeout (script failures and cancellations excluded) |
 | `swirl_cloud_sli:argocd_sync_failures:ratio_rate6h` | Argo CD sync operations that failed |
 | `swirl_signin_probe_success{target}` | The probe account signed in through Keycloak's login page on OAuth2 Proxy (`oauth2-proxy`) and on Vault's OIDC sign-in (`vault`) at its last run, every five minutes (1 or 0) |
+| `swirl_page_probe_success{host,path}` | The page behind each Ingress host and path loaded inside the cluster without being empty, cut off or an error, every minute (1 or 0); `swirl_page_probe_page_seen` tells whether a whole page was read |
 | `probe_success{job="registry-probes",instance}` | The registry API answers an anonymous `GET /v2/` with `401` and its version header, through the public edge and inside the cluster (1 or 0); a 403 challenge page counts as available for the generic probe but not here |
 
 [`CIJobsQueueingLong`](alert-runbooks.md#cijobsqueueinglong) fires when CI queue
@@ -95,6 +96,18 @@ time stays above ten minutes for an hour; data stores alert through
 [`DatastoreDown`](alert-runbooks.md#datastoredown), the registry through
 [`RegistryApiUnavailable`](alert-runbooks.md#registryapiunavailable), and sign-in
 through [`SignInProbeFailing`](alert-runbooks.md#signinprobefailing).
+
+The page probe (`k8s/platform/page-probe.yaml`) covers what the availability
+probes cannot: they count any answer below 500 as available, so a sign-in
+redirect at the edge hides an empty page behind it. The page probe enters
+through Traefik inside the cluster, follows redirects on the same host and
+reads each page to its end. Prometheus finds the Ingresses by itself, so a new
+service or application is covered without any change. Where a sign-in still
+hides the page, the Ingress names a page that loads without a session;
+[`PageProbeBlind`](alert-runbooks.md#pageprobeblind) fires for a host with none,
+and [`PageProbeFailing`](alert-runbooks.md#pageprobefailing) for a broken page.
+It proves the page arrives whole, not that its scripts then run in a browser,
+and it does not read Longhorn's interface, which answers only Traefik.
 
 The sign-in probe (`k8s/platform/signin-probe.yaml`) uses the platform realm's
 `signin-probe` account, which belongs to no group: a job on every sync keeps it

@@ -346,6 +346,8 @@ metadata:
   name: zammad
   namespace: corp
   annotations:
+    # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
+    swirl-cloud.io/page-probe-backend: "zammad:8080"
     traefik.ingress.kubernetes.io/router.middlewares: corp-zammad-access@kubernetescrd,corp-zammad-body-limit@kubernetescrd
 spec:
   ingressClassName: traefik
@@ -414,6 +416,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: traefik
+        # The page probe reads the page behind the sign-in (page-probe.yaml).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: page-probe
       ports:
         - protocol: TCP
           port: 8080

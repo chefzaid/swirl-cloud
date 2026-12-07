@@ -848,6 +848,47 @@ access (today only Vault can tell: it issued a token). The probe revoked the
 token. Check the tool's role bindings, here Vault's OIDC role `platform-admin`
 and its `bound_claims`, before anyone else signs in with the same gap.
 
+### PageProbeFailing
+
+The page behind the address in `instance` has been empty, cut off or an error
+for ten minutes, although the address may still answer the availability probes
+(a sign-in redirect at the edge counts as available there). The probe's logs
+give the reason: `kubectl -n infra logs deploy/page-probe --since=30m`.
+
+- `the connection closed before the whole answer arrived`: the service, or a
+  helper in front of it, announces more than it sends. Vault 2.2 did this to
+  its interface (see `k8s/platform/vault-ui-theme.yaml`). Compare the service's
+  own answer with the one through Traefik.
+- `an empty page` or `the page stops before its end`: the page arrives but is
+  not whole; check the service's pod and anything that rewrites its pages.
+- `HTTP 5xx`, `connection failed` or `timed out`: the service is down or
+  restarting; check its pod and the Traefik route.
+- `the page-probe-backend annotation is not service:port`: fix the Ingress.
+
+The probe enters through Traefik inside the cluster, so the edge is not in its
+path: an edge fault shows on the availability probes instead.
+
+### PageProbeBlind
+
+Every page of the host is behind a sign-in the probe cannot pass, so a broken
+page there would go unseen. On one Ingress of the host, name a page that loads
+without a session:
+
+- `swirl-cloud.io/page-probe-backend: "service:port"`, a Service in the
+  Ingress's namespace, read directly when the sign-in is at Traefik. The
+  service's network policy must admit the `page-probe` pod of `infra`.
+- `swirl-cloud.io/page-probe-path: "/login"`, one or more paths separated by
+  commas, for a tool that signs in by itself but still serves its login page.
+
+`swirl-cloud.io/page-probe: "off"` leaves the Ingress out, for a service that
+must answer nothing but Traefik (Longhorn's interface is the only one).
+
+### PageProbeStale
+
+The page probe has reported nothing for 15 minutes. Check the `page-probe` pod
+in `infra` (`kubectl -n infra describe deploy/page-probe`) and the
+`page-probes` targets in Prometheus.
+
 ### PrometheusTargetDown
 
 Its alerts cannot fire. Check the pod or exporter

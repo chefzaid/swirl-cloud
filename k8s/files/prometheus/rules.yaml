@@ -898,6 +898,38 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#signinprobeunexpectedaccess
           summary: A tool gave the probe account access it should not have
           description: '{{ $labels.target }} gave the sign-in probe account, which belongs to no group, a session with access. The probe revoked it; check that tool''s role and group bindings.'
+      # The page probe loads the page behind each Ingress address every minute.
+      - alert: PageProbeFailing
+        expr: swirl_page_probe_success == 0
+        for: 10m
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#pageprobefailing
+          summary: A published page is empty, cut off or an error
+          description: '{{ $labels.instance }} has not served a whole page for 10 minutes (the probe logs give the reason), although its address may still answer the availability probes.'
+      # An address counts as seen when one of its host's paths gave a whole page.
+      - alert: PageProbeBlind
+        expr: max by (host) (swirl_page_probe_hidden) == 1 unless max by (host) (swirl_page_probe_page_seen) == 1
+        for: 1h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#pageprobeblind
+          summary: No page of a host can be checked
+          description: 'Every page of {{ $labels.host }} is behind a sign-in the page probe cannot pass, so an empty or broken page there would go unseen. Name a page that loads without a session in its Ingress annotations.'
+      - alert: PageProbeStale
+        expr: absent(swirl_page_probe_success)
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#pageprobestale
+          summary: The page probe is not running
+          description: 'No page probe result for 15 minutes, so an empty or broken page would go unseen.'
   - name: applications.indezy
     rules:
       - alert: IndezyOfferSiteFailing

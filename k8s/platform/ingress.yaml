@@ -103,6 +103,8 @@ metadata:
   name: infra-ingress
   namespace: infra
   annotations:
+    # Page probe (page-probe.yaml): Grafana and the Kafka console sign in by themselves; these load without a session.
+    swirl-cloud.io/page-probe-path: "/login?disableAutoLogin=true,/index.html"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "-1"
 spec:
@@ -163,6 +165,8 @@ metadata:
   name: sonarqube-ingress
   namespace: infra
   annotations:
+    # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
+    swirl-cloud.io/page-probe-backend: "sonarqube:9000"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-sso@kubernetescrd,infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "0"
 spec:
@@ -217,6 +221,8 @@ metadata:
   name: dbgate-ingress
   namespace: infra
   annotations:
+    # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
+    swirl-cloud.io/page-probe-backend: "dbgate:3000"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-sso@kubernetescrd,infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "0"
 spec:
@@ -272,6 +278,9 @@ metadata:
   name: kibana-ingress
   namespace: infra
   annotations:
+    # Page probe (page-probe.yaml): Kibana's own page, behind its sign-in proxy.
+    swirl-cloud.io/page-probe-backend: "kibana:5601"
+    swirl-cloud.io/page-probe-path: "/login"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-readers@kubernetescrd,infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "0"
 spec:
@@ -299,6 +308,9 @@ metadata:
   name: longhorn-ingress
   namespace: infra
   annotations:
+    # No page probe: Longhorn's UI forwards its whole API with no sign-in and
+    # answers only Traefik (longhorn-ui-traefik-only), so the probe stays out.
+    swirl-cloud.io/page-probe: "off"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-sso@kubernetescrd,infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "0"
 spec:

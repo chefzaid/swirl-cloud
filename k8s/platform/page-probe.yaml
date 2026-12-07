@@ -1,0 +1,101 @@
+# Page probe: loads the page behind every Ingress host and path from inside the
+# cluster and fails on an empty, cut-off or error page, which the availability
+# probes count as healthy when the edge answers with its sign-in. Prometheus
+# discovers the Ingresses (job page-probes) and raises PageProbeFailing and
+# PageProbeBlind. Runbook: docs/guides/alert-runbooks.md#pageprobefailing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: page-probe
+  namespace: infra
+data:
+  probe.mjs: |
+    # swirl-cloud:file page-probe.mjs
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: page-probe
+  namespace: infra
+  labels:
+    app: page-probe
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: page-probe
+  template:
+    metadata:
+      labels:
+        app: page-probe
+      annotations:
+        swirl-cloud.io/page-probe-script: pending
+    spec:
+      priorityClassName: platform-background
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/library/node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+          command: ["node", "/opt/page-probe/probe.mjs"]
+          env:
+            # Traefik inside the cluster: past the edge's sign-in, on the route people take.
+            - name: PAGE_PROBE_ENTRY
+              value: https://traefik.__INTERNAL_DNS_ZONE__:443
+          ports:
+            - name: metrics
+              containerPort: 9465
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 60
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 500m
+              memory: 192Mi
+          volumeMounts:
+            - name: script
+              mountPath: /opt/page-probe
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: page-probe
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: page-probe
+  namespace: infra
+  labels:
+    app: page-probe
+spec:
+  selector:
+    app: page-probe
+  ports:
+    - name: metrics
+      port: 9465
+      targetPort: metrics

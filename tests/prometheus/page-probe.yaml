@@ -1,0 +1,51 @@
+# promtool unit test for the page probe alerts, run by validate-manifests.py
+# against each rendered profile's rules (it replaces rule_files).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Vault's page is cut off from 5 m; Grafana blips once; DBGate shows only its sign-in.
+      - series: 'swirl_page_probe_success{job="page-probes",instance="vault.example.test/ui",host="vault.example.test",path="/ui",namespace="infra"}'
+        values: '1x4 0x90'
+      - series: 'swirl_page_probe_success{job="page-probes",instance="grafana.example.test/",host="grafana.example.test",path="/",namespace="infra"}'
+        values: '1x4 0x3 1x90'
+      - series: 'swirl_page_probe_hidden{job="page-probes",instance="dbgate.example.test/",host="dbgate.example.test",path="/",namespace="infra"}'
+        values: '1x95'
+      - series: 'swirl_page_probe_page_seen{job="page-probes",instance="dbgate.example.test/",host="dbgate.example.test",path="/",namespace="infra"}'
+        values: '0x95'
+      # One hidden path does not blind a host whose other path gives a page.
+      - series: 'swirl_page_probe_hidden{job="page-probes",instance="app.example.test/api/sso",host="app.example.test",path="/api/sso",namespace="apps"}'
+        values: '1x95'
+      - series: 'swirl_page_probe_page_seen{job="page-probes",instance="app.example.test/",host="app.example.test",path="/",namespace="apps"}'
+        values: '1x95'
+    promql_expr_test:
+      - expr: ALERTS{alertname="PageProbeFailing", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="PageProbeFailing", alertstate="firing"}
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PageProbeFailing",alertstate="firing",severity="critical",owner="platform",job="page-probes",instance="vault.example.test/ui",host="vault.example.test",path="/ui",namespace="infra"}'
+            value: 1
+      - expr: ALERTS{alertname="PageProbeBlind", alertstate="firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="PageProbeBlind", alertstate="firing"}
+        eval_time: 62m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PageProbeBlind",alertstate="firing",severity="warning",owner="platform",host="dbgate.example.test"}'
+            value: 1
+      - expr: ALERTS{alertname="PageProbeStale"}
+        eval_time: 62m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      - series: 'up{job="prometheus"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: ALERTS{alertname="PageProbeStale", alertstate="firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PageProbeStale",alertstate="firing",severity="warning",owner="platform"}'
+            value: 1

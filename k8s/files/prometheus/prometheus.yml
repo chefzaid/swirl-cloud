@@ -189,6 +189,45 @@ scrape_configs:
     static_configs:
       - targets: [signin-probe.__INTERNAL_DNS_ZONE__:9464]
 
+  # The page behind every Ingress host and path, loaded inside the cluster by the
+  # page probe (k8s/platform/page-probe.yaml). An Ingress may name where a page
+  # loads without a session (page-probe-backend, page-probe-path) or opt out.
+  - job_name: page-probes
+    metrics_path: /probe
+    scrape_interval: 60s
+    scrape_timeout: 20s
+    kubernetes_sd_configs:
+      - role: ingress
+    relabel_configs:
+      # Skip wildcard and host-less rules.
+      - source_labels: [__meta_kubernetes_ingress_host]
+        action: drop
+        regex: '(\*.*)?'
+      - source_labels: [__meta_kubernetes_ingress_annotation_swirl_cloud_io_page_probe]
+        action: drop
+        regex: 'off'
+      - source_labels: [__meta_kubernetes_ingress_host]
+        target_label: __param_host
+      - source_labels: [__meta_kubernetes_ingress_path]
+        target_label: __param_path
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: __param_namespace
+      - source_labels: [__meta_kubernetes_ingress_annotation_swirl_cloud_io_page_probe_backend]
+        target_label: __param_backend
+      - source_labels: [__meta_kubernetes_ingress_annotation_swirl_cloud_io_page_probe_path]
+        target_label: __param_pages
+      - source_labels: [__meta_kubernetes_ingress_host]
+        target_label: host
+      - source_labels: [__meta_kubernetes_ingress_path]
+        target_label: path
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_ingress_host, __meta_kubernetes_ingress_path]
+        separator: ''
+        target_label: instance
+      - target_label: __address__
+        replacement: page-probe.__INTERNAL_DNS_ZONE__:9465
+
   - job_name: credential-age
     scrape_interval: 5m
     static_configs:

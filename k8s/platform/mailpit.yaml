@@ -128,6 +128,8 @@ metadata:
   name: mailpit
   namespace: infra
   annotations:
+    # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
+    swirl-cloud.io/page-probe-backend: "mailpit:8025"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-mailpit@kubernetescrd,infra-platform-body-limit@kubernetescrd
 spec:
   ingressClassName: traefik
