@@ -289,9 +289,35 @@ data:
                 proxy_max_temp_file_size 0;
                 proxy_connect_timeout 5s;
                 proxy_read_timeout 30s;
-                proxy_pass http://vault.__INTERNAL_DNS_ZONE__:8200;
+                # Through the local hop below, which returns Vault's pages unpacked.
+                proxy_pass http://127.0.0.1:8081;
                 sub_filter '</head>' '<link rel="stylesheet" href="/ui/_platform/theme.css?v=1"><script src="/ui/_platform/darkreader.js?v=1"></script><script src="/ui/_platform/theme.js?v=1"></script></head>';
                 sub_filter_once on;
+            }
+            location / { return 404; }
+        }
+        # Vault 2.2 announces the length of its page before adding a tag to it,
+        # then closes the connection: every page of the UI arrives empty unless
+        # the request accepts gzip (hashicorp/vault#32169, open on 2026-12-07).
+        # This hop asks Vault for gzip and unpacks it, so the server above can
+        # still add the theme. Remove it once a Vault release carries the fix.
+        server {
+            listen 127.0.0.1:8081;
+            location /ui/ {
+                limit_except GET { deny all; }
+                proxy_pass_request_headers off;
+                proxy_pass_request_body off;
+                proxy_set_header Host $host;
+                proxy_set_header Content-Length "";
+                proxy_set_header Accept-Encoding gzip;
+                proxy_set_header Connection "";
+                proxy_http_version 1.1;
+                proxy_buffering off;
+                proxy_max_temp_file_size 0;
+                proxy_connect_timeout 5s;
+                proxy_read_timeout 30s;
+                gunzip on;
+                proxy_pass http://vault.__INTERNAL_DNS_ZONE__:8200;
             }
             location / { return 404; }
         }
