@@ -22,7 +22,8 @@ ensure_crowdsec_repo() {
 ensure_crowdsec_collection() {
   local collection="$1"
 
-  if sudo cscli collections list -o raw 2>/dev/null | awk -v target="$collection" '$1 == target {found=1} END {exit(found ? 0 : 1)}'; then
+  # The raw listing is CSV with a header: name,status,version,description.
+  if sudo cscli collections list -o raw 2>/dev/null | awk -F, -v target="$collection" 'NR > 1 && $1 == target {found=1} END {exit(found ? 0 : 1)}'; then
     return 0
   fi
 

@@ -181,4 +181,21 @@ write_crowdsec_acquisitions
 grep -Fqx '  - /var/log/auth.log' <<< "$(written /etc/crowdsec/acquis.d/setup.sshd.yaml)" || fail 'SSH logs are not acquired'
 grep -Fqx '  - /var/log/syslog' <<< "$(written /etc/crowdsec/acquis.d/setup.linux.yaml)" || fail 'System logs are not acquired'
 
+# An installed collection is found in cscli's CSV listing, so a rerun installs
+# nothing and needs no hub; a missing one is installed.
+sudo() {
+    case "$*" in
+        'cscli collections list -o raw')
+            printf 'name,status,version,description\n'
+            printf 'crowdsecurity/linux,enabled,0.4,core linux support : syslog+geoip+ssh\n' ;;
+        'cscli collections install '*) printf 'install %s\n' "$4" >> "$LOG" ;;
+        *) printf 'unexpected %s\n' "$*" >> "$LOG" ;;
+    esac
+}
+: > "$LOG"
+ensure_crowdsec_collection crowdsecurity/linux
+[[ ! -s "$LOG" ]] || fail "An installed collection is installed again: $(cat "$LOG")"
+ensure_crowdsec_collection crowdsecurity/sshd
+[[ "$(cat "$LOG")" == 'install crowdsecurity/sshd' ]] || fail "A missing collection is not installed: $(cat "$LOG")"
+
 printf '[PASS] Intrusion prevention configuration\n'
