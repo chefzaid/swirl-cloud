@@ -292,7 +292,7 @@ controls:
 
   - id: backup
     title: Backups
-    objective: Platform recovery archives and persistent volumes are backed up daily outside the failure domain.
+    objective: Platform recovery archives and persistent volumes are backed up daily outside the failure domain, and the archive is read back weekly.
     frameworks:
       nis2: ["21(2)(c)"]
       iso27001: [A.8.13]
@@ -307,6 +307,12 @@ controls:
         description: Persistent volumes have off-node backups no older than 36 hours.
         present: longhorn_volume_last_backup_at > 0
         failing: ALERTS{alertname="LonghornVolumeBackupStale",alertstate="firing"}
+      # A copy is not a backup until it has been read back: the weekly check runs
+      # restic check and a streamed restore of the off-node archive.
+      - id: restore-verified
+        description: The off-node recovery archive was read back (restic check and a streamed restore) within eight days.
+        present: swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="swirl-cloud-k3s-backup-verify.service"}
+        failing: ALERTS{alertname="K3sBackupVerificationMissing",alertstate="firing"} or swirl_cloud_systemd_unit_last_run_success{unit="swirl-cloud-k3s-backup-verify.service"} == 0
 
   - id: business-continuity
     title: Recovery and business continuity
