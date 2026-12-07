@@ -292,6 +292,32 @@ temporary="$(mktemp "$metrics_dir/.swirl_cloud_reboot.XXXXXX")"
 } > "$temporary"
 chmod 0644 "$temporary"
 mv -f "$temporary" "$metrics_file"
+# Security updates apt would install and has not. unattended-upgrades installs them
+# every day, so a count that stays above zero for days means patching stopped; the
+# time it first rose is kept until it falls back to zero. Nothing is written when
+# apt cannot tell (no apt, or the simulation failed).
+updates_file="$metrics_dir/swirl_cloud_security_updates.prom"
+if command -v apt-get >/dev/null 2>&1 && simulation="$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null)"; then
+  pending="$(grep -c '^Inst .*-security' <<< "$simulation" || true)"
+  pending_since=0
+  if (( pending > 0 )); then
+    if [[ -r "$updates_file" ]]; then
+      pending_since="$(awk '$1 == "swirl_cloud_security_updates_pending_since_timestamp_seconds" {print $2}' "$updates_file")"
+    fi
+    [[ "$pending_since" =~ ^[1-9][0-9]*$ ]] || pending_since="$(date +%s)"
+  fi
+  temporary="$(mktemp "$metrics_dir/.swirl_cloud_updates.XXXXXX")"
+  {
+    printf '# HELP swirl_cloud_security_updates_pending Security updates apt would install that are not installed.\n'
+    printf '# TYPE swirl_cloud_security_updates_pending gauge\n'
+    printf 'swirl_cloud_security_updates_pending %s\n' "$pending"
+    printf '# HELP swirl_cloud_security_updates_pending_since_timestamp_seconds Since when security updates have been pending, or 0.\n'
+    printf '# TYPE swirl_cloud_security_updates_pending_since_timestamp_seconds gauge\n'
+    printf 'swirl_cloud_security_updates_pending_since_timestamp_seconds %s\n' "$pending_since"
+  } > "$temporary"
+  chmod 0644 "$temporary"
+  mv -f "$temporary" "$updates_file"
+fi
 EOF
   write_root_file /etc/systemd/system/swirl-cloud-reboot-metrics.service <<'EOF'
 [Unit]

@@ -47,6 +47,29 @@ bash "$REBOOT"
 [[ "$(metric swirl_cloud_reboot.prom swirl_cloud_reboot_required_since_timestamp_seconds)" == 0 ]] || fail 'The reboot stays pending after the host rebooted'
 [[ -z "$(find "$METRICS_DIR" -name '.swirl_cloud_*')" ]] || fail 'A temporary metrics file is left behind'
 
+# Pending security updates: counted from apt's simulation, dated from the first
+# time they were seen, cleared once installed; nothing is written when apt fails.
+mkdir -p "$STATE/aptbin"
+apt_says() { printf '#!/bin/sh\n[ -n "$FAIL" ] && exit 100\nprintf "%%s\\n" %s\n' "$*" > "$STATE/aptbin/apt-get"; chmod +x "$STATE/aptbin/apt-get"; }
+apt_says "'Inst libssl3 [3.0.1] (3.0.2 Ubuntu:24.04/noble-security [amd64])'" "'Inst vim [9.1] (9.2 Ubuntu:24.04/noble-updates [amd64])'"
+PATH="$STATE/aptbin:$PATH" bash "$REBOOT"
+[[ "$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending)" == 1 ]] || \
+    fail "Only the security update counts: $(cat "$METRICS_DIR/swirl_cloud_security_updates.prom")"
+since="$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending_since_timestamp_seconds)"
+[[ "$since" =~ ^[1-9][0-9]*$ ]] || fail 'A pending security update is not dated'
+check swirl_cloud_security_updates.prom
+sleep 1
+PATH="$STATE/aptbin:$PATH" bash "$REBOOT"
+[[ "$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending_since_timestamp_seconds)" == "$since" ]] || \
+    fail 'A later check resets how long security updates have waited'
+PATH="$STATE/aptbin:$PATH" FAIL=1 bash "$REBOOT"
+[[ "$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending)" == 1 ]] || fail 'A failed simulation changes the count'
+apt_says "'Inst vim [9.1] (9.2 Ubuntu:24.04/noble-updates [amd64])'"
+PATH="$STATE/aptbin:$PATH" bash "$REBOOT"
+[[ "$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending)" == 0 &&
+   "$(metric swirl_cloud_security_updates.prom swirl_cloud_security_updates_pending_since_timestamp_seconds)" == 0 ]] || \
+    fail "Installed updates still count: $(cat "$METRICS_DIR/swirl_cloud_security_updates.prom")"
+
 # Maintenance unit results.
 FILE=swirl_cloud_unit_swirl_cloud_k3s_backup_service.prom
 SERVICE_RESULT=success bash "$UNIT" swirl-cloud-k3s-backup.service

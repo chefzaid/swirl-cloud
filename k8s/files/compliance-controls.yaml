@@ -232,6 +232,12 @@ controls:
       dora: [Art. 9]
       cis: ["Ubuntu: software updates"]
     checks:
+      # The patches themselves: a security update apt still offers after a week means
+      # unattended upgrades stopped installing them.
+      - id: security-updates-installed
+        description: No host has had security updates waiting to be installed for more than seven days.
+        present: swirl_cloud_security_updates_pending
+        failing: swirl_cloud_security_updates_pending > 0 and time() - swirl_cloud_security_updates_pending_since_timestamp_seconds > 7 * 86400
       - id: reboot-pending
         description: No host has waited more than seven days for an update reboot.
         present: swirl_cloud_reboot_required

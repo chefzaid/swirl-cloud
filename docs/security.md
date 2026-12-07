@@ -653,6 +653,11 @@ age, and `TrivyDatabaseStale` warns when the database is three days old: a
 server that stops updating keeps scanning without an error and finds nothing
 new, for images and servers alike.
 
+Apart from the scan, every 15 minutes each server counts the security updates apt
+would still install (`swirl_cloud_security_updates_pending`, and since when some
+have been waiting). Unattended upgrades install them daily, so the patch-management
+control fails when security updates have waited more than seven days.
+
 When an advisory names a package, `./install.sh --vulnerability-report --package
 log4j-core` lists every running workload whose image contains it, with its
 version, from the SBOM reports Trivy Operator keeps for each running image.
