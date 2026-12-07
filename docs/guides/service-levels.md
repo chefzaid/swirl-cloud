@@ -23,9 +23,7 @@ that.
 ## Outage watch
 
 **Status:** removed from the live installation on 2026-10-26 at the owner's
-request (its down and recovery emails were too frequent). Reruns of
-`install-control-plane.sh` with Cloudflare and platform mail configured deploy it
-again; see TODO.md.
+request (its down and recovery emails were too frequent); see TODO.md.
 
 `scripts/configure-outage-watch.py` deploys a Cloudflare Worker that checks public
 endpoints every five minutes from outside the cluster
@@ -45,10 +43,11 @@ is down.
   subdomain on the account, so the configurator creates one named after the
   organization if missing. No history is kept; the probes remain the measurement.
 
-The installer deploys it when Cloudflare and platform mail are both configured.
-Otherwise, or after changing the relay or adding public hosts, run it on a control
-plane with `CLOUDFLARE_API_TOKEN` exported (the token also needs Account **Workers
-Scripts Edit**):
+Its emails are notifications, so the installer never deploys it: an operator
+does, on a control plane with `CLOUDFLARE_API_TOKEN` exported (the token also needs
+Account **Workers Scripts Edit**). Where it runs, installer reruns with Cloudflare
+and platform mail configured keep its hosts and relay current
+(`--if-deployed`); where it was removed, it stays removed.
 
 ```bash
 scripts/configure-outage-watch.py              # deploy, or update the hosts and relay

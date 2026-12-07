@@ -1275,11 +1275,12 @@ if [[ "$CONFIGURE_REPOSITORY_SYNC" == true ]]; then
 fi
 
 # The outage watch (ADR 0030) runs on Cloudflare and mails through the platform
-# relay; deploy it once both exist and the public hosts are known.
+# relay. Its emails are notifications, which stay off until an operator deploys
+# it on purpose; where it already runs, a rerun updates its hosts and relay.
 if [[ "$CONFIGURE_CLOUDFLARE" == true && "$CONFIGURE_PLATFORM_MAIL" == true ]]; then
-    step "Deploying the outage watch on Cloudflare..."
-    CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN" python3 "$SCRIPT_DIR/scripts/configure-outage-watch.py" || \
-        warn "The outage watch was not deployed; rerun scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch)."
+    step "Updating the outage watch on Cloudflare if it is deployed..."
+    CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN" python3 "$SCRIPT_DIR/scripts/configure-outage-watch.py" --if-deployed || \
+        warn "The outage watch was not updated; rerun scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch)."
 fi
 
 if [[ "$RUN_K8S_FEATURES" == true ]]; then

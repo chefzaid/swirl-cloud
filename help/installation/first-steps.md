@@ -90,7 +90,7 @@ kubectl -n infra exec deploy/alertmanager -- amtool alert add PlatformMailTest \
 
 The email arrives about a minute later, and the resolution within 15 minutes.
 
-> **Note:** The outage watch, deployed when Cloudflare and platform email are both configured, does not go through Alertmanager: it checks your public endpoints from outside and emails you when they fail.
+> **Note:** The outage watch, which an administrator deploys with `scripts/configure-outage-watch.py` once Cloudflare and platform email are configured, does not go through Alertmanager: it checks your public endpoints from outside and emails you when they fail.
 
 A sign-in probe also signs in through Keycloak every five minutes and raises `SignInProbeFailing` when sign-in breaks. See [Alerts and incident response](../operations/alerts-and-incidents.md).
 

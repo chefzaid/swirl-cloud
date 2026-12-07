@@ -83,7 +83,7 @@ If the zone does not exist yet, scope the zone permissions to **all zones** in t
 | Feature | Extra permission |
 | --- | --- |
 | High-availability public ingress (Cloudflare Tunnel) | Account: Cloudflare Tunnel Edit |
-| Outage watch (a Cloudflare Worker that checks your public endpoints from outside; deployed when both Cloudflare and platform email are configured) | Account: Workers Scripts Edit |
+| Outage watch (a Cloudflare Worker that checks your public endpoints from outside; optional, deployed by an administrator once Cloudflare and platform email are configured) | Account: Workers Scripts Edit |
 | Website chat by email for the Odoo website | Workers Scripts Edit and Email Routing Rules Edit |
 
 If the token sees several Cloudflare accounts, also note the account ID. See the [Cloudflare documentation](https://developers.cloudflare.com/) for creating tokens.

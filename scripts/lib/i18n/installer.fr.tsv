@@ -172,7 +172,7 @@ Deploying Odoo in the corp namespace...	Déploiement d'Odoo dans l'espace de nom
 Deploying the Zammad help desk in the corp namespace...	Déploiement du support informatique Zammad dans l'espace de noms corp...
 Deploying core data stores...	Déploiement des bases de données principales...
 Deploying platform services...	Déploiement des services de la plateforme...
-Deploying the outage watch on Cloudflare...	Déploiement de la surveillance des pannes sur Cloudflare...
+Updating the outage watch on Cloudflare if it is deployed...	Mise à jour de la surveillance des pannes sur Cloudflare si elle est déployée...
 Deployment inventory is not readable: $DEPLOYMENT_ENVIRONMENTS_FILE	L'inventaire de déploiement est illisible : $DEPLOYMENT_ENVIRONMENTS_FILE
 Direct Cloudflare ingress requires internet exposure.	L'entrée Cloudflare directe exige l'exposition à Internet.
 Do not run as root. The script uses sudo when needed.	Ne lancez pas en root. Le script utilise sudo quand il le faut.
@@ -249,7 +249,7 @@ Set CLOUDFLARE_API_TOKEN for Cloudflare reconciliation with --yes.	Renseignez CL
 Skipping system prerequisites.	Prérequis système ignorés.
 Tailscale configurator not found or not executable: $TAILSCALE_SCRIPT	Configurateur Tailscale introuvable ou non exécutable : $TAILSCALE_SCRIPT
 Tailscale prerequisites are incomplete or account verification failed.	Les prérequis Tailscale sont incomplets ou la vérification du compte a échoué.
-The outage watch was not deployed; rerun scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch).	La surveillance des pannes n'a pas été déployée ; relancez scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch).
+The outage watch was not updated; rerun scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch).	La surveillance des pannes n'a pas été mise à jour ; relancez scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch).
 The pinned Helm $arch checksum is missing or invalid.	L'empreinte épinglée de Helm $arch est absente ou invalide.
 The requested worker count is already present; no worker enrollment is needed.	Le nombre de workers demandé est déjà atteint ; aucune inscription de worker n'est nécessaire.
 This host is a K3s worker. Run this installer on the bootstrap control-plane host.	Ce serveur est un worker K3s. Lancez cet installateur sur le serveur de plan de contrôle d'amorçage.

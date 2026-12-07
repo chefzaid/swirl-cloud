@@ -127,7 +127,7 @@ Stay at the terminal during a first installation. It may ask for your `sudo` pas
 11. Deploys the data stores (PostgreSQL, Kafka, Redis, MongoDB), then the platform services: Keycloak, GitLab with CI runners and registry, SonarQube, monitoring and logging, and the portal. It connects Cloudflare Access and Vault sign-in to Keycloak and sets up GitLab CI.
 12. With the `apps` scope, deploys Odoo and the IT help desk.
 13. Installs Argo CD and the platform's Argo CD Application. From then on Argo CD keeps the platform in sync with the `main` branch of your Git repository.
-14. If selected, registers application environments, imports and deploys repositories, and deploys the Cloudflare outage watch.
+14. If selected, registers application environments, imports and deploys repositories, and updates the Cloudflare outage watch if an administrator has deployed it.
 15. Verifies the platform and, with email configured, sends the report and every service link to the alert recipients.
 
 ## When the installation finishes

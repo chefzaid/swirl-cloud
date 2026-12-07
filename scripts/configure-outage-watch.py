@@ -167,6 +167,8 @@ def main():
                         help="Add a simulated endpoint that fails for MINUTES, to prove the down and recovery emails")
     parser.add_argument("--report", action="store_true", help="Email the status of every endpoint after the next check")
     parser.add_argument("--remove", action="store_true", help="Delete the outage watch Worker and its state")
+    parser.add_argument("--if-deployed", action="store_true",
+                        help="Update the watch only where it already runs (installer reruns never deploy it)")
     args = parser.parse_args()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     if not token or any(character.isspace() for character in token):
@@ -184,6 +186,12 @@ def main():
     if args.remove:
         cloudflare(token, "DELETE", f"/accounts/{account}/workers/scripts/{WORKER_NAME}?force=true", missing=True)
         print(f"Outage watch {WORKER_NAME} removed")
+        return
+    # Its emails are notifications: only an operator's own run deploys the watch,
+    # and an installer rerun keeps it current only where it already runs.
+    if args.if_deployed and cloudflare(token, "GET", f"/accounts/{account}/workers/scripts/{WORKER_NAME}/settings",
+                                       missing=True) is None:
+        print(f"Outage watch {WORKER_NAME} is not deployed; nothing to update")
         return
     # Only whole-host Access applications answer every path at the edge.
     access_hosts = {str(app.get("domain", "")).lower() for app in

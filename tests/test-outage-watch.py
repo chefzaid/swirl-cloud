@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import ssl
@@ -149,6 +150,47 @@ class Configurator(unittest.TestCase):
 
         with patch.object(Services, "_vault", vault), self.assertRaises(watch.ServiceError):
             watch.relay_settings()
+
+    def test_an_installer_rerun_never_deploys_the_watch(self):
+        """Its emails are notifications: --if-deployed (the installer's call)
+        updates a running watch and leaves an absent one absent."""
+        calls = []
+
+        class Stop(Exception):
+            pass
+
+        def cloudflare(token, method, path, body=None, content_type=None, missing=False):
+            calls.append((method, path))
+            if path.startswith("/zones"):
+                return [{"account": {"id": "account"}}]
+            if path.endswith("/settings"):
+                return deployed
+            raise Stop(path)
+
+        def run(*arguments):
+            calls.clear()
+            with patch.object(watch, "cloudflare", cloudflare), \
+                    patch.object(watch, "kubectl", return_value={"data": {"PLATFORM_DOMAIN": "example.com"}}), \
+                    patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "token"}), \
+                    patch.object(sys, "argv", ["configure-outage-watch.py", *arguments]), \
+                    redirect_stdout(io.StringIO()) as output:
+                try:
+                    watch.main()
+                except Stop:
+                    pass
+            return output.getvalue()
+
+        deployed = None
+        self.assertIn("not deployed; nothing to update", run("--if-deployed"))
+        self.assertEqual(["GET", "GET"], [method for method, _path in calls])
+        run()  # An operator's own run goes on to deploy it.
+        self.assertIn(("GET", "/accounts/account/access/apps?per_page=500"), calls)
+        deployed = {"bindings": []}
+        run("--if-deployed")  # A running watch is kept current.
+        self.assertIn(("GET", "/accounts/account/access/apps?per_page=500"), calls)
+        installer = (ROOT / "install-control-plane.sh").read_text()
+        self.assertEqual(['python3 "$SCRIPT_DIR/scripts/configure-outage-watch.py" --if-deployed'],
+                         re.findall(r'python3 "\$SCRIPT_DIR/scripts/configure-outage-watch\.py"[^|\n]*?(?= \|\||$)', installer, re.M))
 
 
 # Runs the Worker module in Node with stand-ins for Cloudflare's socket and
