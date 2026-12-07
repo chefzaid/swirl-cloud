@@ -377,3 +377,4 @@ Could not record the sizing profile on the platform Argo CD Application.	Impossi
 Recorded sizing profile $SIZING_PROFILE on the platform Argo CD Application.	Profil de dimensionnement $SIZING_PROFILE enregistré dans l'Application Argo CD de la plateforme.
 Cannot read the pods per node of sizing profile $SIZING_PROFILE.	Impossible de lire le nombre de pods par nœud du profil de dimensionnement $SIZING_PROFILE.
 Letting administrators sign in to kubectl through Keycloak...	Connexion des administrateurs à kubectl par Keycloak...
+The K3s $K3S_INSTALL_VERSION install script does not match its pinned checksum; refusing to run it.	Le script d'installation de K3s $K3S_INSTALL_VERSION ne correspond pas à son empreinte épinglée ; exécution refusée.
