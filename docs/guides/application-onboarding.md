@@ -110,7 +110,10 @@ publishes it to the platform's Prometheus:
 Each rule gets the label `application: <name>`, for routing to the application's
 owner. The rules land in the ConfigMap `infra/application-alerts-<name>`, which a
 sidecar of Prometheus loads within a minute; removing `alerts` from the contract
-removes them at the next onboarding run. Applications on a remote cluster are not
+removes them at the next onboarding run. For a version-1 application, the same
+step runs alone, for an application deployed before it was onboarded or a changed
+rules file: `scripts/publish-application-alerts.py --application <name> --checkout
+<checkout of its repository>`. Applications on a remote cluster are not
 watched by the central Prometheus and cannot publish alerts this way.
 
 ## Shared application data

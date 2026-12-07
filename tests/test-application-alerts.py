@@ -196,6 +196,61 @@ class Publication(unittest.TestCase):
             environments.publish_alerts({"deployment": {"alerts": "infra/alerts.yaml"}})
 
 
+class Command(unittest.TestCase):
+    """scripts/publish-application-alerts.py: the onboarding step alone, for a version-1 application."""
+
+    def setUp(self):
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("publish_alerts", ROOT / "scripts/publish-application-alerts.py")
+        self.command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.command)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "infra").mkdir()
+        (self.root / "infra/alerts.yaml").write_text(rule('up{namespace="apps"} == 0'))
+
+    def contract(self, **fields):
+        (self.root / "infra/onboarding.json").write_text(json.dumps({"version": 1, **fields}))
+
+    def run_command(self, application):
+        calls = []
+
+        def kubectl(*args, resource=None):
+            calls.append((args, resource))
+            return application if args[:2] == ("get", "application") else None
+        with mock.patch.object(self.command, "kubectl", kubectl), \
+                mock.patch.object(environment_onboarding.subprocess, "run",
+                                  return_value=mock.Mock(returncode=0, stdout="SUCCESS", stderr="")):
+            self.command.main(["--application", "shop", "--checkout", str(self.root)])
+        return calls
+
+    def test_it_publishes_the_declared_rules_for_apps_only(self):
+        self.contract(alerts="infra/alerts.yaml")
+        calls = self.run_command({"spec": {"destination": {"namespace": "apps"}}})
+        resource = calls[-1][1]
+        self.assertEqual("application-alerts-shop", resource["metadata"]["name"])
+        self.assertIn("application: shop", resource["data"]["shop.yaml"])
+        (self.root / "infra/alerts.yaml").write_text(rule('up{namespace="apps-shop-int"} == 0'))
+        with self.assertRaisesRegex(OnboardingError, "outside the application's"):
+            self.run_command({"spec": {"destination": {"namespace": "apps"}}})
+
+    def test_a_contract_without_alerts_removes_them(self):
+        self.contract()
+        calls = self.run_command({"spec": {"destination": {"namespace": "apps"}}})
+        self.assertEqual(("delete", "configmap", "application-alerts-shop", "-n", "infra", "--ignore-not-found"), calls[-1][0])
+
+    def test_it_refuses_version_2_and_an_application_not_deployed_to_apps(self):
+        self.contract(alerts="infra/alerts.yaml")
+        for application in (None, {"spec": {"destination": {"namespace": "infra"}}}):
+            with self.subTest(application), self.assertRaisesRegex(OnboardingError, "No Argo CD Application shop"):
+                self.run_command(application)
+        (self.root / "infra/onboarding.json").write_text(json.dumps({"version": 2, "alerts": "infra/alerts.yaml"}))
+        with self.assertRaisesRegex(OnboardingError, 'under "deployment"'):
+            self.run_command({"spec": {"destination": {"namespace": "apps"}}})
+
+
 class Prometheus(unittest.TestCase):
     def test_it_loads_application_rules_from_infra_only(self):
         documents = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/monitoring.yaml").read_text()) if d]
