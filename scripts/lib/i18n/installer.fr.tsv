@@ -46,6 +46,7 @@ A Cloudflare Registrar domain should use these nameservers automatically; resolv
 Cloudflare Registrar has not published the DNSSEC record yet; rerun after propagation.	Cloudflare Registrar n'a pas encore publié l'enregistrement DNSSEC ; relancez après propagation.
 Cloudflare did not return the DNSSEC DS record.	Cloudflare n'a pas renvoyé l'enregistrement DNSSEC DS.
 Direct Internet access to origin ports 80/443 is now blocked.	L'accès Internet direct aux ports 80/443 de l'origine est désormais bloqué.
+Traefik still admits forwarded web traffic from outside Cloudflare; run scripts/configure-ingress.sh to finish the origin lock.	Traefik admet encore le trafic web transféré depuis l'extérieur de Cloudflare ; lancez scripts/configure-ingress.sh pour terminer le verrouillage de l'origine.
 Kubernetes returned an invalid Traefik workload inventory.	Kubernetes a renvoyé un inventaire de charges Traefik invalide.
 Origin firewall locking is disabled by CLOUDFLARE_LOCK_ORIGIN=false.	Le verrouillage du pare-feu de l'origine est désactivé par CLOUDFLARE_LOCK_ORIGIN=false.
 Public DNSSEC delegation matches Cloudflare.	La délégation DNSSEC publique correspond à Cloudflare.
