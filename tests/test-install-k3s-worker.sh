@@ -138,7 +138,7 @@ check_refusal 'K3s server address 10.0.0.1 is outside 10.1.0.0/24' --node-name w
 check_refusal 'SSH port must be' --node-name w1 --ssh-port 0
 check_refusal 'Internet-facing workers are forbidden' --node-name w1 --worker-exposure public
 check_refusal 'Invalid node name' --node-name W_1
-check_refusal 'cannot contain whitespace' --node-name w1 --k3s-version "v1 x"
+check_refusal 'must be an exact release' --node-name w1 --k3s-version "v1 x"
 check_refusal 'Unknown option' --node-name w1 --bogus
 environment=(HAS_SERVER=1)
 check_refusal 'already has a K3s server service' --node-name w1
