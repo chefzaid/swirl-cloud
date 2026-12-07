@@ -89,7 +89,13 @@ if [[ -z "$HARDENED_SSH_PORT" && -n "${SSH_CONNECTION:-}" ]]; then
   read -r _ _ _ HARDENED_SSH_PORT <<< "$SSH_CONNECTION"
 fi
 if [[ -z "$HARDENED_SSH_PORT" ]] && command -v sshd >/dev/null 2>&1; then
-  HARDENED_SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')"
+  # sshd -T reads the host keys, so it needs root. Guessing 22 instead could open
+  # the firewall on the wrong port, so a run that cannot read it stops here.
+  if ! sshd_settings="$(sshd -T 2>/dev/null)" && ! sshd_settings="$(sudo -n sshd -T 2>/dev/null)"; then
+    echo "[ERROR] Cannot read the SSH port (sshd -T needs root): run with sudo rights or pass --ssh-port PORT." >&2
+    exit 1
+  fi
+  HARDENED_SSH_PORT="$(awk '$1 == "port" {print $2; exit}' <<< "$sshd_settings")"
 fi
 HARDENED_SSH_PORT="${HARDENED_SSH_PORT:-22}"
 

@@ -19,12 +19,15 @@ cat > "$BIN/sudo" <<'STUB'
 echo "sudo $*" >> "$CALLS"
 case "$1" in
   test|cat) exit 1 ;;               # no saved policy on this host
+  sshd) exec sshd "${@:2}" ;;       # reads the settings, changes nothing
   tailscale) exec tailscale "${@:2}" ;;
   sysctl) [[ "$2" != -p ]] || { echo "FIRST CHANGE" >> "$CALLS"; exit 97; } ;;
 esac
 echo "FIRST CHANGE" >> "$CALLS"; exit 97
 STUB
 printf '#!/usr/bin/env bash\n[[ "$1" == -n ]] && echo 262144\n' > "$BIN/sysctl"
+# sshd -T as on a host: it needs root (SSHD_NEEDS_ROOT=1 fails it, as without sudo rights).
+printf '#!/usr/bin/env bash\n[[ -z "${SSHD_NEEDS_ROOT:-}" ]] || exit 1\necho "port 22"\n' > "$BIN/sshd"
 cat > "$BIN/ip" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -52,6 +55,8 @@ refused() {
 SCRIPT="$ROOT/scripts/configure-node-security.sh"
 
 refused 'SSH_ALLOWED_USERS must be' SSH_ALLOWED_USERS="alice,bob" bash "$SCRIPT" --apply
+# A run that cannot read the SSH port says so instead of ending without a word.
+refused 'Cannot read the SSH port' SSHD_NEEDS_ROOT=1 bash "$SCRIPT" --apply
 refused 'CLOUDFLARE_PROXY_ONLY must be true or false' CLOUDFLARE_PROXY_ONLY=1 bash "$SCRIPT" --apply
 refused 'BAN_EXEMPT_IPS must list' BAN_EXEMPT_IPS="example.com" bash "$SCRIPT" --apply
 refused 'K3S_NODE_NETWORK_CIDR must be RFC1918' K3S_NODE_NETWORK_CIDR=203.0.113.0/24 bash "$SCRIPT" --apply
