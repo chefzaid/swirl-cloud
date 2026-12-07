@@ -143,8 +143,7 @@ configure_ufw() {
 
   info "Allowing required inbound ports..."
   if [[ "$NODE_ROLE" == "control-plane" ]] && ! private_node_policy; then
-    # Password SSH stays open here by operator request; CrowdSec and Fail2ban
-    # protect it.
+    # SSH stays open here by operator request; CrowdSec and Fail2ban protect it.
     sudo ufw allow "$HARDENED_SSH_PORT/tcp" >/dev/null
     if [[ "$CLOUDFLARE_PROXY_ONLY" == "true" ]]; then
       info "Restricting ports 80/443 to Cloudflare proxy networks..."

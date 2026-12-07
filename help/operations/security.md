@@ -83,7 +83,7 @@ Kubernetes admission rules check workloads before they run:
 
 | Server | Controls |
 | --- | --- |
-| Internet-facing control plane | UFW (default deny), SSH hardening (no root login, attempt limits; password login stays enabled), [Fail2ban](https://github.com/fail2ban/fail2ban), [CrowdSec](https://docs.crowdsec.net/), monthly Lynis audit |
+| Internet-facing control plane | UFW (default deny), SSH hardening (no root login, attempt limits), [Fail2ban](https://github.com/fail2ban/fail2ban), [CrowdSec](https://docs.crowdsec.net/), monthly Lynis audit |
 | Private control plane | UFW, Lynis |
 | Worker | UFW |
 

@@ -45,7 +45,6 @@ configure_sshd() {
   backup_file_if_exists "$config_path"
   write_root_file "$config_path" 0600 <<EOF
 # Managed by scripts/configure-node-security.sh
-# Password login is intentionally retained by operator request.
 PasswordAuthentication yes
 PermitRootLogin no
 MaxAuthTries 3

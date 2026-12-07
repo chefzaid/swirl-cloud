@@ -34,7 +34,7 @@ themselves out of remote hosts.
 
 ## Consequences
 
-Password SSH remains enabled on internet-facing control planes and relies on
-Fail2ban/CrowdSec. The original `todo.txt` items for auditd, malware scanning,
+SSH stays reachable from the internet on internet-facing control planes and
+relies on Fail2ban/CrowdSec. The original `todo.txt` items for auditd, malware scanning,
 EDR and an HTTP IDS are not implemented; they are open items in [TODO.md](../../TODO.md).
 Worker Lynis audits run on demand through `swirl-cloud-audit-nodes`.

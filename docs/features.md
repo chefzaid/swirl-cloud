@@ -125,7 +125,7 @@ pieces fit together.
 
 - UFW default deny on every node, IPv4/IPv6 forwarding guards
 - Fail2ban and CrowdSec on internet-facing control planes
-- SSH hardening: no root login, three attempts, hybrid post-quantum key exchange; internet-facing control planes keep password login, open to the internet behind Fail2ban and CrowdSec; private-only SSH on internal nodes
+- SSH hardening: no root login, three attempts, hybrid post-quantum key exchange; internet-facing control planes reachable from the internet behind Fail2ban and CrowdSec; private-only SSH on internal nodes
 - Lynis audits shipped to Kibana: scheduled on control planes, on demand on workers
 - AppArmor profile for containerd
 

@@ -29,7 +29,7 @@ State on 2026-12-06:
 | --- | --- |
 | Browser to Cloudflare | Cloudflare offers X25519MLKEM768 to every client that supports it. Over seven days 180 of 567,000 TLS requests used TLS 1.2 (crawlers and old user agents). |
 | Cloudflare to Traefik | The zone's `origin_post_quantum_encryption` was `supported`: Cloudflare sent a classical key share and Traefik (Go 1.27) asked for X25519MLKEM768 with a HelloRetryRequest. In 15 minutes all 71 handshakes were X25519MLKEM768, 62 after that retry, and every client hello offered it (the application zone's already led with it). Traefik also accepted X25519, the NIST curves and TLS 1.2 with CBC suites. |
-| SSH to the node | OpenSSH 10.2 lists mlkem768x25519 first, but the client chooses: the administrator's MobaXterm (MoTTY 0.85) puts curve25519 first, so password logins used a classical key exchange. |
+| SSH to the node | OpenSSH 10.2 lists mlkem768x25519 first, but the client chooses: the administrator's MobaXterm (MoTTY 0.85) puts curve25519 first, so its logins used a classical key exchange. |
 | Kubernetes API | Private network only; Go's default gives X25519MLKEM768. |
 | Origin certificate | Cloudflare Origin CA, RSA-2048, valid until 2041. |
 
@@ -60,7 +60,7 @@ State on 2026-12-06:
   not agree on key exchange as a failed login, so the administrator's own
   connections that lacked a hybrid banned their address (24 hours, doubling, and 7
   days). Negotiation failures no longer count toward a ban: they carry no
-  password. `SSH_CLASSICAL_KEX_FALLBACK=true` (`configure-node-security.sh`)
+  credential. `SSH_CLASSICAL_KEX_FALLBACK=true` (`configure-node-security.sh`)
   also admits curve25519 after the hybrids for a client that has none; a rerun
   without it keeps the server's current choice.
 - **Certificates** stay classical for now. Browsers see Cloudflare's edge
