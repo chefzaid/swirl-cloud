@@ -98,8 +98,29 @@ lock_origin_firewall() {
     "${sudo_command[@]}" install -d -m 0755 /etc/swirl-cloud
     printf '%s\n' '# Managed by swirl-cloud: web ingress is restricted to these Cloudflare proxy networks.' "${CLOUDFLARE_PROXY_CIDRS[@]}" | \
         "${sudo_command[@]}" tee /etc/swirl-cloud/cloudflare-proxy-only >/dev/null
-    ORIGIN_LOCK_STATUS="Cloudflare proxy networks only"
-    info "Direct Internet access to origin ports 80/443 is now blocked."
+    if traefik_admits_only_edge; then
+        ORIGIN_LOCK_STATUS="Cloudflare proxy networks only"
+        info "Direct Internet access to origin ports 80/443 is now blocked."
+    else
+        ORIGIN_LOCK_STATUS="host ports only; run configure-ingress.sh"
+        warn "Traefik still admits forwarded web traffic from outside Cloudflare; run scripts/configure-ingress.sh to finish the origin lock."
+    fi
+}
+
+# K3s forwards web traffic to Traefik's pod past the INPUT rules above, so the
+# lock holds only once Traefik's own NetworkPolicy (configure-ingress.sh) admits
+# Cloudflare's networks alone: IPv4, as the cluster's policy controller is, and
+# no rule that admits every source.
+traefik_admits_only_edge() {
+    local policy
+    policy="$(kubectl get networkpolicy traefik-public-sources -n "$INGRESS_NAMESPACE" --ignore-not-found -o json 2>/dev/null)" || return 1
+    [[ -n "$policy" ]] || return 1
+    jq -e --arg cidrs "$cloudflare_proxy_cidr_csv" '
+      ($cidrs | split(",") | map(select(contains(":") | not)) | unique) as $edge |
+      ($edge | length) > 0 and (.spec.ingress | type) == "array" and
+      all(.spec.ingress[]; (.from | type) == "array" and (.from | length) > 0) and
+      ([.spec.ingress[].from[] | select(has("ipBlock")) | .ipBlock.cidr] | unique) == $edge
+    ' <<< "$policy" >/dev/null
 }
 
 certificate_is_usable() {

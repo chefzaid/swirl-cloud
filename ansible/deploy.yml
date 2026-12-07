@@ -824,6 +824,11 @@
         CLOUDFLARE_ENABLE_HSTS: >-
           {{ (server_exposure_mode == 'local' and high_availability_mode != 'true') |
              ternary('false', lookup('ansible.builtin.env', 'CLOUDFLARE_ENABLE_HSTS')) }}
+        # Traefik admits only Cloudflare when configure-cloudflare.sh locks the origin.
+        INGRESS_EDGE_ONLY: >-
+          {{ ((cloudflare_enabled | bool) and (lookup('ansible.builtin.env', 'CLOUDFLARE_LOCK_ORIGIN') | default('true', true)) == 'true') |
+             ternary('true', '') }}
+        SERVER_EXPOSURE: "{{ server_exposure_mode }}"
         PLATFORM_DOMAIN: "{{ platform_domain }}"
       no_log: true
       when: ingress_effective

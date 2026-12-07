@@ -45,6 +45,10 @@ case "\${*: -1}" in
     https://www.cloudflare.com/ips-v6) cat "$STATE/ips-v6" ;;
 esac
 EOF
+cat > "$BIN/sudo" <<'EOF'
+#!/usr/bin/env bash
+exec "$@"
+EOF
 chmod +x "$BIN"/*
 printf '173.245.48.0/20\n104.16.0.0/13' > "$STATE/ips-v4"
 printf '2400:cb00::/32' > "$STATE/ips-v6"
@@ -55,9 +59,13 @@ cat "$ROOT/config/traefik-values.yaml" > "$VALUES"
 ingress() {
     rm -f "$STATE/upgrade" "$STATE/values/"*
     env -i PATH="$BIN:$PATH" HOME="$STATE" PLATFORM_DOMAIN=example.com TLS_SECRET_NAME=example-com-tls \
-        INGRESS_VALUES_FILE="$VALUES" "$@" bash "$ROOT/scripts/configure-ingress.sh" 2>&1
+        INGRESS_VALUES_FILE="$VALUES" ORIGIN_LOCK_FILE="$STATE/cloudflare-proxy-only" "$@" bash "$ROOT/scripts/configure-ingress.sh" 2>&1
 }
 yaml_get() { python3 -c 'import sys, yaml, json; d = yaml.safe_load(open(sys.argv[1])); print(json.dumps(eval(sys.argv[2], {"d": d})))' "$1" "$2"; }
+# The sources of Traefik's own NetworkPolicy, and its ports, in the release values.
+POLICY='[o for o in d["extraObjects"] if o["kind"] == "NetworkPolicy" and o["metadata"]["name"] == "traefik-public-sources"]'
+sources() { yaml_get "$STATE/values/1" "[p[\"from\"] for p in ${POLICY}[0][\"spec\"][\"ingress\"]]"; }
+PODS='{"namespaceSelector": {}}'
 
 # A first installation: edge trust only, default HSTS, the TLS Secret filled in.
 ingress >/dev/null || fail "A first installation fails: $(ingress)"
@@ -69,6 +77,36 @@ grep -q -- '--reset-values' "$STATE/upgrade" || fail 'Old values survive an upgr
 grep -q 'example-com-tls' "$STATE/values/1" || fail 'The TLS Secret name is not filled in'
 default_age="$(sed -n 's/^DEFAULT_CLOUDFLARE_HSTS_MAX_AGE=//p' "$ROOT/config/platform.env")"
 grep -Eq "stsSeconds: *$default_age\b" "$STATE/values/1" || fail "The default HSTS max-age $default_age is not used"
+# Without an origin lock Traefik admits pods and any address, on its two web
+# entry points only; the values file's own objects stay.
+[[ "$(yaml_get "$STATE/values/1" "len($POLICY)")" == 1 ]] || fail 'Traefik has no public-sources NetworkPolicy'
+[[ "$(sources)" == "[[$PODS, {\"ipBlock\": {\"cidr\": \"0.0.0.0/0\"}}]]" ]] || fail "An open origin admits other sources: $(sources)"
+ports="$(yaml_get "$VALUES" '[{"port": d["ports"][n]["port"], "protocol": "TCP"} for n in ("web", "websecure")]')"
+[[ "$(yaml_get "$STATE/values/1" "${POLICY}[0][\"spec\"][\"ingress\"][0][\"ports\"]")" == "$ports" ]] || fail 'The policy names other ports than the web entry points'
+[[ "$(yaml_get "$STATE/values/1" "${POLICY}[0][\"spec\"][\"podSelector\"]")" == '{"matchLabels": {"app.kubernetes.io/name": "traefik"}}' ]] || \
+    fail 'The policy selects other pods than Traefik'
+[[ "$(yaml_get "$STATE/values/1" 'sorted(o["metadata"]["name"] for o in d["extraObjects"])')" == \
+   '["forwarded-headers", "ingress-proxy-trust", "security-headers", "traefik-public-sources"]' ]] || fail 'The values file loses an extra object'
+
+# Locked to Cloudflare, by input or by the lock configure-cloudflare.sh recorded,
+# it admits Cloudflare's IPv4 networks and pods alone; a local installation stays open.
+edge="[[$PODS, {\"ipBlock\": {\"cidr\": \"104.16.0.0/13\"}}, {\"ipBlock\": {\"cidr\": \"173.245.48.0/20\"}}]]"
+ingress INGRESS_EDGE_ONLY=true >/dev/null
+[[ "$(sources)" == "$edge" ]] || fail "A locked origin admits more than Cloudflare's IPv4 networks: $(sources)"
+printf '173.245.48.0/20\n' > "$STATE/cloudflare-proxy-only"
+ingress >/dev/null
+[[ "$(sources)" == "$edge" ]] || fail "A rerun drops the recorded origin lock: $(sources)"
+ingress SERVER_EXPOSURE=local >/dev/null
+[[ "$(sources)" == *'0.0.0.0/0'* ]] || fail 'A local installation is locked to Cloudflare'
+ingress INGRESS_EDGE_ONLY=false >/dev/null
+[[ "$(sources)" == *'0.0.0.0/0'* ]] || fail 'INGRESS_EDGE_ONLY=false is ignored'
+rm -f "$STATE/cloudflare-proxy-only"
+if ingress INGRESS_EDGE_ONLY=maybe >/dev/null; then fail 'INGRESS_EDGE_ONLY=maybe is accepted'; fi
+[[ ! -e "$STATE/upgrade" ]] || fail 'Helm runs with an invalid INGRESS_EDGE_ONLY'
+printf '' > "$STATE/ips-v4"
+if ingress INGRESS_EDGE_ONLY=true >/dev/null; then fail 'A lock with no IPv4 edge network is accepted'; fi
+[[ ! -e "$STATE/upgrade" ]] || fail 'Helm runs with no IPv4 edge network to admit'
+printf '173.245.48.0/20\n104.16.0.0/13' > "$STATE/ips-v4"
 
 # A rerun without HSTS inputs keeps the deployed max-age; disabling HSTS sends none.
 printf '[{"name":"traefik"}]' > "$STATE/releases"

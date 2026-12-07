@@ -1044,8 +1044,15 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
         # A local installation has no Cloudflare edge whose HSTS policy the origin repeats.
         ingress_hsts="${CLOUDFLARE_ENABLE_HSTS:-}"
         [[ "$SERVER_EXPOSURE" != local || "$HIGH_AVAILABILITY_ENABLED" == true ]] || ingress_hsts=false
+        # Traefik admits only Cloudflare when the Cloudflare step below locks the
+        # origin; otherwise configure-ingress.sh keeps the lock it finds recorded.
+        ingress_edge_only=""
+        if [[ "${CONFIGURE_CLOUDFLARE:-false}" == true && "${CLOUDFLARE_LOCK_ORIGIN:-true}" == true ]]; then
+            ingress_edge_only=true
+        fi
         INGRESS_VALUES_FILE="$INGRESS_VALUES_FILE" TRAEFIK_CHART_VERSION="$TRAEFIK_CHART_VERSION" \
             INGRESS_HELM_TIMEOUT="$INGRESS_HELM_TIMEOUT" CLOUDFLARE_ENABLE_HSTS="$ingress_hsts" \
+            INGRESS_EDGE_ONLY="$ingress_edge_only" SERVER_EXPOSURE="$SERVER_EXPOSURE" \
             "$SCRIPT_DIR/scripts/configure-ingress.sh"
     fi
 

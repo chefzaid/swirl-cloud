@@ -22,7 +22,9 @@ Known gaps are open items in [TODO.md](../TODO.md).
 ## Trust Boundaries
 
 - Public traffic reaches Traefik only through Cloudflare. Direct mode trusts
-  Cloudflare ranges; HA Tunnel mode trusts only the loopback connector.
+  Cloudflare ranges and, once the origin is locked, admits only them at
+  Traefik's pod as well as on the host ([ingress into `infra`](#ingress-into-infra));
+  HA Tunnel mode trusts only the loopback connector.
 - Administrative hosts require Cloudflare Access and a Keycloak session.
 - Node traffic stays on vRack, Tailscale or a trusted LAN; workers accept SSH
   only from control planes.
@@ -106,7 +108,7 @@ the registry mirror) is always admitted.
 
 | Service in `infra` | Admitted from other namespaces |
 | --- | --- |
-| Traefik, web 8080 and websecure 8444 | Everyone: the internet through Cloudflare, and pods that reach a public hostname |
+| Traefik, web 8080 and websecure 8444 | Pods that reach a public hostname, other nodes and private links (RFC 1918 and Tailscale addresses), and the internet through the Traefik release's own policy `traefik-public-sources` ([`configure-ingress.sh`](../scripts/configure-ingress.sh)): Cloudflare's IPv4 networks once the origin is locked to Cloudflare, any address otherwise, none behind the HA tunnel. K3s forwards web traffic to the pod past the host firewall's INPUT rules, so this policy is what refuses a client that skips Cloudflare |
 | PostgreSQL 5432 (HA: CloudNativePG, the same) | Application namespaces (`swirl-cloud.io/application-workloads`) and `corp`; in HA also the operator from `cnpg-system` on 8000 |
 | Redis 6379 | Application namespaces |
 | Keycloak 8080 | Application namespaces (signing keys and token checks); its management port 9000 is not admitted |

@@ -4,6 +4,7 @@ other namespaces unless a policy admits them; infra pods keep reaching each othe
 except where a service's own policy admits fewer, which the namespace-wide allow
 must not widen. Each service's policy is complete on its own, so applying it before
 the rest never cuts the service off, and the namespace-wide pair comes later."""
+import ipaddress
 import json
 from pathlib import Path
 import subprocess
@@ -163,6 +164,22 @@ class InfraIngress(unittest.TestCase):
                             self.assertEqual(name, "traefik-entry-points", f"{profile}: {name} admits {source}")
                             self.assertEqual(rule["ports"], [{"port": 8080, "protocol": "TCP"}, {"port": 8444, "protocol": "TCP"}])
                         self.assertNotIn("::", json.dumps(source), "K3s's policy controller here is IPv4-only")
+
+    def test_no_policy_admits_the_internet(self):
+        """K3s forwards web traffic to Traefik's pod past the host firewall, so a
+        policy here admitting the Internet would bypass the origin lock: Internet
+        sources come only from the Traefik release (scripts/configure-ingress.sh)."""
+        private = [ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
+        for profile, docs in self.docs.items():
+            found = policies(docs)
+            for name, policy in found.items():
+                for rule in policy["spec"].get("ingress", []):
+                    for source in rule.get("from", []):
+                        if "ipBlock" in source:
+                            network = ipaddress.ip_network(source["ipBlock"]["cidr"])
+                            self.assertTrue(any(network.subnet_of(block) for block in private), f"{profile}: {name} admits {network}")
+            self.assertEqual(found["traefik-entry-points"]["spec"]["ingress"][1]["from"],
+                             [{"namespaceSelector": {}}] + [{"ipBlock": {"cidr": str(block)}} for block in private], profile)
 
     def test_admitted_ports_are_ports_the_service_listens_on(self):
         traefik = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text())["ports"]

@@ -39,17 +39,30 @@ fi
 HSTS_MAX_AGE="${HSTS_MAX_AGE:-$DEFAULT_CLOUDFLARE_HSTS_MAX_AGE}"
 [[ "$HSTS_MAX_AGE" =~ ^[0-9]+$ ]] || fail 'The deployed security-headers Middleware has an invalid stsSeconds.'
 [[ "${ENABLE_HSTS:-true}" == true ]] || HSTS_MAX_AGE=0
+# K3s publishes Traefik on the node's own address, so web traffic is forwarded
+# to the pod and never meets the host firewall's Cloudflare-only INPUT rules:
+# only Traefik's NetworkPolicy can refuse other sources. Once the origin is
+# locked to Cloudflare (CLOUDFLARE_LOCK_ORIGIN), it admits Cloudflare's networks
+# alone; without the input a rerun keeps the lock configure-cloudflare.sh
+# recorded, as node-firewall.sh does, and a local installation stays open.
+EDGE_ONLY="${INGRESS_EDGE_ONLY:-}"
+ORIGIN_LOCK_FILE="${ORIGIN_LOCK_FILE:-/etc/swirl-cloud/cloudflare-proxy-only}"
+[[ "$EDGE_ONLY" =~ ^(true|false)?$ ]] || fail 'INGRESS_EDGE_ONLY must be true or false.'
+if [[ "${SERVER_EXPOSURE:-}" == local ]]; then
+    EDGE_ONLY=false
+elif [[ -z "$EDGE_ONLY" ]]; then
+    EDGE_ONLY=false
+    root_command=()
+    [[ $EUID -eq 0 ]] || root_command=(sudo)
+    if "${root_command[@]}" test -f "$ORIGIN_LOCK_FILE"; then
+        EDGE_ONLY=true
+    fi
+fi
 temporary="$(mktemp -d /tmp/swirl-cloud-ingress.XXXXXX)"
 trap 'rm -rf -- "$temporary"' EXIT
-# Fill in the TLS Secret name (also for direct runs of this helper) and the
-# HSTS max-age, which only this step resolves.
-python3 - "$VALUES" "$temporary/base.yaml" "$TLS_SECRET_NAME" "$HSTS_MAX_AGE" <<'PY'
-from pathlib import Path
-import sys
-text = Path(sys.argv[1]).read_text().replace('__TLS_SECRET_NAME__', sys.argv[3])
-Path(sys.argv[2]).write_text(text.replace('__HSTS_MAX_AGE__', str(int(sys.argv[4]))))
-PY
-args=(--values "$temporary/base.yaml")
+args=()
+# Behind the HA tunnel no address outside the cluster reaches Traefik.
+public_sources='[]'
 if [[ "$MODE" == true ]]; then
     HIGH_AVAILABILITY_ENABLED=true "$SCRIPT_DIR/reconcile-cluster-topology.sh" --print-longhorn-replicas >/dev/null
     if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] || ! kubectl get secret cloudflare-tunnel -n "$NAMESPACE" >/dev/null 2>&1; then
@@ -63,16 +76,44 @@ else
     curl --fail --silent --show-error --connect-timeout 10 --max-time 30 https://www.cloudflare.com/ips-v4 > "$temporary/edge.txt"
     printf '\n' >> "$temporary/edge.txt"
     curl --fail --silent --show-error --connect-timeout 10 --max-time 30 https://www.cloudflare.com/ips-v6 >> "$temporary/edge.txt"
-    python3 - "$temporary/edge.txt" "$temporary/trust.json" <<'PY'
+    python3 - "$temporary/edge.txt" "$temporary/trust.json" "$EDGE_ONLY" "$temporary/public.json" <<'PY'
 import ipaddress, json, sys
 from pathlib import Path
 networks = sorted({str(ipaddress.ip_network(line.strip())) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()})
 if not networks or any(ipaddress.ip_network(value).prefixlen == 0 for value in networks):
     raise SystemExit('Cloudflare returned an invalid trusted proxy inventory')
 Path(sys.argv[2]).write_text(json.dumps({'ports': {name: {'forwardedHeaders': {'trustedIPs': networks}} for name in ('web', 'websecure')}}))
+# K3s's policy controller here is IPv4-only, like the Service.
+public = [value for value in networks if ipaddress.ip_network(value).version == 4] if sys.argv[3] == 'true' else ['0.0.0.0/0']
+if not public:
+    raise SystemExit('Cloudflare returned no IPv4 network to admit')
+Path(sys.argv[4]).write_text(json.dumps(public))
 PY
     args+=(--values "$temporary/trust.json")
+    public_sources="$(cat "$temporary/public.json")"
 fi
+# Fill in the TLS Secret name (also for direct runs of this helper) and the
+# HSTS max-age, which only this step resolves, and add Traefik's own
+# NetworkPolicy for its web entry points. It admits pods too, so that alone,
+# before Argo CD applies the chart's traefik-entry-points (pods and private
+# networks), it never cuts the cluster's own clients off.
+python3 - "$VALUES" "$temporary/base.yaml" "$TLS_SECRET_NAME" "$HSTS_MAX_AGE" "$NAMESPACE" "$public_sources" <<'PY'
+import json
+from pathlib import Path
+import sys
+import yaml
+text = Path(sys.argv[1]).read_text().replace('__TLS_SECRET_NAME__', sys.argv[3])
+values = yaml.safe_load(text.replace('__HSTS_MAX_AGE__', str(int(sys.argv[4]))))
+sources = [{'namespaceSelector': {}}] + [{'ipBlock': {'cidr': cidr}} for cidr in json.loads(sys.argv[6])]
+values.setdefault('extraObjects', []).append({
+    'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
+    'metadata': {'name': 'traefik-public-sources', 'namespace': sys.argv[5]},
+    'spec': {'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'traefik'}}, 'policyTypes': ['Ingress'],
+             'ingress': [{'from': sources, 'ports': [{'port': values['ports'][name]['port'], 'protocol': 'TCP'}
+                                                     for name in ('web', 'websecure')]}]}})
+Path(sys.argv[2]).write_text(yaml.safe_dump(values, sort_keys=False))
+PY
+args=(--values "$temporary/base.yaml" "${args[@]}")
 helm repo add traefik https://traefik.github.io/charts --force-update >/dev/null
 helm_repo_update traefik >/dev/null
 helm upgrade --install traefik traefik/traefik \

@@ -72,8 +72,10 @@ which the installer forwards):
 CLOUDFLARE_ORIGIN_IP=203.0.113.25 ./scripts/configure-cloudflare.sh --zone example.com
 ```
 
-Forwarding keeps the client address, so the Cloudflare-only origin firewall still
-applies. Rerun the configurator when a dynamic public address changes. `local`
+Forwarding keeps the client address, so the Cloudflare-only origin lock still
+applies: the host firewall's rules and Traefik's own NetworkPolicy, which K3s's
+forwarded web traffic meets instead of the host's INPUT rules
+([ingress into `infra`](security.md#ingress-into-infra)). Rerun the configurator when a dynamic public address changes. `local`
 exposure needs none of this.
 
 ### Application DNS ownership

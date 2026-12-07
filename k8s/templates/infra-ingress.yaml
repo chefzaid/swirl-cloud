@@ -30,10 +30,19 @@ that pair first: each step then leaves every pod at least as open as before.
       (dict "namespaceSelector" (dict "matchLabels" (dict "app.kubernetes.io/managed-by" "swirl-cloud-application-delivery"))) }}
 {{- $platformCi := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "gitlab-runners"))
       "podSelector" (dict "matchLabels" $platformJobs) }}
+{{- /* Traefik's web entry points: pods, and other nodes and private links
+     (node network, Tailscale), whose host traffic arrives from their own
+     address. Internet sources are the Traefik release's own policy
+     (traefik-public-sources, scripts/configure-ingress.sh): Cloudflare's
+     networks once the origin is locked to Cloudflare, any address otherwise. */}}
+{{- $clusterSources := list (dict "namespaceSelector" dict) }}
+{{- range $cidr := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" }}
+{{- $clusterSources = append $clusterSources (dict "ipBlock" (dict "cidr" $cidr)) }}
+{{- end }}
 {{- /* name, pod labels, then each client rule: sources and TCP ports. */}}
 {{- $services := list
       (list "traefik-entry-points" (dict "app.kubernetes.io/name" "traefik")
-        (list (list (list (dict "namespaceSelector" dict) (dict "ipBlock" (dict "cidr" "0.0.0.0/0"))) (list 8080 8444))))
+        (list (list $clusterSources (list 8080 8444))))
       (list "postgres-clients" (dict "app" "postgres")
         (list (list (list $applications $corp) (list 5432))))
       (list "redis-clients" (dict "app" "redis")

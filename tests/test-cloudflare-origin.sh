@@ -82,6 +82,11 @@ lock() {
 }
 CLOUDFLARE_PROXY_CIDRS=(173.245.48.0/20 2400:cb00::/32)
 cloudflare_proxy_cidr_csv="173.245.48.0/20,2400:cb00::/32"
+INGRESS_NAMESPACE=infra
+# Traefik's own NetworkPolicy (configure-ingress.sh): pods and the edge's IPv4 networks.
+sources() { jq -cn --args '{spec: {ingress: [{from: ([{namespaceSelector: {}}] + ($ARGS.positional | map({ipBlock: {cidr: .}})))}]}}' "$@"; }
+POLICY="$(sources 173.245.48.0/20)"
+kubectl() { [[ "$*" == "get networkpolicy traefik-public-sources -n infra "* ]] || return 1; printf '%s' "$POLICY"; }
 printf '# Managed by swirl-cloud\n173.245.48.0/20\n198.41.128.0/17\nnot-a-cidr\n' > "$PROXY_FILE"
 [[ "$(lock true | tail -n 1)" == "Cloudflare proxy networks only" ]] || fail 'The origin is not locked'
 first_delete="$(grep -m 1 -n -- '--force delete' "$LOG" | cut -d: -f1)"
@@ -93,6 +98,17 @@ grep -Fqx 'ufw --force delete allow from 198.41.128.0/17 to any port 443 proto t
 ! grep -Fq 'not-a-cidr' "$LOG" || fail 'A malformed saved line reaches UFW'
 grep -Fqx 'ufw --force delete allow 443/tcp' "$LOG" || fail 'The open HTTPS rule stays'
 [[ "$(tail -n 2 "$PROXY_FILE")" == $'173.245.48.0/20\n2400:cb00::/32' ]] || fail "The saved networks are not the current ones: $(cat "$PROXY_FILE")"
+# Forwarded traffic reaches Traefik past UFW: the lock is not reported while its policy admits more.
+warn() { printf '%s\n' "$*"; }
+for policy in "$(sources 0.0.0.0/0)" "$(sources 173.245.48.0/20 0.0.0.0/0)" "$(sources 173.245.48.0/20 198.51.100.0/24)" \
+        '{"spec":{"ingress":[{"from":[{"ipBlock":{"cidr":"173.245.48.0/20"}}]},{"ports":[{"port":8444}]}]}}' ""; do
+    POLICY="$policy"
+    output="$(lock true)"
+    [[ "$(tail -n 1 <<< "$output")" == "host ports only; run configure-ingress.sh" && "$output" == *"run scripts/configure-ingress.sh"* ]] || \
+        fail "The origin is reported locked while Traefik admits more: ${policy:-no policy}"
+done
+warn() { :; }
+POLICY="$(sources 173.245.48.0/20)"
 [[ "$(lock eval INGRESS_MODE=tunnel | tail -n 1)" == "outbound tunnel; no public ingress listener" && ! -s "$LOG" ]] || \
     fail 'A tunnel installation changes the firewall'
 [[ "$(lock eval LOCK_ORIGIN=false | tail -n 1)" == "left unchanged" && ! -s "$LOG" ]] || fail 'CLOUDFLARE_LOCK_ORIGIN=false is ignored'
