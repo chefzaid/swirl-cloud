@@ -1288,3 +1288,9 @@ groups:
             or swirl_cloud_hyperscaler_unit_price_monthly{unit="volume_gib"}
               * on () group_left () (sum(kube_persistentvolumeclaim_resource_requests_storage_bytes) / 2^30)
           )
+      # Both again in EUR, the currency server costs are entered in, at the ECB
+      # reference rate of the price date (1 EUR = 1.1193 USD on 2026-10-23), so
+      # the comparison never sets dollars against euros. Refresh with the prices.
+      - record: swirl_cloud_hyperscaler_equivalent_monthly
+        labels: {exchange_rate: "ECB 2026-10-23, 1 EUR = 1.1193 USD"}
+        expr: label_replace(swirl_cloud_hyperscaler_equivalent_monthly{currency="USD"}, "currency", "EUR", "currency", "USD") / 1.1193

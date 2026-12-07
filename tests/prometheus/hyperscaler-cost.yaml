@@ -26,13 +26,19 @@ tests:
         values: '1x10'
     promql_expr_test:
       # 12 × 32.70 + 48 × 3.00 + 100 × 0.0928
-      - expr: swirl_cloud_hyperscaler_equivalent_monthly{basis="capacity"}
+      - expr: swirl_cloud_hyperscaler_equivalent_monthly{basis="capacity",currency="USD"}
         eval_time: 5m
         exp_samples:
           - labels: 'swirl_cloud_hyperscaler_equivalent_monthly{basis="capacity",provider="aws",region="eu-west-3",currency="USD",price_date="2026-10-23"}'
             value: 545.68
+      # The same in EUR at the ECB rate of the price date: 545.68 / 1.1193.
+      - expr: swirl_cloud_hyperscaler_equivalent_monthly{basis="capacity",currency="EUR"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_hyperscaler_equivalent_monthly{basis="capacity",provider="aws",region="eu-west-3",currency="EUR",price_date="2026-10-23",exchange_rate="ECB 2026-10-23, 1 EUR = 1.1193 USD"}'
+            value: 487.51898507996077
       # 2 × 32.70 + 4 × 3.00 + 100 × 0.0928
-      - expr: swirl_cloud_hyperscaler_equivalent_monthly{basis="allocated"}
+      - expr: swirl_cloud_hyperscaler_equivalent_monthly{basis="allocated",currency="USD"}
         eval_time: 5m
         exp_samples:
           - labels: 'swirl_cloud_hyperscaler_equivalent_monthly{basis="allocated",provider="aws",region="eu-west-3",currency="USD",price_date="2026-10-23"}'

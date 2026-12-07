@@ -84,7 +84,11 @@ Both add the requested volume sizes. Assumptions, stated on the series:
 The comparison leaves out traffic, backups, managed services, support plans,
 taxes, Savings Plans and reserved discounts. One Kubernetes CPU counts as one AWS
 vCPU (both are hardware threads). Longhorn replicas count once, because EBS
-replicates within its zone. The figures are in USD and are not converted.
+replicates within its zone, and neither side counts the staff time it takes to run.
+The figures are in USD, and again in EUR at the European Central Bank's reference
+rate on the price date (1 EUR = 1.1193 USD on 2026-10-23, the `exchange_rate`
+label): compare server costs entered in EUR with the EUR figure. Costs entered in
+another currency have no converted figure.
 
 The prices come from the AWS price list published on 2026-10-23
 (`price_date` label). To refresh them, download
@@ -92,8 +96,10 @@ The prices come from the AWS price list published on 2026-10-23
 Read the on-demand, shared-tenancy Linux rows for `c7i.2xlarge` and `r7i.2xlarge`
 and the `gp3` storage row. Then update the three
 `swirl_cloud_hyperscaler_unit_price_monthly` rules in
-`k8s/files/prometheus/rules.yaml`, their `price_date`, and
-`tests/prometheus/hyperscaler-cost.yaml`.
+`k8s/files/prometheus/rules.yaml`, their `price_date`, the EUR rule's rate and
+`exchange_rate` label (the ECB's USD reference rate on the same date,
+`https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata`),
+and `tests/prometheus/hyperscaler-cost.yaml`.
 
 ## Dashboard
 

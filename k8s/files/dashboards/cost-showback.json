@@ -239,7 +239,7 @@
       "id": 12,
       "type": "stat",
       "title": "Same capacity at AWS list prices",
-      "description": "What every server's CPU and memory plus the requested volumes would cost at AWS on-demand list prices in Paris (eu-west-3, Linux, USD, 730 hours, no discounts, traffic or managed services). Prices are dated in the price_date label; see the Cost Showback guide.",
+      "description": "What every server's CPU and memory plus the requested volumes would cost at AWS on-demand list prices in Paris (eu-west-3, Linux, USD, 730 hours, no discounts, traffic or managed services), and the same in EUR at the ECB reference rate of the price date (exchange_rate label). Compare server costs with the figure in their own currency. Prices are dated in the price_date label; see the Cost Showback guide.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -293,7 +293,7 @@
       "id": 13,
       "type": "stat",
       "title": "Allocated capacity at AWS list prices",
-      "description": "What the CPU and memory charged to pods (the larger of requests and usage) plus the requested volumes would cost at the same AWS list prices, as if sized exactly to the workloads.",
+      "description": "What the CPU and memory charged to pods (the larger of requests and usage) plus the requested volumes would cost at the same AWS list prices, as if sized exactly to the workloads, in USD and in EUR at the ECB rate of the price date.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
