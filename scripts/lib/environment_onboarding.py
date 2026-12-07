@@ -91,6 +91,45 @@ def observability_arguments(declared, setting, environment):
     return ["--tracing", "on" if effective.get("tracing") else "off", "--trace-sample-rate", f"{rate:g}"]
 
 
+def check_alerts_path(alerts):
+    """A contract's "alerts": absent, or a YAML file under infra/ (version 1 at the
+    top level, version 2 under "deployment")."""
+    from repository_onboarding import OnboardingError
+    if alerts is not None and (not isinstance(alerts, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.ya?ml", alerts)
+                               or ".." in alerts.split("/")):
+        raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
+
+
+def publish_application_alerts(kubectl, application, root, path, namespaces):
+    """The application's own alert rules, checked and handed to the platform's
+    Prometheus as a labelled ConfigMap in infra (its rules sidecar loads them);
+    without a rules file, the ConfigMap goes. namespaces are the application's own
+    namespaces on the shared cluster, the only ones its rules may read."""
+    from application_alerts import AlertRulesError, validate
+    from repository_onboarding import OnboardingError, local_path
+    name = "application-alerts-" + application
+    if not path:
+        kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
+        return
+    try:
+        rules = validate(local_path(root, path).read_text(), application, namespaces)
+    except (AlertRulesError, OSError) as error:
+        raise OnboardingError(f"{path}: {error}") from None
+    # A rule Prometheus cannot load would stop it at its next start: check with
+    # the promtool of the running server first.
+    check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
+                            "--", "sh", "-c", "cat > /tmp/application-rules.yaml && promtool check rules /tmp/application-rules.yaml"],
+                           input=rules, capture_output=True, text=True, timeout=120)
+    if check.returncode:
+        reason = (check.stdout + check.stderr).strip().splitlines()[-1:] or ["promtool failed"]
+        raise OnboardingError(f"{path}: Prometheus refuses the rules ({reason[0][:200]})")
+    kubectl("apply", "--server-side", "--field-manager=application-alerts", "-f", "-", resource={
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": name, "namespace": "infra",
+                     "labels": {"swirl-cloud.io/prometheus-rules": "true", "swirl-cloud.io/application": application}},
+        "data": {application + ".yaml": rules}})
+
+
 def validate_declaration(contract):
     from repository_onboarding import OnboardingError
     declaration = dict(contract.get("deployment") or {})
@@ -100,10 +139,7 @@ def validate_declaration(contract):
     if not isinstance(mail, bool):
         raise OnboardingError('"mail" must be true or false')
     # Alert rules the application owns (TODO §46), checked before publication.
-    alerts = declaration.pop("alerts", None)
-    if alerts is not None and (not isinstance(alerts, str) or not re.fullmatch(r"infra/[A-Za-z0-9._/-]+\.ya?ml", alerts)
-                               or ".." in alerts.split("/")):
-        raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
+    check_alerts_path(declaration.pop("alerts", None))
     # Field encryption through Vault's transit engine, for one service account.
     encryption = declaration.pop("fieldEncryption", None)
     if encryption is not None and (not isinstance(encryption, dict) or set(encryption) != {"serviceAccount"}
@@ -345,36 +381,13 @@ class EnvironmentOnboarding:
         self.publish_alerts(contract)
 
     def publish_alerts(self, contract):
-        """The application's own alert rules, checked and handed to the platform's
-        Prometheus as a labelled ConfigMap in infra (its rules sidecar loads them)."""
-        from application_alerts import AlertRulesError, validate
-        from repository_onboarding import OnboardingError, local_path
-        name = "application-alerts-" + self.name
+        from repository_onboarding import OnboardingError
         path = contract["deployment"].get("alerts")
-        if not path:
-            self.onboarding.kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
-            return
         # Central Prometheus sees only the shared cluster; remote targets keep their own.
         namespaces = {target["namespace"] for target in self.targets.values() if target.get("mode") == "local"}
-        if not namespaces:
+        if path and not namespaces:
             raise OnboardingError("Application alerts need an environment on the shared platform cluster")
-        try:
-            rules = validate(local_path(self.checkout.root, path).read_text(), self.name, namespaces)
-        except (AlertRulesError, OSError) as error:
-            raise OnboardingError(f"{path}: {error}") from None
-        # A rule Prometheus cannot load would stop it at its next start: check with
-        # the promtool of the running server first.
-        check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
-                                "--", "sh", "-c", "cat > /tmp/application-rules.yaml && promtool check rules /tmp/application-rules.yaml"],
-                               input=rules, capture_output=True, text=True, timeout=120)
-        if check.returncode:
-            reason = (check.stdout + check.stderr).strip().splitlines()[-1:] or ["promtool failed"]
-            raise OnboardingError(f"{path}: Prometheus refuses the rules ({reason[0][:200]})")
-        self.onboarding.kubectl("apply", "--server-side", "--field-manager=application-alerts", "-f", "-", resource={
-            "apiVersion": "v1", "kind": "ConfigMap",
-            "metadata": {"name": name, "namespace": "infra",
-                         "labels": {"swirl-cloud.io/prometheus-rules": "true", "swirl-cloud.io/application": self.name}},
-            "data": {self.name + ".yaml": rules}})
+        publish_application_alerts(self.onboarding.kubectl, self.name, self.checkout.root, path, namespaces)
 
     def publish_dns(self, contract):
         for env in self.targets:

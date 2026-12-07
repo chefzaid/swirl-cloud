@@ -90,7 +90,8 @@ in the shared realm, with exact callbacks and matching JWT audiences. Operator f
 ### Application alerts
 
 An application keeps its alert rules in its own repository and names the file in
-the contract: `"alerts": "infra/alerts.yaml"` under `deployment`. The file is a
+the contract: `"alerts": "infra/alerts.yaml"`, under `deployment` in version 2 and
+at the top level in version 1, whose rules may read only `apps`. The file is a
 Prometheus rules file (`groups:` of alerting rules). Onboarding checks it and
 publishes it to the platform's Prometheus:
 
@@ -413,6 +414,7 @@ Secret its Job already uses (`username`, `password`).
 | `dns` | Unique exact `hosts` in the public zone covering every rendered Ingress host; no wildcards. |
 | `pipeline` | `variables` include `APP_ONBOARDING: "true"`; `jobs` lists required automatic jobs. Reserved: `ONBOARDING_EXPECTED_SHA`, `ONBOARDING_RUN_ID`. |
 | `readiness` | `deployments` checked in `apps` after the Application is `Synced`/`Healthy`. |
+| `alerts` | Version 1. Optional rules file under `infra/` that reads only `apps`; see [application alerts](#application-alerts). Version 2 puts it under `deployment`. |
 
 Input types: `string`, `subdomain` (one label or `@`) and `cidrs` (comma-separated
 networks). Only `APP_SUBDOMAIN` maps `@` to the apex, so an alias such as

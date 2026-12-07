@@ -94,14 +94,18 @@ def load_json(path):
 
 def check_version(contract):
     allowed = {"version", "application", "inputs", "files", "replacements", "registry",
-               "vault", "keycloak", "dns", "bootstrap", "postgres", "pipeline", "readiness", "deployment"}
+               "vault", "keycloak", "dns", "bootstrap", "postgres", "pipeline", "readiness", "deployment", "alerts"}
     if contract.get("version") not in (1, 2) or set(contract) - allowed:
         raise OnboardingError("Unsupported onboarding contract version or fields")
+    from environment_onboarding import check_alerts_path, validate_declaration
     if contract["version"] == 2:
-        from environment_onboarding import validate_declaration
+        if "alerts" in contract:
+            raise OnboardingError('Version 2 declares "alerts" under "deployment"')
         validate_declaration(contract)
     elif "deployment" in contract:
         raise OnboardingError("Multiple deployment environments require contract version 2")
+    else:
+        check_alerts_path(contract.get("alerts"))
 
 
 def check_postgres(contract):
@@ -1133,6 +1137,11 @@ class Onboarding:
             state.update(configuration=configuration, configured_sha=sha, phase="configured")
             save()
             services.provision(resolved, checkout.root)
+            if not self.environments:
+                # Version 2 publishes its alert rules while provisioning; version 1
+                # runs in the shared apps namespace only.
+                from environment_onboarding import publish_application_alerts
+                publish_application_alerts(self.kubectl, context["APPLICATION_NAME"], checkout.root, resolved.get("alerts"), {"apps"})
             self.repository_credentials(resolved, context)
             if not self.environments:
                 self.bootstrap(checkout.root, resolved, context["APPLICATION_NAME"])

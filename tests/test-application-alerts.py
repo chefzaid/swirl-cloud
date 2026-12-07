@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import application_alerts as alerts  # noqa: E402
 import environment_onboarding  # noqa: E402
+import repository_onboarding  # noqa: E402
 from repository_onboarding import OnboardingError  # noqa: E402
 
 
@@ -117,6 +118,16 @@ class Contract(unittest.TestCase):
                 environment_onboarding.validate_declaration({"deployment": {**self.BASE, "alerts": bad}})
 
 
+    def test_version_1_declares_alerts_at_the_top_level(self):
+        repository_onboarding.check_version({"version": 1, "alerts": "infra/alerts.yaml"})
+        repository_onboarding.check_version({"version": 1})
+        for bad in ("alerts.yaml", "infra/../secrets.yaml", "infra/alerts.json", ["infra/alerts.yaml"]):
+            with self.subTest(bad), self.assertRaisesRegex(OnboardingError, "YAML file under infra/"):
+                repository_onboarding.check_version({"version": 1, "alerts": bad})
+        with self.assertRaisesRegex(OnboardingError, 'under "deployment"'):
+            repository_onboarding.check_version({"version": 2, "alerts": "infra/alerts.yaml", "deployment": self.BASE})
+
+
 class Publication(unittest.TestCase):
     def onboarding(self, root, targets):
         environments = environment_onboarding.EnvironmentOnboarding.__new__(environment_onboarding.EnvironmentOnboarding)
@@ -158,6 +169,26 @@ class Publication(unittest.TestCase):
             environments.publish_alerts({"deployment": {}})
             self.assertEqual(("delete", "configmap", "application-alerts-shop", "-n", "infra", "--ignore-not-found"),
                              environments.onboarding.kubectl.call_args.args)
+
+    def test_a_version_1_application_reads_only_apps(self):
+        """Version 1 publishes through the same function, with the shared apps
+        namespace as the application's only one."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "infra").mkdir()
+            (root / "infra/alerts.yaml").write_text(rule('up{namespace="apps"} == 0'))
+            kubectl = mock.Mock()
+            with mock.patch.object(environment_onboarding.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0, stdout="SUCCESS", stderr="")):
+                environment_onboarding.publish_application_alerts(kubectl, "shop", root, "infra/alerts.yaml", {"apps"})
+            self.assertEqual("application-alerts-shop", kubectl.call_args.kwargs["resource"]["metadata"]["name"])
+            (root / "infra/alerts.yaml").write_text(rule('up{namespace="apps-shop-int"} == 0'))
+            with self.assertRaisesRegex(OnboardingError, "outside the application's"):
+                environment_onboarding.publish_application_alerts(kubectl, "shop", root, "infra/alerts.yaml", {"apps"})
+            environment_onboarding.publish_application_alerts(kubectl, "shop", root, None, {"apps"})
+            self.assertEqual(("delete", "configmap", "application-alerts-shop", "-n", "infra", "--ignore-not-found"),
+                             kubectl.call_args.args)
 
     def test_remote_only_applications_cannot_publish(self):
         environments = self.onboarding(Path("/nonexistent"), {"prod": {"mode": "remote", "namespace": "shop"}})
