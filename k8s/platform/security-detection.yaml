@@ -67,6 +67,14 @@ data:
     const now = Date.now();
     const minutes = (count) => new Date(now - count * 60000).toISOString();
     const LEARNING_DAYS = 7;
+    // A new pod's address reaches the network policies of the services it calls a
+    // moment after it starts (K3s's policy controller), and Elasticsearch may be
+    // restarting: wait up to about 30 seconds for it to answer at all before the
+    // rules run, so a late policy does not fail every rule of the run.
+    for (let attempt = 1; attempt <= 15; attempt += 1) {
+      try { await fetch(elasticsearch, { headers: { Authorization: esAuth }, signal: AbortSignal.timeout(5000) }); break; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 2000)); }
+    }
     // Identities whose RBAC writes are expected: GitOps, K3s and Kubernetes controllers.
     const RBAC_WRITERS = /^(system:serviceaccount:infra:argocd-|system:k3s-supervisor$|system:kube-controller-manager$|system:apiserver$|system:serviceaccount:kube-system:)/;
 

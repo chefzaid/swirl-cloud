@@ -67,6 +67,49 @@ def run(properties):
     return json.loads(result.stdout)
 
 
+WAIT_DRIVER = r"""
+import { untilAnswering } from './discovery.mjs';
+
+const tries = (failures, status) => {
+  let calls = 0;
+  return { calls: () => calls, async call() {
+    calls += 1;
+    if (calls <= failures) throw Object.assign(new Error('connect ECONNREFUSED'), status ? { status } : {});
+    return {};
+  } };
+};
+const late = tries(2);
+const refused = tries(99);
+const answering = tries(1, 503);
+console.log(JSON.stringify({
+  late: [await untilAnswering(late, 'version', 15, 0), late.calls()],
+  refused: [await untilAnswering(refused, 'version', 4, 0), refused.calls()],
+  answering: [await untilAnswering(answering, 'version', 15, 0), answering.calls()],
+}));
+"""
+
+
+def run_wait():
+    document = next(item for item in yaml.safe_load_all(MANIFEST.read_text())
+                    if item and item["kind"] == "ConfigMap" and item["metadata"]["name"] == "sonar-apps-discovery")
+    with tempfile.TemporaryDirectory() as directory:
+        for name, text in document["data"].items():
+            Path(directory, name).write_text(text)
+        Path(directory, "wait.mjs").write_text(WAIT_DRIVER)
+        result = subprocess.run(["node", "wait.mjs"], cwd=directory, capture_output=True, text=True, timeout=60, check=True)
+        return json.loads(result.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is needed")
+class StartUp(unittest.TestCase):
+    def test_discovery_waits_for_gitlab_to_answer_before_its_projects(self):
+        result = run_wait()
+        self.assertEqual([True, 3], result["late"], "a route open after two refusals is waited for")
+        self.assertEqual([False, 4], result["refused"], "the wait ends, then the run reports its errors as before")
+        self.assertEqual([True, 1], result["answering"], "an HTTP error is an answer")
+        self.assertIn("await untilAnswering(gitlab, 'version');", MANIFEST.read_text())
+
+
 @unittest.skipUnless(shutil.which("node"), "node is needed")
 class PlatformRepository(unittest.TestCase):
     def test_the_cronjob_names_the_platform_repository_from_the_identity(self):

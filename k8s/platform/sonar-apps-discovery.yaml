@@ -266,6 +266,20 @@ data:
       return errors;
     }
     
+    // A new pod's address reaches the network policies of the services it calls a
+    // moment after it starts (K3s's policy controller), and GitLab may be
+    // restarting: wait up to about 30 seconds for GitLab to answer at all, so a
+    // late policy does not fail every project of the run. An HTTP error is an answer.
+    export async function untilAnswering(api, path, attempts = 15, pause = 2000) {
+      for (let attempt = 1; ; attempt += 1) {
+        try { await api.call('GET', path); return true; } catch (error) {
+          if (error.status) return true;
+          if (attempt >= attempts) return false;
+          await new Promise(resolve => setTimeout(resolve, pause));
+        }
+      }
+    }
+
     export async function main() {
       const serviceAccount = '/var/run/secrets/kubernetes.io/serviceaccount/';
       const kube = new Api('https://kubernetes.default.svc', {
@@ -287,6 +301,7 @@ data:
       const result = discover(workloads, applications.items, process.env.GITLAB_GROUP_PATH,
         process.env.GITLAB_REPOSITORY_HOSTS.split(','), namespaces);
       const gitlab = new Api(process.env.GITLAB_API_URL, { 'PRIVATE-TOKEN': process.env.GITLAB_TOKEN });
+      await untilAnswering(gitlab, 'version');
       const sonar = new Api(process.env.SONAR_HOST_URL, { Authorization: `Bearer ${process.env.SONAR_ADMIN_TOKEN}` });
       // The platform's own repository is analyzed like an application's.
       const platform = process.env.PLATFORM_REPOSITORY;
