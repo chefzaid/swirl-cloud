@@ -315,11 +315,12 @@ It is read-only. It lists the application's Argo CD Applications and namespaces,
 the public hostnames of their Ingresses (the DNS records to remove), their
 volumes, the Vault paths its External Secrets read, its PostgreSQL roles and
 databases, its Kafka users and topics, its [mail relay](platform-mail.md#application-mail)
-login, and the Keycloak clients named after it,
+login, its [alert rules](#application-alerts) (`infra/application-alerts-shop`) and
+the Keycloak clients named after it,
 then the order to follow: export the data first, delete the Argo CD
 Applications, remove the DNS records, clients, paths, roles, databases, users and
 topics, the mail relay login (`scripts/configure-application-data.py --config
-INVENTORY --application shop --remove-mail`), archive the GitLab project, and check that `--status`, the access review
+INVENTORY --application shop --remove-mail`) and the alert rules, archive the GitLab project, and check that `--status`, the access review
 and the DNS zone show nothing left. A source it cannot read is listed as not
 checked and the command exits 1. Rerun it at the end: it should find nothing.
 The removal itself is not automated yet.

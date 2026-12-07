@@ -29,12 +29,14 @@ class OffboardingPlan(unittest.TestCase):
         sources = {"applications": lambda app: [{"name": "shop-prod", "namespace": "apps-shop-prod", "repository": "r"}],
                    "namespaced": lambda namespaces, app: (["shop.example.com"], ["apps-shop-prod/data (5Gi)"], ["apps/shop/prod/database"]),
                    "postgres": lambda app: ["database shop_prod", "role shop_prod"], "kafka": broken,
-                   "mail": lambda app: ["login shop@example.com"], "keycloak": lambda app: ["staff: shop-prod"]}
+                   "mail": lambda app: ["login shop@example.com"], "keycloak": lambda app: ["staff: shop-prod"],
+                   "alerts": lambda app: ["ConfigMap infra/application-alerts-shop (2 rules)"]}
         result = plan.plan("shop", sources)
         self.assertEqual(["Kafka: Kafka is not running"], result["not_checked"])
         text = plan.render(result)
         for expected in ("- shop.example.com", "- apps/shop/prod/database", "- role shop_prod", "- staff: shop-prod", "## Not checked",
-                         "- login shop@example.com", "--remove-mail"):
+                         "- login shop@example.com", "--remove-mail", "- ConfigMap infra/application-alerts-shop (2 rules)",
+                         "delete configmap application-alerts-shop"):
             self.assertIn(expected, text)
         self.assertIn("Read-only inventory; nothing was changed.", text)
 
@@ -46,6 +48,14 @@ class OffboardingPlan(unittest.TestCase):
             self.assertEqual(["login shop@example.com"], plan.mail_logins("shop"))
         with mock.patch.object(plan, "run", return_value=""):
             self.assertEqual([], plan.mail_logins("shop"), "no relay Secret yet")
+
+    def test_alert_rules_are_the_applications_own_configmap(self):
+        rules = '{"data": {"shop.yaml": "groups:\\n- name: x\\n  rules:\\n  - alert: A\\n  - alert: B\\n"}}'
+        with mock.patch.object(plan, "run", return_value=rules) as run:
+            self.assertEqual(["ConfigMap infra/application-alerts-shop (2 rules)"], plan.alert_rules("shop"))
+        self.assertIn("application-alerts-shop", run.call_args.args)
+        with mock.patch.object(plan, "run", return_value=""):
+            self.assertEqual([], plan.alert_rules("shop"), "no rules published")
 
     def test_postgres_prefix_matches_underscores_literally(self):
         captured = {}

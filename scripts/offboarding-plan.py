@@ -7,7 +7,7 @@ Read-only. It lists, for the application as onboarding named it: its Argo CD
 Applications and their namespaces, the hostnames of their Ingresses (the DNS
 records to remove), their volume claims, the Vault paths its External Secrets
 read, its PostgreSQL roles and databases, its Kafka users and topics, its login
-on the application mail relay, and the Keycloak clients named after it. It then prints the export to take first and the
+on the application mail relay, its alert rules on the platform's Prometheus, and the Keycloak clients named after it. It then prints the export to take first and the
 removal steps in order. Nothing is changed; a source it cannot read is listed as
 not checked. Docs: docs/guides/application-onboarding.md#offboarding.
 """
@@ -103,6 +103,16 @@ def mail_logins(app):
     return sorted(f"login {entry.split(':', 1)[0]}" for entry in users.split(",") if entry.startswith(app + "@"))
 
 
+def alert_rules(app):
+    """The application's own alert rules that onboarding published (infra/application-alerts-<name>)."""
+    found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "configmap", "application-alerts-" + app,
+                           "--ignore-not-found", "-o", "json") or "{}")
+    if not found:
+        return []
+    rules = sum(text.count("- alert:") for text in found.get("data", {}).values())
+    return [f"ConfigMap infra/application-alerts-{app} ({rules} rule{'s' if rules != 1 else ''})"]
+
+
 def keycloak_clients(app):
     script = r'''
 set -eu
@@ -123,9 +133,9 @@ done
 
 def plan(app, sources=None):
     sources = sources or {"applications": applications, "namespaced": namespaced, "postgres": postgres, "kafka": kafka,
-                          "mail": mail_logins, "keycloak": keycloak_clients}
+                          "mail": mail_logins, "alerts": alert_rules, "keycloak": keycloak_clients}
     result = {"application": app, "argocd": [], "hosts": [], "volumes": [], "vault": [], "postgres": [], "kafka": [],
-              "mail": [], "keycloak": [], "not_checked": []}
+              "mail": [], "alerts": [], "keycloak": [], "not_checked": []}
 
     def attempt(label, function, *args):
         try:
@@ -137,7 +147,8 @@ def plan(app, sources=None):
     found = attempt("namespaces", sources["namespaced"], {a["namespace"] for a in result["argocd"] if a["namespace"]}, app)
     if found:
         result["hosts"], result["volumes"], result["vault"] = found
-    for key, label in (("postgres", "PostgreSQL"), ("kafka", "Kafka"), ("mail", "Mail relay"), ("keycloak", "Keycloak")):
+    for key, label in (("postgres", "PostgreSQL"), ("kafka", "Kafka"), ("mail", "Mail relay"), ("alerts", "Alert rules"),
+                       ("keycloak", "Keycloak")):
         result[key] = attempt(label, sources[key], app) or []
     return result
 
@@ -153,6 +164,7 @@ def render(result):
     lines += section("PostgreSQL roles and databases", result["postgres"])
     lines += section("Kafka users and topics", result["kafka"])
     lines += section("Mail relay login", result["mail"])
+    lines += section("Alert rules", result["alerts"])
     lines += section("Keycloak clients", result["keycloak"])
     if result["not_checked"]:
         lines += section("Not checked", result["not_checked"])
@@ -162,8 +174,9 @@ def render(result):
               "2. Delete the Argo CD Applications (their resources and namespaces go with them) and the runners.",
               "3. Remove the DNS records above, the Keycloak clients, the Vault paths, the database roles and databases, and the"
               " Kafka users and topics, and the mail relay login (`scripts/configure-application-data.py --config INVENTORY"
-              f" --application {app} --remove-mail`).",
-              "4. Archive the GitLab project, then remove its dashboards, probes and alert rules from this repository.",
+              f" --application {app} --remove-mail`), and its alert rules (`kubectl -n infra delete configmap"
+              f" application-alerts-{app}`; Prometheus drops them within a minute).",
+              "4. Archive the GitLab project, then remove its dashboards and probes from this repository.",
               "5. Check: `./install.sh --status`, `./install.sh --access-review` and the DNS zone show nothing of it, and"
               " rerun this plan, which should find nothing.", ""]
     return "\n".join(lines)
