@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Guards for application-owned alerts: the platform's Indezy rules pass the
-check as an application's own file; a rule reading another namespace, an
+"""Guards for application-owned alerts: an application's rules of the usual
+kinds (a counter, a ratio, a percentile, an age) pass the check; a rule reading another namespace, an
 unscoped series, a recording rule or a rule without its owner label, severity
 or runbook is refused; every published rule is labelled with its application;
 onboarding publishes the checked file as a labelled ConfigMap after the
@@ -23,10 +23,22 @@ import repository_onboarding  # noqa: E402
 from repository_onboarding import OnboardingError  # noqa: E402
 
 
-def indezy_rules():
-    rules = yaml.safe_load((ROOT / "k8s/files/prometheus/rules.yaml").read_text())
-    group = next(g for g in rules["groups"] if g["name"] == "applications.indezy")
-    return {"groups": [{"name": "indezy", "rules": group["rules"]}]}
+def shop_rules():
+    """Rules of the kinds an application keeps (Indezy's moved to its repository on 2026-12-07)."""
+    def alert(name, expr):
+        return {"alert": name, "expr": expr, "for": "10m", "labels": {"severity": "warning", "owner": "application"},
+                "annotations": {"runbook_url": "https://gitlab.example.com/shop/-/blob/main/docs/operations.md#" + name.lower(),
+                                "summary": name, "description": 'Value {{ $value | printf "%.0f" }} for {{ $labels.site }}.'}}
+    selector = 'namespace="apps",app="shop-server",uri!~".*actuator.*"'
+    return {"groups": [{"name": "shop", "rules": [
+        alert("ShopSiteFailing", 'max by (site) (shop_site_consecutive_failures{namespace="apps",app="shop-server"}) >= 3'),
+        alert("ShopSiteFindsNothing", 'max by (site) (max_over_time(shop_site_last_found{namespace="apps"}[24h])) == 0\n'
+                                      'and max by (site) (shop_site_last_success_age_seconds{namespace="apps"}) < 86400'),
+        alert("ShopLookupTimeouts", 'sum(increase(shop_lookup_timeouts_total{namespace="apps"}[1h])) > 20'),
+        alert("ShopApiErrors", f'sum(rate(http_server_requests_seconds_count{{{selector},status=~"5.."}}[10m]))\n'
+                               f'/ sum(rate(http_server_requests_seconds_count{{{selector}}}[10m])) > 0.05'),
+        alert("ShopApiSlow", f'histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{{{selector}}}[10m]))) > 1'),
+    ]}]}
 
 
 def rule(expr, **changes):
@@ -37,10 +49,10 @@ def rule(expr, **changes):
 
 
 class Check(unittest.TestCase):
-    def test_the_indezy_rules_pass_as_an_applications_own(self):
-        published = yaml.safe_load(alerts.validate(yaml.safe_dump(indezy_rules()), "indezy", {"apps"}))
-        self.assertEqual(["applications.indezy.indezy"], [g["name"] for g in published["groups"]])
-        self.assertEqual({"indezy"}, {r["labels"]["application"] for g in published["groups"] for r in g["rules"]})
+    def test_an_applications_usual_rules_pass_as_its_own(self):
+        published = yaml.safe_load(alerts.validate(yaml.safe_dump(shop_rules()), "shop", {"apps"}))
+        self.assertEqual(["applications.shop.shop"], [g["name"] for g in published["groups"]])
+        self.assertEqual({"shop"}, {r["labels"]["application"] for g in published["groups"] for r in g["rules"]})
         self.assertEqual(5, len(published["groups"][0]["rules"]))
 
     def test_scoped_expressions_pass(self):

@@ -705,8 +705,8 @@ scan limits, see [what ClamAV refuses](application-onboarding.md#malware-scannin
 
 1. Open Grafana's **ClamAV Malware Scanning** dashboard: **Refused files** lists
    each one with its time and sender.
-2. Find who uploaded it in the application's log at that time (Indezy logs
-   `Member <id> uploaded a document holding <name>: refused`).
+2. Find who uploaded it in the application's log at that time (an application
+   may log `Member <id> uploaded a document holding <name>: refused`).
 3. For malware: treat the account as possibly compromised. Check what else it
    uploaded or sent before, contact its owner through another channel, and
    suspend it if nobody can explain the file.
@@ -903,48 +903,6 @@ key, changed password, sending limit), rerun `scripts/configure-platform-mail.py
 it checks the login and sender before storing anything
 ([platform mail](platform-mail.md#troubleshooting)). For `webhook`, check GitLab
 is up and its alert integration token matches Vault `infra/monitoring`.
-
-## Applications
-
-### IndezyOfferSiteFailing
-
-Three consecutive failures reading one job board (`site` label); each failure
-doubles the retry wait, up to a day. The **Job boards** page and
-`kubectl -n apps logs deploy/indezy-server | grep "Collecting <SITE> failed"` show
-the error. A 403 or 429 means the site refuses the crawler; a parse error means
-the reader in `indezy-server/.../scraping/reader` needs updating (see the Indezy
-TODO's reader canaries). **Read now** retries after the fix.
-
-### IndezyOfferSiteFindsNothing
-
-A job board answered for 24 hours without any offer, usually a redesign. Compare
-it with the reader's sample in `indezy-server/src/test/resources/offers/` and
-update the reader. A board that stopped publishing goes in the Indezy TODO's
-left-out sites.
-
-### IndezyGeocodingTimeouts
-
-Over 20 `geo.api.gouv.fr` lookups failed in an hour; offers lack coordinates
-until the next lookup (every 6 hours). Test with
-`kubectl -n apps exec deploy/indezy-server -- wget -qO- 'https://geo.api.gouv.fr/communes?nom=Paris'`.
-A short outage of this public service needs no action.
-
-### IndezyApiErrors
-
-Over 5 % of the Indezy API's requests (at least 20 in 10 minutes, the actuator's
-own left out) answered with a 5xx for 10 minutes. The **Server Errors by Route**
-panel of the **Indezy Overview** dashboard names the failing routes, and Kibana's
-**Indezy — warnings and errors** search their log lines, each with the
-`request_id` the response's `X-Request-Id` header carries. The cause is usually
-the database ([DatastoreDown](#datastoredown)) or a release to roll back.
-
-### IndezyApiSlow
-
-The 95th percentile of the Indezy API's requests (attachments and the actuator
-left out) stayed over a second for 15 minutes. The **Slowest Routes** panel of
-the **Indezy Overview** dashboard names them; the offer search under concurrent
-use is the known one (its target is 300 ms, Indezy's TODO). Check the pod's CPU
-throttling and the database's load before scaling the Deployment.
 
 ## Service levels
 

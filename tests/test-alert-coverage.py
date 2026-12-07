@@ -12,13 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = yaml.safe_load((ROOT / "k8s/files/prometheus/rules.yaml").read_text())
 ALERTS = {rule["alert"]: rule for group in RULES["groups"] for rule in group["rules"] if "alert" in rule}
 # Alerts without a unit test here, and why.
-UNTESTED = {
-    "IndezyApiErrors": "an application's rule, to move to Indezy's repository (TODO § Application-owned alerts)",
-    "IndezyApiSlow": "an application's rule, to move to Indezy's repository",
-    "IndezyGeocodingTimeouts": "an application's rule, to move to Indezy's repository",
-    "IndezyOfferSiteFailing": "an application's rule, to move to Indezy's repository",
-    "IndezyOfferSiteFindsNothing": "an application's rule, to move to Indezy's repository",
-}
+UNTESTED = {}
 
 
 def slug(heading):
