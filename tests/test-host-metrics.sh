@@ -17,7 +17,7 @@ mkdir -p "$METRICS_DIR" "$STATE/scripts"
 # Capture what the baseline would install; move host paths under $STATE.
 write_root_file() {
     [[ "$1" == /usr/local/sbin/* ]] || { cat >/dev/null; return 0; }
-    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g" \
+    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g" \
         > "$STATE/scripts/${1##*/}"
 }
 sudo() { :; }
@@ -72,5 +72,33 @@ done
 calls="$(bash -c 'sudo() { printf "%s\n" "$*"; }; source "$1/lib/host-baseline.sh"; configure_metrics_textfile_directory' _ "$SCRIPT_DIR")"
 [[ "$calls" == "install -d -o root -g root -m 0755 /var/lib/node_exporter /var/lib/node_exporter/textfile_collector" ]] \
   || fail "The textfile directory's parent is not made traversable: $calls"
+
+
+# AIDE: the findings of the last check, not only that it ran.
+dpkg() { return 0; }
+edit_root_file() { :; }
+info() { :; }
+configure_file_integrity
+AIDE="$STATE/scripts/swirl-cloud-aide-metrics"
+[[ -s "$AIDE" ]] || fail 'The AIDE findings exporter is not installed'
+grep -q 'ExecStopPost=-+/usr/local/sbin/swirl-cloud-aide-metrics' "$SCRIPT_DIR/lib/host-baseline.sh" || \
+    fail 'The AIDE findings are not exported after each check'
+printf '%s\n' 'AIDE found differences between database and filesystem!!' '' 'Summary:' \
+    '  Total number of entries:	299330' '  Added entries:		889' '  Removed entries:		83' '  Changed entries:		6055' '' \
+    '---------------------------------------------------' 'Added entries:' '---------------------------------------------------' \
+    'f++++++++++++++++: /etc/example' > "$STATE/aide.log"
+bash "$AIDE"
+for expected in 'added 889' 'removed 83' 'changed 6055'; do
+    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_entries{change=\"${expected% *}\"}")" == "${expected#* }" ]] || \
+        fail "AIDE's ${expected% *} entries are not exported: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+done
+check swirl_cloud_aide.prom
+printf '%s\n' 'AIDE found NO differences between database and filesystem. Looks okay!!' > "$STATE/aide.log"
+bash "$AIDE"
+[[ "$(grep -c '^swirl_cloud_aide_entries{change="[a-z]*"} 0$' "$METRICS_DIR/swirl_cloud_aide.prom")" == 3 ]] || \
+    fail "A clean check does not clear the findings: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+: > "$STATE/aide.log"
+bash "$AIDE"
+[[ "$(grep -c '} 0$' "$METRICS_DIR/swirl_cloud_aide.prom")" == 3 ]] || fail 'An empty report changes the last findings'
 
 printf '[PASS] Host metrics scripts\n'

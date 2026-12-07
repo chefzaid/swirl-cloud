@@ -218,6 +218,11 @@ Kubernetes networking:
 - `swirl-cloud-rkhunter.timer` scans every Sunday, report-only (`journalctl -u
   swirl-cloud-rkhunter.service`, `swirl_cloud_rkhunter_warnings`); whitelist
   reasons are in `/etc/rkhunter.conf.local`.
+- AIDE checks host files every Sunday (`dailyaidecheck.timer`, report in
+  `journalctl -t aide-report` and `/var/log/aide/aide.log`); after each check
+  `swirl_cloud_aide_entries` counts the files it found added, removed and changed
+  since the previous one. The integrity control fails while AIDE or rkhunter
+  reports anything, until the findings are reviewed and the cause excluded.
 
 A full `--apply` includes the baseline. To reapply only the baseline without
 resetting UFW:

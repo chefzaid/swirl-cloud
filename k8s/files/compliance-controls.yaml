@@ -149,10 +149,12 @@ controls:
       dora: [Art. 9]
       cis: [Kubernetes 5.3.2]
     checks:
-      - id: namespaces-with-policies
-        description: Namespaces running pods (except Kubernetes system namespaces) have at least one NetworkPolicy.
-        present: kube_networkpolicy_created
-        failing: count by (namespace) (kube_pod_info{namespace!~"kube-system|kube-public|kube-node-lease"}) unless on (namespace) count by (namespace) (kube_networkpolicy_created)
+      # Any policy at all proved nothing: a default-deny policy (default-deny*,
+      # no ingress rules) must stand in each namespace, so only what a rule names gets in.
+      - id: namespaces-default-deny
+        description: Every namespace running pods (except Kubernetes system namespaces) has a default-deny ingress NetworkPolicy.
+        present: kube_networkpolicy_spec_ingress_rules{networkpolicy=~"default-deny.*"} == 0
+        failing: count by (namespace) (kube_pod_info{namespace!~"kube-system|kube-public|kube-node-lease"}) unless on (namespace) count by (namespace) (kube_networkpolicy_spec_ingress_rules{networkpolicy=~"default-deny.*"} == 0)
 
   - id: workload-isolation
     title: Workload isolation (Pod Security Standards)
@@ -211,14 +213,15 @@ controls:
       dora: [Art. 10]
       cis: ["Ubuntu: filesystem integrity checking"]
     checks:
+      # The findings, not only the run: a check passes once a scan ran and found nothing.
       - id: aide-current
-        description: AIDE completed a check within eight days.
+        description: AIDE completed a check within eight days and found no added, removed or changed files.
         present: swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service"}
-        failing: time() - swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service"} > 8 * 86400
+        failing: (time() - swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service"} > 8 * 86400) or (sum by (instance) (swirl_cloud_aide_entries) > 0)
       - id: rkhunter-current
-        description: rkhunter ran within eight days.
+        description: rkhunter ran within eight days without warnings.
         present: swirl_cloud_rkhunter_last_run_timestamp_seconds
-        failing: time() - swirl_cloud_rkhunter_last_run_timestamp_seconds > 8 * 86400
+        failing: (time() - swirl_cloud_rkhunter_last_run_timestamp_seconds > 8 * 86400) or (swirl_cloud_rkhunter_warnings > 0)
 
   - id: patch-management
     title: Security updates

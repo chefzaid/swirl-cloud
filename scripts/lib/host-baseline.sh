@@ -513,6 +513,37 @@ EOF
   else
     printf 'MAILCMD=/usr/local/sbin/swirl-cloud-aide-report\n' | sudo tee -a /etc/default/aide >/dev/null
   fi
+  # The findings, not only the run: after each check, as root (the service runs as
+  # _aide), the summary of /var/log/aide/aide.log becomes swirl_cloud_aide_entries.
+  write_root_file /usr/local/sbin/swirl-cloud-aide-metrics 0755 <<'EOF'
+#!/bin/bash
+# Managed by scripts/configure-node-security.sh
+set -uo pipefail
+log=/var/log/aide/aide.log
+metrics_dir=/var/lib/node_exporter/textfile_collector
+[[ -r "$log" && -d "$metrics_dir" ]] || exit 0
+summary="$(sed -n '/^Summary:/,/^-----/p' "$log")"
+[[ -n "$summary" ]] || grep -q 'found NO differences' "$log" || exit 0
+temporary="$(mktemp "$metrics_dir/.swirl_cloud_aide.XXXXXX")" || exit 0
+{
+  printf '# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed.\n'
+  printf '# TYPE swirl_cloud_aide_entries gauge\n'
+  for change in Added Removed Changed; do
+    count="$(grep -m 1 -E "^[[:space:]]*$change entries:[[:space:]]+[0-9]+[[:space:]]*$" <<< "$summary" | grep -oE '[0-9]+' | tail -n 1)"
+    printf 'swirl_cloud_aide_entries{change="%s"} %s\n' "${change,,}" "${count:-0}"
+  done
+  printf '# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE report was written.\n'
+  printf '# TYPE swirl_cloud_aide_report_timestamp_seconds gauge\n'
+  printf 'swirl_cloud_aide_report_timestamp_seconds %s\n' "$(stat -c %Y "$log")"
+} > "$temporary"
+chmod 0644 "$temporary"
+mv -f "$temporary" "$metrics_dir/swirl_cloud_aide.prom"
+EOF
+  write_root_file /etc/systemd/system/dailyaidecheck.service.d/51-swirl-cloud-aide-findings.conf <<'EOF'
+# Managed by scripts/configure-node-security.sh
+[Service]
+ExecStopPost=-+/usr/local/sbin/swirl-cloud-aide-metrics
+EOF
   write_root_file /etc/systemd/system/dailyaidecheck.timer.d/50-swirl-cloud-weekly.conf <<'EOF'
 # Managed by scripts/configure-node-security.sh
 [Timer]
