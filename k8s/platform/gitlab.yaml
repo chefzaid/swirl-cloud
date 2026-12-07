@@ -255,8 +255,14 @@ spec:
               fi
             fi
             exit 0
+        # Root with only what a copy that keeps owners needs: read git's files,
+        # set their owners and modes.
         securityContext:
           allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+            add: [CHOWN, DAC_OVERRIDE, FOWNER]
         resources:
           requests: {cpu: 100m, memory: 64Mi}
           limits: {cpu: "1", memory: 256Mi}
