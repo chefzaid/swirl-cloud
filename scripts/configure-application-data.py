@@ -529,6 +529,8 @@ def check_options(args, inventory):
         raise ServiceError("Field encryption needs a valid service account and namespace")
     if args.environment and args.environment not in inventory["environments"]:
         raise ServiceError("The selected application environment is not registered")
+    if (args.environment or args.remove_mail) and not args.application:
+        raise ServiceError("Name the application with --application (its DNS label)")
 
 
 def check_tracing(args, inventory):
@@ -600,7 +602,7 @@ def reconcile_environment(api, args, inventory, admin_password):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", "--inventory", dest="config", required=True)
-    parser.add_argument("--application", default="swirl-demo-app")
+    parser.add_argument("--application", help="The application's name (its DNS label); needed with --environment and --remove-mail")
     parser.add_argument("--environment", choices=("int", "uat", "prod"))
     parser.add_argument("--adopt-existing-database")
     preparation = parser.add_mutually_exclusive_group()
@@ -632,7 +634,7 @@ def main():
         print(f"Removed {args.application}'s mail relay login." if remove_mail(args.application)
               else f"{args.application} has no mail relay login.")
         return
-    services = Services(None, kubectl, {"APPLICATION_NAME": args.application,
+    services = Services(None, kubectl, {"APPLICATION_NAME": args.application or "application-data",
                         "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:
         if args.prepare_legacy_auth:

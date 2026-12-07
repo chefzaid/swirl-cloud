@@ -54,6 +54,8 @@ class DataContract(unittest.TestCase):
             for options, message in ((["--environment", "int", "--statement-timeout", "0"], "--statement-timeout must be positive"),
                                      (["--environment", "int", "--lock-timeout", "-5"], "--lock-timeout must be positive"),
                                      (["--environment", "int", "--field-encryption", "My_App"], "valid service account"),
+                                     (["--environment", "int"], "Name the application with --application"),
+                                     (["--remove-mail"], "Name the application with --application"),
                                      (["--prepare-auth", "--legacy-clients-migrated", "--output-values", str(existing)], "existing files are never overwritten")):
                 with self.subTest(options=options), \
                         patch.object(sys, "argv", ["configure-application-data.py", "--config", "public.yaml", *options]), \

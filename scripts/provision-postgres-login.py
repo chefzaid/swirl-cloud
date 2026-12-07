@@ -19,7 +19,7 @@ its password at apps/<application>/<environment>/postgres-admin, read through th
 environment's secret store; it may adopt only the environment's role
 <application>_<environment>. configure-application-data.py provides it.
 
-  scripts/provision-postgres-login.py --application indezy --adopt-role indezy_user
+  scripts/provision-postgres-login.py --application shop --adopt-role shop_user
 """
 import argparse
 import importlib.util
