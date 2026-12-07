@@ -17,7 +17,7 @@ mkdir -p "$METRICS_DIR" "$STATE/scripts"
 # Capture what the baseline would install; move host paths under $STATE.
 write_root_file() {
     [[ "$1" == /usr/local/sbin/* ]] || { cat >/dev/null; return 0; }
-    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g" \
+    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g" \
         > "$STATE/scripts/${1##*/}"
 }
 sudo() { :; }
@@ -74,7 +74,9 @@ calls="$(bash -c 'sudo() { printf "%s\n" "$*"; }; source "$1/lib/host-baseline.s
   || fail "The textfile directory's parent is not made traversable: $calls"
 
 
-# AIDE: the findings of the last check, not only that it ran.
+# AIDE: the findings of the last check, not only that it ran, less the files of
+# packages dpkg installed or upgraded since the previous check (dpkg's own records
+# of them included); a configuration change counts.
 dpkg() { return 0; }
 edit_root_file() { :; }
 info() { :; }
@@ -83,22 +85,39 @@ AIDE="$STATE/scripts/swirl-cloud-aide-metrics"
 [[ -s "$AIDE" ]] || fail 'The AIDE findings exporter is not installed'
 grep -q 'ExecStopPost=-+/usr/local/sbin/swirl-cloud-aide-metrics' "$SCRIPT_DIR/lib/host-baseline.sh" || \
     fail 'The AIDE findings are not exported after each check'
-printf '%s\n' 'AIDE found differences between database and filesystem!!' '' 'Summary:' \
-    '  Total number of entries:	299330' '  Added entries:		889' '  Removed entries:		83' '  Changed entries:		6055' '' \
-    '---------------------------------------------------' 'Added entries:' '---------------------------------------------------' \
-    'f++++++++++++++++: /etc/example' > "$STATE/aide.log"
-bash "$AIDE"
-for expected in 'added 889' 'removed 83' 'changed 6055'; do
-    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_entries{change=\"${expected% *}\"}")" == "${expected#* }" ]] || \
-        fail "AIDE's ${expected% *} entries are not exported: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+mkdir -p "$STATE/bin"
+printf '#!/bin/sh\n[ "$2" = openssl:amd64 ] || exit 1\nprintf "/usr/bin/openssl\\n/usr/share/doc/old/changelog\\n"\n' > "$STATE/bin/dpkg"
+chmod +x "$STATE/bin/dpkg"
+printf '%s\n' 'Start timestamp: 2026-11-29 03:29:23 +0000 (AIDE 0.19.2)' > "$STATE/aide.log.0"
+printf '%s\n' '2026-11-20 06:00:00 upgrade libnew:amd64 1.0 1.1' '2026-12-01 06:00:00 upgrade openssl:amd64 3.0.1 3.0.2' \
+    '2026-12-01 06:00:01 status installed openssl:amd64 3.0.2' > "$STATE/dpkg.log"
+rule='---------------------------------------------------'
+printf '%s\n' 'Start timestamp: 2026-12-06 03:21:24 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+    'Summary:' '  Total number of entries:	299330' '  Added entries:		2' '  Removed entries:		1' '  Changed entries:		4' '' \
+    "$rule" 'Added entries:' "$rule" '' 'f++++++++++++++++: /usr/lib/x86_64-linux-gnu/libnew.so' 'f++++++++++++++++: /etc/cron.d/unknown' '' \
+    "$rule" 'Removed entries:' "$rule" '' 'f-----------------: /usr/share/doc/old/changelog' '' \
+    "$rule" 'Changed entries:' "$rule" '' 'f   ...    .C...  : /usr/bin/openssl' 'f   ...    .C...  : /etc/ssh/sshd_config' \
+    'f   ...    .C...  : /var/lib/dpkg/info/openssl.md5sums' 'f   ...    .C...  : /var/lib/dpkg/status' '' \
+    "$rule" 'Detailed information about changes:' "$rule" '' 'File: /etc/shadow' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+for expected in 'entries added 2' 'entries removed 0' 'entries changed 1' 'package_entries added 0' 'package_entries removed 1' \
+    'package_entries changed 3'; do
+    read -r kind change value <<< "$expected"
+    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_${kind}{change=\"$change\"}")" == "$value" ]] || \
+        fail "AIDE's $kind $change should be $value: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
 done
+[[ "$(metric swirl_cloud_aide.prom swirl_cloud_aide_report_timestamp_seconds)" == "$(date -u -d '2026-12-06 03:21:24' +%s)" ]] || \
+    fail 'The report is not dated by its check'
 check swirl_cloud_aide.prom
-printf '%s\n' 'AIDE found NO differences between database and filesystem. Looks okay!!' > "$STATE/aide.log"
-bash "$AIDE"
+printf '%s\n' 'Start timestamp: 2026-12-13 03:00:00 +0000 (AIDE 0.19.2)' \
+    'AIDE found NO differences between database and filesystem. Looks okay!!' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
 [[ "$(grep -c '^swirl_cloud_aide_entries{change="[a-z]*"} 0$' "$METRICS_DIR/swirl_cloud_aide.prom")" == 3 ]] || \
     fail "A clean check does not clear the findings: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
 : > "$STATE/aide.log"
-bash "$AIDE"
-[[ "$(grep -c '} 0$' "$METRICS_DIR/swirl_cloud_aide.prom")" == 3 ]] || fail 'An empty report changes the last findings'
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+[[ "$(metric swirl_cloud_aide.prom swirl_cloud_aide_report_timestamp_seconds)" == "$(date -u -d '2026-12-13 03:00:00' +%s)" ]] || \
+    fail 'An empty report changes the last findings'
+[[ -z "$(find "$METRICS_DIR" -name '.swirl_cloud_aide*')" ]] || fail 'A temporary AIDE metrics file is left behind'
 
 printf '[PASS] Host metrics scripts\n'

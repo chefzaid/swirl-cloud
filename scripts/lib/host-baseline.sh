@@ -482,8 +482,9 @@ EOF
 }
 
 # Lynis FINT-4350: weekly, report-only AIDE check via the packaged dailyaidecheck
-# units. High-churn paths are excluded and package changes filtered; reports go
-# to the journal (no mailer). The first database build runs in the background.
+# units. High-churn paths are excluded; the exporter leaves package updates out of
+# the findings. Reports go to the journal (no mailer). The first database build
+# runs in the background.
 configure_file_integrity() {
   if ! dpkg -s aide-common >/dev/null 2>&1; then
     apt_update
@@ -498,6 +499,17 @@ configure_file_integrity() {
 !/run/.
 !/var/lib/crowdsec/data(/|$)
 !/(var/)?tmp/.
+# State that changes on its own every week: Longhorn's iSCSI sessions, kubectl's
+# cache, package lists and caches, systemd's timer stamps, device links and logs
+# shipped elsewhere. Configuration and programs stay watched.
+!/var/lib/iscsi(/|$)
+!/root/\.kube/cache(/|$)
+!/var/lib/apt/(lists|periodic)(/|$)
+!/var/cache/(apt|man|apparmor|swcatalog)(/|$)
+!/var/lib/systemd/timers(/|$)
+!/var/lib/(ubuntu-advantage|update-notifier|smartmontools)(/|$)
+!/var/log/(kubernetes|sysstat|unattended-upgrades)(/|$)
+!/dev/(disk|bsg)(/|$)
 # Home directories: only ~/.ssh and login shell files are monitored.
 !/home/[^/]+/(?!\.ssh(/|$)|\.(bashrc|profile|bash_profile|bash_logout)$)
 EOF
@@ -507,37 +519,96 @@ EOF
 # dailyaidecheck's MAILCMD: ignore the mail arguments and log the report.
 exec systemd-cat -t aide-report
 EOF
-  edit_root_file /etc/default/aide 's/^COPYNEWDB=.*/COPYNEWDB=yes/; s/^FILTERUPDATES=.*/FILTERUPDATES=yes/; s/^FILTERINSTALLATIONS=.*/FILTERINSTALLATIONS=yes/'
+  # dailyaidecheck's own package filter counts a report it has truncated and says
+  # nothing changed; with it off the report lists every change and the exporter filters.
+  edit_root_file /etc/default/aide 's/^COPYNEWDB=.*/COPYNEWDB=yes/; s/^FILTERUPDATES=.*/FILTERUPDATES=no/; s/^FILTERINSTALLATIONS=.*/FILTERINSTALLATIONS=no/'
   if sudo grep -q '^MAILCMD=' /etc/default/aide; then
     edit_root_file /etc/default/aide 's#^MAILCMD=.*#MAILCMD=/usr/local/sbin/swirl-cloud-aide-report#'
   else
     printf 'MAILCMD=/usr/local/sbin/swirl-cloud-aide-report\n' | sudo tee -a /etc/default/aide >/dev/null
   fi
   # The findings, not only the run: after each check, as root (the service runs as
-  # _aide), the summary of /var/log/aide/aide.log becomes swirl_cloud_aide_entries.
+  # _aide), the entries of /var/log/aide/aide.log become swirl_cloud_aide_entries,
+  # less the files of packages dpkg installed or upgraded since the previous check.
+  # dailyaidecheck's own FILTERUPDATES counts a report it has truncated and says
+  # nothing changed, so the filter is done here.
   write_root_file /usr/local/sbin/swirl-cloud-aide-metrics 0755 <<'EOF'
-#!/bin/bash
+#!/usr/bin/python3
 # Managed by scripts/configure-node-security.sh
-set -uo pipefail
-log=/var/log/aide/aide.log
-metrics_dir=/var/lib/node_exporter/textfile_collector
-[[ -r "$log" && -d "$metrics_dir" ]] || exit 0
-summary="$(sed -n '/^Summary:/,/^-----/p' "$log")"
-[[ -n "$summary" ]] || grep -q 'found NO differences' "$log" || exit 0
-temporary="$(mktemp "$metrics_dir/.swirl_cloud_aide.XXXXXX")" || exit 0
-{
-  printf '# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed.\n'
-  printf '# TYPE swirl_cloud_aide_entries gauge\n'
-  for change in Added Removed Changed; do
-    count="$(grep -m 1 -E "^[[:space:]]*$change entries:[[:space:]]+[0-9]+[[:space:]]*$" <<< "$summary" | grep -oE '[0-9]+' | tail -n 1)"
-    printf 'swirl_cloud_aide_entries{change="%s"} %s\n' "${change,,}" "${count:-0}"
-  done
-  printf '# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE report was written.\n'
-  printf '# TYPE swirl_cloud_aide_report_timestamp_seconds gauge\n'
-  printf 'swirl_cloud_aide_report_timestamp_seconds %s\n' "$(stat -c %Y "$log")"
-} > "$temporary"
-chmod 0644 "$temporary"
-mv -f "$temporary" "$metrics_dir/swirl_cloud_aide.prom"
+import datetime
+import os
+import re
+import subprocess
+import tempfile
+
+LOG = "/var/log/aide/aide.log"
+DPKG_LOGS = ("/var/log/dpkg.log.1", "/var/log/dpkg.log")
+METRICS = "/var/lib/node_exporter/textfile_collector"
+STAMP = re.compile(r"^Start timestamp: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as handle:
+            return handle.read().splitlines()
+    except OSError:
+        return []
+
+
+def started(lines):
+    return next((m.group(1) for m in map(STAMP.match, lines) if m), None)
+
+
+lines = read(LOG)
+entries, section = {"added": [], "removed": [], "changed": []}, None
+for line in lines:
+    heading = re.match(r"^(Added|Removed|Changed) entries:\s*$", line)
+    if heading:
+        section = heading.group(1).lower()
+    elif line.startswith("Detailed information about changes"):
+        section = None
+    elif section and ": /" in line:
+        entries[section].append("/" + line.split(": /", 1)[1])
+clean = any("found NO differences" in line for line in lines)
+until = started(lines)
+if not until or not (clean or any(entries.values())):
+    raise SystemExit(0)
+since = started(read(LOG + ".0")) or (datetime.datetime.strptime(until, "%Y-%m-%d %H:%M:%S")
+                                      - datetime.timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
+packages = {fields[3] for path in DPKG_LOGS for fields in map(str.split, read(path))
+            if len(fields) >= 4 and fields[2] in ("install", "upgrade") and since <= f"{fields[0]} {fields[1]}" <= until}
+owned = set()
+for package in sorted(packages):
+    listing = subprocess.run(["dpkg", "-L", package], capture_output=True, text=True)
+    if listing.returncode == 0:
+        owned.update(path for path in listing.stdout.splitlines() if path)
+names = {package.split(":")[0] for package in packages}
+
+
+def from_packages(path):
+    """A file of a package dpkg changed in the window, or dpkg's record of that change."""
+    if path in owned:
+        return True
+    if path.startswith("/var/lib/dpkg/info/"):
+        return re.split(r"[.:]", path.rsplit("/", 1)[1], maxsplit=1)[0] in names
+    return bool(packages) and (path in ("/var/lib/dpkg/status", "/var/lib/dpkg/status-old", "/var/lib/dpkg/available")
+                               or path.startswith("/var/lib/dpkg/triggers/"))
+
+
+rows = ["# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed, outside package updates.",
+        "# TYPE swirl_cloud_aide_entries gauge"]
+rows += [f'swirl_cloud_aide_entries{{change="{change}"}} {sum(not from_packages(p) for p in paths)}' for change, paths in entries.items()]
+rows += ["# HELP swirl_cloud_aide_package_entries Files of the last AIDE check that packages dpkg installed or upgraded changed.",
+         "# TYPE swirl_cloud_aide_package_entries gauge"]
+rows += [f'swirl_cloud_aide_package_entries{{change="{change}"}} {sum(from_packages(p) for p in paths)}' for change, paths in entries.items()]
+rows += ["# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE check started.",
+         "# TYPE swirl_cloud_aide_report_timestamp_seconds gauge",
+         "swirl_cloud_aide_report_timestamp_seconds %d" % datetime.datetime.strptime(until + " +0000", "%Y-%m-%d %H:%M:%S %z").timestamp()]
+descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_aide.", dir=METRICS)
+with os.fdopen(descriptor, "w") as handle:
+    handle.write("\n".join(rows) + "\n")
+os.chmod(temporary, 0o644)
+os.replace(temporary, os.path.join(METRICS, "swirl_cloud_aide.prom"))
 EOF
   write_root_file /etc/systemd/system/dailyaidecheck.service.d/51-swirl-cloud-aide-findings.conf <<'EOF'
 # Managed by scripts/configure-node-security.sh

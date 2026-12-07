@@ -221,8 +221,11 @@ Kubernetes networking:
 - AIDE checks host files every Sunday (`dailyaidecheck.timer`, report in
   `journalctl -t aide-report` and `/var/log/aide/aide.log`); after each check
   `swirl_cloud_aide_entries` counts the files it found added, removed and changed
-  since the previous one. The integrity control fails while AIDE or rkhunter
-  reports anything, until the findings are reviewed and the cause excluded.
+  since the previous one, less those of packages dpkg installed or upgraded in
+  between (`swirl_cloud_aide_package_entries`). State that changes on its own
+  (iSCSI sessions, package lists and caches, timer stamps, kubectl's cache) is
+  excluded. The integrity control fails while AIDE or rkhunter reports anything:
+  read the week's report, and exclude a cause only once it is understood.
 
 A full `--apply` includes the baseline. To reapply only the baseline without
 resetting UFW:
