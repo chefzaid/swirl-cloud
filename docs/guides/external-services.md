@@ -14,7 +14,7 @@ external services in their repositories.
 | SOC syslog receiver (optional) | Your SOC or managed security provider | [SOC forwarding](soc-forwarding.md) of audit events and detection findings | User names, IP addresses, Kubernetes object names, Vault request paths and detection findings | Leave `SOC_SYSLOG_HOST` empty |
 | GitHub | GitHub, Inc., Microsoft (United States) | Optional import and two-way branch and tag mirroring of application repositories | Repository content and history of mirrored projects | Leave repository import unconfigured |
 | OVHcloud API | OVH SAS (France) | Optional vRack attachment of new servers | Server and vRack service names | Attach servers manually |
-| S3-compatible backup target | Chosen by the operator | Encrypted off-node recovery archives and volume backups | Archives encrypted before upload (restic) | Keep archives on another host you control |
+| S3-compatible or NFS backup target | Chosen by the operator | Encrypted off-node recovery archives and volume backups | Archives encrypted before upload (restic); volume backups through an encrypting gateway ([ADR 0040](../adr/0040-encrypted-volume-backups.md)) | Keep archives on another host you control |
 | SMTP relay | Chosen by the operator | Optional [platform mail](platform-mail.md): alerts, Keycloak account emails, GitLab notifications and Odoo mail | Message content and recipient addresses; the relay login | Leave platform mail off, or run your own mail server |
 | Cloudflare Workers | Cloudflare, Inc. (United States) | Optional [outage watch](service-levels.md#outage-watch) checking public endpoints from outside the cluster | The public endpoint list, the relay login (as a Worker secret) and the outage emails it sends | Leave the outage watch undeployed |
 
@@ -37,6 +37,7 @@ Downloads only; these services learn the requesting address and what was downloa
 | Ubuntu archives | Canonical Ltd. (United Kingdom) | Operating-system packages and security updates |
 | `install.crowdsec.net`, CrowdSec package repository | CrowdSec SAS (France) | CrowdSec packages on internet-exposed hosts |
 | `rdap.org` | RDAP bootstrap service | Registrar and DNSSEC check for the domain name during installation |
+| `database.clamav.net` | Cisco Talos (United States), served through Cloudflare | ClamAV malware signatures, checked every hour |
 
 Images and charts are pinned by version and digest. An offline installation
 bundle is planned (TODO §32).
@@ -46,6 +47,7 @@ bundle is planned (TODO §32).
 | Service | Provider | Data | Status |
 | --- | --- | --- | --- |
 | CrowdSec Central API | CrowdSec SAS (France) | Addresses that attacked the host and the matching scenarios, in exchange for the community block list | Active on internet-exposed hosts with CrowdSec's default enrollment; kept deliberately (2026-10-05) for the community block list |
+| Websites of saved logins | Each site's owner | Vaultwarden fetches each saved login's site icon from the server, so the site learns that the platform holds a login for it | On by default (Vaultwarden's `ICON_SERVICE=internal`); `DISABLE_ICON_DOWNLOAD=true` stops it |
 
 ## Vendor telemetry and update checks (switched off)
 

@@ -233,8 +233,8 @@ is restored.
 GitLab is the delivery and metadata authority (CI, Registry, protected environments,
 merge requests, issues, releases, packages, LFS) and Argo CD reads from it. GitHub
 is a Git mirror: sync exchanges only branches and tags. Forge metadata is protected
-only by GitLab's own recovery ([backups and recovery](../operations.md#backups-and-recovery);
-native GitLab backup is still open in TODO §12).
+only by GitLab's own recovery: its native backup, taken nightly into the recovery archive
+([backups and recovery](../operations.md#backups-and-recovery)).
 
 Importing this repository copies source only; the platform GitOps URL is a separate
 installer choice.

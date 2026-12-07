@@ -674,7 +674,7 @@ account's owner through another channel. On the host, read
 `sudo journalctl -t sshd-session -t sshd --since -1h` and `last -n 20`. If it was
 not the owner, remove the key or lock the account, kill its sessions
 (`sudo pkill -KILL -u <user>`), block the address and review what it ran
-(`sudo journalctl _UID=<uid>`). Key-only SSH (TODO §4) prevents the password case.
+(`sudo journalctl _UID=<uid>`). Key-only SSH would prevent the password case; internet-facing control planes keep password login by the installation's choice (TODO §4).
 
 ### WebProbingFromOneClient
 

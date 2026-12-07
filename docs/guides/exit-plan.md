@@ -26,7 +26,7 @@ exit has been rehearsed, so no duration is promised.
   the customer exports and keeps it ([operator recovery checklist](../operations.md#operator-recovery-checklist)).
 - **Data.** The nightly archive ([coverage](../operations.md#coverage-and-recovery-points))
   holds the K3s state, a Vault snapshot, `pg_dumpall`, `mongodump` and the Odoo
-  filestore, on the host and, when configured, in the customer's own S3 bucket.
+  filestore, on the host and, when configured, in the customer's own S3 bucket or NFS export.
 
 ## Path 1: operate without the vendor
 
@@ -46,7 +46,7 @@ exit has been rehearsed, so no duration is promised.
 
 | Data | Export today | Format | Gaps |
 | --- | --- | --- | --- |
-| Application source and history | `git clone --mirror` per project, or GitLab's project export | Git, GitLab export archive | Issues and merge requests need the GitLab export, project by project, until native GitLab backup exists (TODO §12). |
+| Application source and history | `git clone --mirror` per project, or GitLab's project export | Git, GitLab export archive | Issues and merge requests are also in GitLab's native backup, taken nightly into the archive; the export moves them one project at a time. |
 | Container images | `skopeo copy` or `docker pull` from the GitLab Registry | OCI images | No bulk export yet. |
 | PostgreSQL databases (applications, Keycloak, SonarQube, Odoo) | `pg_dumpall` in the nightly archive, or `pg_dump` per database | SQL | Up to 24 h old unless dumped again before the move. |
 | MongoDB | `mongodump` in the nightly archive | BSON | Same. |

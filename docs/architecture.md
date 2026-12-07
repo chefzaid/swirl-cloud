@@ -242,7 +242,6 @@ Write these decisions before implementing:
 - directory and mail provider, once an LDAP need is warranted: Microsoft 365 and
   Exchange versus self-hosted LDAP and mailcow, replacing Resend and Cloudflare
   Email Routing ([current providers](guides/platform-mail.md#current-providers))
-- password manager: Bitwarden versus Vaultwarden
 - virtualization layer: Apache CloudStack versus KubeVirt
 - S3 object storage for backups and GitLab: MinIO versus alternatives
 - application outbound control: an egress proxy with NetworkPolicies versus a network plugin with host-name policies

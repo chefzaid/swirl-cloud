@@ -8,15 +8,15 @@ pieces fit together.
 
 - `./install.sh` setup hub (terminal UI) in English or French, with a recommended component bundle and automatic dependency closure
 - unattended runs from a saved input file (`./install.sh --env-file FILE`) or `install-control-plane.sh --yes`, with every input problem reported before any change
-- Ansible install and reconciliation playbooks on the same contract
+- Ansible: `install.yml` runs the shell installer on the same inputs; `deploy.yml` is a separate reconciliation playbook, checked for syntax only, without the installer's newer steps (Zammad, the final verification, the report email)
 - scopes: `infra` (shared platform) or `apps` (adds Odoo in `corp`)
 - local administrator password alignment across infrastructure services
 - rerunnable steps that keep installed identity, exposure, topology and HA state
 - operator commands on `./install.sh`: `--status`, `--plan`, `--support-bundle`, `--access-review`, `--credential-age`, `--vulnerability-report`, `--policy-report`, `--processing-records`, `--asset-inventory`, `--questionnaire`, `--contract-annex`, `--isms-kit`, `--admin-access`, `--admin-mfa`, `--game-day`, `--duty`, `--change-log`, `--checkpoint`, `--keycloak-keys`, `--notice`, `--data-subject`, `--acceptance`, `--service-report`, `--verify-profile`, `--wipe`
-- semantic [releases](guides/releases.md) with a changelog, a CycloneDX SBOM, OpenVEX statements, third-party notices and SSH-signed bundles; a bundle refuses a component past its end of life
+- tooling for semantic [releases](guides/releases.md): a changelog, a CycloneDX SBOM, OpenVEX statements, third-party notices and SSH-signed bundles; a bundle refuses a component past its end of life. No release has been cut yet
 - a record of every installer and Ansible run shown by `--status`, and the installation report emailed when platform mail is configured
 - `./install.sh --wipe` erases the installation (platform data and K3s on every node, the host baseline kept) after the public domain is typed, and writes an [erasure record](operations.md#erasing-an-installation)
-- one release channel, `stable`, each release supported until three months after the next ([support periods](guides/releases.md#support-periods)), and a [security policy](../SECURITY.md) with its contact and disclosure timeline
+- a planned release channel, `stable`, each release supported until three months after the next ([support periods](guides/releases.md#support-periods)), and a [security policy](../SECURITY.md) with its contact and disclosure timeline
 
 ## Cluster Topology
 
@@ -27,22 +27,22 @@ pieces fit together.
 - private transport over OVHcloud vRack, Tailscale or an existing LAN, with API-driven vRack attachment and tagged Tailscale keys
 - schedulable or controller-only control planes; Longhorn replicas follow topology
 - private SSH allowlists from registered control planes
-- CoreDNS private service zone and an internal Registry mirror for containerd
+- CoreDNS private service zone; containerd pulls from the platform Registry (`registry.<domain>`) inside the cluster, and other images from their public registries (nothing is cached)
 - workload priorities: under memory pressure data stores and sign-in outlive delivery and monitoring, which outlive analysis tools and CI jobs
 
 ## Storage And Recovery
 
 - Longhorn default StorageClass, daily trim and optional encrypted volume backups
-- opt-in encrypted volumes (`longhorn-encrypted`), key held in Vault
+- opt-in encrypted volumes (`longhorn-encrypted`): one key for the cluster, held in Vault and synced into a Kubernetes Secret for Longhorn, not yet rotated
 - daily root-only recovery archive: datastore snapshot, K3s credentials, Vault Raft snapshot, PostgreSQL and MongoDB dumps, GitLab configuration and secrets, restore instructions
 - optional restic encryption and upload with daily/weekly/monthly retention
 - the backup stops before writing when it would leave less than 15 % of the disk free
-- monthly compliance evidence packs signed with a key held in Vault, never written to disk ([monthly signed packs](guides/compliance-evidence.md#monthly-signed-packs))
+- monthly compliance evidence packs signed with a key held in Vault and never written to disk, once `scripts/configure-evidence-schedule.sh` has set up the schedule (neither the installer nor Ansible does); the schedule reads the key with the Vault bootstrap token kept on the host ([monthly signed packs](guides/compliance-evidence.md#monthly-signed-packs))
 - production-like test data: `uat` or `int` refreshed from `prod` in one transaction that runs the application's masking and refuses to commit real e-mail addresses or phone numbers ([guide](guides/application-onboarding.md#production-like-test-data))
 
 ## Edge, Ingress And DNS
 
-- Cloudflare DNS, Origin CA TLS, DNSSEC, WAF, login rate limiting, cache rules, Smart Tiered Cache and Access
+- Cloudflare DNS, Origin CA TLS, DNSSEC, a custom WAF rule against common probe paths and methods (no managed rule set), a rate limit on the Odoo and GitLab sign-in and Live Chat session paths (not Keycloak's), cache rules, Smart Tiered Cache and Access
 - origin firewall that accepts web traffic only from Cloudflare
 - hybrid post-quantum key exchange (ML-KEM) only, from Cloudflare to the origin and for SSH ([ADR 0038](adr/0038-post-quantum-transport.md))
 - platform-owned Traefik: native Ingress, ForwardAuth SSO, body limits, forwarded-header normalization, and the edge's HSTS and `nosniff` headers
@@ -71,13 +71,13 @@ pieces fit together.
 - native OIDC for GitLab, Grafana, Argo CD, Vault, Kafka UI, Portainer and Odoo
 - OAuth2 Proxy for DBGate, Kibana, Longhorn, SonarQube and the portal
 - Cloudflare Access backed by Keycloak
-- `platform-admins` mapped to administrator roles in every service
+- `platform-admins` mapped to administrator roles in Argo CD, Grafana, Vault, Kafka UI and DBGate, and admitted to the tools behind OAuth2 Proxy; GitLab, Portainer and Odoo administrators are made in the tool (GitLab holds each new SSO account for an administrator's approval)
 - an [access group](security.md#access-groups) per opened service (Grafana, Argo CD, the mail catcher): a person who is not an administrator opens a service only as a member of its group, and a new account opens nothing
 
 ## Data Services
 
 - PostgreSQL 18, MongoDB 9, Redis 8 and Kafka KRaft in `infra`
-- per-environment access: PostgreSQL logins, Redis ACL prefixes, Kafka SCRAM users
+- per-environment access, off by default (`applicationData.enabled`) and set up per environment with `scripts/configure-application-data.py`: PostgreSQL logins, Redis ACL prefixes, Kafka SCRAM users; nothing yet for MongoDB
 - PostgreSQL guard rails: 30 connections per environment role, optional statement and lock timeouts, capped platform pools, slow statements logged without their values, and an alert before the server runs out
 - opt-in PostgreSQL HA (CloudNativePG), Kafka HA (three controllers and brokers) and Redis Sentinel HA, with journaled migrations
 - malware scanning for applications: ClamAV 1.5 (`clamd` on `clamav.<internal zone>:3310`, [guide](guides/application-onboarding.md#malware-scanning)), two replicas that take files only with a complete signature set, checked every hour and loaded without pausing scans; files up to 50 MB; macros, password-protected files and files past the scan limits refused too; every result in Grafana's ClamAV Malware Scanning dashboard, `MalwareDetected` naming the sending pod, and alerts on its availability, test scan and signature age; reachable from the application namespaces only
@@ -125,7 +125,7 @@ pieces fit together.
 
 - UFW default deny on every node, IPv4/IPv6 forwarding guards
 - Fail2ban and CrowdSec on internet-facing control planes
-- SSH hardening; private-only SSH on internal nodes
+- SSH hardening: no root login, three attempts, hybrid post-quantum key exchange; internet-facing control planes keep password login, open to the internet behind Fail2ban and CrowdSec; private-only SSH on internal nodes
 - Lynis audits shipped to Kibana: scheduled on control planes, on demand on workers
 - AppArmor profile for containerd
 
@@ -133,7 +133,7 @@ pieces fit together.
 
 - application policy pack (pinned digests, platform Registry, resources, app and ownership labels) in warn and audit mode, with a report for existing workloads
 - Pod Security Admission levels per namespace
-- admission policies denying hostPath and gitRepo volumes
+- admission policies denying gitRepo volumes everywhere and hostPath volumes in the application, corporate and CI namespaces (`apps` and each application environment, `corp`, `gitlab-runners` and each project's runner namespace); platform namespaces such as `infra` are not covered
 - mutating admission hardening for K3s and Longhorn system controllers
 - default-deny ingress for application and corporate namespaces, and for `infra`, where other namespaces reach only the services and ports listed for them
 - every platform image pinned by digest; every workload declares token mounting and resource budgets
@@ -174,8 +174,6 @@ pieces fit together.
 ## Current Technical Boundaries
 
 - The live platform is one host; HA profiles and fencing are not activated.
-- Offsite backups are optional and not configured on the live installation.
-- GitLab native backups are not automated.
 - Alert notifications are paused (2026-10-11). Once restored, alerts reach GitLab and, with platform mail configured, email. There is no chat or paging receiver and no public status page.
 - Pods inside `infra` still reach each other freely; only connections from other namespaces are limited.
 - Remote application clusters lack central telemetry.

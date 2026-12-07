@@ -40,7 +40,7 @@ controls:
 
   - id: admin-mfa
     title: Multi-factor authentication for administrators
-    objective: Administrator access to the platform requires a second factor.
+    objective: Administrators sign in through single sign-on and Cloudflare Access; a second factor is offered, and who uses one is reported.
     frameworks:
       nis2: ["21(2)(j)"]
       iso27001: [A.8.2, A.8.5]
@@ -113,7 +113,7 @@ controls:
 
   - id: intrusion-prevention
     title: Host intrusion prevention
-    objective: Fail2ban and CrowdSec block brute-force and known-bad sources on every host.
+    objective: Fail2ban and CrowdSec block brute-force and known-bad sources on every internet-facing host.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.16, A.8.20]
@@ -142,7 +142,7 @@ controls:
 
   - id: network-segmentation
     title: Network segmentation between workloads
-    objective: Every workload namespace restricts traffic with NetworkPolicies.
+    objective: Every workload namespace restricts incoming traffic with NetworkPolicies.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.22]
@@ -222,7 +222,7 @@ controls:
 
   - id: patch-management
     title: Security updates
-    objective: Hosts install security updates automatically and restart within a week when an update requires it.
+    objective: Hosts install security updates automatically, and a restart an update needs raises an alert once it has waited a week.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.8, A.8.19]
@@ -335,7 +335,7 @@ controls:
 
   - id: change-management
     title: Change and configuration management
-    objective: Platform and application changes are applied from reviewed Git revisions and live state does not drift.
+    objective: Platform and application changes are applied from Git revisions and live state does not drift.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.9, A.8.32]
