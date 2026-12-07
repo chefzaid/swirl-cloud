@@ -228,6 +228,27 @@ class InfraIngress(unittest.TestCase):
         for path in ("k8s/platform/gitlab-runner.yaml",):
             self.assertNotIn("overwrite_allowed", (ROOT / path).read_text())
 
+    def test_trivy_system_admits_only_the_servers_clients_and_prometheus(self):
+        """Every namespace running pods denies ingress by default (the segmentation
+        control's check); trivy-system's server answers its scan jobs, the host
+        package scan and CI jobs, and the operator only Prometheus's scrape."""
+        found = {d["metadata"]["name"]: d for d in self.docs["standard"]
+                 if d["kind"] == "NetworkPolicy" and d["metadata"].get("namespace") == "trivy-system"}
+        self.assertEqual({"default-deny-ingress", "trivy-server-clients", "allow-prometheus"}, set(found))
+        self.assertEqual({"podSelector": {}, "policyTypes": ["Ingress"]}, found["default-deny-ingress"]["spec"])
+        server = found["trivy-server-clients"]["spec"]
+        self.assertEqual([{"port": 4954, "protocol": "TCP"}], server["ingress"][0]["ports"])
+        self.assertEqual([{"podSelector": {}},
+                          {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "host-agents"}},
+                           "podSelector": {"matchLabels": {"app": "host-package-scan"}}},
+                          {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gitlab-runners"}}},
+                          {"namespaceSelector": {"matchLabels": {"app.kubernetes.io/managed-by": "swirl-cloud-application-delivery"}}}],
+                         server["ingress"][0]["from"])
+        metrics = found["allow-prometheus"]["spec"]
+        self.assertEqual({"matchLabels": {"app.kubernetes.io/name": "trivy-operator"}}, metrics["podSelector"])
+        self.assertEqual([{"port": 8080, "protocol": "TCP"}], metrics["ingress"][0]["ports"])
+        self.assertEqual(1, len(metrics["ingress"][0]["from"]))
+
     def test_ha_postgres_has_the_same_clients_plus_its_operator(self):
         self.assertNotIn("postgres-ha-clients", policies(self.docs["standard"]))
         ha = policies(self.docs["ha"])["postgres-ha-clients"]

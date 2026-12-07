@@ -684,6 +684,71 @@ spec:
               app: prometheus
 
 ---
+# Into trivy-system only the Trivy server's clients and Prometheus. The server (4954) answers the operator's scan jobs here, the
+# host package scan in host-agents and CI jobs (ci/security.gitlab-ci.yml) in the runner namespaces; the operator serves metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: trivy-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trivy-server-clients
+  namespace: trivy-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trivy-server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: host-agents
+          podSelector:
+            matchLabels:
+              app: host-package-scan
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitlab-runners
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: swirl-cloud-application-delivery
+      ports:
+        - port: 4954
+          protocol: TCP
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus
+  namespace: trivy-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trivy-operator
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - port: 8080
+          protocol: TCP
+
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
