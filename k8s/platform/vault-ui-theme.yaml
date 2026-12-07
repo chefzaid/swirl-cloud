@@ -13,7 +13,7 @@ spec:
       labels:
         app: vault-ui-theme
       annotations:
-        theme.__PUBLIC_DOMAIN__/config-revision: "1"
+        theme.__PUBLIC_DOMAIN__/config-revision: "2"
     spec:
       priorityClassName: platform-standard
       automountServiceAccountToken: false
