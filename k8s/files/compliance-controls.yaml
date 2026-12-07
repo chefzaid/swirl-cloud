@@ -34,6 +34,12 @@ controls:
         description: The Keycloak identity provider has an available replica.
         present: kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"}
         failing: kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"} == 0
+      # Sign-in itself: an account with no role signs in through Keycloak's login page
+      # every few minutes (signin-probe.mjs), and must be admitted yet refused access.
+      - id: signin-works
+        description: A test account signs in through single sign-on, and tools refuse it what its roles do not allow.
+        present: swirl_signin_probe_success
+        failing: ALERTS{alertname=~"SignInProbeFailing|SignInProbeStale|SignInProbeUnexpectedAccess",alertstate="firing"}
     manual:
       - Access control policy naming who receives which role and how access is approved.
       - Export of Keycloak users, groups and role mappings for the review period.
