@@ -294,6 +294,9 @@ def validate_networks(environment, target, local, allocated):
         if not isinstance(target.get("nodeCIDRs"), list) or not target["nodeCIDRs"]:
             raise ValueError()
         allocate_node_networks(environment, target, allocated)
+    except InventoryError:
+        # Already names the field at fault; the generic message below would hide it.
+        raise
     except (ValueError, TypeError):
         raise InventoryError(f"{environment} requires a private podCIDR and, for remote targets, limited nodeCIDRs") from None
 

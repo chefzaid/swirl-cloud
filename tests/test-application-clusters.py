@@ -40,6 +40,24 @@ class ApplicationClusterSafety(unittest.TestCase):
         inventory["environments"] = {env: {"mode": "local", "ingressAddress": "203.0.113.10", "podCIDR": "10.42.0.0/16"} for env in ("int", "uat", "prod")}
         return validate_inventory(inventory)
 
+    def test_network_refusals_name_the_field_at_fault(self):
+        cases = []
+        remote = copy.deepcopy(self.inventory)
+        remote["environments"]["int"]["encryptedTransportInterface"] = "eth0"
+        cases.append((remote, "must reach shared services over tailscale0"))
+        remote = copy.deepcopy(self.inventory)
+        remote["environments"]["uat"]["nodeCIDRs"] = list(remote["environments"]["int"]["nodeCIDRs"])
+        cases.append((remote, "disjoint Tailscale nodeCIDRs"))
+        local = self.local_inventory()
+        local["environments"]["int"]["nodeCIDRs"] = ["100.100.10.10/32"]
+        cases.append((local, "Local targets reuse platform networking"))
+        remote = copy.deepcopy(self.inventory)
+        remote["environments"]["int"]["podCIDR"] = "8.8.8.0/24"
+        cases.append((remote, "int requires a private podCIDR"))
+        for inventory, message in cases:
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                validate_inventory(inventory)
+
     def test_local_targets_share_platform_identity_but_never_namespace(self):
         inventory = self.local_inventory()
         for env, target in inventory["environments"].items():
