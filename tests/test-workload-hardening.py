@@ -63,6 +63,7 @@ WRITABLE_ROOT = {
 # Containers that run as root, and why.
 ROOT_USERS = {
     ("k8s/platform/gitlab.yaml", "gitlab", "gitlab"): "GitLab Omnibus starts its services as root",
+    ("k8s/platform/gitlab.yaml", "gitlab", "move-artifacts"): "moves CI artifacts with their owners (CHOWN, DAC_OVERRIDE, FOWNER only)",
     ("k8s/platform/host-package-scan.yaml", "host-package-scan", "scan"): "reads every server's package database",
     ("k8s/platform/k3s-certificates.yaml", "k3s-certificates", "check"): "reads K3s's root-only certificates",
     ("k8s/platform/logging-agent.yaml", "fluent-bit", "fluent-bit"): "reads the host journal and container logs",
