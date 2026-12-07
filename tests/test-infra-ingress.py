@@ -249,6 +249,17 @@ class InfraIngress(unittest.TestCase):
         self.assertEqual([{"port": 8080, "protocol": "TCP"}], metrics["ingress"][0]["ports"])
         self.assertEqual(1, len(metrics["ingress"][0]["from"]))
 
+    def test_longhorn_system_denies_by_default_and_admits_nfs_from_nodes_only(self):
+        found = {d["metadata"]["name"]: d for d in self.docs["standard"]
+                 if d["kind"] == "NetworkPolicy" and d["metadata"].get("namespace") == "longhorn-system"}
+        self.assertEqual({"podSelector": {}, "policyTypes": ["Ingress"]}, found["default-deny-ingress"]["spec"])
+        nfs = found["share-manager-nfs"]["spec"]
+        self.assertEqual({"matchLabels": {"longhorn.io/component": "share-manager"}}, nfs["podSelector"])
+        self.assertEqual([{"port": 2049, "protocol": "TCP"}], nfs["ingress"][0]["ports"])
+        sources = [source["ipBlock"]["cidr"] for source in nfs["ingress"][0]["from"]]
+        self.assertEqual(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"], sources)
+        self.assertTrue(all(ipaddress.ip_network(cidr).is_private for cidr in sources[:3]))
+
     def test_ha_postgres_has_the_same_clients_plus_its_operator(self):
         self.assertNotIn("postgres-ha-clients", policies(self.docs["standard"]))
         ha = policies(self.docs["ha"])["postgres-ha-clients"]

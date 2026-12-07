@@ -624,6 +624,46 @@ spec:
               app.kubernetes.io/name: traefik
 
 ---
+# The rest of longhorn-system refuses connections: its CSI sidecars, engine image,
+# driver deployer and global manager answer only the kubelet's probes, which come
+# from the node. Longhorn's own policies admit its manager, instance managers,
+# webhooks and recovery backend; the UI and the backup gateway have theirs above.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: longhorn-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+
+---
+# A ReadWriteMany volume's share manager serves NFS to the nodes that mount it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: share-manager-nfs
+  namespace: longhorn-system
+spec:
+  podSelector:
+    matchLabels:
+      longhorn.io/component: share-manager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        - ipBlock:
+            cidr: 100.64.0.0/10
+      ports:
+        - port: 2049
+          protocol: TCP
+
+---
 # Nothing connects into host-agents but Prometheus. Fluent Bit, the events collector and Filebeat serve metrics only; node-exporter
 # uses the host network, which these policies do not cover.
 apiVersion: networking.k8s.io/v1
