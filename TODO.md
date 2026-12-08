@@ -667,7 +667,7 @@ sizes below are starting points to validate, not automatic allocations.
 - [x] Keycloak, SonarQube, Argo CD controller (`GOMEMLIMIT` 3 GiB with a 4 Gi limit) and repo server, four concurrent Trivy scans, Grafana, Logstash, Kibana, Kafka and Odoo (4 workers) in `large`. *(live, 2026-11-13)*
 - [x] `apps-int`/`apps-uat` ResourceQuotas raised in the deployment inventory (requests 4 CPU / 8 Gi, limits 8 CPU / 16 Gi, 32 pods, 8 claims, 50 Gi). *(live, 2026-11-13)*
 - [x] Root filesystem headroom: `NodeFilesystemSpaceLow` (20 % free) and `NodeFilesystemSpaceCritical` (10 %) fire before image GC and eviction, `NodeMaintenanceHeadroomLow` below 30 GiB and `--status` check room for maintenance, the nightly backup stops before leaving less than 15 % free, and no archive stays on the server since the off-site target went live ([backups](docs/operations.md#backups-and-recovery)). *(live, 2026-11-16)*
-- [ ] Review CI artifact expiry per application and keep registry retention with garbage collection (§12).
+- [x] Review CI artifact expiry per application and keep registry retention with garbage collection (§12). *Done 2026-12-08:* every artifact of the onboarded applications' pipelines expires after 7 days (one canary report after 30), the platform's reports after 30 and its image scans after 400 (kept as audit evidence); GitLab keeps each branch's latest artifacts. Registry retention and its online garbage collection: §12.
 
 ### 27. Directory, mail and SSO
 
