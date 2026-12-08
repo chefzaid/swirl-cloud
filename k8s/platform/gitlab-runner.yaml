@@ -353,7 +353,7 @@ data:
         service_account = "gitlab-ci-job"
         priority_class_name = "ci-jobs"
         image = "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-        helper_image = "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-v19.5.3@sha256:81cd16e217b2c45368c13c71197b11738158c435eee8a5fbb1bc2e34899ce338"
+        helper_image = "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-v19.5.5@sha256:c811bb7b773c1e35396483bdd65455661610ececc62873c529890b2eb255e0cc"
         image_pull_secrets = []
         pull_policy = ["if-not-present"]
         privileged = false
@@ -440,7 +440,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gitlab-runner
-          image: docker.io/gitlab/gitlab-runner:alpine-v19.5.3@sha256:25adb59339aebbee89050b2d3fd0d193a30c1860c70fd4d98d1c8b1e154914a3
+          image: docker.io/gitlab/gitlab-runner:alpine-v19.5.5@sha256:8ee3f6910d7d61e48b2fdc37e4f2a7ce3c36c6a38db7bcb7704fe642b42cb12b
           command: ["/bin/sh", "-ceu"]
           args:
             - |
