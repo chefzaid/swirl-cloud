@@ -345,6 +345,8 @@ PATTERNS = [
     (r"(\d+) cores \(8\+ recommended\)", r"\1 cœurs (8 ou plus recommandés)"),
     (r"(\d+) GiB \(24\+ GiB recommended for every platform service\)", r"\1 Gio (24 Gio ou plus recommandés pour tous les services)"),
     (r"(\d+) GiB under /var/lib \(100\+ GiB recommended\)", r"\1 Gio sous /var/lib (100 Gio ou plus recommandés)"),
+    (r"(.+): tested on (.+) only; the installer refuses it unless you choose Install anyway \(--allow-untested-system\)",
+     r"\1 : testé sur \2 uniquement ; l'installateur le refuse sauf si vous choisissez Installer quand même (--allow-untested-system)"),
     (r"authenticates as (.+)", r"authentifié en tant que \1"),
     (r"not accepted \(HTTP (\d+)\)", r"refusé (HTTP \1)"),
     (r"Rotation stopped \(exit code (\d+)\); rerun resumes with START_AT\. Last lines:",

@@ -375,7 +375,9 @@ def install(dialog, values, output):
                          "K3s and every selected platform service. A first installation takes 30-60 minutes. "
                          "Reruns keep existing data.", False, "Install", "Cancel"):
         return
-    code, log = run_logged("Install", [str(ENGINE), "--env-file", str(output)])
+    # Confirmed despite an untested system: the installer would refuse it otherwise.
+    untested = ["--allow-untested-system"] if any(c[1] in ("Operating system", "Architecture") for c in failures) else []
+    code, log = run_logged("Install", [str(ENGINE), "--env-file", str(output), *untested])
     if code:
         dialog.message(f"The installation stopped (exit code {code}). Last lines:\n\n{tail(log)}\n\nFull log: {log}")
         return

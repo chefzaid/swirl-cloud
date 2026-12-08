@@ -13,8 +13,8 @@ Swirl Cloud installs its own Kubernetes cluster on servers that you rent or own.
 
 | Item | Supported |
 | --- | --- |
-| Operating system | Ubuntu LTS, tested on Ubuntu 26.04 LTS. The setup hub warns on other distributions. |
-| Architecture | x86_64. GitLab is available for amd64 only; aarch64 passes the host check but is untested. |
+| Operating system | Ubuntu 26.04 LTS. The installer refuses other systems unless you choose **Install anyway** in the setup hub (`--allow-untested-system`). |
+| Architecture | x86_64. GitLab is available for amd64 only, so the installer refuses other architectures the same way. |
 | Topology | One server, or three or more control planes with the high-availability profile (not yet drill-tested on three servers). The number of control planes must be odd (1, 3, 5, ...). |
 | Access | A non-root user with `sudo` (passwordless for unattended runs). The installer refuses to run as root. |
 | Clock | Synchronized with NTP: certificates and the cluster datastore need accurate time. |

@@ -29,7 +29,8 @@
       ansible.builtin.command:
         argv: >-
           {{ [repository_root ~ '/install-control-plane.sh']
-             + (['--env-file', installer_env_file] if installer_env_file | length > 0 else ['--yes']) }}
+             + (['--env-file', installer_env_file] if installer_env_file | length > 0 else ['--yes'])
+             + (['--allow-untested-system'] if allow_untested_system | default(false) | bool else []) }}
         chdir: "{{ repository_root }}"
       environment: "{{ installer_environment }}"
       no_log: true

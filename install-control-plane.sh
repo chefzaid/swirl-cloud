@@ -65,6 +65,9 @@ The installer engine. Start guided setup with ./install.sh instead.
                     them with --env-file FILE, so credentials need not be on disk.
   --validate-only   Report every problem in --env-file FILE, then exit.
   --prompts         Ask the installation questions as plain terminal prompts.
+  --allow-untested-system
+                    Install on a system or architecture outside the tested ones
+                    (config/platform.env SUPPORTED_SYSTEMS, docs/deployment.md).
 USAGE
 }
 
@@ -72,6 +75,7 @@ AUTO_APPROVE=false
 INSTALL_ENV_FILE=""
 VALIDATE_ONLY=false
 SECRETS_STDIN=false
+ALLOW_UNTESTED_SYSTEM=false
 if (( $# == 0 )) && [[ -t 0 && -t 1 ]]; then
     # One interactive entry point: the setup hub collects inputs and runs this engine.
     echo "Starting the setup hub (./install.sh); use --prompts for plain terminal questions." >&2
@@ -89,6 +93,7 @@ while (( $# > 0 )); do
         --validate-only) VALIDATE_ONLY=true ;;
         --secrets-stdin) SECRETS_STDIN=true ;;
         --prompts) ;;
+        --allow-untested-system) ALLOW_UNTESTED_SYSTEM=true ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -108,6 +113,19 @@ if [[ -n "$INSTALL_ENV_FILE" ]]; then
         if { : </dev/tty; } 2>/dev/null; then exec </dev/tty; else exec </dev/null; fi
     fi
     AUTO_APPROVE=true
+fi
+# Only the tested systems, unless the operator says otherwise; before any host change.
+# --validate-only checks the inputs, not this host.
+if [[ "$VALIDATE_ONLY" != true ]]; then
+    # shellcheck source=scripts/lib/system-support.sh
+    source "$SCRIPT_DIR/scripts/lib/system-support.sh"
+    if ! system_problem="$(system_support_problem)"; then
+        if [[ "$ALLOW_UNTESTED_SYSTEM" != true ]]; then
+            echo "[ERROR] $system_problem. Pass --allow-untested-system to install anyway." >&2
+            exit 1
+        fi
+        echo "[WARN] $system_problem; continuing (--allow-untested-system)." >&2
+    fi
 fi
 
 K8S_TEMPLATE_DIR="$SCRIPT_DIR/k8s"

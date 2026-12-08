@@ -59,14 +59,32 @@ def tier(amount, recommended, minimum):
     return WARN if amount >= minimum else FAIL
 
 
-def system_checks():
+def supported(root):
+    """The tested systems and architectures in config/platform.env, as the installer reads them."""
+    settings = {}
+    for line in (Path(root) / "config/platform.env").read_text().splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            settings[key.strip()] = value.strip()
+    return ([s for s in settings.get("SUPPORTED_SYSTEMS", "").split(",") if s],
+            [a for a in settings.get("SUPPORTED_ARCHITECTURES", "").split(",") if a])
+
+
+UNTESTED = "the installer refuses it unless you choose Install anyway (--allow-untested-system)"
+
+
+def system_checks(root=Path(__file__).resolve().parents[2]):
     """The operating system, architecture, sudo, CPUs, memory and free disk."""
     results = []
     info = os_release()
     name = info.get("PRETTY_NAME", "unknown").strip('"')
-    results.append((PASS if info.get("ID") == "ubuntu" else WARN, "Operating system",
-                    name + ("" if info.get("ID") == "ubuntu" else " (the platform is tested on Ubuntu)")))
-    results.append((PASS if platform.machine() in ("x86_64", "aarch64") else FAIL, "Architecture", platform.machine()))
+    systems, architectures = supported(root)
+    system = f"{info.get('ID', 'unknown').strip(chr(34))}-{info.get('VERSION_ID', 'unknown').strip(chr(34))}"
+    results.append((PASS, "Operating system", name) if system in systems else
+                   (FAIL, "Operating system", f"{name}: tested on {', '.join(systems)} only; {UNTESTED}"))
+    machine = platform.machine()
+    results.append((PASS, "Architecture", machine) if machine in architectures else
+                   (FAIL, "Architecture", f"{machine}: tested on {', '.join(architectures)} only; {UNTESTED}"))
     code, _ = command("sudo", "-n", "true")
     results.append((PASS, "sudo", "passwordless") if code == 0 else
                    (WARN, "sudo", "will ask for your password when the installation starts"))
@@ -104,7 +122,7 @@ def domain_check(domain):
 
 
 def host_checks(root, values):
-    results = system_checks()
+    results = system_checks(root)
     results.append(k3s_check())
     code, synced = command("timedatectl", "show", "-p", "NTPSynchronized", "--value")
     results.append((PASS if synced == "yes" else WARN, "Clock", "synchronized" if synced == "yes" else

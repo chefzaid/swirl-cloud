@@ -35,8 +35,8 @@ on this platform's releases.
 
 | Item | Supported | Notes |
 | --- | --- | --- |
-| Operating system | Ubuntu LTS; tested on Ubuntu 26.04 LTS | The setup hub warns on other distributions. |
-| Architecture | x86_64 | GitLab Omnibus is amd64-only; aarch64 passes preflight but is untested. |
+| Operating system | Ubuntu 26.04 LTS | The installer and the setup hub refuse another system unless `--allow-untested-system` (the hub's **Install anyway**); the list is `SUPPORTED_SYSTEMS` in `config/platform.env`. |
+| Architecture | x86_64 | GitLab Omnibus is amd64-only, so another architecture is refused the same way (`SUPPORTED_ARCHITECTURES`). |
 | Kubernetes | K3s at the version pinned in `config/platform.env` | Installed by the platform; existing clusters are not adopted. |
 | Topology | One server, or three or more control planes with the HA profile | HA profiles are not yet drill-tested on three hosts. |
 
@@ -328,8 +328,10 @@ ansible-playbook -i ansible/inventory ansible/install.yml \
 
 `-e installer_env_file=/secure/install.env` uses an
 [input file](#setup-hub-and-the-input-file) instead of `installer_environment` and
-the process environment. The task uses `no_log`; on failure, rerun the shell
-installer with the same inputs to see diagnostics.
+the process environment, and `-e allow_untested_system=true` passes
+`--allow-untested-system` for a system outside the [support matrix](#support-matrix).
+The task uses `no_log`; on failure, rerun the shell installer with the same inputs
+to see diagnostics.
 
 ### Platform reconciliation
 
