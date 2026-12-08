@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Outbound traffic from infra (TODO §6, default-deny egress staged per service):
+each workload limited so far may reach cluster DNS and the infra Services its
+*_URL settings name, on the port each listens on, and nothing else; a URL added to
+the job without its rule fails here before the job fails in production."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from urllib.parse import urlparse
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example"
+# Workloads whose outbound traffic is limited, by their pods' app label.
+LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention"}
+DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+               "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+       "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
+
+
+def render(profile):
+    values = {}
+    if profile == "ha":
+        values.update(yaml.safe_load((ROOT / "config/application-data-values.yaml").read_text()))
+        values["applicationData"]["kafkaBrokers"] = [{"id": 0, "host": "100.100.0.10", "port": 30940}]
+        values["highAvailabilityEnabled"] = True
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
+        json.dump(values, handle)
+        handle.flush()
+        output = subprocess.check_output(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--set", BASE,
+                                          "--values", handle.name])
+    return [doc for doc in yaml.safe_load_all(output) if doc]
+
+
+def infra(docs, kind):
+    return [d for d in docs if d["kind"] == kind and d["metadata"].get("namespace") == "infra"]
+
+
+def pod_template(doc):
+    spec = doc["spec"]["jobTemplate"]["spec"] if doc["kind"] == "CronJob" else doc["spec"]
+    return spec["template"]
+
+
+def workloads(docs):
+    return [d for kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob") for d in infra(docs, kind)]
+
+
+def destinations(template, zone="internal.example.com"):
+    """The infra Service names a pod's *_URL settings call (links in alerts excluded)."""
+    names = set()
+    for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
+        for variable in container.get("env", []):
+            if not variable["name"].endswith("_URL") or "RUNBOOK" in variable["name"] or "value" not in variable:
+                continue
+            host = urlparse(variable["value"]).hostname or ""
+            if host.endswith("." + zone):
+                names.add(host[:-len(zone) - 1])
+            elif "." not in host:
+                names.add(host)
+            else:
+                raise AssertionError(f"{variable['name']} calls {host}, outside the cluster")
+    return names
+
+
+def listening(docs, selector, target):
+    """The container port a Service's targetPort reaches on the pods it selects."""
+    for doc in workloads(docs):
+        template = pod_template(doc)
+        if all(template["metadata"].get("labels", {}).get(k) == v for k, v in selector.items()):
+            for container in template["spec"]["containers"]:
+                for port in container.get("ports", []):
+                    if target in (port["containerPort"], port.get("name")):
+                        return port["containerPort"]
+    return None
+
+
+class InfraEgress(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.docs = {profile: render(profile) for profile in ("standard", "ha")}
+
+    def test_limited_workloads_reach_dns_and_the_services_they_call_only(self):
+        for profile, docs in self.docs.items():
+            limited = {p["spec"]["podSelector"]["matchLabels"]["app"]: p for p in infra(docs, "NetworkPolicy")
+                       if p["spec"].get("policyTypes") == ["Egress"]}
+            self.assertEqual(LIMITED, set(limited), profile)
+            services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
+            for app, policy in limited.items():
+                template = next(pod_template(d) for d in workloads(docs)
+                                if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
+                rules = policy["spec"]["egress"]
+                self.assertEqual(DNS, rules[0], f"{profile}: {app} must reach cluster DNS first")
+                allowed = set()
+                for rule in rules[1:]:
+                    self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
+                    self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
+                    labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))
+                    allowed |= {(labels, port["port"]) for port in rule["ports"]}
+                needed = set()
+                for name in destinations(template):
+                    service = services.get(name)
+                    self.assertIsNotNone(service, f"{profile}: {app} calls {name}, which is no infra Service")
+                    for port in service["spec"]["ports"]:
+                        number = listening(docs, service["spec"]["selector"], port.get("targetPort", port["port"]))
+                        self.assertIsNotNone(number, f"{profile}: nothing listens behind {name}:{port['port']}")
+                        needed.add((tuple(sorted(service["spec"]["selector"].items())), number))
+                # Every rule serves a call, and every call the job can make is allowed on one of the Service's ports.
+                for labels, port in allowed:
+                    self.assertIn((labels, port), needed, f"{profile}: {app} may reach {dict(labels)}:{port}, which it never calls")
+                for labels in {labels for labels, _ in needed}:
+                    self.assertTrue(any(found == labels for found, _ in allowed), f"{profile}: {app} cannot reach {dict(labels)}")
+
+
+if __name__ == "__main__":
+    unittest.main()

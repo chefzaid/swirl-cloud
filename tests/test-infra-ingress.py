@@ -111,8 +111,9 @@ class InfraIngress(unittest.TestCase):
         for profile, docs in self.docs.items():
             found = policies(docs)
             allow = found["allow-infra-internal"]
+            # Egress-only policies (tests/test-infra-egress.py) leave the pods' ingress alone.
             narrow = [p for name, p in found.items() if name not in ("allow-infra-internal", "default-deny-ingress")
-                      and not admits_all_infra(p)] + [gateway_policy()]
+                      and p["spec"].get("policyTypes") != ["Egress"] and not admits_all_infra(p)] + [gateway_policy()]
             for policy in narrow:
                 labels = policy["spec"]["podSelector"]["matchLabels"]
                 self.assertTrue(excluded(allow, labels), f"{profile}: allow-infra-internal widens {policy['metadata']['name']}")

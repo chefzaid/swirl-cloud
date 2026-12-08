@@ -231,3 +231,38 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 16Mi
+
+---
+# Outbound traffic: DNS and GitLab's API, nothing else (TODO §6, default-deny egress in
+# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
+# job's *_URL settings.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gitlab-registry-retention-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: gitlab-registry-retention
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: gitlab
+      ports:
+        - {port: 80, protocol: TCP}

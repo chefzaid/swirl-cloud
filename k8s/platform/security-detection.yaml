@@ -589,3 +589,56 @@ spec:
             - name: script
               configMap:
                 name: security-detection
+
+---
+# Outbound traffic: DNS and Elasticsearch, Prometheus, Alertmanager and Keycloak's admin API, nothing else (TODO §6, default-deny egress in
+# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
+# job's *_URL settings.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-detection-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: security-detection
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch
+      ports:
+        - {port: 9200, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {port: 9090, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: alertmanager
+      ports:
+        - {port: 9093, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - {port: 8080, protocol: TCP}
