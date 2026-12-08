@@ -51,6 +51,20 @@ class Shell(unittest.TestCase):
         self.assertIn("Pass --allow-untested-system to install anyway", installer)
         self.assertIn("--allow-untested-system", (ROOT / "ansible/install.yml").read_text())
 
+    def test_joining_servers_are_checked_the_same_way(self):
+        worker = (ROOT / "scripts/install-k3s-worker.sh").read_text()
+        check = worker.index('system_problem="$(system_support_problem "${SWIRL_CLOUD_OS_RELEASE:-/etc/os-release}")"')
+        self.assertLess(check, worker.index("# Reject role collisions before transport/account setup or any host changes."))
+        self.assertIn("--allow-untested-system) ALLOW_UNTESTED_SYSTEM=true", worker)
+        enrollment = (ROOT / "scripts/lib/node-enrollment.sh").read_text()
+        self.assertIn('"$SYSTEM_SUPPORT_LIBRARY" "$target:$remote_dir/scripts/lib/"', enrollment)
+        self.assertIn('SUPPORTED_SYSTEMS=$(printf \'%q\' "${SUPPORTED_SYSTEMS:-}")', enrollment)
+        self.assertIn("worker_args+=(--allow-untested-system)", enrollment)
+        self.assertIn("--allow-untested-system) ALLOW_UNTESTED_SYSTEM=true", (ROOT / "scripts/add-k3s-workers.sh").read_text())
+        installer = (ROOT / "install-control-plane.sh").read_text()
+        for manager in ("control_plane_manager_args", "worker_manager_args"):
+            self.assertIn(f"[[ \"$ALLOW_UNTESTED_SYSTEM\" != true ]] || {manager}+=(--allow-untested-system)", installer)
+
 
 class SetupHub(unittest.TestCase):
     def checks(self, release, machine):

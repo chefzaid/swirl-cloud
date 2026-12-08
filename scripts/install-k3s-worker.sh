@@ -66,6 +66,14 @@ if [[ ! -r "$TRANSPORT_GUIDE_LIBRARY" ]]; then
 fi
 # shellcheck source=lib/transport-guide.sh
 source "$TRANSPORT_GUIDE_LIBRARY"
+SYSTEM_SUPPORT_LIBRARY="$SCRIPT_DIR/lib/system-support.sh"
+if [[ ! -r "$SYSTEM_SUPPORT_LIBRARY" ]]; then
+    echo "[ERROR] Shared system support check not found: $SYSTEM_SUPPORT_LIBRARY" >&2
+    exit 1
+fi
+# shellcheck source=lib/system-support.sh
+source "$SYSTEM_SUPPORT_LIBRARY"
+ALLOW_UNTESTED_SYSTEM=false
 
 K3S_APPARMOR_INSTALLER="$SCRIPT_DIR/configure-k3s-apparmor.sh"
 LONGHORN_HOST_CONFIGURATOR="$SCRIPT_DIR/configure-longhorn-host.sh"
@@ -197,6 +205,7 @@ Options:
   --skip-security-hardening Deprecated no-op; the local-worker firewall is always enforced
   --ssh-port PORT           SSH port allowed only from the control plane (default: current session or 22)
   --non-interactive         Fail instead of prompting for missing required values
+  --allow-untested-system   Join although this system is outside the tested ones (config/platform.env)
   -h, --help                Show this help
 
 Run one of these commands on the control-plane node to obtain a join token:
@@ -267,6 +276,7 @@ while [[ $# -gt 0 ]]; do
         --ssh-port)         shift; [[ $# -gt 0 ]] || error "Missing value for --ssh-port"; HARDENING_SSH_PORT="$1" ;;
         --ssh-port=*)       HARDENING_SSH_PORT="${1#*=}" ;;
         --non-interactive)  NON_INTERACTIVE=true ;;
+        --allow-untested-system) ALLOW_UNTESTED_SYSTEM=true ;;
         -h|--help)          usage; exit 0 ;;
         *)                  error "Unknown option: $1 (use --help)" ;;
     esac
@@ -274,6 +284,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$ENROLLMENT_ROLE" =~ ^(worker|control-plane)$ ]] || error "Invalid enrollment role: $ENROLLMENT_ROLE"
+# Only the tested systems join (SUPPORTED_SYSTEMS, from config/platform.env or the
+# enrolling control plane), unless the operator says otherwise.
+if ! system_problem="$(system_support_problem "${SWIRL_CLOUD_OS_RELEASE:-/etc/os-release}")"; then
+    [[ "$ALLOW_UNTESTED_SYSTEM" == true ]] || error "$system_problem. Pass --allow-untested-system to join anyway."
+    warn "$system_problem; continuing (--allow-untested-system)."
+fi
 # Reject role collisions before transport/account setup or any host changes.
 if systemctl cat k3s.service >/dev/null 2>&1; then
     error "This machine already has a K3s server service. Use the control-plane enrollment manager to validate and reuse an existing server."

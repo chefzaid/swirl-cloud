@@ -962,6 +962,7 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
         [[ -z "${K3S_CONTROL_PLANE_IDENTITY_FILE:-}" ]] || control_plane_manager_args+=(--identity-file "$K3S_CONTROL_PLANE_IDENTITY_FILE")
         [[ -z "${K3S_NODE_NETWORK_CIDR:-}" ]] || control_plane_manager_args+=(--node-network-cidr "$K3S_NODE_NETWORK_CIDR")
         [[ "$AUTO_APPROVE" != "true" ]] || control_plane_manager_args+=(--non-interactive)
+        [[ "$ALLOW_UNTESTED_SYSTEM" != true ]] || control_plane_manager_args+=(--allow-untested-system)
         step "Joining additional K3s control-plane servers..."
         if [[ "$K3S_NODE_TRANSPORT" == "tailscale" ]]; then
             TAILSCALE_API_TOKEN="$TAILSCALE_API_TOKEN" \
@@ -992,6 +993,7 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
         [[ -z "${K3S_WORKER_LABELS:-}" ]] || worker_manager_args+=(--labels "$K3S_WORKER_LABELS")
         [[ -z "${K3S_WORKER_TAINTS:-}" ]] || worker_manager_args+=(--taints "$K3S_WORKER_TAINTS")
         [[ "$AUTO_APPROVE" != "true" ]] || worker_manager_args+=(--non-interactive)
+        [[ "$ALLOW_UNTESTED_SYSTEM" != true ]] || worker_manager_args+=(--allow-untested-system)
         step "Adding K3s worker nodes..."
         if [[ "$K3S_NODE_TRANSPORT" == "tailscale" ]]; then
             TAILSCALE_API_TOKEN="$TAILSCALE_API_TOKEN" \

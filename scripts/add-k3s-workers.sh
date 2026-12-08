@@ -37,6 +37,8 @@ fi
 
 WORKER_INSTALLER="$SCRIPT_DIR/install-k3s-worker.sh"
 K3S_INSTALLER_LIBRARY="$SCRIPT_DIR/lib/k3s-installer.sh"
+SYSTEM_SUPPORT_LIBRARY="$SCRIPT_DIR/lib/system-support.sh"
+ALLOW_UNTESTED_SYSTEM=false
 # shellcheck source=lib/k3s-installer.sh
 source "$K3S_INSTALLER_LIBRARY"
 K3S_APPARMOR_INSTALLER="$SCRIPT_DIR/configure-k3s-apparmor.sh"
@@ -158,6 +160,7 @@ Control-plane options:
   --labels CSV              Additional node labels
   --taints CSV              Additional taints; standard NoSchedule uses scheduling mode
   --k3s-version VERSION     Must equal this server's exact K3s version
+  --allow-untested-system   Join servers outside the tested systems (config/platform.env)
   --tailscale-api-token-stdin
                             Read a personal tskey-api access token from stdin
   --tailscale-tailnet NAME  Tailnet name; "-" uses the token's tailnet
@@ -211,6 +214,7 @@ Options:
   --labels CSV              Labels applied to every newly registered worker
   --taints CSV              Taints applied to every newly registered worker
   --k3s-version VERSION     Worker K3s version (default: exact server version)
+  --allow-untested-system   Join servers outside the tested systems (config/platform.env)
   --tailscale-api-token-stdin
                             Read a personal tskey-api access token from stdin
   --tailscale-tailnet NAME  Tailnet name; "-" uses the token's tailnet
@@ -281,6 +285,7 @@ while [[ $# -gt 0 ]]; do
         --taints=*)         COMMON_TAINTS="${1#*=}" ;;
         --k3s-version)      shift; [[ $# -gt 0 ]] || error "Missing value for --k3s-version"; K3S_VERSION="$1" ;;
         --k3s-version=*)    K3S_VERSION="${1#*=}" ;;
+        --allow-untested-system) ALLOW_UNTESTED_SYSTEM=true ;;
         --tailscale-api-token-stdin) TAILSCALE_API_TOKEN_STDIN=true ;;
         --tailscale-tailnet) shift; [[ $# -gt 0 ]] || error "Missing value for --tailscale-tailnet"; TAILSCALE_TAILNET="$1" ;;
         --tailscale-tailnet=*) TAILSCALE_TAILNET="${1#*=}" ;;

@@ -21,6 +21,9 @@ cp "$ROOT/scripts/install-k3s-worker.sh" "$COPY/"
 cp "$ROOT"/scripts/lib/*.sh "$COPY/lib/"
 cp "$ROOT/config/platform.env" "$STATE/repo/config/"
 TOKEN='K10secret-join-token::server:abc'
+# A tested system (config/platform.env SUPPORTED_SYSTEMS), whatever runs the test.
+printf 'ID=ubuntu\nVERSION_ID="26.04"\n' > "$STATE/os-release"
+printf 'ID=debian\nVERSION_ID="13"\n' > "$STATE/os-release-debian"
 
 # Host configurators: record the call, with the environment they rely on.
 for helper in configure-k3s-apparmor configure-longhorn-host configure-k3s-registry-mirror configure-k3s-control-plane-network \
@@ -74,7 +77,8 @@ installers() { find /tmp -maxdepth 1 -name 'swirl-cloud-worker-installers.*' | s
 before="$(installers)"
 run() {
   rm -f "$STATE/calls" "$STATE/token-seen"; touch "$STATE/calls"
-  printf '%s\n' "$token" | env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" K3S_INSTALL_SCRIPT_SHA256="$FAKE_SHA256" "${environment[@]}" \
+  printf '%s\n' "$token" | env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" K3S_INSTALL_SCRIPT_SHA256="$FAKE_SHA256" \
+    SWIRL_CLOUD_OS_RELEASE="$STATE/os-release" "${environment[@]}" \
     bash "$COPY/install-k3s-worker.sh" --non-interactive --token-stdin --transport lan --server-url 10.0.0.1 \
     --node-network-cidr 10.0.0.0/24 --domain Example.com "$@" > "$STATE/out" 2>&1
 }
@@ -121,6 +125,12 @@ check_refusal() {
 token="$TOKEN" environment=()
 check_refusal 'Reserved topology label' --node-name w1 --labels "node.swirl-cloud.io/role=control-plane"
 check_refusal 'must be an exact release' --node-name w1 --k3s-version stable
+# An untested system joins only when told to.
+token="$TOKEN" environment=(SWIRL_CLOUD_OS_RELEASE="$STATE/os-release-debian")
+check_refusal 'not one installations are tested on' --node-name w1
+run --node-name w1 --allow-untested-system || fail "An untested system is refused although allowed: $(cat "$STATE/out")"
+grep -q '^k3s-install agent' "$STATE/calls" || fail 'An allowed untested system did not join'
+token="$TOKEN" environment=()
 # A script that does not match its checksum never runs.
 token="$TOKEN" environment=(K3S_INSTALL_SCRIPT_SHA256="$(printf '0%.0s' {1..64})")
 if run --node-name w1; then fail 'A tampered K3s install script was accepted'; fi
