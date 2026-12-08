@@ -188,10 +188,14 @@ if [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]] && \
   # sends eight at a time (its default, two, measured about 6 MB/s; eight, 27).
   kubectl patch settings.longhorn.io backup-concurrent-limit -n longhorn-system --type=merge -p '{"value":"8"}' >/dev/null
   # The default group holds every volume without another recurring-job label,
-  # new ones included.
+  # new ones included. An incremental backup keeps every block of the one before,
+  # data deleted since included, so a full one after every six makes each week's
+  # backup the volume's current data, and deleted data leaves the storage within
+  # the 14 kept.
   jq -n --arg cron "$LONGHORN_BACKUP_CRON" '{apiVersion:"longhorn.io/v1beta2",kind:"RecurringJob",
       metadata:{name:"swirl-cloud-daily-backup",namespace:"longhorn-system"},
-      spec:{cron:$cron,task:"backup",groups:["default"],retain:14,concurrency:1,labels:{"backup-policy":"daily-off-node"}}}' \
+      spec:{cron:$cron,task:"backup",groups:["default"],retain:14,concurrency:1,labels:{"backup-policy":"daily-off-node"},
+            parameters:{"full-backup-interval":"6"}}}' \
     | kubectl apply -f - >/dev/null
   for claim in $LONGHORN_BACKUP_EXCLUDE; do
     volume="$(kubectl get persistentvolumeclaim "${claim#*/}" -n "${claim%%/*}" -o jsonpath='{.spec.volumeName}' 2>/dev/null || true)"
