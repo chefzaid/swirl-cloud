@@ -269,7 +269,7 @@ controls:
 
   - id: vulnerability-management
     title: Vulnerability management
-    objective: Running images are scanned continuously and new critical vulnerabilities are triaged.
+    objective: Running images and server packages are scanned continuously, new critical vulnerabilities are triaged, and each critical one is fixed within 15 days or carries a dated exception.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.8]
@@ -280,6 +280,21 @@ controls:
         description: No running image gained critical vulnerabilities above its triaged baseline.
         present: trivy_image_vulnerabilities
         failing: ALERTS{alertname="TrivyNewCriticalVulnerability",alertstate="firing"}
+      # The platform's deadline for a critical finding (VULNERABILITY_DEADLINE_DAYS in
+      # platform/platform-reports.yaml, as ./install.sh --vulnerability-report applies it):
+      # open now in a running image or a server package, already open 15 days ago, and
+      # no exception in files/vulnerability-exceptions.yaml. High findings (30 days)
+      # would need more than Prometheus's 30 days of retention; the report lists them.
+      - id: critical-within-deadline
+        description: No critical vulnerability has stayed open for more than 15 days without a dated exception.
+        present: trivy_image_vulnerabilities
+        failing: |-
+          count by (image_repository, vuln_id) (trivy_vulnerability_id{severity="Critical"} or swirl_cloud:host_vulnerability_id{severity="Critical"})
+          unless on (image_repository, vuln_id) swirl_cloud:vulnerability_exception
+          and on (image_repository, vuln_id) count by (image_repository, vuln_id) (
+            max_over_time(trivy_vulnerability_id{severity="Critical"}[1h] offset 15d)
+            or max_over_time(swirl_cloud:host_vulnerability_id{severity="Critical"}[1h] offset 15d)
+          )
     manual:
       - Vulnerability triage record with decisions and expiry dates (docs/security.md, Vulnerability triage) and the monthly ./install.sh --vulnerability-report against the deadlines.
 

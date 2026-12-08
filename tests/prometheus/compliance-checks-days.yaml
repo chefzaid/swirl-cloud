@@ -85,6 +85,24 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="volume-backups",control="backup"}'
             value: 0
+  # vulnerability-management / critical-within-deadline: A critical vulnerability found at 0 is still open after 15 days, with no exception.
+  - interval: 1h
+    input_series:
+      - series: 'trivy_image_vulnerabilities{exported_namespace="apps",image_repository="example/shop",severity="Critical"}'
+        values: '1x400'
+      - series: 'trivy_vulnerability_id{exported_namespace="apps",image_repository="example/shop",severity="Critical",vuln_id="CVE-2026-0001"}'
+        values: '1x400'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="critical-within-deadline"}
+        eval_time: 10d
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="critical-within-deadline",control="vulnerability-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="critical-within-deadline"}
+        eval_time: 16d
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="critical-within-deadline",control="vulnerability-management"}'
+            value: 0
   # backup / restore-verified: The read-back last succeeds at 1h and never runs again.
   - interval: 1h
     input_series:

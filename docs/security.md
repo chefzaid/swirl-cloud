@@ -622,7 +622,10 @@ findings over its recent maximum, or a newly deployed image has any. Deadlines
 run from first sighting in a running image: 15 days for Critical, 30 for High.
 `./install.sh --vulnerability-report` lists items past deadline; the Grafana
 **Platform Report** tracks monthly counts
-([platform reports](guides/platform-reports.md)).
+([platform reports](guides/platform-reports.md)). The compliance check
+`critical-within-deadline` fails while a Critical finding, in an image or a server
+package, is open past its 15 days without an exception (Prometheus keeps 30 days,
+so High findings are left to the report).
 
 Record each accepted finding in
 [`k8s/files/vulnerability-exceptions.yaml`](../k8s/files/vulnerability-exceptions.yaml):
