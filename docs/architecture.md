@@ -220,6 +220,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0038: Post-Quantum Key Exchange on Every Hop the Platform Controls](./adr/0038-post-quantum-transport.md)
 - [ADR 0039: A Public Help Center Written Here, Rendered by the Website](./adr/0039-public-help-center.md)
 - [ADR 0040: Encrypt Volume Backups Through an rclone Crypt Gateway](./adr/0040-encrypted-volume-backups.md)
+- [ADR 0041: Ubuntu 26.04 on x86_64 Only, Until Another System Passes the Installation Test](./adr/0041-supported-systems.md)
 
 ## Superseded ADRs
 

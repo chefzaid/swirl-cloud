@@ -35,7 +35,7 @@ on this platform's releases.
 
 | Item | Supported | Notes |
 | --- | --- | --- |
-| Operating system | Ubuntu 26.04 LTS | The installer and the setup hub refuse another system unless `--allow-untested-system` (the hub's **Install anyway**); the list is `SUPPORTED_SYSTEMS` in `config/platform.env`. |
+| Operating system | Ubuntu 26.04 LTS | The installer and the setup hub refuse another system unless `--allow-untested-system` (the hub's **Install anyway**); the list is `SUPPORTED_SYSTEMS` in `config/platform.env`; [ADR 0041](adr/0041-supported-systems.md) says when another joins it. |
 | Architecture | x86_64 | GitLab Omnibus is amd64-only, so another architecture is refused the same way (`SUPPORTED_ARCHITECTURES`). |
 | Kubernetes | K3s at the version pinned in `config/platform.env` | Installed by the platform; existing clusters are not adopted. |
 | Topology | One server, or three or more control planes with the HA profile | HA profiles are not yet drill-tested on three hosts. |
