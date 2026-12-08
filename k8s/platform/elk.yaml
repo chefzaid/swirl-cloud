@@ -1440,6 +1440,10 @@ spec:
         # No usage telemetry leaves the installation (docs/guides/external-services.md).
         - --telemetry.optIn=false
         - --telemetry.allowChangingOptInStatus=false
+        # Nor any other call to Elastic: Fleet's package registry (epr.elastic.co,
+        # fetched hourly though no agent is enrolled) and the newsfeed.
+        - --xpack.fleet.isAirGapped=true
+        - --newsfeed.enabled=false
         ports:
         - containerPort: 5601
         env:
@@ -1624,3 +1628,46 @@ spec:
             cidr: 0.0.0.0/0
       ports:
         - {port: 6443, protocol: TCP}
+
+---
+# Outbound traffic: DNS, Elasticsearch, and the OAuth2 proxy its sign-in filter asks,
+# nothing else (TODO §6, default-deny egress in infra, staged per service; Kibana
+# called Elastic's package registry before Fleet was set air-gapped).
+# tests/test-infra-egress.py keeps it in step with the pod's settings and the
+# configuration it mounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kibana-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: kibana
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch
+      ports:
+        - {port: 9200, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: oauth2-proxy
+      ports:
+        - {port: 4180, protocol: TCP}

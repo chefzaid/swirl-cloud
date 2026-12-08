@@ -19,7 +19,8 @@ BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepo
 # Workloads whose outbound traffic is limited, by their pods' app label.
 LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
            "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
-           "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller"}
+           "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
+           "kibana"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -56,30 +57,53 @@ def workloads(docs):
     return [d for kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob") for d in infra(docs, kind)]
 
 
+URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'\],;)`]+")
+
+
 def addresses(container):
-    """Addresses a container is told to call: *_URL, *_ADDR and *_URI settings (links in
-    alerts excluded) and --option=URL or --option=host:port arguments."""
+    """Addresses a container is told to call: *_URL, *_ADDR, *_URI and *_HOSTS settings
+    (links in alerts excluded) and --option=URL or --option=host:port arguments."""
     for variable in container.get("env", []):
-        if variable["name"].endswith(("_URL", "_ADDR", "_URI")) and "RUNBOOK" not in variable["name"] and "value" in variable:
-            yield variable["value"]
+        if variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS")) and "RUNBOOK" not in variable["name"] \
+                and "value" in variable:
+            yield from URL.findall(variable["value"]) or [variable["value"]]
     for argument in container.get("args", []) + container.get("command", []):
         value = argument.partition("=")[2]
         if re.match(r"^[a-z][a-z0-9+.-]*://", value) or re.fullmatch(r"[a-z0-9.-]+:\d+", value):
             yield value
 
 
-def destinations(template, zone="internal.example.com"):
+def mounted_addresses(template, docs):
+    """In-cluster URLs in the ConfigMaps a pod mounts: proxy configurations and the
+    scripts' own defaults. Outside links in them (documentation, runbooks) are not
+    calls the pod makes on its own, so only cluster names count here."""
+    names = {volume["configMap"]["name"] for volume in template["spec"].get("volumes", []) if "configMap" in volume}
+    for doc in infra(docs, "ConfigMap"):
+        if doc["metadata"]["name"] in names:
+            for text in (doc.get("data") or {}).values():
+                yield from URL.findall(text)
+
+
+def destinations(template, docs=(), zone="internal.example.com"):
     """The infra Service names a pod is told to call."""
     names = set()
+
+    def add(address, strict):
+        host = urlparse(address if "://" in address else "tcp://" + address).hostname or ""
+        if host in ("localhost", "127.0.0.1") or not re.fullmatch(r"[a-z0-9.-]+", host):
+            return
+        if host.endswith("." + zone):
+            names.add(host[:-len(zone) - 1])
+        elif "." not in host:
+            names.add(host)
+        elif strict:
+            raise AssertionError(f"{address} is outside the cluster")
+
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
         for address in addresses(container):
-            host = urlparse(address if "://" in address else "tcp://" + address).hostname or ""
-            if host.endswith("." + zone):
-                names.add(host[:-len(zone) - 1])
-            elif "." not in host:
-                names.add(host)
-            else:
-                raise AssertionError(f"{address} is outside the cluster")
+            add(address, strict=True)
+    for address in mounted_addresses(template, docs):
+        add(address, strict=False)
     return names
 
 
@@ -120,7 +144,7 @@ class InfraEgress(unittest.TestCase):
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))
                     allowed |= {(labels, port["port"]) for port in rule["ports"]}
                 needed = set()
-                for name in destinations(template):
+                for name in destinations(template, docs):
                     if name in RELEASED:
                         selector, port = RELEASED[name]
                         needed.add((tuple(sorted(selector.items())), port))
