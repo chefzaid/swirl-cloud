@@ -93,6 +93,7 @@ bash tests/test-configure-k3s-backups.sh
 bash tests/test-audit-cluster-nodes.sh
 bash tests/test-tailscale-fleet.sh
 bash tests/test-install-k3s-worker.sh
+bash tests/test-restore-database.sh
 bash tests/test-k3s-installer.sh
 bash tests/test-add-k3s-workers.sh
 bash tests/test-kafka-start.sh

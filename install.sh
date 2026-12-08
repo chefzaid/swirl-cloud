@@ -30,6 +30,7 @@
 #   ./install.sh --service-report --month YYYY-MM [--output FILE --sign-key KEY]  monthly availability against the objective
 #   ./install.sh --verify-profile [--user readonly-test]  what the read-only profile's account can and cannot do, checked live
 #   ./install.sh --wipe [--plan]          erase the installation (platform data and K3s) after typing its domain
+#   ./install.sh --restore --only database NAME [--list] [--from TIME] [--in-place]  one PostgreSQL database from a dump
 #   ./install.sh --game-day [--namespace apps-int] [--record]  pod-loss drill outside prod
 #   ./install.sh --admin-mfa status|require  administrator second factor (optional by default)
 #   ./install.sh --duty list|done ID     periodic duties: access reviews, drills, reviews (control calendar)
@@ -210,6 +211,17 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/wipe-installation.py" "$@"
+        ;;
+    --restore)
+        shift
+        # One database for now; a whole installation follows RESTORE.txt in its archive.
+        if [[ "${1:-}" != --only || "${2:-}" != database ]]; then
+            echo "[ERROR] --restore restores one database: --restore --only database NAME (whole installations: RESTORE.txt in the archive)." >&2
+            exit 1
+        fi
+        shift 2
+        ensure_packages engine
+        exec sudo "$ROOT/scripts/restore-database.sh" "$@"
         ;;
     -h|--help)
         usage

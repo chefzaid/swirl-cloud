@@ -59,7 +59,7 @@ Set these inputs in the setup hub or your input file, then rerun the installer (
 | Nightly archive | `BACKUP_TIME` (default 02:15 UTC), plus one per installer run | Locally the newest 7; on a backup filesystem of 400 GiB or more also the newest of each of the last 14 days, 8 weeks and 12 months. Off-site: 7 daily, 5 weekly, 12 monthly, and the last of each year for 11 years. |
 | PostgreSQL dumps | 08:15, 14:15 and 20:15 UTC | The newest 8 (`POSTGRES_DUMP_KEEP`) off-site, and locally unless `BACKUP_KEEP_LOCAL=false`. |
 | Host snapshot | Right after the archive | 7 daily, 5 weekly, 12 monthly. |
-| Volume backups | `LONGHORN_BACKUP_CRON` (default 03:15 UTC) | 14 per volume. |
+| Volume backups | `LONGHORN_BACKUP_CRON` (default 03:15 UTC); a full backup after every six incremental ones, so deleted data leaves them | 14 per volume. |
 | Off-site verification | Wednesdays, 05:30 UTC | Reads a quarter of the stored data each week |
 
 Before writing, the backup checks it will leave at least 15 % of the disk free (`BACKUP_MIN_FREE_PERCENT` in `backup.env`), because a full disk makes Kubernetes evict pods. When one part fails (GitLab's native backup, the evidence snapshot, an application copy), the archive still holds everything else, lists the missing part at the end of `RESTORE.txt`, and the run fails so the alerts fire.
@@ -142,7 +142,17 @@ gunzip -c postgresql-<time>.sql.gz | kubectl -n infra exec -i deploy/postgres -c
   sh -c 'PGOPTIONS="-c log_statement=none" psql -X -U "$POSTGRES_USER" -d postgres'
 ```
 
-Errors for objects that already exist (the administrator role, the `keycloak` database) are expected; any other error needs attention. Check `psql -l`, scale the services back and resume sync. To recover a single database, load the dump into a scratch PostgreSQL and copy out what you need.
+Errors for objects that already exist (the administrator role, the `keycloak` database) are expected; any other error needs attention. Check `psql -l`, scale the services back and resume sync.
+
+**One PostgreSQL database**, with the others untouched, from a six-hourly dump on the server or off-site:
+
+```bash
+./install.sh --restore --only database --list            # the dumps, newest first
+./install.sh --restore --only database shop               # beside the live one, as shop_restored_<time>
+./install.sh --restore --only database shop --from 20261207T0815 --in-place
+```
+
+By default the database comes back beside the live one, to compare or copy from; drop it afterwards. `--in-place` asks you to type the name, closes the live database to new connections, ends its sessions and keeps it as `<name>_before_<time>`, then restores under the original name; to undo, rename the two. Stop the application first, or what it writes after the dump goes to the kept copy. The dump is streamed and never written to disk in clear; the command needs sudo. Restoring a small database takes seconds.
 
 **Other stores**, from the nightly archive: MongoDB with [mongorestore](https://www.mongodb.com/docs/); Odoo's filestore (`application-data/odoo-filestore.tar.gz`) into `/var/lib/odoo`, after its database; Vault from its Raft snapshot with the original unseal key and token ([Vault documentation](https://developer.hashicorp.com/vault/docs)); the evidence snapshot as `RESTORE.txt` describes.
 
