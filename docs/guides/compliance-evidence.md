@@ -211,7 +211,8 @@ one are listed and get no ticket.
 Audits fail on a missed periodic review more often than on a missing tool. The
 duties an installation owes on a schedule (access reviews, failure and restore
 drills, the recovery kit, credential rotation, risk and policy reviews, an
-incident exercise) are listed with their period, how they are done and the
+incident exercise, reviews of administrators' second factors, the records of
+processing and the suppliers, and awareness training) are listed with their period, how they are done and the
 requirement they evidence in
 [`config/control-calendar.yaml`](../../config/control-calendar.yaml).
 

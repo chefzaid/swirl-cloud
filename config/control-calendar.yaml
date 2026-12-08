@@ -53,3 +53,23 @@ duties:
     every_days: 365
     done_by: docs/guides/incident-response.md, then ./install.sh --duty done incident-exercise
     evidence: NIS2 Art. 21(2)(b), DORA Art. 13
+  - id: admin-mfa-review
+    name: Administrators' second factors reviewed, and the break-glass procedure checked
+    every_days: 92
+    done_by: ./install.sh --admin-mfa status, reviewed, then ./install.sh --duty done admin-mfa-review
+    evidence: NIS2 Art. 21(2)(j), ISO/IEC 27001 A.8.5
+  - id: processing-records-review
+    name: Records of processing reviewed and signed
+    every_days: 365
+    done_by: ./install.sh --processing-records, completed and signed, then ./install.sh --duty done processing-records-review
+    evidence: GDPR Art. 30
+  - id: supplier-review
+    name: External services and suppliers reviewed with their agreements
+    every_days: 365
+    done_by: docs/guides/external-services.md and the applications' own services, each supplier's agreement and certificate checked, then ./install.sh --duty done supplier-review
+    evidence: ISO/IEC 27001 A.5.19-A.5.22, NIS2 Art. 21(2)(d), DORA Art. 28
+  - id: security-awareness
+    name: Security awareness training of everyone with access, and the joiner, mover and leaver procedure checked
+    every_days: 365
+    done_by: training records filed, then ./install.sh --duty done security-awareness
+    evidence: ISO/IEC 27001 A.6.3 and A.6.5, NIS2 Art. 21(2)(g)

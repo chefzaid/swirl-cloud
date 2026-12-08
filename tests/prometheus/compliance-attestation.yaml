@@ -7,7 +7,8 @@ fuzzy_compare: true  # Shares of the control count are not exact in floating poi
 tests:
   # The restore drill and the game day were done 60 s in, within their periods: the
   # business-continuity control is attested. The risk review was never done (0), so
-  # risk management is not proven; admin MFA names no duty and is never attested.
+  # risk management is not proven; admin MFA's review was never recorded, so it is not
+  # attested either.
   - interval: 1m
     input_series:
       - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="restore-drill",instance="cp-1"}'

@@ -61,6 +61,7 @@ controls:
       iso27001: [A.8.2, A.8.5]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(b)]
+    duties: [admin-mfa-review]
     manual:
       - Which platform-admins members use a second factor (./install.sh --admin-mfa status); it is optional, and ./install.sh --admin-mfa require asks every member to enrol.
       - Break-glass procedure for administrator access when the second factor is lost.
@@ -452,6 +453,7 @@ controls:
       gdpr: [Art. 30]
       iso27001: [A.5.34]
       nis2: ["21(2)(i)"]
+    duties: [processing-records-review]
     manual:
       - Completed records of processing (draft with ./install.sh --processing-records) reviewed for the period.
 
@@ -463,6 +465,7 @@ controls:
       iso27001: [A.5.19, A.5.20, A.5.21, A.5.22]
       dora: [Art. 28]
       gdpr: [Art. 28]
+    duties: [supplier-review]
     manual:
       - Inventory of external services the platform uses, the data each receives and its jurisdiction (docs/guides/external-services.md, plus the applications' own services).
       - Supplier assessments and data processing agreements.
@@ -473,6 +476,7 @@ controls:
     frameworks:
       nis2: ["21(2)(g)", "21(2)(i)"]
       iso27001: [A.6.1, A.6.3, A.6.5]
+    duties: [security-awareness]
     manual:
       - Training records for the period and the joiner, mover and leaver procedure.
 
