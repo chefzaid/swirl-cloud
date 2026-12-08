@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Outbound traffic from infra (TODO §6, default-deny egress staged per service):
-each workload limited so far may reach cluster DNS and the infra Services its
-*_URL settings name, on the port each listens on, and nothing else; a URL added to
-the job without its rule fails here before the job fails in production."""
+each workload limited so far may reach cluster DNS, the infra Services its *_URL
+settings name, on the port each listens on, and, only if it mounts a service account
+token, the Kubernetes API's port; nothing else. A URL added to the job without its
+rule fails here before the job fails in production."""
 import json
 from pathlib import Path
 import subprocess
@@ -15,10 +16,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example"
 # Workloads whose outbound traffic is limited, by their pods' app label.
-LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention"}
+LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
+           "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry"}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
+# The API server's addresses are the control planes', different on every installation.
+API = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 6443, "protocol": "TCP"}]}
 
 
 def render(profile):
@@ -93,8 +97,10 @@ class InfraEgress(unittest.TestCase):
                                 if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                 rules = policy["spec"]["egress"]
                 self.assertEqual(DNS, rules[0], f"{profile}: {app} must reach cluster DNS first")
+                token = template["spec"].get("automountServiceAccountToken") is True
+                self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it mounts a token")
                 allowed = set()
-                for rule in rules[1:]:
+                for rule in (r for r in rules[1:] if r != API):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))

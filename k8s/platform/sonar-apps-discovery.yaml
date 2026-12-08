@@ -397,3 +397,51 @@ spec:
               configMap:
                 name: sonar-apps-discovery
                 defaultMode: 0444
+
+---
+# Outbound traffic: DNS and GitLab's API, SonarQube and the Kubernetes API, nothing else (TODO §6, default-deny egress in
+# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
+# job's *_URL settings and its service account token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sonar-apps-discovery-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: sonar-apps-discovery
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: gitlab
+      ports:
+        - {port: 80, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: sonarqube
+      ports:
+        - {port: 9000, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}

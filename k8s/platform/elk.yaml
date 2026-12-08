@@ -1026,6 +1026,10 @@ spec:
             env:
             - name: NODE_EXTRA_CA_CERTS
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - name: KEYCLOAK_URL
+              value: http://keycloak:8080/auth
+            - name: ELASTICSEARCH_URL
+              value: http://elasticsearch.__INTERNAL_DNS_ZONE__:9200
             envFrom:
             - secretRef:
                 name: keycloak-admin-secret
@@ -1564,3 +1568,51 @@ spec:
       - name: kibana-public-auth-filter-tmp
         emptyDir:
           sizeLimit: "64Mi"
+
+---
+# Outbound traffic: DNS and Keycloak's admin API, Elasticsearch and the Kubernetes API, nothing else (TODO §6, default-deny egress in
+# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
+# job's *_URL settings and its service account token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kibana-keycloak-user-sync-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: kibana-keycloak-user-sync
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch
+      ports:
+        - {port: 9200, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
