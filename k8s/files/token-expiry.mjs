@@ -39,6 +39,15 @@ function recordedDates() {
   });
 }
 
+// A new pod's address reaches the network policies of the services it calls a
+// moment after it starts (K3s's policy controller), and GitLab may be restarting:
+// wait up to about 30 seconds for it to answer at all, so a late policy does not
+// fail the run. An HTTP error is an answer.
+for (let attempt = 1; tokens.length && attempt <= 15; attempt += 1) {
+  try { await fetch(`${gitlab}/version`, { signal: AbortSignal.timeout(5000) }); break; }
+  catch { await new Promise((resolve) => setTimeout(resolve, 2000)); }
+}
+
 const results = [];
 const failures = [];
 for (const outcome of await Promise.allSettled(tokens.map(check))) {

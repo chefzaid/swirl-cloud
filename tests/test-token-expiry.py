@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Guards for the platform token expiry check, run against a fake GitLab and
 Alertmanager: a token 20 days from expiry warns, one 5 days away or rejected is
-critical, a distant one raises nothing, a missing token is skipped, and token
-values never reach the output or the alert."""
+critical, a distant one raises nothing, a missing token is skipped, token values
+never reach the output or the alert, and a run whose first calls are refused (a new
+pod's network policy not yet in place) waits for GitLab instead of failing."""
 import json
 from pathlib import Path
 import shutil
@@ -17,7 +18,13 @@ MOCK = textwrap.dedent("""\
     const fixture = JSON.parse(readFileSync(process.env.FIXTURE, "utf8"));
     const posted = [];
     Date.now = () => Date.parse("2026-11-15T06:17:00Z");
+    // REFUSALS calls fail as a connection would before the pod's policy is in place;
+    // the pauses between tries are cut to nothing.
+    let refusals = Number(process.env.REFUSALS || 0);
+    const pause = globalThis.setTimeout;
+    globalThis.setTimeout = (callback) => pause(callback, 0);
     globalThis.fetch = async (url, options = {}) => {
+      if (refusals > 0) { refusals -= 1; throw new TypeError("fetch failed"); }
       if (url.endsWith("/personal_access_tokens/self")) {
         const answer = fixture.tokens[options.headers["PRIVATE-TOKEN"]];
         return new Response(JSON.stringify(answer || {}), { status: answer ? 200 : 401 });
@@ -32,6 +39,12 @@ MOCK = textwrap.dedent("""\
 @unittest.skipUnless(shutil.which("node"), "Node.js is required")
 class TokenExpiryTest(unittest.TestCase):
     def test_alerts_by_days_left(self):
+        self.check_alerts()
+
+    def test_a_late_network_policy_is_waited_for(self):
+        self.check_alerts(REFUSALS="3")
+
+    def check_alerts(self, **extra):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (directory / "mock.mjs").write_text(MOCK)
         (directory / "fixture.json").write_text(json.dumps({"tokens": {
@@ -41,7 +54,7 @@ class TokenExpiryTest(unittest.TestCase):
         env = {"PATH": "/usr/bin:/bin", "FIXTURE": str(directory / "fixture.json"), "RESULT": str(directory / "result.json"),
                "GITLAB_API_URL": "http://gitlab/api/v4", "ALERTMANAGER_URL": "http://am", "RUNBOOK_BASE_URL": "https://runbooks",
                "TOKEN_REGISTRY_RETENTION": "secret-soon", "TOKEN_SONAR_DISCOVERY": "secret-urgent",
-               "TOKEN_LATER": "secret-later", "TOKEN_REVOKED": "secret-gone", "TOKEN_MISSING": ""}
+               "TOKEN_LATER": "secret-later", "TOKEN_REVOKED": "secret-gone", "TOKEN_MISSING": "", **extra}
         result = subprocess.run([shutil.which("node"), "--import", str(directory / "mock.mjs"), str(ROOT / "k8s/files/token-expiry.mjs")],
                                 capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(0, result.returncode, result.stderr)
