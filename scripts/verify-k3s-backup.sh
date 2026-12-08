@@ -1,7 +1,9 @@
 #!/bin/bash
 # Weekly check that the off-node restic copy reads back: restic check on a
 # rotating data subset, then stream the newest archive and verify its SHA-256
-# and tar.gz. The plaintext archive never touches the disk.
+# and tar.gz, then restore one platform database (each week the next one) from
+# the newest six-hourly dump beside the live one, compare and drop it
+# (swirl-cloud-restore-database --check). The plaintext never touches the disk.
 set -euo pipefail
 set +x
 
@@ -105,3 +107,27 @@ if [[ "$actual_digest" != "$recorded_digest" ]]; then
 fi
 
 echo "Verified $source_label: SHA-256 matches and the archive reads back completely; restic check passed for data subset $subset."
+
+# A real restore, not only a read: one database a week, in turn.
+RESTORE_DATABASE="${RESTORE_DATABASE:-/usr/local/sbin/swirl-cloud-restore-database}"
+METRICS_DIR="${METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
+if [[ -x "$RESTORE_DATABASE" ]] && kubectl get service postgres -n infra >/dev/null 2>&1; then
+  export SWIRL_CLOUD_OFFSITE_MOUNTED=1 OFFSITE_MOUNT
+  mapfile -t databases < <("$RESTORE_DATABASE" --databases | sort)
+  [[ ${#databases[@]} -gt 0 ]] || { echo "The newest PostgreSQL dump lists no database." >&2; exit 1; }
+  database="${databases[$(( week % ${#databases[@]} ))]}"
+  started=$SECONDS
+  "$RESTORE_DATABASE" "$database" --check || { echo "The newest dump of $database did not restore." >&2; exit 1; }
+  # The unit's drop-in (configure-node-security.sh) lets it write the metrics folder.
+  if [[ -d "$METRICS_DIR" ]]; then
+    temporary="$(mktemp "$METRICS_DIR/.swirl_cloud_restore_check.XXXXXX")" && {
+      printf '# HELP swirl_cloud_restore_check_last_success_timestamp_seconds When a backup was last restored and checked.\n'
+      printf '# TYPE swirl_cloud_restore_check_last_success_timestamp_seconds gauge\n'
+      printf 'swirl_cloud_restore_check_last_success_timestamp_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(date +%s)"
+      printf '# HELP swirl_cloud_restore_check_duration_seconds How long that restore took.\n'
+      printf '# TYPE swirl_cloud_restore_check_duration_seconds gauge\n'
+      printf 'swirl_cloud_restore_check_duration_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(( SECONDS - started ))"
+    } > "$temporary" && chmod 0644 "$temporary" && mv -f "$temporary" "$METRICS_DIR/swirl_cloud_restore_check.prom" || \
+      echo "The restore check's metrics could not be written to $METRICS_DIR." >&2
+  fi
+fi

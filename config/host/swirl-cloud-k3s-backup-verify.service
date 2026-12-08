@@ -1,5 +1,5 @@
 [Unit]
-Description=Verify the off-node K3s recovery archives with restic check and a streamed restore
+Description=Verify the off-node backups: restic check, a streamed archive and one database restored
 Wants=network-online.target
 After=network-online.target swirl-cloud-k3s-backup.service
 

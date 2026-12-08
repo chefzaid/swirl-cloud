@@ -139,6 +139,9 @@ for unit in swirl-cloud-postgres-dump.service swirl-cloud-postgres-dump.timer; d
   sudo install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "/etc/systemd/system/$unit"
 done
 sudo install -o root -g root -m 0750 "$REPO_ROOT/scripts/verify-k3s-backup.sh" /usr/local/sbin/swirl-cloud-k3s-backup-verify
+# The weekly verification restores one database with it.
+sudo install -o root -g root -m 0750 "$REPO_ROOT/scripts/restore-database.sh" /usr/local/sbin/swirl-cloud-restore-database
+sudo install -o root -g root -m 0644 "$REPO_ROOT/scripts/lib/pg-dump-section.awk" /usr/local/lib/swirl-cloud/pg-dump-section.awk
 sudo install -o root -g root -m 0644 "$REPO_ROOT/config/host/swirl-cloud-k3s-backup-verify.service" /etc/systemd/system/swirl-cloud-k3s-backup-verify.service
 sudo install -o root -g root -m 0644 "$REPO_ROOT/config/host/swirl-cloud-k3s-backup-verify.timer" /etc/systemd/system/swirl-cloud-k3s-backup-verify.timer
 sudo systemctl daemon-reload

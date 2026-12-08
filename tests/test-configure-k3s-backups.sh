@@ -135,6 +135,8 @@ calls | grep -q 'kubectl delete secret swirl-cloud-longhorn-backup -n longhorn-s
 calls | grep -q 'kubectl patch settings.longhorn.io backup-concurrent-limit -n longhorn-system --type=merge -p {"value":"8"}' || \
   fail 'Longhorn sends blocks to the gateway two at a time' 
 grep -q '"cron": "15 3 \* \* \*"' "$STATE/applied" || fail 'No daily Longhorn backup job'
+[[ -x "$FAKE/usr/local/sbin/swirl-cloud-restore-database" && -f "$FAKE/usr/local/lib/swirl-cloud/pg-dump-section.awk" ]] || \
+  fail 'The weekly verification has no database restore to run'
 jq -e 'select(.kind == "RecurringJob") | .spec.parameters["full-backup-interval"] == "6"' "$STATE/applied" >/dev/null || \
   fail 'Incremental backups never start again from a full one, so deleted data stays in every backup'
 calls | grep -q 'kubectl label volumes.longhorn.io pvc-cache -n longhorn-system --overwrite recurring-job-group.longhorn.io/swirl-cloud=enabled recurring-job-group.longhorn.io/default-' || \

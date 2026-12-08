@@ -5,13 +5,16 @@
 # \connect) name NEW instead; rows inside COPY blocks are never changed.
 #
 #   gzip -dc postgresql-<time>.sql.gz | awk -v database=NAME [-v rename=NEW] -f pg-dump-section.awk
+#   gzip -dc postgresql-<time>.sql.gz | awk -v list=1 -f pg-dump-section.awk    (the databases it holds)
 #
 # Exits 3 when the dump has no such database, and 4 when it ends inside the
 # section (a dump cut short), so a partial restore is never taken as whole. It
 # stops reading at the section's end. NAME and NEW are plain
 # identifiers ([a-z_][a-z0-9_]*), which pg_dump writes unquoted.
 BEGIN {
-    if (database !~ /^[a-z_][a-z0-9_]*$/ || (rename != "" && rename !~ /^[a-z_][a-z0-9_]*$/)) {
+    if (list) {
+        header = ""
+    } else if (database !~ /^[a-z_][a-z0-9_]*$/ || (rename != "" && rename !~ /^[a-z_][a-z0-9_]*$/)) {
         print "pg-dump-section: database names must be plain lower-case identifiers" > "/dev/stderr"
         invalid = 1
         exit 2
@@ -46,12 +49,15 @@ copying {
 }
 
 !inside {
-    if ($0 == header) {
+    if (!list && $0 == header) {
         inside = 1
         found = 1
         print
     } else if ($0 ~ /^COPY .* FROM stdin;$/) {
         copying = 1
+    } else if (list && $0 ~ /^-- Database ".*" dump$/) {
+        name = substr($0, 14, length($0) - 19)
+        if (name !~ /^(template[01]|postgres)$/) print name
     }
     next
 }
@@ -77,6 +83,7 @@ $0 ~ /^-- Database "/ || $0 == "-- PostgreSQL database cluster dump complete" {
 
 END {
     if (invalid) exit 2
+    if (list) exit 0
     if (!found) exit 3
     if (!ended) exit 4
 }

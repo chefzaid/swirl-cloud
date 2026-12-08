@@ -359,7 +359,7 @@ controls:
       # A copy is not a backup until it has been read back: the weekly check runs
       # restic check and a streamed restore of the off-node archive.
       - id: restore-verified
-        description: The off-node recovery archive was read back (restic check and a streamed restore) within eight days.
+        description: Within eight days the off-node recovery archive was read back (restic check and a streamed restore) and a platform database was restored from its newest dump, compared and dropped.
         present: swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="swirl-cloud-k3s-backup-verify.service"}
         failing: ALERTS{alertname="K3sBackupVerificationMissing",alertstate="firing"} or swirl_cloud_systemd_unit_last_run_success{unit="swirl-cloud-k3s-backup-verify.service"} == 0
 

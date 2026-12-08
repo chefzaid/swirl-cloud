@@ -73,6 +73,9 @@ for implementation in "${implementations[@]}"; do
     fail "$implementation: a header inside rows was taken for crm's section: $out"
   fi
   grep -qx "\\\\connect -reuse-previous=on \"dbname='crm_x'\"" <<< "$out" || fail "$implementation: a quoted \\connect is not renamed"
+  # The databases a dump holds, row text and blank lines aside.
+  [[ "$(sed 's/^--$/--\n/' "$STATE/dump.sql" | "${run[@]}" -v list=1 -f "$SECTION" | tr '\n' ' ')" == "shop crm " ]] || \
+    fail "$implementation: the dump's databases are misread"
   status=0; "${run[@]}" -v database=missing -f "$SECTION" "$STATE/dump.sql" >/dev/null || status=$?
   [[ "$status" == 3 ]] || fail "$implementation: a missing database exits $status, not 3"
   status=0; head -n 20 "$STATE/dump.sql" | "${run[@]}" -v database=shop -f "$SECTION" >/dev/null || status=$?
@@ -99,8 +102,9 @@ case "$*" in
   "exec -i -n infra deployment/postgres -c postgres -- sh -ceu"*)
     n=$(( $(cat "$STATE/sessions" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STATE/sessions"
     cat > "$STATE/session-$n"
-    # Live databases: shop exists, nothing restored yet.
-    if grep -q "SELECT 1 FROM pg_database WHERE datname = 'shop';" "$STATE/session-$n"; then echo 1; fi ;;
+    # Live databases: shop exists, nothing restored yet; every database has 3 tables.
+    if grep -q "SELECT 1 FROM pg_database WHERE datname = 'shop';" "$STATE/session-$n"; then echo 1; fi
+    if grep -q 'FROM pg_stat_user_tables' "$STATE/session-$n"; then echo 3; fi ;;
   *) echo "unexpected kubectl $*" >&2; exit 1 ;;
 esac
 STUB
@@ -130,4 +134,12 @@ grep -q 'ALTER DATABASE shop ALLOW_CONNECTIONS false;' "$STATE"/session-* || fai
 grep -Eq 'ALTER DATABASE shop RENAME TO shop_before_[0-9]{8}t[0-9]{6};' "$STATE"/session-* || fail 'The live database is not kept'
 ! grep -q 'DROP DATABASE' "$STATE"/session-* || fail 'An in-place restore drops a database'
 grep -qx "CREATE DATABASE shop WITH TEMPLATE = template0 ENCODING = 'UTF8';" "$STATE"/session-* || fail 'The database is not restored under its name'
-echo "[PASS] One database is restored beside the live one or in place after keeping it ($(IFS=,; echo "${implementations[*]}"))"
+run --databases || fail "--databases fails: $(cat "$STATE/out")"
+[[ "$(cat "$STATE/out")" == "$(printf 'shop\ncrm')" ]] || fail "--databases lists $(cat "$STATE/out")"
+rm -f "$STATE"/session-* "$STATE/sessions"
+run shop --check || fail "A check fails: $(cat "$STATE/out")"
+grep -q 'Checked shop from 20261207T201500Z: restored in [0-9]* s with 3 tables (live: 3), copy dropped.' "$STATE/out" || \
+  fail "No check result: $(cat "$STATE/out")"
+grep -qx 'DROP DATABASE shop_restored_20261207t201500;' "$STATE/session-$(cat "$STATE/sessions")" || fail 'The checked copy is not dropped'
+if run shop --check --in-place --yes; then fail 'A check ran in place'; fi
+echo "[PASS] One database is restored beside the live one, checked and dropped, or in place after keeping it ($(IFS=,; echo "${implementations[*]}"))"
