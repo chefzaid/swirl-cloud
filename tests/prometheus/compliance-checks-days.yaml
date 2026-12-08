@@ -1,12 +1,14 @@
 # promtool unit test: the automated checks whose control is turned off over days,
-# evaluated hourly; compliance-checks.yaml has the rest.
+# with hourly samples evaluated every six hours (each check is read at a multiple of
+# six hours, and alerts that wait an hour fire at the next step); compliance-checks.yaml
+# has the rest.
 # Every automated check passes while its control works and fails once the control
 # is turned off, through the same alerts and rules the installation runs (TODO §65).
 # Run by validate-manifests.py against each rendered profile's rules (it replaces
 # rule_files); tests/test-compliance-report.py requires a test here for every check.
 rule_files: [rules.yaml]
-evaluation_interval: 1h
-# Hourly steps exceed the five-minute lookback: the checks must read the alerts
+evaluation_interval: 6h
+# Steps of hours exceed the five-minute lookback: the checks must read the alerts
 # of the same step, so their groups go first (promtool's order is otherwise random).
 group_eval_order:
   - swirl-cloud.host-audit
