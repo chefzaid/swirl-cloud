@@ -142,6 +142,15 @@ data:
       'avg by (instance, namespace) (avg_over_time(probe_success{job="availability-probes"}[1h]))')) {
       add(`availability:${metric.instance}`, { kind: "availability", endpoint: metric.instance, namespace: metric.namespace, ratio: value });
     }
+    // The latest real restore of a backup (the weekly verification restores one
+    // database a week): which database, when, and how long it took.
+    const restoreDurations = new Map((await query("swirl_cloud_restore_check_duration_seconds"))
+      .map(({ metric, value }) => [`${metric.kind}:${metric.database}`, Number(value)]));
+    for (const { metric, value } of await query("swirl_cloud_restore_check_last_success_timestamp_seconds")) {
+      const key = `${metric.kind}:${metric.database}`;
+      add(`restore_check:${key}`, { kind: "restore_check", scope: metric.database, status: metric.kind,
+        last_done: new Date(Number(value) * 1000).toISOString(), value: restoreDurations.get(key) ?? null });
+    }
     for (const { metric, value } of await query("swirl_cloud_cost_namespace_monthly")) {
       add(`cost:namespace:${metric.namespace}:${metric.currency}`,
         { kind: "cost", scope: "namespace", namespace: metric.namespace, currency: metric.currency, monthly_cost: value });

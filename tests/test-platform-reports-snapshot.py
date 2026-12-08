@@ -114,6 +114,15 @@ class Snapshot(unittest.TestCase):
         self.assertNotIn("last_done", records["Risk review"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_the_latest_restore_check_is_recorded_with_its_duration(self):
+        labels = {"kind": "postgres-database", "database": "shop", "instance": "cp-1"}
+        self.server.instant["swirl_cloud_restore_check_last_success_timestamp_seconds"] = [(labels, 1796717630)]
+        self.server.instant["swirl_cloud_restore_check_duration_seconds"] = [(labels, 8)]
+        records = [doc for _, doc in self.snapshot() if doc["kind"] == "restore_check"]
+        self.assertEqual([{"scope": "shop", "status": "postgres-database", "last_done": "2026-12-08T08:13:50.000Z", "value": 8}],
+                         [{key: doc[key] for key in ("scope", "status", "last_done", "value")} for doc in records])
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
     def test_without_the_duties_configmap_nothing_is_recorded(self):
         self.assertEqual([doc for _, doc in self.snapshot() if doc["kind"] == "duty"], [])
 

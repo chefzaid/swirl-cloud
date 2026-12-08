@@ -1520,7 +1520,7 @@
       "id": 18,
       "type": "table",
       "title": "Alert noise",
-      "description": "Per alert over the period: firings that started, those that resolved within 15 minutes (flaps), and minutes firing. An alert with many flaps or long firings nobody acts on needs a new threshold or duration (TODO §46). From the hourly snapshot of Prometheus's ALERTS series.",
+      "description": "Per alert over the period: firings that started, those that resolved within 15 minutes (flaps), and minutes firing. An alert with many flaps or long firings nobody acts on needs a new threshold or duration (TODO \u00a746). From the hourly snapshot of Prometheus's ALERTS series.",
       "datasource": {
         "type": "elasticsearch",
         "uid": "platform-reports"
@@ -1707,6 +1707,96 @@
             "renameByName": {
               "duty": "Duty",
               "Top Metrics days_overdue": "Days overdue"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Restore checks",
+      "description": "Backups restored for real by the weekly off-site verification (one platform database a week, in turn, restored beside the live one, compared and dropped): the latest restore of each and its duration.",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "platform-reports"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 85
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "platform-reports"
+          },
+          "query": "kind:restore_check",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "max",
+              "field": "last_done"
+            },
+            {
+              "id": "4",
+              "type": "max",
+              "field": "value"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "scope",
+              "settings": {
+                "min_doc_count": "1",
+                "size": "50",
+                "order": "asc",
+                "orderBy": "_term"
+              }
+            }
+          ],
+          "timeField": "@timestamp"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No restore checked in this period"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Max last_done"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "scope": "Database",
+              "Max last_done": "Last restored",
+              "Max value": "Restore time (s)"
             }
           }
         }
