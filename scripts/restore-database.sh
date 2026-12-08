@@ -168,18 +168,23 @@ fi
 
 echo "Restoring $database from $stamp as $restored..."
 started=$SECONDS
+stream_errors="$(mktemp)"
 set +o pipefail
-stream "$source" "$reference" ${path:+"$path"} | "${section[@]}" | psql_in_pod --output=/dev/null
+stream "$source" "$reference" ${path:+"$path"} 2> "$stream_errors" | "${section[@]}" | psql_in_pod --output=/dev/null
 statuses=("${PIPESTATUS[@]}")
 set -o pipefail
-# The section ends before the dump does, so the reader stops early and the dump's
-# stream ends on SIGPIPE (141); the section's reader fails instead when the dump
-# itself was cut short.
-if (( statuses[1] != 0 || statuses[2] != 0 )) || [[ "${statuses[0]}" != 0 && "${statuses[0]}" != 141 ]]; then
+# The section ends before the dump does, so its reader stops early and the dump's
+# stream ends on a broken pipe (SIGPIPE in a shell, an EPIPE error under systemd,
+# which ignores the signal): its status says nothing. The reader's does: it exits
+# 0 only after the section's end, and 4 when the dump was cut short before it.
+if (( statuses[1] != 0 || statuses[2] != 0 )); then
+    cat "$stream_errors" >&2
+    rm -f -- "$stream_errors"
     echo "[ERROR] The restore stopped (dump ${statuses[0]}, section ${statuses[1]}, psql ${statuses[2]}); $restored is incomplete. Drop it before trying again." >&2
     [[ "$in_place" != true ]] || echo "[ERROR] The live database is kept as $before: rename it back to $database to undo." >&2
     exit 1
 fi
+rm -f -- "$stream_errors"
 elapsed=$((SECONDS - started))
 if [[ "$check" == true ]]; then
     live_tables="$(tables "$database" 2>/dev/null || echo 0)"

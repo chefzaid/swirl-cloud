@@ -92,7 +92,11 @@ fi
 # The script against a local dump and a kubectl that records every SQL session.
 BIN="$STATE/bin"
 mkdir -p "$BIN" "$STATE/k3s/postgres"
-gzip -c "$STATE/dump.sql" > "$STATE/k3s/postgres/postgresql-20261207T201500Z.sql.gz"
+# A large section after shop's, so the dump is still being written when shop's
+# reader stops: gzip then meets a closed pipe.
+{ sed '/^-- PostgreSQL database cluster dump complete$/,$d' "$STATE/dump.sql"
+  echo 'COPY public.rows (n) FROM stdin;'; seq 1 400000; echo '\.'
+  printf -- '--\n-- PostgreSQL database cluster dump complete\n--\n'; } | gzip -c > "$STATE/k3s/postgres/postgresql-20261207T201500Z.sql.gz"
 cat > "$BIN/kubectl" <<'STUB'
 #!/bin/bash
 case "$*" in
@@ -142,4 +146,10 @@ grep -q 'Checked shop from 20261207T201500Z: restored in [0-9]* s with 3 tables 
   fail "No check result: $(cat "$STATE/out")"
 grep -qx 'DROP DATABASE shop_restored_20261207t201500;' "$STATE/session-$(cat "$STATE/sessions")" || fail 'The checked copy is not dropped'
 if run shop --check --in-place --yes; then fail 'A check ran in place'; fi
+# systemd starts services with SIGPIPE ignored: gzip then exits 2 on the closed
+# pipe instead of dying of the signal, and the restore is still whole.
+env PATH="$BIN:$PATH" STATE="$STATE" BACKUP_ENVIRONMENT_FILE=/nonexistent BACKUP_DIR="$STATE/k3s" \
+  bash -c 'trap "" PIPE; exec "$0" "$@"' "$ROOT/scripts/restore-database.sh" shop --check > "$STATE/out" 2>&1 || \
+  fail "A check under systemd's ignored SIGPIPE fails: $(cat "$STATE/out")"
+! grep -q 'Broken pipe' "$STATE/out" || fail "The dump stream's expected broken pipe is shown"
 echo "[PASS] One database is restored beside the live one, checked and dropped, or in place after keeping it ($(IFS=,; echo "${implementations[*]}"))"
