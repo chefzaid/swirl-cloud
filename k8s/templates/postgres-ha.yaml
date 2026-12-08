@@ -50,7 +50,14 @@ spec:
       failoverQuorum: true
     parameters:
       synchronous_commit: "on"
-      max_connections: "100"
+      # As the single server's (k8s/files/sizing/large.yaml): the platform's and
+      # applications' pools peaked at 95 of 100 connections (2026-12-03).
+      max_connections: "200"
+      # Per-database statement time for the exporter and Grafana, as the single
+      # server's preload; CloudNativePG preloads the module and creates the
+      # extension itself once a pg_stat_statements setting is present.
+      pg_stat_statements.max: "5000"
+      pg_stat_statements.track: top
       # Database audit trail, as the single PostgreSQL's postgres-audit-settings Job.
       log_connections: authorization
       log_disconnections: "on"
