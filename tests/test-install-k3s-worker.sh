@@ -162,7 +162,8 @@ check_refusal 'through --control-plane-schedulable' --node-name cp-2 --k3s-versi
 token="" environment=()
 printf '' > "$STATE/empty"
 rm -f "$STATE/calls"; touch "$STATE/calls"
-if env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" bash "$COPY/install-k3s-worker.sh" --non-interactive --token-stdin \
+if env PATH="$BIN:$PATH" CALLS="$STATE/calls" STATE="$STATE" SWIRL_CLOUD_OS_RELEASE="$STATE/os-release" \
+  bash "$COPY/install-k3s-worker.sh" --non-interactive --token-stdin \
   --transport lan --server-url 10.0.0.1 --node-network-cidr 10.0.0.0/24 --domain example.com --node-name w1 < "$STATE/empty" > "$STATE/out" 2>&1; then
   fail 'A join without a token is accepted'
 fi
