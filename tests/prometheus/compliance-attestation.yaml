@@ -1,0 +1,63 @@
+# promtool unit test for manual controls attested by their control-calendar duties
+# and the per-framework proof shares, run by validate-manifests.py against each
+# rendered profile's rules (it replaces rule_files).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true  # Shares of the control count are not exact in floating point.
+tests:
+  # The restore drill and the game day were done 60 s in, within their periods: the
+  # business-continuity control is attested. The risk review was never done (0), so
+  # risk management is not proven; admin MFA names no duty and is never attested.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="restore-drill",instance="cp-1"}'
+        values: '60x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="restore-drill",instance="cp-1"}'
+        values: '15811200x10'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="game-day",instance="cp-1"}'
+        values: '60x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="game-day",instance="cp-1"}'
+        values: '2678400x10'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="risk-review",instance="cp-1"}'
+        values: '0x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="risk-review",instance="cp-1"}'
+        values: '31536000x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_attestation_status{control=~"business-continuity|risk-management|admin-mfa"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_attestation_status{control="business-continuity"}'
+            value: 2
+          - labels: 'swirl_cloud_compliance_attestation_status{control="risk-management"}'
+            value: 1
+          - labels: 'swirl_cloud_compliance_attestation_status{control="admin-mfa"}'
+            value: 1
+      # DORA maps 24 controls; one of them is attested.
+      - expr: swirl_cloud_compliance_framework_proof_ratio{framework="dora",proof="attested"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_framework_proof_ratio{framework="dora",proof="attested"}'
+            value: 0.041666666666666664
+      - expr: swirl_cloud_compliance_framework_controls{framework="cis"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_framework_controls{framework="cis"}'
+            value: 9
+  # A duty past its period proves nothing: the game day was done at 60 s but is due
+  # every 120 s here, so business continuity is not attested at 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="restore-drill",instance="cp-1"}'
+        values: '60x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="restore-drill",instance="cp-1"}'
+        values: '15811200x10'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="game-day",instance="cp-1"}'
+        values: '60x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="game-day",instance="cp-1"}'
+        values: '120x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_attestation_status{control="business-continuity"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_attestation_status{control="business-continuity"}'
+            value: 1

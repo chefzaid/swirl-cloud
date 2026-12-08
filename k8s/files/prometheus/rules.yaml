@@ -1039,6 +1039,34 @@ groups:
             or count by (framework) (swirl_cloud_compliance_framework_control_status) * 0
           )
           / count by (framework) (swirl_cloud_compliance_framework_control_status)
+      # The share of every control mapped to a framework, manual ones included, by
+      # how it is proven: measured (an automated control passing), attested (a manual
+      # control whose duties are current) and not proven (all the rest).
+      - record: swirl_cloud_compliance_framework_controls
+        expr: count by (framework) (count by (framework, control) (swirl_cloud_compliance_requirement))
+      - record: swirl_cloud_compliance_framework_proof_ratio
+        labels: {proof: measured}
+        expr: |
+          (
+            count by (framework) (swirl_cloud_compliance_framework_control_status == 2)
+            or swirl_cloud_compliance_framework_controls * 0
+          )
+          / swirl_cloud_compliance_framework_controls
+      - record: swirl_cloud_compliance_framework_proof_ratio
+        labels: {proof: attested}
+        expr: |
+          (
+            count by (framework) (
+              count by (framework, control) (swirl_cloud_compliance_requirement)
+              * on (control) group_left () (swirl_cloud_compliance_attestation_status == 2)
+            )
+            or swirl_cloud_compliance_framework_controls * 0
+          )
+          / swirl_cloud_compliance_framework_controls
+      - record: swirl_cloud_compliance_framework_proof_ratio
+        labels: {proof: not_proven}
+        expr: |
+          1 - sum without (proof) (swirl_cloud_compliance_framework_proof_ratio{proof=~"measured|attested"})
       # Drift: a control is worse than its usual state (six-hour median), so
       # brief evaluation gaps such as an exporter restart do not count.
       - alert: ComplianceControlRegressed

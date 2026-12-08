@@ -8,7 +8,10 @@
 # A check fails if anything is failing, passes if evidence is present, and
 # otherwise reports "no evidence". Prefer an existing alert
 # (ALERTS{alertname=...}) as the failing query so thresholds live in one place.
-# Manual evidence names what an operator supplies for an audit.
+# Manual evidence names what an operator supplies for an audit. A control without
+# checks may name its duties in config/control-calendar.yaml: while each was done
+# within its period, the control counts as attested by a person; otherwise, and for
+# a manual control with no duty, it is not proven.
 #
 # References: NIS2 Directive (EU) 2022/2555 Art. 21(2) and 23; ISO/IEC
 # 27001:2022 Annex A; DORA (EU) 2022/2554; GDPR Art. 30, 32 and 33; CIS
@@ -63,6 +66,7 @@ controls:
       nis2: ["21(2)(i)"]
       iso27001: [A.5.18, A.8.2]
       dora: [Art. 9]
+    duties: [access-review]
     manual:
       - Just-in-time administrator grants for the period (./install.sh --admin-access list).
       - Signed access review sheet for the period (./install.sh --access-review --output-dir DIR covers Keycloak, GitLab, Kubernetes RBAC, Argo CD and local administrators; add Vault and Grafana role mappings).
@@ -334,6 +338,7 @@ controls:
       iso27001: [A.5.29, A.5.30]
       dora: [Art. 11, Art. 12]
       gdpr: [Art. 32(1)(c)]
+    duties: [restore-drill, game-day]
     manual:
       - Disaster recovery plan with recovery point and recovery time objectives.
       - Record of the latest restore drill with measured recovery time and data checks.
@@ -391,6 +396,7 @@ controls:
       iso27001: [A.5.1]
       dora: [Art. 6]
       gdpr: [Art. 32(2)]
+    duties: [risk-review]
     manual:
       - Approved information security policy and the current risk assessment with treatment decisions.
 
@@ -402,6 +408,7 @@ controls:
       iso27001: [A.5.24, A.5.25, A.5.26, A.5.27]
       dora: [Art. 17, Art. 19]
       gdpr: [Art. 33]
+    duties: [incident-exercise]
     manual:
       - Incident response procedure with roles and the national CSIRT contact (docs/guides/incident-response.md covers the reports and deadlines).
       - Incident register for the period (GitLab incidents from the Incident template) with evidence reports and post-incident reviews.
@@ -445,5 +452,6 @@ controls:
       iso27001: [A.5.35, A.5.36]
       dora: [Art. 24, Art. 25]
       gdpr: [Art. 32(1)(d)]
+    duties: [policy-review]
     manual:
       - This evidence pack for each period, the latest penetration test or internal audit report and its remediation status.

@@ -24,8 +24,12 @@ queries:
 
 A check **passes** when evidence is present and nothing fails, **fails** when
 anything fails, and otherwise has **no evidence**. A control takes its worst
-check; controls without checks are **manual**. Helm turns the catalog into
-recording rules on every sync, evaluated every 15 seconds:
+check; controls without checks are **manual**. A manual control may name its
+duties in the [control calendar](#control-calendar) (`duties:`): it is
+**attested** while each was recorded done within its period, and otherwise, like
+a manual control with no duty, **not proven**. Each framework is then scored on all
+its controls: proven by measurement, attested by a person, not proven. Helm turns
+the catalog into recording rules on every sync, evaluated every 15 seconds:
 
 | Series | Value |
 | --- | --- |
@@ -33,6 +37,8 @@ recording rules on every sync, evaluated every 15 seconds:
 | `swirl_cloud_compliance_control_status{control}` | worst check of the control |
 | `swirl_cloud_compliance_framework_control_status{framework,control}` | control status per mapped framework |
 | `swirl_cloud_compliance_framework_passing_ratio{framework}` | share of automated controls passing |
+| `swirl_cloud_compliance_attestation_status{control}` | manual controls: 2 attested, 1 not proven |
+| `swirl_cloud_compliance_framework_proof_ratio{framework,proof}` | share of all mapped controls `measured`, `attested` or `not_proven` |
 | `swirl_cloud_compliance_control_info{control,title,automated}` | catalog metadata |
 | `swirl_cloud_compliance_requirement{control,framework,requirement}` | one series per mapped requirement |
 
@@ -209,6 +215,10 @@ complete, and `--game-day --record` records the drill when it passes; the other
 duties are recorded with `--duty done`. Completions are kept in the ConfigMap
 `infra/swirl-cloud-duties` (date, who, note), and `./install.sh --status` warns
 under **Periodic duties** for each duty never done or past its period.
+Every hour each control plane reads them into Prometheus
+(`swirl_cloud_duty_last_done_timestamp_seconds`, `swirl_cloud_duty_period_seconds`,
+from `swirl-cloud-duty-metrics.timer`), which attests the manual controls that name
+the duties.
 
 ## Change records
 

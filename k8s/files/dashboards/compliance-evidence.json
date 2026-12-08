@@ -240,6 +240,66 @@
       }
     },
     {
+      "id": 9,
+      "type": "stat",
+      "title": "Controls by proof",
+      "description": "Share of every control mapped to each framework, manual ones included: proven by measurement (an automated control passing), attested by a person (a manual control whose control-calendar duties were each done within their period: ./install.sh --duty), or not proven.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "swirl_cloud_compliance_framework_proof_ratio{framework=~\"$framework\"}",
+          "legendFormat": "{{framework}} {{proof}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
       "id": 3,
       "type": "table",
       "title": "Controls",
@@ -252,7 +312,7 @@
         "h": 12,
         "w": 12,
         "x": 0,
-        "y": 5
+        "y": 10
       },
       "targets": [
         {
@@ -360,7 +420,7 @@
         "h": 12,
         "w": 12,
         "x": 12,
-        "y": 5
+        "y": 10
       },
       "targets": [
         {
@@ -468,7 +528,7 @@
         "h": 12,
         "w": 12,
         "x": 0,
-        "y": 17
+        "y": 22
       },
       "targets": [
         {
@@ -577,7 +637,7 @@
         "h": 12,
         "w": 12,
         "x": 12,
-        "y": 17
+        "y": 22
       },
       "targets": [
         {
@@ -638,7 +698,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 34
       },
       "targets": [
         {
@@ -727,7 +787,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 42
       },
       "targets": [
         {

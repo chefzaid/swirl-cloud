@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Guards for the compliance report: a control passes only with evidence and no
 failing series, fails on any failing series, has no evidence when a query fails
-or finds nothing, and every PromQL expression of the control catalog parses."""
+or finds nothing, a manual control is attested only while every duty it names is
+done, and every PromQL expression of the control catalog parses."""
 import importlib.util
 from pathlib import Path
 import shutil
@@ -54,6 +55,35 @@ class ComplianceReport(unittest.TestCase):
         self.assertEqual(results["paper"]["status"], compliance.MANUAL)
         summary = compliance.framework_summary(catalog, list(results.values()))["nis2"]
         self.assertEqual((summary["controls"], summary["automated"], summary["passing"], summary["failing"], summary["manual"]), (3, 2, 1, 1, 1))
+
+    def test_a_manual_control_is_attested_only_while_every_duty_is_done(self):
+        catalog = {"frameworks": {"dora": "DORA"}, "controls": [
+            {"id": "continuity", "title": "C", "objective": "", "frameworks": {"dora": ["Art. 12"]},
+             "duties": ["restore-drill", "game-day"], "manual": ["Plan"]},
+            {"id": "paper", "title": "P", "objective": "", "frameworks": {"dora": ["Art. 5"]}, "manual": ["Policy"]}]}
+        cases = (({"restore-drill": "done", "game-day": "done"}, compliance.ATTESTED),
+                 ({"restore-drill": "done", "game-day": "overdue by 3 days"}, compliance.MANUAL),
+                 ({"restore-drill": "done", "game-day": "never done"}, compliance.MANUAL),
+                 (None, compliance.MANUAL))
+        for states, expected in cases:
+            with self.subTest(states=states):
+                results = {r["id"]: r for r in compliance.evaluate(catalog, FakePrometheus({}), states)}
+                self.assertEqual(expected, results["continuity"]["status"])
+                self.assertEqual(compliance.MANUAL, results["paper"]["status"])
+        results = compliance.evaluate(catalog, FakePrometheus({}), {"restore-drill": "done", "game-day": "done"})
+        summary = compliance.framework_summary(catalog, results)["dora"]
+        self.assertEqual((summary["controls"], summary["passing"], summary["attested"], summary["manual"]), (2, 0, 1, 1))
+        self.assertIn("0 measured, 1 attested, 1 not proven of 2", compliance.render_text(results, {"dora": summary},
+                                                                                           __import__("datetime").datetime(2026, 12, 8)))
+
+    def test_duties_name_calendar_duties_of_controls_without_checks(self):
+        calendar = {d["id"] for d in yaml.safe_load((ROOT / "config/control-calendar.yaml").read_text())["duties"]}
+        named = [(c["id"], d) for c in CATALOG["controls"] for d in c.get("duties", [])]
+        self.assertTrue(named, "no control is attested by a duty")
+        for control, duty in named:
+            self.assertIn(duty, calendar, f"{control} names an unknown duty")
+        self.assertEqual([], [c["id"] for c in CATALOG["controls"] if c.get("duties") and c.get("checks")],
+                         "a measured control is not attested")
 
     def test_the_pack_carries_the_change_log_when_asked(self):
         from datetime import datetime, timezone

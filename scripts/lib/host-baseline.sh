@@ -507,6 +507,74 @@ EOF
   sudo systemctl daemon-reload
 }
 
+# The control calendar's duties for the compliance dashboard: when each was last
+# done and its period, read hourly from the ConfigMap infra/swirl-cloud-duties on a
+# control plane. A manual control counts as attested while its duties are current
+# (k8s/files/compliance-controls.yaml). Workers have no kubeconfig and write nothing.
+configure_duty_metrics() {
+  write_root_file /usr/local/sbin/swirl-cloud-duty-metrics 0755 <<'EOF'
+#!/usr/bin/python3
+# Managed by scripts/configure-node-security.sh
+import datetime
+import json
+import os
+import re
+import subprocess
+import tempfile
+
+KUBECONFIG = "/etc/rancher/k3s/k3s.yaml"
+METRICS = "/var/lib/node_exporter/textfile_collector"
+if not os.path.exists(KUBECONFIG):
+    raise SystemExit(0)
+read = subprocess.run(["kubectl", "--kubeconfig", KUBECONFIG, "--request-timeout=20s", "-n", "infra", "get", "configmap",
+                       "swirl-cloud-duties", "--ignore-not-found", "-o", "json"], capture_output=True, text=True, timeout=60)
+if read.returncode:
+    raise SystemExit(0)
+data = json.loads(read.stdout).get("data", {}) if read.stdout.strip() else {}
+catalog, completions = json.loads(data.get("catalog") or "[]"), json.loads(data.get("completions") or "{}")
+rows = ["# HELP swirl_cloud_duty_last_done_timestamp_seconds When a control-calendar duty was last recorded done, or 0.",
+        "# TYPE swirl_cloud_duty_last_done_timestamp_seconds gauge",
+        "# HELP swirl_cloud_duty_period_seconds How often a control-calendar duty is due.",
+        "# TYPE swirl_cloud_duty_period_seconds gauge"]
+for duty in catalog:
+    if not re.fullmatch(r"[a-z0-9-]+", str(duty.get("id", ""))) or not isinstance(duty.get("every_days"), int):
+        continue
+    done = completions.get(duty["id"], {}).get("done")
+    when = 0
+    if done:
+        when = int(datetime.datetime.strptime(done, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+    rows += [f'swirl_cloud_duty_last_done_timestamp_seconds{{duty="{duty["id"]}"}} {when}',
+             f'swirl_cloud_duty_period_seconds{{duty="{duty["id"]}"}} {duty["every_days"] * 86400}']
+descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_duties.", dir=METRICS)
+with os.fdopen(descriptor, "w") as handle:
+    handle.write("\n".join(rows) + "\n")
+os.chmod(temporary, 0o644)
+os.replace(temporary, os.path.join(METRICS, "swirl_cloud_duties.prom"))
+EOF
+  write_root_file /etc/systemd/system/swirl-cloud-duty-metrics.service <<'EOF'
+[Unit]
+Description=Export the Swirl Cloud control-calendar duties for node-exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/swirl-cloud-duty-metrics
+EOF
+  write_root_file /etc/systemd/system/swirl-cloud-duty-metrics.timer <<'EOF'
+[Unit]
+Description=Refresh the Swirl Cloud control-calendar duty metrics
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now swirl-cloud-duty-metrics.timer >/dev/null
+  sudo systemctl start swirl-cloud-duty-metrics.service
+}
+
 # Lynis FINT-4350: weekly, report-only AIDE check via the packaged dailyaidecheck
 # units. High-churn paths are excluded; the exporter leaves package updates out of
 # the findings. Reports go to the journal (no mailer). The first database build
@@ -665,6 +733,7 @@ configure_host_baseline() {
   configure_metrics_textfile_directory
   configure_reboot_required_metrics
   configure_host_unit_metrics
+  configure_duty_metrics
   configure_hardware_health
   configure_package_audit_tools
   purge_residual_kernel_packages

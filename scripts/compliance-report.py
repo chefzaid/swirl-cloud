@@ -3,7 +3,9 @@
 
 Evaluates the control catalog (k8s/files/compliance-controls.yaml) against live
 Prometheus data and prints each control's status: PASS (evidence present, nothing
-failing), FAIL, NO EVIDENCE, or MANUAL (proven by documents an operator supplies).
+failing), FAIL, NO EVIDENCE, ATTESTED (a manual control whose control-calendar
+duties were each done within their period) or MANUAL (not proven: documents an
+operator supplies, and no current duty).
 Controls map to NIS2, ISO/IEC 27001:2022 Annex A, DORA, GDPR and CIS requirements.
 
 --evidence-pack writes a private archive with the report (JSON and Markdown), the
@@ -38,7 +40,7 @@ CATALOG = ROOT / "k8s/files/compliance-controls.yaml"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
 SIGNATURE_NAMESPACE = "swirl-cloud-evidence"
-PASS, FAIL, NO_EVIDENCE, MANUAL = "PASS", "FAIL", "NO EVIDENCE", "MANUAL"
+PASS, FAIL, NO_EVIDENCE, ATTESTED, MANUAL = "PASS", "FAIL", "NO EVIDENCE", "ATTESTED", "MANUAL"
 
 
 class Prometheus:
@@ -83,8 +85,22 @@ def check_status(present, failing):
     return PASS if present["result"] else NO_EVIDENCE
 
 
-def evaluate(catalog, prometheus):
-    """Return one result per control, with the raw query responses for the evidence pack."""
+def duty_state(now=None, duties=None):
+    """{duty id: "done" | "never done" | "overdue by N days"} from the control calendar,
+    or None when the completions cannot be read (every manual control is then MANUAL)."""
+    if duties is None:
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        import duties
+    try:
+        rows = duties.status(duties.catalog(), duties.recorded(), now)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+    return {duty["id"]: duty_status(overdue) for duty, _, overdue in rows}
+
+
+def evaluate(catalog, prometheus, duty_states=None):
+    """Return one result per control, with the raw query responses for the evidence pack.
+    A control without checks is ATTESTED while every duty it names is done."""
     results = []
     for control in catalog["controls"]:
         checks = []
@@ -102,9 +118,12 @@ def evaluate(catalog, prometheus):
             checks.append(entry)
         order = [FAIL, NO_EVIDENCE, PASS]
         status = min((c["status"] for c in checks), key=order.index) if checks else MANUAL
+        duties = [{"id": duty, "status": (duty_states or {}).get(duty, "not readable")} for duty in control.get("duties", [])]
+        if not checks and duties and all(duty["status"] == "done" for duty in duties):
+            status = ATTESTED
         results.append({"id": control["id"], "title": control["title"], "objective": control["objective"],
                         "frameworks": control.get("frameworks", {}), "status": status, "checks": checks,
-                        "manual": control.get("manual", [])})
+                        "duties": duties, "manual": control.get("manual", [])})
     return results
 
 
@@ -114,25 +133,28 @@ def framework_summary(catalog, results, selected=None):
         if selected and key != selected:
             continue
         mapped = [r for r in results if key in r["frameworks"]]
-        automated = [r for r in mapped if r["status"] != MANUAL]
+        automated = [r for r in mapped if r["status"] not in (MANUAL, ATTESTED)]
         summary[key] = {"name": name, "controls": len(mapped), "automated": len(automated),
                         "passing": sum(r["status"] == PASS for r in automated),
                         "failing": sum(r["status"] == FAIL for r in automated),
                         "no_evidence": sum(r["status"] == NO_EVIDENCE for r in automated),
-                        "manual": len(mapped) - len(automated)}
+                        "attested": sum(r["status"] == ATTESTED for r in mapped),
+                        "manual": sum(r["status"] == MANUAL for r in mapped)}
     return summary
 
 
 def counts(results):
-    return {status: sum(r["status"] == status for r in results) for status in (PASS, FAIL, NO_EVIDENCE, MANUAL)}
+    return {status: sum(r["status"] == status for r in results) for status in (PASS, FAIL, NO_EVIDENCE, ATTESTED, MANUAL)}
 
 
 def render_text(results, summary, generated):
     lines = [f"Swirl Cloud compliance report - {generated:%Y-%m-%d %H:%M} UTC", "",
-             "Automated controls passing by framework:"]
+             "Controls by framework: proven by measurement, attested by a person, not proven:"]
     for item in summary.values():
-        lines.append(f"  {item['name']}: {item['passing']}/{item['automated']} passing"
-                     f" ({item['failing']} failing, {item['no_evidence']} without evidence, {item['manual']} manual)")
+        unproven = item["controls"] - item["passing"] - item["attested"]
+        lines.append(f"  {item['name']}: {item['passing']} measured, {item['attested']} attested, {unproven} not proven"
+                     f" of {item['controls']} ({item['failing']} failing, {item['no_evidence']} without evidence,"
+                     f" {item['manual']} manual)")
     lines.append("")
     for result in results:
         lines.append(f"[{result['status']}] {result['id']}: {result['title']}")
@@ -140,10 +162,11 @@ def render_text(results, summary, generated):
             if check["status"] != PASS:
                 lines.append(f"       {check['id']} {check['status'].lower()}: {check['description']}")
                 lines += [f"         {detail}" for detail in check["details"]]
+        lines += [f"       duty {duty['id']}: {duty['status']}" for duty in result["duties"]]
         lines += [f"       manual evidence: {item}" for item in result["manual"]]
     total = counts(results)
     lines += ["", f"Summary: {total[PASS]} passing, {total[FAIL]} failing, {total[NO_EVIDENCE]} without evidence, "
-                  f"{total[MANUAL]} manual-only controls"]
+                  f"{total[ATTESTED]} attested, {total[MANUAL]} manual and not proven"]
     return "\n".join(lines)
 
 
@@ -157,11 +180,14 @@ def render_markdown(results, summary, generated, platform):
              f"Generated {generated:%Y-%m-%d %H:%M:%S} UTC from the live platform"
              f" (revision `{platform.get('revision', 'unknown')}`).", "",
              "Status: **PASS** evidence present and nothing failing; **FAIL** a check is failing;"
-             " **NO EVIDENCE** the signal is missing; **MANUAL** proven by documents listed below.", "",
-             "## Frameworks", "", "| Framework | Automated passing | Failing | No evidence | Manual |", "|---|---|---|---|---|"]
+             " **NO EVIDENCE** the signal is missing; **ATTESTED** a person did the control's periodic duties in time;"
+             " **MANUAL** not proven, documents listed below.", "",
+             "## Frameworks", "", "| Framework | Measured | Attested | Not proven | Failing | No evidence |",
+             "|---|---|---|---|---|---|"]
     for item in summary.values():
-        lines.append(f"| {item['name']} | {item['passing']}/{item['automated']} | {item['failing']} | "
-                     f"{item['no_evidence']} | {item['manual']} |")
+        unproven = item["controls"] - item["passing"] - item["attested"]
+        lines.append(f"| {item['name']} | {item['passing']}/{item['controls']} | {item['attested']} | {unproven} | "
+                     f"{item['failing']} | {item['no_evidence']} |")
     for key, item in summary.items():
         lines += ["", f"### {item['name']}", "", "| Requirement | Control | Status |", "|---|---|---|"]
         rows = sorted(((requirement, r) for r in results for requirement in r["frameworks"].get(key, [])),
@@ -173,6 +199,7 @@ def render_markdown(results, summary, generated, platform):
         for check in result["checks"]:
             lines.append(f"- **{check['status']}** `{check['id']}`: {check['description']}")
             lines += [f"  - {detail}" for detail in check["details"]]
+        lines += [f"- Duty `{duty['id']}`: {duty['status']}" for duty in result["duties"]]
         if result["manual"]:
             lines.append("- Manual evidence to attach:")
             lines += [f"  - [ ] {item}" for item in result["manual"]]
@@ -378,7 +405,7 @@ def main():
         parser.error("--sign-key needs ssh-keygen (OpenSSH)")
     prometheus = Prometheus(args.prometheus_url)
     generated = datetime.now(timezone.utc).replace(microsecond=0)
-    results = evaluate(catalog, prometheus)
+    results = evaluate(catalog, prometheus, duty_state(generated))
     if args.framework:
         results = [r for r in results if args.framework in r["frameworks"]]
     summary = framework_summary(catalog, results, args.framework)
