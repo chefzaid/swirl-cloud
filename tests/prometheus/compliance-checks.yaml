@@ -1,0 +1,433 @@
+# promtool unit test: one per automated check of k8s/files/compliance-controls.yaml
+# whose control is turned off within hours; compliance-checks-days.yaml has the rest.
+# Every automated check passes while its control works and fails once the control
+# is turned off, through the same alerts and rules the installation runs (TODO §65).
+# Run by validate-manifests.py against each rendered profile's rules (it replaces
+# rule_files); tests/test-compliance-report.py requires a test here for every check.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # identity-sso / keycloak-available: Keycloak loses its last replica at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"}'
+        values: '1x10 0x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="keycloak-available"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="keycloak-available",control="identity-sso"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="keycloak-available"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="keycloak-available",control="identity-sso"}'
+            value: 0
+  # identity-sso / signin-works: From 11m the test account is no longer let in.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_signin_probe_success{instance="probe"}'
+        values: '1x10 0x30'
+      - series: 'swirl_signin_probe_last_run_timestamp_seconds{instance="probe"}'
+        values: '0+60x40'
+      - series: 'swirl_signin_probe_unexpected_access{instance="probe"}'
+        values: '0x40'
+      - series: 'up{job="signin-probe",instance="probe"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="signin-works"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="signin-works",control="identity-sso"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="signin-works"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="signin-works",control="identity-sso"}'
+            value: 0
+  # audit-logging / kubernetes-api-audit: The control plane's audit events stop arriving after 70m.
+  - interval: 5m
+    input_series:
+      - series: 'fluentbit_input_records_total{name="kubernetes_audit",node="cp-1"}'
+        values: '0+10x14 140x14'
+      - series: 'kube_node_role{node="cp-1",role="control-plane"}'
+        values: '1x28'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="kubernetes-api-audit"}
+        eval_time: 65m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="kubernetes-api-audit",control="audit-logging"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="kubernetes-api-audit"}
+        eval_time: 135m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="kubernetes-api-audit",control="audit-logging"}'
+            value: 0
+  # audit-logging / vault-audit: Vault's audit device fails to write from 21m.
+  - interval: 1m
+    input_series:
+      - series: 'vault_audit_log_request_count{instance="vault-0"}'
+        values: '0+5x40'
+      - series: 'vault_audit_log_request_failure{instance="vault-0"}'
+        values: '0x20 1+1x20'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="vault-audit"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="vault-audit",control="audit-logging"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="vault-audit"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="vault-audit",control="audit-logging"}'
+            value: 0
+  # audit-logging / identity-events: Keycloak's events can no longer be delivered from 31m.
+  - interval: 1m
+    input_series:
+      - series: 'fluentbit_input_records_total{name="identity_audit_emitter"}'
+        values: '0+1x60'
+      - series: 'fluentbit_output_retries_failed_total{name="identity_audit"}'
+        values: '0x30 1+1x30'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="identity-events"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="identity-events",control="audit-logging"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="identity-events"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="identity-events",control="audit-logging"}'
+            value: 0
+  # audit-logging / database-events: PostgreSQL's events can no longer be delivered from 31m.
+  - interval: 1m
+    input_series:
+      - series: 'fluentbit_input_records_total{name="database_audit_emitter"}'
+        values: '0+1x60'
+      - series: 'fluentbit_output_retries_failed_total{name="database_audit"}'
+        values: '0x30 1+1x30'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="database-events"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="database-events",control="audit-logging"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="database-events"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="database-events",control="audit-logging"}'
+            value: 0
+  # security-monitoring / monitoring-targets: Prometheus loses Alertmanager at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="prometheus",instance="localhost:9090"}'
+        values: '1x20'
+      - series: 'prometheus_notifications_alertmanagers_discovered{instance="localhost:9090"}'
+        values: '1x10 0x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="monitoring-targets"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="monitoring-targets",control="security-monitoring"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="monitoring-targets"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="monitoring-targets",control="security-monitoring"}'
+            value: 0
+  # security-monitoring / security-detection: The detection job completes every minute until 10m, then never.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="infra",cronjob="security-detection"}'
+        values: '0+60x10 600x50'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="security-detection"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="security-detection",control="security-monitoring"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="security-detection"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="security-detection",control="security-monitoring"}'
+            value: 0
+  # intrusion-prevention / intrusion-services: CrowdSec stops at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_intrusion_service_up{service="crowdsec",instance="cp-1"}'
+        values: '1x10 0x40'
+      - series: 'swirl_cloud_intrusion_metrics_timestamp_seconds{instance="cp-1"}'
+        values: '0+60x50'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="intrusion-services"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="intrusion-services",control="intrusion-prevention"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="intrusion-services"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="intrusion-services",control="intrusion-prevention"}'
+            value: 0
+  # host-firewall / firewall-active: UFW is disabled at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_host_firewall_active{instance="cp-1"}'
+        values: '1x10 0x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="firewall-active"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="firewall-active",control="host-firewall"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="firewall-active"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="firewall-active",control="host-firewall"}'
+            value: 0
+  # network-segmentation / namespaces-default-deny: The namespace's default-deny policy is deleted after 10m.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_info{namespace="apps",pod="shop-0"}'
+        values: '1x30'
+      - series: 'kube_networkpolicy_spec_ingress_rules{namespace="apps",networkpolicy="default-deny-ingress"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="namespaces-default-deny"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="namespaces-default-deny",control="network-segmentation"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="namespaces-default-deny"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="namespaces-default-deny",control="network-segmentation"}'
+            value: 0
+  # workload-isolation / pss-baseline: A pod breaking the Baseline standard is deployed at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline",status="Pass"}'
+        values: '20x20'
+      - series: 'trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline",status="Fail"}'
+        values: '0x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="pss-baseline"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="pss-baseline",control="workload-isolation"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="pss-baseline"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="pss-baseline",control="workload-isolation"}'
+            value: 0
+  # kubernetes-benchmark / cis-kubernetes: A cluster setting the benchmark checks is undone at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Pass"}'
+        values: '100x20'
+      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
+        values: '0x10 3x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 0
+  # host-hardening / lynis-current: The audit fails from 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_lynis_last_success_timestamp_seconds{instance="cp-1"}'
+        values: '0x20'
+      - series: 'swirl_cloud_lynis_last_run_exit_code{instance="cp-1"}'
+        values: '0x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="lynis-current"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="lynis-current",control="host-hardening"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="lynis-current"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="lynis-current",control="host-hardening"}'
+            value: 0
+  # host-hardening / lynis-index: Hardening settings are undone at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_lynis_hardening_index{instance="cp-1"}'
+        values: '78x10 64x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="lynis-index"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="lynis-index",control="host-hardening"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="lynis-index"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="lynis-index",control="host-hardening"}'
+            value: 0
+  # integrity-monitoring / aide-current: AIDE finds two changed files outside package updates at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service",instance="cp-1"}'
+        values: '0x20'
+      - series: 'swirl_cloud_aide_entries{change="changed",instance="cp-1"}'
+        values: '0x10 2x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="aide-current"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="aide-current",control="integrity-monitoring"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="aide-current"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="aide-current",control="integrity-monitoring"}'
+            value: 0
+  # integrity-monitoring / rkhunter-current: rkhunter warns at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_rkhunter_last_run_timestamp_seconds{instance="cp-1"}'
+        values: '0x20'
+      - series: 'swirl_cloud_rkhunter_warnings{instance="cp-1"}'
+        values: '0x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="rkhunter-current"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="rkhunter-current",control="integrity-monitoring"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="rkhunter-current"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="rkhunter-current",control="integrity-monitoring"}'
+            value: 0
+  # vulnerability-management / new-critical-vulnerabilities: A second critical vulnerability appears in a running image at 2h.
+  - interval: 5m
+    input_series:
+      - series: 'trivy_image_vulnerabilities{exported_namespace="apps",image_repository="example/shop",severity="Critical"}'
+        values: '1x40'
+      - series: 'trivy_vulnerability_id{exported_namespace="apps",image_repository="example/shop",severity="Critical",vuln_id="CVE-2026-0001"}'
+        values: '1x40'
+      - series: 'trivy_vulnerability_id{exported_namespace="apps",image_repository="example/shop",severity="Critical",vuln_id="CVE-2026-0002"}'
+        values: '_x24 1x14'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="new-critical-vulnerabilities"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="new-critical-vulnerabilities",control="vulnerability-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="new-critical-vulnerabilities"}
+        eval_time: 165m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="new-critical-vulnerabilities",control="vulnerability-management"}'
+            value: 0
+  # secrets-management / vault-unsealed: Vault is sealed at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_unsealed{instance="vault-0"}'
+        values: '1x10 0x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="vault-unsealed"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="vault-unsealed",control="secrets-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="vault-unsealed"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="vault-unsealed",control="secrets-management"}'
+            value: 0
+  # secrets-management / external-secrets-synced: A secret stops syncing from Vault at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'externalsecret_status_condition{namespace="apps",name="shop-db",condition="Ready",status="True"}'
+        values: '1x10 0x40'
+      - series: 'externalsecret_status_condition{namespace="apps",name="shop-db",condition="Ready",status="False"}'
+        values: '0x10 1x40'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="external-secrets-synced"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="external-secrets-synced",control="secrets-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="external-secrets-synced"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="external-secrets-synced",control="secrets-management"}'
+            value: 0
+  # encryption-in-transit / certificates-valid: Renewal failed: from 21m the served certificate expires in two days.
+  - interval: 1m
+    input_series:
+      - series: 'traefik_tls_certs_not_after{cn="shop.example.com",sans="shop.example.com",serial="1"}'
+        values: '7776000x20 172800x60'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="certificates-valid"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="certificates-valid",control="encryption-in-transit"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="certificates-valid"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="certificates-valid",control="encryption-in-transit"}'
+            value: 0
+  # service-availability / endpoint-budget: The public endpoint goes down at 71m.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="availability-probes",instance="https://shop.example.com",namespace="apps"}'
+        values: '1x70 0x60'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="endpoint-budget"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="endpoint-budget",control="service-availability"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="endpoint-budget"}
+        eval_time: 100m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="endpoint-budget",control="service-availability"}'
+            value: 0
+  # change-management / gitops-in-sync: A resource is changed by hand at 11m and the application drifts from Git.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="shop",namespace="argocd",sync_status="Synced",health_status="Healthy"}'
+        values: '1x10'
+      - series: 'argocd_app_info{name="shop",namespace="argocd",sync_status="OutOfSync",health_status="Healthy"}'
+        values: '_x11 1x50'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="gitops-in-sync"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="gitops-in-sync",control="change-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="gitops-in-sync"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="gitops-in-sync",control="change-management"}'
+            value: 0
+  # capacity / storage-headroom: A filesystem fills to 95 % at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{instance="cp-1",device="/dev/sda2",fstype="ext4",mountpoint="/var/lib"}'
+        values: '500000000000x10 50000000000x30'
+      - series: 'node_filesystem_size_bytes{instance="cp-1",device="/dev/sda2",fstype="ext4",mountpoint="/var/lib"}'
+        values: '1000000000000x40'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="storage-headroom"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="storage-headroom",control="capacity"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="storage-headroom"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="storage-headroom",control="capacity"}'
+            value: 0

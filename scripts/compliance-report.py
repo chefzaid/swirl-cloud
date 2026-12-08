@@ -105,7 +105,7 @@ def evaluate(catalog, prometheus, duty_states=None):
     for control in catalog["controls"]:
         checks = []
         for check in control.get("checks", []):
-            entry = {"id": check["id"], "description": check["description"],
+            entry = {"id": check["id"], "description": check["description"], "proves": check.get("proves", "control"),
                      "present_query": check["present"], "failing_query": check["failing"]}
             try:
                 present, failing = prometheus.query(check["present"]), prometheus.query(check["failing"])
@@ -147,6 +147,14 @@ def counts(results):
     return {status: sum(r["status"] == status for r in results) for status in (PASS, FAIL, NO_EVIDENCE, ATTESTED, MANUAL)}
 
 
+def tool_only(results):
+    """Passing checks that show only that a tool runs (proves: tool in the catalog)."""
+    return [check for result in results for check in result["checks"] if check["status"] == PASS and check["proves"] == "tool"]
+
+
+TOOL_ONLY = "proves only that the tool runs"
+
+
 def render_text(results, summary, generated):
     lines = [f"Swirl Cloud compliance report - {generated:%Y-%m-%d %H:%M} UTC", "",
              "Controls by framework: proven by measurement, attested by a person, not proven:"]
@@ -162,11 +170,14 @@ def render_text(results, summary, generated):
             if check["status"] != PASS:
                 lines.append(f"       {check['id']} {check['status'].lower()}: {check['description']}")
                 lines += [f"         {detail}" for detail in check["details"]]
+            elif check["proves"] == "tool":
+                lines.append(f"       {check['id']} passing, {TOOL_ONLY}: {check['description']}")
         lines += [f"       duty {duty['id']}: {duty['status']}" for duty in result["duties"]]
         lines += [f"       manual evidence: {item}" for item in result["manual"]]
     total = counts(results)
     lines += ["", f"Summary: {total[PASS]} passing, {total[FAIL]} failing, {total[NO_EVIDENCE]} without evidence, "
-                  f"{total[ATTESTED]} attested, {total[MANUAL]} manual and not proven"]
+                  f"{total[ATTESTED]} attested, {total[MANUAL]} manual and not proven",
+              f"{len(tool_only(results))} passing checks prove only that a tool runs."]
     return "\n".join(lines)
 
 
@@ -181,7 +192,8 @@ def render_markdown(results, summary, generated, platform):
              f" (revision `{platform.get('revision', 'unknown')}`).", "",
              "Status: **PASS** evidence present and nothing failing; **FAIL** a check is failing;"
              " **NO EVIDENCE** the signal is missing; **ATTESTED** a person did the control's periodic duties in time;"
-             " **MANUAL** not proven, documents listed below.", "",
+             " **MANUAL** not proven, documents listed below. A check marked *tool only* shows that a tool runs or a"
+             " job completed, not that the control's objective is met.", "",
              "## Frameworks", "", "| Framework | Measured | Attested | Not proven | Failing | No evidence |",
              "|---|---|---|---|---|---|"]
     for item in summary.values():
@@ -197,7 +209,8 @@ def render_markdown(results, summary, generated, platform):
     for result in results:
         lines += ["", f"### {result['title']} (`{result['id']}`): {result['status']}", "", result["objective"], ""]
         for check in result["checks"]:
-            lines.append(f"- **{check['status']}** `{check['id']}`: {check['description']}")
+            marker = " *(tool only)*" if check["proves"] == "tool" else ""
+            lines.append(f"- **{check['status']}** `{check['id']}`{marker}: {check['description']}")
             lines += [f"  - {detail}" for detail in check["details"]]
         lines += [f"- Duty `{duty['id']}`: {duty['status']}" for duty in result["duties"]]
         if result["manual"]:

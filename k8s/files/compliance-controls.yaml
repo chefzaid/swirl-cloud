@@ -8,6 +8,11 @@
 # A check fails if anything is failing, passes if evidence is present, and
 # otherwise reports "no evidence". Prefer an existing alert
 # (ALERTS{alertname=...}) as the failing query so thresholds live in one place.
+# proves: tool marks a check that shows only that a tool runs or a job completed,
+# not that the control's objective is met (a copy made, not a restore; a scanner
+# running, not its findings); the dashboard and the report say so. Every check has a
+# test in tests/prometheus/compliance-checks*.yaml that turns it red once its
+# control is turned off.
 # Manual evidence names what an operator supplies for an audit. A control without
 # checks may name its duties in config/control-calendar.yaml: while each was done
 # within its period, the control counts as attested by a person; otherwise, and for
@@ -34,6 +39,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
     checks:
       - id: keycloak-available
+        proves: tool
         description: The Keycloak identity provider has an available replica.
         present: kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"}
         failing: kube_deployment_status_replicas_available{namespace="infra",deployment="keycloak"} == 0
@@ -82,18 +88,22 @@ controls:
       cis: [Kubernetes 3.2.1, Kubernetes 3.2.2]
     checks:
       - id: kubernetes-api-audit
+        proves: tool
         description: Every control plane ships Kubernetes API audit events (no hour without events).
         present: fluentbit_input_records_total{name="kubernetes_audit"} and on (node) kube_node_role{role=~"control-plane|master"}
         failing: increase(fluentbit_input_records_total{name="kubernetes_audit"}[1h]) == 0 and on (node) kube_node_role{role=~"control-plane|master"}
       - id: vault-audit
+        proves: tool
         description: Vault audit devices record every request without failures.
         present: last_over_time(vault_audit_log_request_count[1h])
         failing: ALERTS{alertname="VaultAuditDeviceFailing",alertstate="firing"}
       - id: identity-events
+        proves: tool
         description: Keycloak login and admin events reach the identity-audit indices.
         present: fluentbit_input_records_total{name="identity_audit_emitter"}
         failing: increase(fluentbit_output_retries_failed_total{name="identity_audit"}[1h]) > 0
       - id: database-events
+        proves: tool
         description: PostgreSQL sign-ins and schema and role changes reach the database-audit indices.
         present: fluentbit_input_records_total{name="database_audit_emitter"}
         failing: increase(fluentbit_output_retries_failed_total{name="database_audit"}[1h]) > 0
@@ -111,10 +121,12 @@ controls:
       gdpr: [Art. 32(1)(b)]
     checks:
       - id: monitoring-targets
+        proves: tool
         description: Prometheus scrapes its targets and Alertmanager is reachable.
         present: up{job="prometheus"}
         failing: ALERTS{alertname="PrometheusTargetDown",alertstate="firing"} or (up{job="prometheus"} == 0) or absent(prometheus_notifications_alertmanagers_discovered > 0)
       - id: security-detection
+        proves: tool
         description: The security detection job completed within the last 30 minutes.
         present: kube_cronjob_status_last_successful_time{namespace="infra",cronjob="security-detection"}
         failing: time() - kube_cronjob_status_last_successful_time{namespace="infra",cronjob="security-detection"} > 1800
@@ -131,6 +143,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
     checks:
       - id: intrusion-services
+        proves: tool
         description: Intrusion prevention services run and report fresh metrics.
         present: swirl_cloud_intrusion_service_up
         failing: ALERTS{alertname=~"HostIntrusionPreventionDown|HostIntrusionMetricsStale",alertstate="firing"}
@@ -206,6 +219,7 @@ controls:
       cis: ["Ubuntu: benchmark audit"]
     checks:
       - id: lynis-current
+        proves: tool
         description: The monthly Lynis audit ran successfully within 35 days.
         present: swirl_cloud_lynis_last_success_timestamp_seconds
         failing: ALERTS{alertname=~"LynisAuditFailed|LynisAuditMissing",alertstate="firing"}
@@ -280,6 +294,7 @@ controls:
       cis: [Kubernetes 5.4.2]
     checks:
       - id: vault-unsealed
+        proves: tool
         description: Every Vault server is unsealed.
         present: vault_core_unsealed
         failing: vault_core_unsealed == 0
@@ -316,10 +331,12 @@ controls:
       gdpr: [Art. 32(1)(c)]
     checks:
       - id: platform-archive
+        proves: tool
         description: The nightly platform recovery archive succeeded within 36 hours.
         present: swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="swirl-cloud-k3s-backup.service"}
         failing: ALERTS{alertname="K3sRecoveryBackupMissing",alertstate="firing"} or swirl_cloud_systemd_unit_last_run_success{unit=~".*backup.*"} == 0
       - id: volume-backups
+        proves: tool
         description: Persistent volumes have off-node backups no older than 36 hours.
         present: longhorn_volume_last_backup_at > 0
         failing: ALERTS{alertname="LonghornVolumeBackupStale",alertstate="firing"}

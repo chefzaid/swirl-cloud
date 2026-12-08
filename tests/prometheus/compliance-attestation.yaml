@@ -43,6 +43,16 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_framework_controls{framework="cis"}'
             value: 9
+      # A copy made proves only that a tool runs; a restore read back proves the control.
+      - expr: swirl_cloud_compliance_check_info{control="backup"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_info{control="backup",check="platform-archive",proves="tool"}'
+            value: 1
+          - labels: 'swirl_cloud_compliance_check_info{control="backup",check="volume-backups",proves="tool"}'
+            value: 1
+          - labels: 'swirl_cloud_compliance_check_info{control="backup",check="restore-verified",proves="control"}'
+            value: 1
   # A duty past its period proves nothing: the game day was done at 60 s but is due
   # every 120 s here, so business continuity is not attested at 5 minutes.
   - interval: 1m

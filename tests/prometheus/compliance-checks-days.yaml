@@ -1,0 +1,105 @@
+# promtool unit test: the automated checks whose control is turned off over days,
+# evaluated hourly; compliance-checks.yaml has the rest.
+# Every automated check passes while its control works and fails once the control
+# is turned off, through the same alerts and rules the installation runs (TODO §65).
+# Run by validate-manifests.py against each rendered profile's rules (it replaces
+# rule_files); tests/test-compliance-report.py requires a test here for every check.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+# Hourly steps exceed the five-minute lookback: the checks must read the alerts
+# of the same step, so their groups go first (promtool's order is otherwise random).
+group_eval_order:
+  - swirl-cloud.host-audit
+  - swirl-cloud.platform
+  - swirl-cloud.compliance-evidence
+tests:
+  # patch-management / security-updates-installed: Security updates wait from 24h and are never installed.
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_security_updates_pending{instance="cp-1"}'
+        values: '0x24 3x200'
+      - series: 'swirl_cloud_security_updates_pending_since_timestamp_seconds{instance="cp-1"}'
+        values: '0x24 86400x200'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="security-updates-installed"}
+        eval_time: 48h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="security-updates-installed",control="patch-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="security-updates-installed"}
+        eval_time: 216h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="security-updates-installed",control="patch-management"}'
+            value: 0
+  # patch-management / reboot-pending: A reboot is required from 24h and never done.
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_reboot_required{instance="cp-1"}'
+        values: '0x24 1x200'
+      - series: 'swirl_cloud_reboot_required_since_timestamp_seconds{instance="cp-1"}'
+        values: '0x24 86400x200'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="reboot-pending"}
+        eval_time: 48h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="reboot-pending",control="patch-management"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="reboot-pending"}
+        eval_time: 216h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="reboot-pending",control="patch-management"}'
+            value: 0
+  # backup / platform-archive: The nightly archive last succeeds at 24h; its timer is then disabled.
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="swirl-cloud-k3s-backup.service",instance="cp-1"}'
+        values: '0x24 86400x72'
+      - series: 'swirl_cloud_systemd_unit_last_run_success{unit="swirl-cloud-k3s-backup.service",instance="cp-1"}'
+        values: '1x96'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="platform-archive"}
+        eval_time: 48h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="platform-archive",control="backup"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="platform-archive"}
+        eval_time: 72h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="platform-archive",control="backup"}'
+            value: 0
+  # backup / volume-backups: The volume's last backup is at 1h; its recurring job is then removed.
+  - interval: 1h
+    input_series:
+      - series: 'longhorn_volume_last_backup_at{pvc_namespace="apps",pvc="data",volume="pvc-1"}'
+        values: '3600x72'
+      - series: 'longhorn_backup_target_backup_volume_count{instance="longhorn"}'
+        values: '1x72'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="volume-backups"}
+        eval_time: 12h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="volume-backups",control="backup"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="volume-backups"}
+        eval_time: 48h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="volume-backups",control="backup"}'
+            value: 0
+  # backup / restore-verified: The read-back last succeeds at 1h and never runs again.
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="swirl-cloud-k3s-backup-verify.service",instance="cp-1"}'
+        values: '3600x240'
+      - series: 'swirl_cloud_systemd_unit_last_run_success{unit="swirl-cloud-k3s-backup-verify.service",instance="cp-1"}'
+        values: '1x240'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="restore-verified"}
+        eval_time: 48h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="restore-verified",control="backup"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="restore-verified"}
+        eval_time: 216h
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="restore-verified",control="backup"}'
+            value: 0

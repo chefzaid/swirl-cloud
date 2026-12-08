@@ -1,6 +1,8 @@
 {{- /*
 Prometheus recording rules generated from files/compliance-controls.yaml.
 swirl_cloud_compliance_check_status: 2 passing, 1 no evidence, 0 failing.
+swirl_cloud_compliance_check_info{proves}: "tool" when the check shows only that a tool
+runs (proves: tool in the catalog), else "control".
 swirl_cloud_compliance_attestation_status, for each control without checks: 2 while
 every duty it names (config/control-calendar.yaml) was done within its period
 (swirl_cloud_duty_* from the control planes), else 1, not proven.
@@ -18,6 +20,11 @@ The aggregations and the drift alert are static rules in files/prometheus/rules.
 {{- $automated = "true" -}}
 {{- $expr := printf "(count(%s) > 0) * 0\nor (count(%s) > 0) * 0 + 2\nor vector(1)" $check.failing $check.present -}}
 {{- $rules = append $rules (dict "record" "swirl_cloud_compliance_check_status" "expr" $expr "labels" (dict "control" $control.id "check" $check.id)) -}}
+{{- $proves := $check.proves | default "control" -}}
+{{- if not (has $proves (list "control" "tool")) -}}
+{{- fail (printf "compliance check %s: proves must be control or tool" $check.id) -}}
+{{- end -}}
+{{- $rules = append $rules (dict "record" "swirl_cloud_compliance_check_info" "expr" "vector(1)" "labels" (dict "control" $control.id "check" $check.id "proves" $proves)) -}}
 {{- end -}}
 {{- $rules = append $rules (dict "record" "swirl_cloud_compliance_control_info" "expr" "vector(1)" "labels" (dict "control" $control.id "title" $control.title "automated" $automated)) -}}
 {{- if eq $automated "false" -}}

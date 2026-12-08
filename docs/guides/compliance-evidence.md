@@ -22,6 +22,14 @@ queries:
 | `present` | Must return data: proves the evidence source exists and reports. |
 | `failing` | Returns data only while the control is not met. Existing alerts are reused (`ALERTS{alertname=...}`), so thresholds live in one place. |
 
+A check marked `proves: tool` shows only that a tool runs or a job completed (a
+copy made, a scanner running), not that the control's objective is met (a restore
+read back, the scanner's findings). It still counts, but the dashboard and the
+report label it, so an auditor sees which passes are weak evidence. Every check has
+a test in `tests/prometheus/compliance-checks*.yaml` that turns it red once its
+control is turned off (a replica gone, a policy deleted, a timer stopped), through
+the same alerts the installation runs; CI refuses a check without one.
+
 A check **passes** when evidence is present and nothing fails, **fails** when
 anything fails, and otherwise has **no evidence**. A control takes its worst
 check; controls without checks are **manual**. A manual control may name its
@@ -34,6 +42,7 @@ the catalog into recording rules on every sync, evaluated every 15 seconds:
 | Series | Value |
 | --- | --- |
 | `swirl_cloud_compliance_check_status{control,check}` | 2 passing, 1 no evidence, 0 failing |
+| `swirl_cloud_compliance_check_info{control,check,proves}` | `tool` for a check that shows only that a tool runs, else `control` |
 | `swirl_cloud_compliance_control_status{control}` | worst check of the control |
 | `swirl_cloud_compliance_framework_control_status{framework,control}` | control status per mapped framework |
 | `swirl_cloud_compliance_framework_passing_ratio{framework}` | share of automated controls passing |
@@ -46,7 +55,8 @@ the catalog into recording rules on every sync, evaluated every 15 seconds:
 
 Grafana's **Compliance Evidence** dashboard (Applications folder) shows the
 passing share and requirement coverage per framework, every control and check
-needing attention, and the controls proven only by documents.
+needing attention (with what each check proves), the controls proven only by
+documents, and the passing checks that prove only that a tool runs.
 
 `ComplianceControlRegressed` fires when a control has been worse than its
 six-hour median for 30 minutes, for example a firewall turned off, a backup that
@@ -364,10 +374,14 @@ does not match the manifest.
 
 1. Add or edit a control in the catalog. Prefer an existing alert as the
    `failing` query; otherwise write a query that returns series only while the
-   control is not met.
-2. Run `./scripts/validate-repository.sh`; it renders the generated rules with
-   the chart.
-3. After the sync, run `./install.sh --compliance` and check the control on the
+   control is not met. Mark the check `proves: tool` if it shows only that a tool
+   runs.
+2. Add a test to `tests/prometheus/compliance-checks.yaml` (or `-days` for
+   controls turned off over days) in which the check passes, then fails once the
+   control is turned off.
+3. Run `./scripts/validate-repository.sh`; it renders the generated rules with
+   the chart and runs those tests.
+4. After the sync, run `./install.sh --compliance` and check the control on the
    dashboard.
 
 Record an accepted exception (for example a benchmark check that does not apply)

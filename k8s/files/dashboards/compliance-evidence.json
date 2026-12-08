@@ -411,7 +411,7 @@
       "id": 4,
       "type": "table",
       "title": "Checks needing attention",
-      "description": "Checks that are failing or have no evidence. The catalog describes each check and its queries.",
+      "description": "Checks that are failing or have no evidence; Proves says whether the check measures the control or only that a tool runs. The catalog describes each check and its queries.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -429,7 +429,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "swirl_cloud_compliance_check_status < 2",
+          "expr": "(swirl_cloud_compliance_check_status < 2)\n* on (control, check) group_left (proves) swirl_cloud_compliance_check_info",
           "format": "table",
           "instant": true,
           "range": false
@@ -506,10 +506,12 @@
             "indexByName": {
               "control": 0,
               "check": 1,
-              "Value": 2
+              "proves": 2,
+              "Value": 3
             },
             "renameByName": {
-              "Value": "Status"
+              "Value": "Status",
+              "proves": "Proves"
             }
           }
         }
@@ -687,6 +689,115 @@
       ]
     },
     {
+      "id": 10,
+      "type": "table",
+      "title": "Passing, but proving only that a tool runs",
+      "description": "Passing checks that show a tool runs or a job completed, not that the control's objective is met (proves: tool in the catalog). Count them as weak evidence until a check measures the control.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(swirl_cloud_compliance_check_status == 2)\n* on (control, check) group_left swirl_cloud_compliance_check_info{proves=\"tool\"}",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failing",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "No evidence",
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "2": {
+                        "text": "Passing",
+                        "color": "green",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "proves": true
+            },
+            "indexByName": {
+              "control": 0,
+              "check": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "Value": "Status"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 7,
       "type": "timeseries",
       "title": "Control status over time",
@@ -698,7 +809,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 42
       },
       "targets": [
         {
@@ -787,7 +898,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 50
       },
       "targets": [
         {

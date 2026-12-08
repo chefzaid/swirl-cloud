@@ -2,9 +2,11 @@
 """Guards for the compliance report: a control passes only with evidence and no
 failing series, fails on any failing series, has no evidence when a query fails
 or finds nothing, a manual control is attested only while every duty it names is
-done, and every PromQL expression of the control catalog parses."""
+done, every PromQL expression of the control catalog parses, and every automated
+check has a promtool test that turns it red when its control is turned off."""
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -148,6 +150,56 @@ class ComplianceReport(unittest.TestCase):
             path.write_text(yaml.safe_dump({"groups": [{"name": "catalog", "rules": rules}]}))
             result = subprocess.run(["promtool", "check", "rules", str(path)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_check_proving_only_that_a_tool_runs_is_labelled_so(self):
+        self.assertTrue({check.get("proves", "control") for control in CATALOG["controls"]
+                         for check in control.get("checks", [])} <= {"control", "tool"})
+        catalog = {"frameworks": {"nis2": "NIS2"}, "controls": [
+            {"id": "backup", "title": "Backup", "objective": "", "frameworks": {"nis2": ["21"]},
+             "checks": [{"id": "copied", "proves": "tool", "description": "A copy was made.", "present": "copy", "failing": "none"},
+                        {"id": "restored", "description": "A restore was read back.", "present": "restore", "failing": "none"}]}]}
+        results = compliance.evaluate(catalog, FakePrometheus({"copy": [series()], "restore": [series()]}))
+        self.assertEqual([check["proves"] for check in results[0]["checks"]], ["tool", "control"])
+        self.assertEqual([check["id"] for check in compliance.tool_only(results)], ["copied"])
+        summary = compliance.framework_summary(catalog, results)
+        generated = __import__("datetime").datetime(2026, 12, 8)
+        text = compliance.render_text(results, summary, generated)
+        self.assertIn("copied passing, proves only that the tool runs: A copy was made.", text)
+        self.assertNotIn("restored passing", text)
+        self.assertIn("1 passing checks prove only that a tool runs.", text)
+        markdown = compliance.render_markdown(results, summary, generated, {})
+        self.assertIn("- **PASS** `copied` *(tool only)*: A copy was made.", markdown)
+        self.assertIn("- **PASS** `restored`: A restore was read back.", markdown)
+
+    def test_every_check_turns_red_when_its_control_is_turned_off(self):
+        """tests/prometheus/compliance-checks*.yaml: for every automated check, one test
+        in which it passes (2) and then, its control turned off, fails (0)."""
+        proven = set()
+        for path in sorted((ROOT / "tests/prometheus").glob("compliance-checks*.yaml")):
+            for test in yaml.safe_load(path.read_text())["tests"]:
+                states = {}
+                for case in test["promql_expr_test"]:
+                    for sample in case["exp_samples"]:
+                        found = re.fullmatch(r'swirl_cloud_compliance_check_status\{check="([^"]+)",control="([^"]+)"\}',
+                                             sample["labels"])
+                        if found:
+                            states.setdefault(found.groups(), []).append((compliance_duration(case["eval_time"]), sample["value"]))
+                for key, seen in states.items():
+                    seen.sort()
+                    if [value for _, value in seen] == [2, 0]:
+                        proven.add(key)
+        checks = {(check["id"], control["id"]) for control in CATALOG["controls"] for check in control.get("checks", [])}
+        self.assertTrue(checks)
+        self.assertEqual(set(), checks - proven, "checks with no test that passes, then fails once the control is off")
+        self.assertEqual(set(), proven - checks, "tests for checks the catalog no longer has")
+
+
+def compliance_duration(text):
+    """A promtool duration such as 1h30m, in seconds."""
+    units = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    parts = re.findall(r"(\d+)([dhms])", text)
+    assert parts and "".join(n + u for n, u in parts) == text, text
+    return sum(int(number) * units[unit] for number, unit in parts)
 
 
 if __name__ == "__main__":
