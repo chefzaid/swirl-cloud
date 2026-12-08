@@ -374,7 +374,13 @@ def vulnerability_exceptions():
         seen.add(key)
 
 
-def prometheus_config(runtime, stage):
+# The per-check compliance tests (tests/prometheus/compliance-checks*.yaml) drive the
+# catalog's checks, whose rules no profile changes, through days of evaluation: they
+# run in the smallest and the fullest profile only, every other rule test in all.
+COMPLIANCE_CHECK_PROFILES = {"upstream-single-infra", "upstream-ha-corp-active-fencing-shared-data"}
+
+
+def prometheus_config(runtime, stage, label=None):
     """The rendered Prometheus configuration and rules pass promtool and the rule unit tests in tests/prometheus."""
     config = runtime[("v1", "ConfigMap", "infra", "prometheus-config")]["data"]
     for name, content in config.items():
@@ -387,6 +393,8 @@ def prometheus_config(runtime, stage):
                 if rule.get("record") == "swirl_cloud:vulnerability_exception"]
     require(len(recorded) == len(exceptions), "rendered rules miss vulnerability exceptions")
     for path in sorted((ROOT / "tests/prometheus").glob("*.yaml")):
+        if path.name.startswith("compliance-checks") and label is not None and label not in COMPLIANCE_CHECK_PROFILES:
+            continue
         test = yaml.safe_load(path.read_text())
         test["rule_files"] = [str(stage / PROMETHEUS_RULES)]
         (stage / path.name).write_text(yaml.safe_dump(test, sort_keys=False))

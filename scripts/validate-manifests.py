@@ -271,7 +271,7 @@ def render_profile(output, env, ha, apps, phase, shared_data):
     runtime = index(documents(rendered))
     resource_wiring(list(runtime.values()))
     lifecycle_policies(rendered, label)
-    prometheus_config(runtime, stage)
+    prometheus_config(runtime, stage, label)
     soc_forwarding(runtime, label, soc_host)
     events_collector(runtime, label)
     workload_priority(list(runtime.values()))

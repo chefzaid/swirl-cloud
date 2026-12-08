@@ -194,6 +194,21 @@ class ComplianceReport(unittest.TestCase):
         self.assertEqual(set(), proven - checks, "tests for checks the catalog no longer has")
 
 
+class PerCheckTestsRun(unittest.TestCase):
+    def test_the_profiles_that_run_them_exist(self):
+        """validate-manifests.py runs the per-check tests only in these profiles: a renamed
+        profile must not leave them running nowhere."""
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        spec = importlib.util.spec_from_file_location("validate_manifests", ROOT / "scripts/validate-manifests.py")
+        manifests = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manifests)
+        import manifest_checks
+        labels = {manifests.profile_label(*profile) for profile in manifests.PROFILES}
+        self.assertTrue(manifest_checks.COMPLIANCE_CHECK_PROFILES)
+        self.assertEqual(set(), manifest_checks.COMPLIANCE_CHECK_PROFILES - labels)
+
+
 def compliance_duration(text):
     """A promtool duration such as 1h30m, in seconds."""
     units = {"d": 86400, "h": 3600, "m": 60, "s": 1}
