@@ -43,6 +43,10 @@ check_password 'NoSpecial1234x' admin "lowercase, uppercase, numeric, and specia
 check_password $'Tab\tInside1!xx' admin "control characters"
 check_password 'Admin.User-1x' 'admin.user-1X' "cannot equal the login"
 check_password 'Password2026!' admin "too predictable"
+# The organization's own name, from its slug: refused here, accepted elsewhere.
+ORGANIZATION_SLUG=acme check_password 'Acmecloud2026!' admin "too predictable"
+ORGANIZATION_SLUG=other sso_admin_validate_password 'Acmecloud2026!' admin || \
+    fail "Another organization's name is refused: $SSO_ADMIN_VALIDATION_ERROR"
 check_password 'Bienvenue@2025' admin "too predictable"
 check_password 'Azerty123456!' admin "too predictable"
 

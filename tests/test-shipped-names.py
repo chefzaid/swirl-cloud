@@ -32,8 +32,6 @@ KNOWN = {
     "k8s/files/keycloak-theme/swirl.css": BRANDING,
     "k8s/files/keycloak-theme/theme.properties": BRANDING,
     "k8s/platform/keycloak.yaml": BRANDING,
-    "k8s/files/password-blacklist.txt": "the organization's name in the password blacklist, a default of the branding",
-    "scripts/generate-password-blacklist.py": "the organization's name in the password blacklist, a default of the branding",
 }
 
 

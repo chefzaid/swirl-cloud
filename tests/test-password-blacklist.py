@@ -3,7 +3,8 @@
 committed list matches its generator, fits a ConfigMap, holds only lowercase
 entries the realm policy would otherwise accept (Keycloak compares case-
 insensitively), lists the usual "Word2026!" choices in English and French and
-no strong password, is mounted where Keycloak's blacklist policy reads it,
+no strong password, names the organization only by the placeholder rendering
+replaces with its slug, is mounted where Keycloak's blacklist policy reads it,
 restarts Keycloak when it changes, and is named in both realms' policies."""
 import importlib.util
 from pathlib import Path
@@ -35,15 +36,30 @@ class List(unittest.TestCase):
         entries = LIST.read_text().splitlines()
         self.assertGreater(len(entries), 10_000)
         self.assertEqual(sorted(set(entries)), entries)
-        self.assertEqual([], [e for e in entries if e != e.lower() or not blacklist.acceptable(e)][:5])
+        named = [e.replace("__ORGANIZATION_SLUG__", "acme") for e in entries]
+        self.assertEqual([], [e for e in named if e != e.lower()][:5])
+        self.assertEqual([], [e for e in entries if not blacklist.acceptable(e)][:5])
 
     def test_the_usual_choices_are_listed_and_strong_ones_are_not(self):
         entries = set(LIST.read_text().splitlines())
         for predictable in ("Password2026!", "Welcome2025!", "Bienvenue@2025", "Motdepasse123!", "Azerty123456!",
-                            "Septembre2024!", "Swirlcloud2026!", "Changeme2026#", "Football1234!"):
+                            "Septembre2024!", "Changeme2026#", "Football1234!"):
             self.assertIn(predictable.lower(), entries, predictable)
         for strong in ("Str0ng!Passw0rd", "correct-horse-battery-staple-7", "Tq9#vLm2!xRw"):
             self.assertNotIn(strong.lower(), entries, strong)
+        self.assertIn("__ORGANIZATION_SLUG__cloud2026!", entries)
+        self.assertEqual([], [e for e in entries if re.search("swirl", e)], "an organization's own name is listed")
+
+    def test_rendering_puts_in_the_organizations_slug(self):
+        render = subprocess.run(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--set",
+                                 "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL="
+                                 "https://example.com/repo.git,cloudflareAccessTeamName=example,organizationSlug=acme"],
+                                capture_output=True, text=True, check=True).stdout
+        config = next(d for d in yaml.safe_load_all(render)
+                      if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "keycloak-password-blacklist")
+        rendered = set(config["data"]["predictable-passwords.txt"].splitlines())
+        self.assertIn("acmecloud2026!", rendered)
+        self.assertFalse([e for e in rendered if "__" in e], "a placeholder is left in the rendered list")
 
 
 class Wiring(unittest.TestCase):

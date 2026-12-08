@@ -59,7 +59,10 @@ sso_admin_validate_password() {
         return 1
     fi
     # Keycloak would refuse it when creating the account, mid-installation.
-    if [[ -r "$SSO_ADMIN_PASSWORD_BLACKLIST" ]] && grep -Fxq -- "${password,,}" "$SSO_ADMIN_PASSWORD_BLACKLIST"; then
+    # The list names the organization by placeholder; rendering puts in its slug.
+    local organization="${ORGANIZATION_SLUG:-}"
+    if [[ -r "$SSO_ADMIN_PASSWORD_BLACKLIST" ]] && grep -Fxq -- "${password,,}" \
+        <(sed "s/__ORGANIZATION_SLUG__/${organization,,}/g" "$SSO_ADMIN_PASSWORD_BLACKLIST"); then
         SSO_ADMIN_VALIDATION_ERROR="The administrator password is too predictable (a word, a year or count, and a symbol); choose another."
         return 1
     fi

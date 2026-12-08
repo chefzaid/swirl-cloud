@@ -37,8 +37,12 @@ monday tuesday wednesday thursday friday saturday sunday
 lundi mardi mercredi jeudi vendredi samedi dimanche
 company entreprise societe office bureau team equipe service support helpdesk
 paris lyon marseille toulouse nice nantes bordeaux lille strasbourg france
-swirl swirlit swirlcloud cloud platform plateforme
+cloud platform plateforme
 """.split()
+# The installation's own name: a placeholder that rendering replaces with its
+# organization slug (Helm and scripts/render-identity.py), so each installation
+# refuses its own name and no other's. Its entries are kept whatever their length.
+ORGANIZATION = ["__ORGANIZATION_SLUG__", "__ORGANIZATION_SLUG__cloud"]
 # Counts and dates people append to reach the length and the digit.
 # Kept under a ConfigMap's 1 MiB with the most common choices only.
 YEARS = [str(year) for year in range(1995, 2031)] + [f"{year % 100:02d}" for year in range(2018, 2031)]
@@ -50,7 +54,7 @@ MAX_BYTES = 900_000
 def entries():
     numbers = YEARS + SEQUENCES
     found = set()
-    for word, number, symbol in product(WORDS, numbers, SYMBOLS):
+    for word, number, symbol in product(WORDS + ORGANIZATION, numbers, SYMBOLS):
         found.update((word + number + symbol, word + symbol + number))
     # Keyboard walks and repeats that pass the policy with a capital.
     for walk in ("qwerty", "azerty", "qwertyuiop", "azertyuiop", "asdfgh", "zxcvbn", "1qaz2wsx", "1q2w3e4r", "a1b2c3d4"):
@@ -61,6 +65,8 @@ def entries():
 
 def acceptable(entry):
     """Would the realm's policy let it through (case aside)? Only those are worth listing."""
+    if entry.startswith("__ORGANIZATION_SLUG__"):
+        return True
     return (len(entry) >= MIN_LENGTH and any(c.isdigit() for c in entry) and any(c.isalpha() for c in entry)
             and any(not c.isalnum() for c in entry))
 
