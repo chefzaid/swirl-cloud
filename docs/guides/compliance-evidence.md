@@ -84,6 +84,7 @@ with mode `0600`:
 | --- | --- |
 | `report.md`, `report.json` | Status per framework, requirement and control, with failing series and manual evidence checklists. |
 | `controls.yaml` | The catalog used for the report. |
+| `oscal/catalog.json`, `oscal/assessment-results.json` | The same catalog and results in [OSCAL](https://pages.nist.gov/OSCAL/) 1.2.3, NIST's open format that compliance and audit tools import: each control with its objective, checks, manual evidence, duties and framework requirements; one finding per control (satisfied or not) and one observation per check and duty. Both validate against NIST's published schemas (`tests/test-oscal.py`). |
 | `history.json` | Control status over the last 24 hours (`--history-hours`), limited by Prometheus retention. |
 | `context/verification.json` | The platform verification report (`./install.sh --status`). |
 | `context/trivy-compliance.json` | CIS Kubernetes, NSA and Pod Security Standards results with the failing check IDs. |

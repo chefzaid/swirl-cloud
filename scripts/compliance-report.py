@@ -284,6 +284,15 @@ def duty_records(now, duties=None):
     return {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "duties": rows}
 
 
+def oscal_files(catalog_text, results, generated, platform):
+    """oscal/catalog.json and oscal/assessment-results.json (scripts/lib/oscal.py)."""
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+    import oscal
+    version = platform.get("revision", "unknown")
+    return {"oscal/catalog.json": json.dumps(oscal.catalog(yaml.safe_load(catalog_text), generated, version), indent=2),
+            "oscal/assessment-results.json": json.dumps(oscal.assessment_results(results, generated, version, platform), indent=2)}
+
+
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
                isms_documents=None, change_log_since=None):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
@@ -294,6 +303,8 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         "report.md": render_markdown(results, summary, generated, platform),
         "controls.yaml": catalog_text,
         "history.json": json.dumps(history, indent=2),
+        # The same catalog and results in OSCAL, for compliance tools to import.
+        **oscal_files(catalog_text, results, generated, platform),
         "context/verification.json": command_output(sys.executable, str(ROOT / "scripts/verify-platform.py"), "--json",
                                                     "--skip-endpoints"),
         "context/trivy-compliance.json": json.dumps(trivy_compliance(), indent=2),
