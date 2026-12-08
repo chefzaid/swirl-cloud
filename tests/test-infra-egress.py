@@ -6,6 +6,7 @@ token, the Kubernetes API's port; nothing else. A URL added to the job without i
 rule fails here before the job fails in production."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example"
 # Workloads whose outbound traffic is limited, by their pods' app label.
 LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
-           "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry"}
+           "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
+           "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller"}
+# Services of releases outside this chart: their pods' labels and the port clients call.
+RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
@@ -52,20 +56,30 @@ def workloads(docs):
     return [d for kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob") for d in infra(docs, kind)]
 
 
+def addresses(container):
+    """Addresses a container is told to call: *_URL, *_ADDR and *_URI settings (links in
+    alerts excluded) and --option=URL or --option=host:port arguments."""
+    for variable in container.get("env", []):
+        if variable["name"].endswith(("_URL", "_ADDR", "_URI")) and "RUNBOOK" not in variable["name"] and "value" in variable:
+            yield variable["value"]
+    for argument in container.get("args", []) + container.get("command", []):
+        value = argument.partition("=")[2]
+        if re.match(r"^[a-z][a-z0-9+.-]*://", value) or re.fullmatch(r"[a-z0-9.-]+:\d+", value):
+            yield value
+
+
 def destinations(template, zone="internal.example.com"):
-    """The infra Service names a pod's *_URL settings call (links in alerts excluded)."""
+    """The infra Service names a pod is told to call."""
     names = set()
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
-        for variable in container.get("env", []):
-            if not variable["name"].endswith("_URL") or "RUNBOOK" in variable["name"] or "value" not in variable:
-                continue
-            host = urlparse(variable["value"]).hostname or ""
+        for address in addresses(container):
+            host = urlparse(address if "://" in address else "tcp://" + address).hostname or ""
             if host.endswith("." + zone):
                 names.add(host[:-len(zone) - 1])
             elif "." not in host:
                 names.add(host)
             else:
-                raise AssertionError(f"{variable['name']} calls {host}, outside the cluster")
+                raise AssertionError(f"{address} is outside the cluster")
     return names
 
 
@@ -107,6 +121,10 @@ class InfraEgress(unittest.TestCase):
                     allowed |= {(labels, port["port"]) for port in rule["ports"]}
                 needed = set()
                 for name in destinations(template):
+                    if name in RELEASED:
+                        selector, port = RELEASED[name]
+                        needed.add((tuple(sorted(selector.items())), port))
+                        continue
                     service = services.get(name)
                     self.assertIsNotNone(service, f"{profile}: {app} calls {name}, which is no infra Service")
                     for port in service["spec"]["ports"]:
