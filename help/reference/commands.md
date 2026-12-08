@@ -56,6 +56,7 @@ The single entry point. Without options it opens the setup hub, a terminal menu 
 | Option | What it does |
 | --- | --- |
 | `--restore --only database NAME [--list] [--from TIME] [--in-place]` | One PostgreSQL database from a six-hourly dump, beside the live one (`NAME_restored_<time>`) or, after you type its name, in its place; the live one is kept as `NAME_before_<time>`. Asks for sudo |
+| `--restore --only volume NAMESPACE/CLAIM [--list] [--from TIME]` | One Longhorn volume from its backup, as a new claim `CLAIM-restored-<time>` beside the live one; the backup is kept |
 | `--checkpoint create\|list\|show\|delete` | Volume snapshots and deployed revisions before a risky change. `create` takes `--label`, `--hours` (default 72, at most 336), `--namespace` (repeatable) and `--dump-dir` (also a PostgreSQL dump) |
 | `--notice add\|list\|remove` | Maintenance and incident notices, by email and (once turned on) on the portal. `add` takes `--service`, `--from`, `--until`, `--en`, `--fr`, `--email` and `--maintenance` |
 | `--change-log [--since DATE]` | Changes to the platform and production, with approvers |

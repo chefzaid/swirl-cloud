@@ -105,6 +105,17 @@ If you took a [checkpoint](../reference/commands.md#change-safely) before the ch
 
 ### Restore a volume from its backup
 
+To get files back, or to check a backup, restore it beside the live volume; nothing of the live one changes:
+
+```bash
+./install.sh --restore --only volume apps/shop-data --list                # the backups, newest first
+./install.sh --restore --only volume apps/shop-data --from 20261207T05    # as apps/shop-data-restored-<time>
+```
+
+The command waits until the data is back (seconds for a small volume) and names the new claim. Mount it in a pod to compare or copy from, then delete the claim, which frees its space; the backup itself is never touched.
+
+To put a damaged volume back in place:
+
 1. If the volume is faulted, delete nothing yet: try to salvage a replica in the Longhorn UI (`https://longhorn.example.com`). When sign-in is down, open the UI through a port forward instead: `kubectl -n longhorn-system port-forward svc/longhorn-frontend 8080:80`, then `http://localhost:8080`.
 2. Turn off Argo CD's automatic sync for the application and scale the workload that uses the claim to zero.
 3. Delete the damaged Longhorn volume (never its claim), then in **Backup**, choose the volume and **Restore Latest Backup** with **Use Previous Name**, so its PersistentVolume binds again.
