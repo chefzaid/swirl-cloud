@@ -229,7 +229,7 @@ pgrep -f "ssh-agent -s -a $STATE/tmp" >/dev/null && fail 'The seal ssh-agent out
 # With an outside time-stamping authority (a local one over HTTP here), the setup
 # keeps it, and the seal and the pack each carry a token that verifies.
 python3 "$ROOT/tests/tsa_fixture.py" "$STATE/tsa" "$STATE/tsa.port" & tsa_pid=$!
-trap 'kill "$tsa_pid" 2>/dev/null; rm -rf "$STATE"' EXIT
+trap 'kill "$tsa_pid" 2>/dev/null || :; rm -rf "$STATE"' EXIT
 for _ in $(seq 100); do [[ -s "$STATE/tsa.port" ]] && break; sleep 0.1; done
 [[ -s "$STATE/tsa.port" ]] || fail 'The local TSA did not start'
 if configure --tsa-url "http://127.0.0.1:$(< "$STATE/tsa.port")/tsa" > /dev/null 2>&1; then fail '--tsa-url without --tsa-ca is accepted'; fi
