@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: reconcile-platform-release.sh SERVICE [--namespace NAME]
 
-Services: longhorn, vault, external-secrets, argocd, wait-vault-stack
+Services: longhorn, vault, external-secrets, argocd, cert-manager, wait-vault-stack
 
 Uses the shared platform.env versions/timeouts and their existing environment
 overrides. Longhorn requires LONGHORN_REPLICA_COUNT from the topology policy.
@@ -19,6 +19,8 @@ VAULT_VALUES_FILE and ARGOCD_VALUES_FILE select rendered chart values.
 HIGH_AVAILABILITY_ENABLED selects the existing Vault migration helper and the
 External Secrets/Argo CD HA values. Vault readiness stays separate from install:
 call wait-vault-stack after applying Vault resources and before bootstrapping it.
+cert-manager (TLS_SOURCE=acme, ADR 0042) installs into its own namespace,
+cert-manager, with the platform's default-deny ingress.
 EOF
 }
 error() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
@@ -26,11 +28,12 @@ error() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 SERVICE="${1:-}"
 case "$SERVICE" in
     -h|--help) usage; exit 0 ;;
-    longhorn|vault|external-secrets|argocd|wait-vault-stack) shift ;;
+    longhorn|vault|external-secrets|argocd|cert-manager|wait-vault-stack) shift ;;
     *) usage >&2; exit 1 ;;
 esac
 NAMESPACE=infra
 [[ "$SERVICE" != longhorn ]] || NAMESPACE=longhorn-system
+[[ "$SERVICE" != cert-manager ]] || NAMESPACE=cert-manager
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --namespace) shift; [[ $# -gt 0 ]] || error "Missing namespace"; NAMESPACE="$1" ;;
@@ -73,6 +76,11 @@ case "$SERVICE" in
         repository_url=https://charts.external-secrets.io
         values=(--values "$REPO_ROOT/config/external-secrets-values.yaml")
         [[ "$HIGH_AVAILABILITY_ENABLED" != true ]] || values+=(--values "$REPO_ROOT/config/external-secrets-ha-values.yaml")
+        ;;
+    cert-manager)
+        repository=jetstack
+        repository_url=https://charts.jetstack.io
+        values=(--values "$REPO_ROOT/config/cert-manager-values.yaml")
         ;;
     argocd)
         ARGOCD_VALUES_FILE="${ARGOCD_VALUES_FILE:-$REPO_ROOT/config/argocd-values.yaml}"
@@ -170,6 +178,53 @@ EOF
             --namespace "$NAMESPACE" --version "${EXTERNAL_SECRETS_CHART_VERSION:-$DEFAULT_EXTERNAL_SECRETS_CHART_VERSION}" \
             "${values[@]}" --set installCRDs=true \
             "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" --timeout "${EXTERNAL_SECRETS_HELM_TIMEOUT:-$DEFAULT_EXTERNAL_SECRETS_HELM_TIMEOUT}"
+        ;;
+    cert-manager)
+        # Its own namespace, closed to other namespaces like the platform's: the
+        # API server's webhook calls come from the node, which is always admitted.
+        kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $NAMESPACE
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: $NAMESPACE
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus
+  namespace: $NAMESPACE
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: cert-manager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {port: 9402, protocol: TCP}
+EOF
+        helm upgrade --install cert-manager jetstack/cert-manager \
+            --namespace "$NAMESPACE" --version "${CERT_MANAGER_CHART_VERSION:-$DEFAULT_CERT_MANAGER_CHART_VERSION}" \
+            "${values[@]}" "${HELM_APPLY[@]}" "${HELM_WAIT[@]}" \
+            --timeout "${CERT_MANAGER_HELM_TIMEOUT:-$DEFAULT_CERT_MANAGER_HELM_TIMEOUT}"
         ;;
     argocd)
         helm upgrade --install argocd argo/argo-cd \

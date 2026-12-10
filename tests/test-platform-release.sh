@@ -59,6 +59,24 @@ line="$(install_line longhorn)"
 grep -q '^  numberOfReplicas: "2"' "$STATE/calls" || fail 'The encrypted class does not use the replica count'
 grep -q '^  encrypted: "true"' "$STATE/calls" || fail 'The encrypted class is not encrypted'
 
+# cert-manager (ADR 0042): its own closed namespace first, then the pinned chart,
+# its CRDs kept, every image pinned by digest.
+run cert-manager || fail 'cert-manager fails'
+line="$(install_line cert-manager)"
+[[ "$line" == *"jetstack/cert-manager --namespace cert-manager --version $DEFAULT_CERT_MANAGER_CHART_VERSION "* && \
+   "$line" == *"cert-manager-values.yaml"* && "$line" == *" --wait"* ]] || fail "Unexpected cert-manager install: $line"
+{ grep -q '^  name: default-deny-ingress$' "$STATE/calls" && grep -q '^    pod-security.kubernetes.io/enforce: restricted$' "$STATE/calls"; } ||
+    fail 'cert-manager is installed into an open namespace'
+[[ "$(grep -n '^kubectl apply' "$STATE/calls" | head -1 | cut -d: -f1)" -lt "$(grep -n '^helm upgrade' "$STATE/calls" | cut -d: -f1)" ]] ||
+    fail 'The namespace and its policy come after the release'
+python3 - "$ROOT/config/cert-manager-values.yaml" <<'PY' || fail 'cert-manager values: unpinned image or CRDs not kept'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+assert values["crds"] == {"enabled": True, "keep": True}
+for part in (values, values["webhook"], values["cainjector"], values["acmesolver"], values["startupapicheck"]):
+    assert part["image"]["digest"].startswith("sha256:") and len(part["image"]["digest"]) == 71, part
+PY
+
 run vault || fail 'Vault fails'
 line="$(install_line vault)"
 [[ "$line" == *"--version $DEFAULT_VAULT_CHART_VERSION "* && "$line" == *"injector.enabled=false"* && "$line" != *" --wait"* ]] || \
