@@ -88,6 +88,12 @@ controls:
       gdpr: [Art. 32(1)(b)]
       cis: [Kubernetes 3.2.1, Kubernetes 3.2.2]
     checks:
+      # The records themselves, not their shippers: the last sealed day holds API,
+      # Vault and identity events, in a chain whose run verified it.
+      - id: sealed-audit-records
+        description: The last sealed day (at most three days old, its chain verified) holds Kubernetes API, Vault and identity audit records.
+        present: swirl_cloud_audit_seal_day_documents
+        failing: (min by (instance) (swirl_cloud_audit_seal_day_documents{source=~"kubernetes|vault|identity"}) == 0) or (time() - max by (instance) (swirl_cloud_audit_seal_day_timestamp_seconds) > 3 * 86400) or (max by (instance) (swirl_cloud_audit_seal_last_run_exit_code) != 0)
       - id: kubernetes-api-audit
         proves: tool
         description: Every control plane ships Kubernetes API audit events (no hour without events).

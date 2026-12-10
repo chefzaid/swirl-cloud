@@ -219,6 +219,10 @@ seal_metric() { awk -v name="$1" '$1 == name {print $2}' "$METRICS/swirl_cloud_a
 seal_run > /dev/null || fail 'A nightly seal fails'
 sealed="$(find "$STATE/seals" -mindepth 1 -maxdepth 1 -type d -name '20*' | head -1)"
 [[ "$(recorded "$sealed/MANIFEST.json")" == file ]] || fail 'A verified seal is not recorded'
+# The audit-logging check reads what the last sealed day holds, per source.
+{ grep -q '^swirl_cloud_audit_seal_day_documents{source="identity"} 0$' "$METRICS/swirl_cloud_audit_seal_day.prom" &&
+  grep -q '^swirl_cloud_audit_seal_day_timestamp_seconds [0-9]' "$METRICS/swirl_cloud_audit_seal_day.prom"; } ||
+  fail "The sealed day's records are not exported: $(cat "$METRICS/swirl_cloud_audit_seal_day.prom" 2>&1)"
 [[ -s "$sealed/MANIFEST.json.sig" ]] || fail 'The seal is not signed'
 python3 "$ROOT/scripts/audit-seal.py" verify --output-dir "$STATE/seals" --allowed-signers "$EVIDENCE/allowed_signers" | grep -q 'intact and signed' || \
   fail 'The seal does not verify with allowed_signers'

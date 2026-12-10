@@ -257,6 +257,32 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="lynis-current",control="host-hardening"}'
             value: 0
+  # audit-logging / sealed-audit-records: the sealed day holds no identity records from 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_audit_seal_day_timestamp_seconds{instance="cp-1"}'
+        values: '0x20'
+      - series: 'swirl_cloud_audit_seal_last_run_exit_code{instance="cp-1"}'
+        values: '0x20'
+      - series: 'swirl_cloud_audit_seal_day_documents{source="kubernetes",instance="cp-1"}'
+        values: '200000x20'
+      - series: 'swirl_cloud_audit_seal_day_documents{source="vault",instance="cp-1"}'
+        values: '38000x20'
+      - series: 'swirl_cloud_audit_seal_day_documents{source="identity",instance="cp-1"}'
+        values: '3400x10 0x10'
+      - series: 'swirl_cloud_audit_seal_day_documents{source="security-findings",instance="cp-1"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="sealed-audit-records"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="sealed-audit-records",control="audit-logging"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="sealed-audit-records"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="sealed-audit-records",control="audit-logging"}'
+            value: 0
   # host-hardening / lynis-index: Hardening settings are undone at 11m.
   - interval: 1m
     input_series:

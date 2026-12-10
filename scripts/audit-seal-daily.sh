@@ -120,3 +120,27 @@ python3 "$SOURCE_DIR/scripts/audit-seal.py" verify --output-dir "$SEALS_DIR" --a
   || fail "the audit seal chain does not verify"
 # Only a chain that verifies is recorded as the platform's own.
 record_platform_tree "$SEALS_DIR"
+# What the last sealed day holds, per source, for the audit-logging compliance check:
+# the records themselves, not only that their shippers run.
+python3 - "$SEALS_DIR" "$METRICS_DIR/swirl_cloud_audit_seal_day.prom" <<'PY'
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+seals, target = Path(sys.argv[1]), Path(sys.argv[2])
+days = sorted(p for p in seals.iterdir() if p.is_dir() and len(p.name) == 10)
+if days:
+    manifest = json.loads((days[-1] / "MANIFEST.json").read_text())
+    day = datetime.strptime(manifest["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    rows = ["# HELP swirl_cloud_audit_seal_day_timestamp_seconds Start of the last sealed day.",
+            "# TYPE swirl_cloud_audit_seal_day_timestamp_seconds gauge",
+            f"swirl_cloud_audit_seal_day_timestamp_seconds {int(day.timestamp())}",
+            "# HELP swirl_cloud_audit_seal_day_documents Audit records of each source in the last sealed day.",
+            "# TYPE swirl_cloud_audit_seal_day_documents gauge"]
+    rows += [f'swirl_cloud_audit_seal_day_documents{{source="{name.split(".")[0]}"}} {int(entry["documents"])}'
+             for name, entry in sorted(manifest["files"].items())]
+    descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_audit_seal_day.", dir=target.parent)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write("\n".join(rows) + "\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, target)
+PY
