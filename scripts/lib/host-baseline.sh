@@ -623,19 +623,24 @@ EOF
   fi
   # The findings, not only the run: after each check, as root (the service runs as
   # _aide), the entries of /var/log/aide/aide.log become swirl_cloud_aide_entries,
-  # less the files of packages dpkg installed or upgraded since the previous check.
+  # less the files of packages dpkg installed or upgraded since the previous check
+  # and the files the platform's own scripts installed and recorded, while they
+  # still hold what was recorded (scripts/lib/platform-files.sh).
   # dailyaidecheck's own FILTERUPDATES counts a report it has truncated and says
   # nothing changed, so the filter is done here.
   write_root_file /usr/local/sbin/swirl-cloud-aide-metrics 0755 <<'EOF'
 #!/usr/bin/python3
 # Managed by scripts/configure-node-security.sh
 import datetime
+import hashlib
 import os
 import re
+import stat
 import subprocess
 import tempfile
 
 LOG = "/var/log/aide/aide.log"
+PLATFORM_FILES = "/var/lib/swirl-cloud/platform-files"
 DPKG_LOGS = ("/var/log/dpkg.log.1", "/var/log/dpkg.log")
 METRICS = "/var/lib/node_exporter/textfile_collector"
 STAMP = re.compile(r"^Start timestamp: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
@@ -689,12 +694,54 @@ def from_packages(path):
                                or path.startswith("/var/lib/dpkg/triggers/"))
 
 
-rows = ["# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed, outside package updates.",
+recorded = {fields[4]: fields[:4] for fields in (line.split("\t", 4) for line in read(PLATFORM_FILES)) if len(fields) == 5}
+
+
+def mode_and_owner(info):
+    return "%o:%d:%d" % (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def from_platform(path):
+    """A path the platform's scripts installed that still holds exactly what they
+    recorded (content, mode and owner; a link's target), or one they deleted."""
+    kind, value, owner = recorded.get(path, ("", "", ""))[:3]
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return kind == "removed"
+    except OSError:
+        return False
+    if kind == "link":
+        return stat.S_ISLNK(info.st_mode) and os.readlink(path) == value
+    if kind == "dir":
+        return stat.S_ISDIR(info.st_mode) and mode_and_owner(info) == owner
+    try:
+        return kind == "file" and stat.S_ISREG(info.st_mode) and mode_and_owner(info) == owner and digest(path) == value
+    except OSError:
+        return False
+
+
+kinds = {change: [("package" if from_packages(p) else "platform" if from_platform(p) else "finding") for p in paths]
+         for change, paths in entries.items()}
+rows = ["# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed, outside package updates "
+        "and the platform's own recorded installs.",
         "# TYPE swirl_cloud_aide_entries gauge"]
-rows += [f'swirl_cloud_aide_entries{{change="{change}"}} {sum(not from_packages(p) for p in paths)}' for change, paths in entries.items()]
+rows += [f'swirl_cloud_aide_entries{{change="{change}"}} {found.count("finding")}' for change, found in kinds.items()]
 rows += ["# HELP swirl_cloud_aide_package_entries Files of the last AIDE check that packages dpkg installed or upgraded changed.",
          "# TYPE swirl_cloud_aide_package_entries gauge"]
-rows += [f'swirl_cloud_aide_package_entries{{change="{change}"}} {sum(from_packages(p) for p in paths)}' for change, paths in entries.items()]
+rows += [f'swirl_cloud_aide_package_entries{{change="{change}"}} {found.count("package")}' for change, found in kinds.items()]
+rows += ["# HELP swirl_cloud_aide_platform_entries Files of the last AIDE check that the platform's scripts installed, "
+         "unchanged since (/var/lib/swirl-cloud/platform-files).",
+         "# TYPE swirl_cloud_aide_platform_entries gauge"]
+rows += [f'swirl_cloud_aide_platform_entries{{change="{change}"}} {found.count("platform")}' for change, found in kinds.items()]
 rows += ["# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE check started.",
          "# TYPE swirl_cloud_aide_report_timestamp_seconds gauge",
          "swirl_cloud_aide_report_timestamp_seconds %d" % datetime.datetime.strptime(until + " +0000", "%Y-%m-%d %H:%M:%S %z").timestamp()]

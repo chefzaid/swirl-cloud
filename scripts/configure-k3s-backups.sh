@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/volume-backup-gateway.sh
 source "$SCRIPT_DIR/lib/volume-backup-gateway.sh"
+# shellcheck source=lib/platform-files.sh
+source "$SCRIPT_DIR/lib/platform-files.sh"
 CONFIGURE_OFFSITE_BACKUPS="${CONFIGURE_OFFSITE_BACKUPS:-false}"
 # s3: object storage; restic stores archives and host files, Longhorn the volumes,
 # both encrypted (Longhorn through the volume backup gateway).
@@ -154,6 +156,12 @@ if sudo grep -Eqs '^(RESTIC_REPOSITORY|BACKUP_NFS_EXPORT)=.' /etc/swirl-cloud/ba
 else
   sudo systemctl disable --now swirl-cloud-k3s-backup-verify.timer >/dev/null
 fi
+# For AIDE's weekly report: what this setup installed is the platform's own.
+record_platform_files /etc/swirl-cloud /etc/swirl-cloud/backup.env /usr/local/lib/swirl-cloud \
+  /usr/local/sbin/swirl-cloud-{k3s-backup,postgres-dump,k3s-backup-verify,restore-database} \
+  /usr/local/lib/swirl-cloud/{postgres-access.sh,vault-access.sh,pg-dump-section.awk} \
+  /etc/systemd/system/swirl-cloud-{k3s-backup,postgres-dump,k3s-backup-verify}.{service,timer} \
+  /etc/systemd/system/timers.target.wants/swirl-cloud-{k3s-backup,postgres-dump,k3s-backup-verify}.timer
 if [[ "$RUN_BACKUP_NOW" == "true" ]] && ! sudo systemctl start swirl-cloud-k3s-backup.service; then
   # Exit 3 left an archive without some parts; the unit stays failed for the alerts.
   [[ "$(systemctl show -p ExecMainStatus --value swirl-cloud-k3s-backup.service)" == 3 ]] || exit 1

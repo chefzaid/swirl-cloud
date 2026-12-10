@@ -222,7 +222,13 @@ Kubernetes networking:
   `journalctl -t aide-report` and `/var/log/aide/aide.log`); after each check
   `swirl_cloud_aide_entries` counts the files it found added, removed and changed
   since the previous one, less those of packages dpkg installed or upgraded in
-  between (`swirl_cloud_aide_package_entries`). State that changes on its own
+  between (`swirl_cloud_aide_package_entries`) and those the platform's own
+  scripts installed (`swirl_cloud_aide_platform_entries`): each host script
+  records what it writes (content hash, mode and owner, a link's target, a
+  deletion) in the root-only `/var/lib/swirl-cloud/platform-files`
+  (`scripts/lib/platform-files.sh`), and a file counts as the platform's only
+  while it still matches that record, so an edited, re-permissioned or planted
+  file stays a finding. No path is excluded for it. State that changes on its own
   (iSCSI sessions, package lists and caches, timer stamps, kubectl's cache) is
   excluded. The integrity control fails while AIDE or rkhunter reports anything:
   read the week's report, and exclude a cause only once it is understood.

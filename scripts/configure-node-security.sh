@@ -105,6 +105,8 @@ err()  { echo -e "\033[0;31m[ERROR]\033[0m $*"; exit 1; }
 
 # shellcheck source=lib/node-access-policy.sh
 source "$SCRIPT_DIR/lib/node-access-policy.sh"
+# shellcheck source=lib/platform-files.sh
+source "$SCRIPT_DIR/lib/platform-files.sh"
 
 apt_update() {
   if [[ "$APT_UPDATED" != "true" ]]; then
@@ -142,7 +144,9 @@ backup_file_if_exists() {
 }
 
 # Leaves an identical file untouched so reruns do not change inodes and
-# timestamps, which AIDE and auditd would report.
+# timestamps, which AIDE and auditd would report, and records the file and its
+# folder so AIDE's weekly report counts them as the platform's own while they
+# hold what was written (scripts/lib/platform-files.sh).
 write_root_file() {
   local destination_path="$1"
   local mode="${2:-0644}"
@@ -161,6 +165,7 @@ write_root_file() {
     sudo install -D -o root -g root -m "$mode" "$tmp_file" "$destination_path"
   fi
   rm -f "$tmp_file"
+  record_platform_files "$(dirname "$destination_path")" "$destination_path"
 }
 
 # Applies an extended sed expression to a root-owned file only when the result
@@ -174,6 +179,7 @@ edit_root_file() {
     sudo cp "$tmp_file" "$path"
   fi
   rm -f "$tmp_file"
+  record_platform_files "$path"
 }
 
 ensure_service() {

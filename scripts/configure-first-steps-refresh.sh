@@ -35,11 +35,13 @@ UNIT_DIR="${SWIRL_UNIT_DIR:-/etc/systemd/system}"
 UNIT=swirl-cloud-first-steps
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
+# shellcheck source=scripts/lib/platform-files.sh
+source "$REPO_ROOT/scripts/lib/platform-files.sh"
 for command in systemctl python3 install; do
   command -v "$command" >/dev/null 2>&1 || fail "$command is required to schedule the first-steps refresh."
 done
 for file in scripts/verify-platform.py scripts/lib/console_i18n.py scripts/lib/longhorn_space.py \
-  "config/host/$UNIT.service" "config/host/$UNIT.timer"; do
+  scripts/lib/platform-files.sh "config/host/$UNIT.service" "config/host/$UNIT.timer"; do
   [[ -f "$REPO_ROOT/$file" ]] || fail "$REPO_ROOT/$file is missing."
 done
 
@@ -64,6 +66,9 @@ for unit in "$UNIT.service" "$UNIT.timer"; do
 done
 systemctl daemon-reload
 systemctl enable --now "$UNIT.timer" >/dev/null
+# For AIDE's weekly report: what this setup installed is the platform's own.
+record_platform_tree "$LIB_DIR/first-steps"
+record_platform_files "$LIB_DIR" "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$UNIT.timer" "$UNIT_DIR/timers.target.wants/$UNIT.timer"
 echo "The portal's first steps are refreshed daily (timer $UNIT.timer)."
 if [[ "$RUN_NOW" == true ]]; then
   systemctl start "$UNIT.service" || fail "the refresh failed; see: journalctl -u $UNIT.service"

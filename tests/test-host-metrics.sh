@@ -17,7 +17,7 @@ mkdir -p "$METRICS_DIR" "$STATE/scripts"
 # Capture what the baseline would install; move host paths under $STATE.
 write_root_file() {
     [[ "$1" == /usr/local/sbin/* ]] || { cat >/dev/null; return 0; }
-    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g" \
+    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g; s#/var/lib/swirl-cloud/platform-files#$STATE/platform-files#g" \
         > "$STATE/scripts/${1##*/}"
 }
 sudo() { :; }
@@ -142,5 +142,38 @@ PATH="$STATE/bin:$PATH" python3 "$AIDE"
 [[ "$(metric swirl_cloud_aide.prom swirl_cloud_aide_report_timestamp_seconds)" == "$(date -u -d '2026-12-13 03:00:00' +%s)" ]] || \
     fail 'An empty report changes the last findings'
 [[ -z "$(find "$METRICS_DIR" -name '.swirl_cloud_aide*')" ]] || fail 'A temporary AIDE metrics file is left behind'
+# The platform's own recorded installs count apart only while they hold exactly
+# what was recorded, and so do the deletions it recorded; an edited, re-permissioned,
+# planted or otherwise deleted file stays a finding.
+# shellcheck source=../scripts/lib/platform-files.sh
+source "$SCRIPT_DIR/lib/platform-files.sh"
+units="$STATE/host/units"
+mkdir -p "$units"
+for name in kept edited chmodded deleted vanished; do printf 'as installed\n' > "$units/$name.service"; done
+python3 -c "$PLATFORM_FILES_RECORDER" path "$STATE/platform-files" "$units" "$units"/{kept,edited,chmodded,deleted,vanished}.service
+printf 'edited by hand\n' > "$units/edited.service"
+chmod 0600 "$units/chmodded.service"
+rm "$units/deleted.service" "$units/vanished.service"
+python3 -c "$PLATFORM_FILES_RECORDER" path "$STATE/platform-files" "$units/deleted.service"
+printf 'planted\n' > "$units/planted.service"
+printf '%s\n' 'Start timestamp: 2026-12-20 03:00:00 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+    "$rule" 'Added entries:' "$rule" '' "f++++++++++++++++: $units/kept.service" "f++++++++++++++++: $units/planted.service" '' \
+    "$rule" 'Removed entries:' "$rule" '' "f-----------------: $units/deleted.service" "f-----------------: $units/vanished.service" \
+    "f-----------------: $units/never-recorded.service" '' \
+    "$rule" 'Changed entries:' "$rule" '' "d   ...    .C...  : $units" "f   ...    .C...  : $units/edited.service" \
+    "f   ...    .C...  : $units/chmodded.service" '' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+for expected in 'entries added 1' 'entries removed 2' 'entries changed 2' 'platform_entries added 1' 'platform_entries removed 1' \
+    'platform_entries changed 1' 'package_entries changed 0'; do
+    read -r kind change value <<< "$expected"
+    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_${kind}{change=\"$change\"}")" == "$value" ]] || \
+        fail "AIDE's $kind $change should be $value: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+done
+check swirl_cloud_aide.prom
+# Without a record, every entry is a finding.
+rm "$STATE/platform-files"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+[[ "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_entries{change="changed"}')" == 3 ]] || \
+    fail "Without a record the platform's files are not findings: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
 
 printf '[PASS] Host metrics scripts\n'

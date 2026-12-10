@@ -55,6 +55,10 @@ case "$2" in
 esac
 EOF
 for command in systemctl journalctl; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$command" "$STATE/systemd.log" > "$BIN/$command"; done
+# The runners record their output as the test user; production runs them as root.
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$BIN/sudo"
+export SWIRL_PLATFORM_FILES="$STATE/platform-files" SWIRL_PLATFORM_FILES_LIB="$ROOT/scripts/lib/platform-files.sh"
+recorded() { awk -F '\t' -v path="$1" '$5 == path {print $1}' "$SWIRL_PLATFORM_FILES" 2>/dev/null; }
 chmod +x "$BIN"/*
 export VAULT TMPDIR="$STATE/tmp"
 # Split so the repository's credential scan does not take the marker for a key.
@@ -87,6 +91,10 @@ grep -Fqx "evidence namespaces=\"swirl-cloud-evidence,swirl-cloud-audit-seal\" $
   fail 'The source snapshot is incomplete'
 grep -Fq 'enable --now swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.timer' "$STATE/systemd.log" || fail 'The timers are not enabled'
 [[ -x "$STATE/sbin/swirl-cloud-audit-seal" && -f "$STATE/units/swirl-cloud-audit-seal.timer" ]] || fail 'The audit seal is not installed'
+# What the setup installed is recorded for AIDE's weekly report.
+[[ "$(recorded "$STATE/lib/source/scripts/compliance-report.py")" == file ]] || fail 'The source snapshot is not recorded'
+[[ "$(recorded "$STATE/sbin/swirl-cloud-audit-seal")" == file && "$(recorded "$STATE/lib/platform-files.sh")" == file ]] ||
+    fail 'The runners and their library are not recorded'
 grep -Fq "$first_key" <<< "$output" || fail 'The public key is not shown for auditors'
 
 # A rerun keeps the key; --rotate-key replaces it and keeps the old public key.
@@ -204,6 +212,7 @@ seal_run() {
 seal_metric() { awk -v name="$1" '$1 == name {print $2}' "$METRICS/swirl_cloud_audit_seal.prom"; }
 seal_run > /dev/null || fail 'A nightly seal fails'
 sealed="$(find "$STATE/seals" -mindepth 1 -maxdepth 1 -type d -name '20*' | head -1)"
+[[ "$(recorded "$sealed/MANIFEST.json")" == file ]] || fail 'A verified seal is not recorded'
 [[ -s "$sealed/MANIFEST.json.sig" ]] || fail 'The seal is not signed'
 python3 "$ROOT/scripts/audit-seal.py" verify --output-dir "$STATE/seals" --allowed-signers "$EVIDENCE/allowed_signers" | grep -q 'intact and signed' || \
   fail 'The seal does not verify with allowed_signers'

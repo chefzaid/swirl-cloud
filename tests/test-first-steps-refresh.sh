@@ -22,7 +22,7 @@ STUB
 chmod +x "$BIN/systemctl"
 
 configure() {
-  env PATH="$BIN:$PATH" SWIRL_LIB_DIR="$LIB" SWIRL_UNIT_DIR="$UNITS" \
+  env PATH="$BIN:$PATH" SWIRL_LIB_DIR="$LIB" SWIRL_UNIT_DIR="$UNITS" SWIRL_PLATFORM_FILES="$STATE/platform-files" \
     "${as_root[@]}" bash "$ROOT/scripts/configure-first-steps-refresh.sh" "$@"
 }
 as_root=()
@@ -47,6 +47,11 @@ grep -qx 'systemctl enable --now swirl-cloud-first-steps.timer' "$STATE/systemd.
 grep -qx 'ExecStart=/usr/bin/python3 /usr/local/lib/swirl-cloud/first-steps/scripts/verify-platform.py --first-steps' \
   "$UNITS/swirl-cloud-first-steps.service" || fail 'The service does not run the installed copy with --first-steps'
 grep -qx 'User=root' "$UNITS/swirl-cloud-first-steps.service" || fail 'The service does not run as root'
+# What the setup installed is recorded for AIDE's weekly report.
+for path in "$copy/scripts/verify-platform.py" "$UNITS/swirl-cloud-first-steps.timer"; do
+  awk -F '\t' -v path="$path" '$1 == "file" && $5 == path {found = 1} END {exit !found}' "$STATE/platform-files" ||
+    fail "$path is not recorded"
+done
 
 # A rerun replaces the copy: a file the checkout no longer has goes, nothing is left over.
 touch "$copy/scripts/lib/stale.py"

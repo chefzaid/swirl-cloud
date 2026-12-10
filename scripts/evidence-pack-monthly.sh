@@ -15,6 +15,7 @@ EVIDENCE_DIR="${SWIRL_EVIDENCE_DIR:-/var/lib/swirl-cloud/evidence}"
 TOKEN_FILE="${SWIRL_VAULT_TOKEN_FILE:-/var/lib/swirl-cloud/vault-bootstrap-token}"
 METRICS_DIR="${SWIRL_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 VAULT_LIB="${SWIRL_VAULT_LIB:-/usr/local/lib/swirl-cloud/vault-access.sh}"
+PLATFORM_FILES_LIB="${SWIRL_PLATFORM_FILES_LIB:-/usr/local/lib/swirl-cloud/platform-files.sh}"
 KEY_PATH=secret/platform/evidence-signing
 METRICS_FILE="$METRICS_DIR/swirl_cloud_evidence_pack.prom"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
@@ -66,6 +67,14 @@ fail() { echo "evidence pack: $*" >&2; exit 1; }
 [[ -f "$SOURCE_DIR/scripts/compliance-report.py" ]] || fail "no platform source under $SOURCE_DIR; rerun configure-evidence-schedule.sh"
 # shellcheck source=scripts/lib/vault-access.sh
 source "$VAULT_LIB"
+# What this run writes is recorded for AIDE's weekly report (scripts/lib/platform-files.sh).
+if [[ -r "$PLATFORM_FILES_LIB" ]]; then
+  # shellcheck source=scripts/lib/platform-files.sh
+  source "$PLATFORM_FILES_LIB"
+else
+  record_platform_tree() { echo "[WARN] $PLATFORM_FILES_LIB is missing; rerun configure-evidence-schedule.sh" >&2; }
+  record_platform_files() { record_platform_tree "$@"; }
+fi
 vault_pod="$(vault_runtime_pod infra)" || fail 'Vault is not reachable or is sealed'
 
 vault_field() {
@@ -96,4 +105,5 @@ latest="$(find "$EVIDENCE_DIR" -maxdepth 1 -type f -name '*.tar.gz' -newer "$wor
 [[ -n "$latest" ]] || fail 'compliance-report.py wrote no evidence pack'
 python3 "$SOURCE_DIR/scripts/compliance-report.py" --verify "$EVIDENCE_DIR/$latest" \
   --allowed-signers "$EVIDENCE_DIR/allowed_signers" --signer evidence > /dev/null || fail "$latest does not verify"
+record_platform_files "$EVIDENCE_DIR" "$EVIDENCE_DIR/$latest"
 echo "Signed evidence pack: $EVIDENCE_DIR/$latest"

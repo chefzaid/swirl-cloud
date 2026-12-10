@@ -56,6 +56,8 @@ python3 -c 'import yaml' 2>/dev/null || fail 'python3-yaml is required by compli
 
 # shellcheck source=scripts/lib/vault-access.sh
 source "$REPO_ROOT/scripts/lib/vault-access.sh"
+# shellcheck source=scripts/lib/platform-files.sh
+source "$REPO_ROOT/scripts/lib/platform-files.sh"
 vault_pod="$(vault_runtime_pod infra)" || fail 'Vault is not reachable or is sealed.'
 
 # Runs a vault command in the pod: the token is the first line of stdin, and
@@ -126,6 +128,7 @@ mv "$snapshot" "$LIB_DIR/source"
 rm -rf -- "$LIB_DIR/source.previous"
 
 install -o root -g root -m 0644 "$REPO_ROOT/scripts/lib/vault-access.sh" "$LIB_DIR/vault-access.sh"
+install -o root -g root -m 0644 "$REPO_ROOT/scripts/lib/platform-files.sh" "$LIB_DIR/platform-files.sh"
 install -o root -g root -m 0750 "$REPO_ROOT/scripts/evidence-pack-monthly.sh" "$SBIN_DIR/swirl-cloud-evidence-pack"
 install -o root -g root -m 0750 "$REPO_ROOT/scripts/audit-seal-daily.sh" "$SBIN_DIR/swirl-cloud-audit-seal"
 for unit in swirl-cloud-evidence-pack.service swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.service swirl-cloud-audit-seal.timer; do
@@ -133,6 +136,12 @@ for unit in swirl-cloud-evidence-pack.service swirl-cloud-evidence-pack.timer sw
 done
 systemctl daemon-reload
 systemctl enable --now swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.timer >/dev/null
+# For AIDE's weekly report: what this setup installed is the platform's own.
+record_platform_tree "$LIB_DIR/source"
+record_platform_files "$LIB_DIR" "$LIB_DIR/vault-access.sh" "$LIB_DIR/platform-files.sh" "$EVIDENCE_DIR" \
+  "$EVIDENCE_DIR/allowed_signers" "$SEALS_DIR" "$SBIN_DIR/swirl-cloud-evidence-pack" "$SBIN_DIR/swirl-cloud-audit-seal" \
+  "$UNIT_DIR"/swirl-cloud-{evidence-pack,audit-seal}.{service,timer} \
+  "$UNIT_DIR"/timers.target.wants/swirl-cloud-{evidence-pack,audit-seal}.timer
 
 echo "Monthly evidence packs: $EVIDENCE_DIR (timer swirl-cloud-evidence-pack.timer)."
 echo "Daily audit seals: $SEALS_DIR (timer swirl-cloud-audit-seal.timer)."
