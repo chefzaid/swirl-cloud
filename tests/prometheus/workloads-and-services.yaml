@@ -154,6 +154,24 @@ tests:
             value: 1
   - interval: 1m
     input_series:
+      # cert-manager: one Certificate not ready for 70 minutes, one ready, one not
+      # ready for only 30 minutes.
+      - series: 'certmanager_certificate_ready_status{namespace="infra",name="platform-tls",condition="False"}'
+        values: '1x80'
+      - series: 'certmanager_certificate_ready_status{namespace="infra",name="platform-tls",condition="True"}'
+        values: '0x80'
+      - series: 'certmanager_certificate_ready_status{namespace="corp",name="platform-tls",condition="True"}'
+        values: '1x80'
+      - series: 'certmanager_certificate_ready_status{namespace="apps",name="shop",condition="Unknown"}'
+        values: '0x50 1x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="ACMECertificateNotReady"}
+        eval_time: 75m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ACMECertificateNotReady",alertstate="firing",severity="warning",owner="platform",namespace="infra",name="platform-tls"}'
+            value: 1
+  - interval: 1m
+    input_series:
       # One certificate ends in two days, one in ten, one in sixty.
       - series: 'traefik_tls_certs_not_after{cn="a.example.com",sans="a.example.com"}'
         values: '172800x90'

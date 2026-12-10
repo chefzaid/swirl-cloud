@@ -462,6 +462,18 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#tlscertificateexpirycritical
           summary: TLS certificate expires within 3 days
           description: 'Certificate {{ $labels.cn }} for {{ $labels.sans }} expires in {{ $value | humanizeDuration }}.'
+      # cert-manager (TLS_SOURCE=acme, ADR 0042): an order that keeps failing shows
+      # here weeks before the served certificate nears expiry. No series elsewhere.
+      - alert: ACMECertificateNotReady
+        expr: max by (namespace, name) (certmanager_certificate_ready_status{condition!="True"}) == 1
+        for: 1h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#acmecertificatenotready
+          summary: An ACME certificate is not ready
+          description: 'Certificate {{ $labels.namespace }}/{{ $labels.name }} has not been ready for an hour.'
   # Bare-metal disks, RAID, memory, temperatures and BMC sensors (scripts/lib/hardware-health.sh); virtual servers export none.
   - name: swirl-cloud.hardware
     rules:

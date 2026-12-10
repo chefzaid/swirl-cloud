@@ -312,6 +312,17 @@ their TLS Secret. See [public DNS and ingress](../dns.md).
 Expires within three days; clients then reject the service. Renew now as for
 [TLSCertificateExpiringSoon](#tlscertificateexpiringsoon).
 
+### ACMECertificateNotReady
+
+With `TLS_SOURCE=acme`, cert-manager has not obtained or renewed a Certificate for
+an hour. Read why with `kubectl describe certificate <name> -n <namespace>` and
+`kubectl get orders,challenges -n <namespace>`. The usual causes: a name that does
+not resolve to the server (create its `A`/`AAAA` record), port 80 not reaching
+Traefik from the internet (firewall, NAT), or the certificate authority's rate
+limit after repeated failures (wait for its window). cert-manager retries by
+itself; delete a failed challenge to retry at once. See
+[ACME certificates](../dns.md#without-cloudflare-acme-certificates).
+
 ## Hardware
 
 These alerts come from bare-metal nodes; virtual servers export none. Hardware
