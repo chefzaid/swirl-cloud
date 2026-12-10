@@ -283,6 +283,28 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="sealed-audit-records",control="audit-logging"}'
             value: 0
+  # intrusion-prevention / bans-enforced: the firewall stops holding two CrowdSec bans at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_intrusion_bans{tool="crowdsec",instance="cp-1"}'
+        values: '98x20'
+      - series: 'swirl_cloud_intrusion_bans_enforced{tool="crowdsec",instance="cp-1"}'
+        values: '98x10 96x10'
+      - series: 'swirl_cloud_intrusion_bans{tool="fail2ban",instance="cp-1"}'
+        values: '26x20'
+      - series: 'swirl_cloud_intrusion_bans_enforced{tool="fail2ban",instance="cp-1"}'
+        values: '26x20'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="bans-enforced"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="bans-enforced",control="intrusion-prevention"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="bans-enforced"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="bans-enforced",control="intrusion-prevention"}'
+            value: 0
   # host-hardening / lynis-index: Hardening settings are undone at 11m.
   - interval: 1m
     input_series:

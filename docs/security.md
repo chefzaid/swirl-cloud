@@ -188,8 +188,12 @@ before applying a node's firewall.
 `swirl-cloud-intrusion-metrics.timer` exports Fail2ban and CrowdSec counts (bans,
 failures, decisions; no addresses) and `swirl_cloud_host_firewall_active` (UFW
 active, IPv4 and IPv6 `INPUT` default-deny) every five minutes for the
-[host security alerts](guides/alert-runbooks.md#host-security-and-maintenance);
-`./install.sh --status` also checks the firewall. If UFW cannot start even after
+[host security alerts](guides/alert-runbooks.md#host-security-and-maintenance),
+and how many of the currently banned addresses the firewall actually holds
+(`swirl_cloud_intrusion_bans`, `swirl_cloud_intrusion_bans_enforced`: CrowdSec's
+nftables sets, Fail2ban's UFW rules; `scripts/lib/intrusion_enforcement.py`), which
+the `bans-enforced` compliance check compares; `./install.sh --status` also checks
+the firewall. If UFW cannot start even after
 `ufw-init force-reload`, the script drops all inbound traffic except SSH,
 loopback, established connections and cluster interfaces, then fails.
 

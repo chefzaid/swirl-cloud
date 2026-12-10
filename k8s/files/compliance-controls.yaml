@@ -149,6 +149,11 @@ controls:
       dora: [Art. 10]
       gdpr: [Art. 32(1)(b)]
     checks:
+      # Bans in force, not only services up: every address banned is in the firewall.
+      - id: bans-enforced
+        description: Every address Fail2ban or CrowdSec currently bans is held by the host firewall.
+        present: swirl_cloud_intrusion_bans_enforced
+        failing: swirl_cloud_intrusion_bans_enforced < swirl_cloud_intrusion_bans
       - id: intrusion-services
         proves: tool
         description: Intrusion prevention services run and report fresh metrics.

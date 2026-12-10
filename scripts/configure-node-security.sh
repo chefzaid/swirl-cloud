@@ -265,6 +265,25 @@ up() { systemctl is-active --quiet "$1" && echo 1 || echo 0; }
     jq -r '[.[]? | .decisions[]? | .scenario // "unknown"] | group_by(.) | .[] |
       "swirl_cloud_crowdsec_decisions{scenario=\"\(.[0] | gsub("[^A-Za-z0-9_./-]"; "_"))\"} \(length)"' <<< "${decisions:-[]}"
   fi
+  # Bans in force, not only services up: each address a tool bans must be in the
+  # firewall (CrowdSec's nftables sets, Fail2ban's UFW or nftables rules).
+  {
+    if command -v cscli >/dev/null 2>&1; then cscli decisions list -o json 2>/dev/null || echo null; else echo null; fi
+    echo '---'
+    nft -j list table ip crowdsec 2>/dev/null || echo '{}'
+    echo '---'
+    nft -j list table ip6 crowdsec6 2>/dev/null || echo '{}'
+    echo '---'
+    if fail2ban-client ping >/dev/null 2>&1; then
+      for jail in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ' ' | tr ',' ' '); do
+        [[ "$jail" =~ ^[A-Za-z0-9_-]+$ ]] && fail2ban-client get "$jail" banip
+      done
+    fi
+    echo '---'
+    # A firewall that cannot be listed leaves every ban counted as not enforced.
+    ufw status 2>/dev/null || :
+    nft list ruleset 2>/dev/null || :
+  } | python3 /usr/local/lib/swirl-cloud/intrusion-enforcement.py
   # UFW active and both INPUT policies dropping; a failed reload once left it off.
   firewall=0
   if ufw status 2>/dev/null | grep -qx 'Status: active' && iptables -S INPUT | grep -qx -- '-P INPUT DROP' &&
@@ -282,6 +301,7 @@ chmod 0644 "$temporary"
 mv -f "$temporary" "$metrics_file"
 trap - EXIT
 EOF
+  write_root_file /usr/local/lib/swirl-cloud/intrusion-enforcement.py 0644 < "$SCRIPT_DIR/lib/intrusion_enforcement.py"
   write_root_file /etc/systemd/system/swirl-cloud-intrusion-metrics.service <<'EOF'
 [Unit]
 Description=Export Swirl Cloud Fail2ban and CrowdSec activity for node-exporter
