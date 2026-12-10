@@ -1,0 +1,117 @@
+{{- /*
+ACME certificates for public installations without Cloudflare (ADR 0042,
+tlsSource: acme). cert-manager, installed by the installer, orders tlsSecretName
+in each namespace whose platform Ingresses name it, for exactly the hosts they
+list, over HTTP-01 through Traefik. Off (nothing rendered) unless tlsSource is acme.
+*/ -}}
+{{- if eq (.Values.tlsSource | default "") "acme" }}
+{{- $identity := include "swirl-cloud.identity" . | fromJson }}
+{{- $server := .Values.tlsAcmeServer | default "https://acme-v02.api.letsencrypt.org/directory" }}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%-]*$" $server) }}
+{{- fail "tlsAcmeServer must be the HTTPS directory URL of an ACME certificate authority" }}
+{{- end }}
+{{- $email := .Values.tlsAcmeEmail | default "" }}
+{{- if and $email (not (regexMatch "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" $email)) }}
+{{- fail "tlsAcmeEmail must be an email address or empty" }}
+{{- end }}
+{{- $hosts := dict }}
+{{- $globs := list "platform/*.yaml" }}
+{{- if .Values.appsEnabled }}{{ $globs = append $globs "corp/*.yaml" }}{{ end }}
+{{- range $glob := $globs }}
+{{- range $path, $_ := $.Files.Glob $glob }}
+{{- range $document := splitList "\n---" ($.Files.Get $path) }}
+{{- $object := $document | fromYaml }}
+{{- if eq ($object.kind | default "") "Ingress" }}
+{{- $namespace := $object.metadata.namespace | default "infra" }}
+{{- range $tls := $object.spec.tls | default list }}
+{{- if eq ($tls.secretName | default "") "__TLS_SECRET_NAME__" }}
+{{- range $host := $tls.hosts | default list }}
+{{- $host = replace "__PUBLIC_DOMAIN__" $.Values.publicDomain $host | replace "__INTERNAL_DNS_ZONE__" $.Values.internalDnsZone }}
+{{- if contains "__" $host }}
+{{- fail (printf "%s: the certificate host %s keeps a placeholder" $path $host) }}
+{{- end }}
+{{- $_ := set $hosts $namespace (append (get $hosts $namespace | default list) $host | uniq | sortAlpha) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: swirl-cloud-acme
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  acme:
+    server: {{ $server | quote }}
+    {{- with $email }}
+    email: {{ . | quote }}
+    {{- end }}
+    privateKeySecretRef:
+      name: swirl-cloud-acme-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+            podTemplate:
+              metadata:
+                labels:
+                  app: acme-solver
+              spec:
+                priorityClassName: platform-critical
+{{- range $namespace := keys $hosts | sortAlpha }}
+{{- $names := get $hosts $namespace }}
+{{- if gt (len $names) 100 }}
+{{- fail (printf "%s: %d hosts on one certificate; an ACME certificate holds at most 100" $namespace (len $names)) }}
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-tls
+  namespace: {{ $namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: {{ get $identity "__TLS_SECRET_NAME__" }}
+  issuerRef:
+    kind: ClusterIssuer
+    name: swirl-cloud-acme
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  dnsNames:
+    {{- range $names }}
+    - {{ . }}
+    {{- end }}
+{{- if ne $namespace "infra" }}
+---
+# Traefik (in infra) reaches the HTTP-01 solver past this namespace's default-deny ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-http01-solver
+  namespace: {{ $namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - {port: 8089, protocol: TCP}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -11,6 +11,16 @@ gitlabGroupName: ""
 gitlabProjectName: swirl-cloud
 keycloakRealm: ""
 tlsSecretName: ""
+# Where tlsSecretName's certificate comes from (ADR 0042). Empty: the installer
+# provides it (Cloudflare's Origin CA, or self-signed for local installations).
+# acme: cert-manager (scripts/reconcile-platform-release.sh cert-manager) orders
+# it from tlsAcmeServer over HTTP-01, one Certificate per namespace naming the
+# hosts of that namespace's platform Ingresses.
+tlsSource: ""
+# The ACME directory; empty is Let's Encrypt (its staging one for test installations).
+tlsAcmeServer: ""
+# Optional: the CA's notices about the account. Let's Encrypt sends no expiry mail.
+tlsAcmeEmail: ""
 sonarAlmSetting: ""
 cloudflareAccessIdpName: ""
 # Kafka cluster ID; empty keeps the ID that installations formatted with before it was recorded.
