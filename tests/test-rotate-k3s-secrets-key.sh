@@ -65,6 +65,8 @@ else
 fi
 STUB
 printf '#!/usr/bin/env bash\necho "2: eno2    inet 10.0.0.1/24 scope global eno2"\n' > "$BIN/ip"
+# The duty's journal copy (scripts/lib/duties.py) goes to a file, not the host journal.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FIXTURE/journal"\n' > "$BIN/logger"
 chmod +x "$BIN"/*
 
 run() {
@@ -97,6 +99,8 @@ order="$(calls | grep -n -E '^(systemctl start swirl-cloud-k3s-backup.service|k3
 calls | grep -q 'restart' && fail 'A single server was restarted'
 [[ "$(cat "$STATE/fixture/state/key-rotations/k3s-secrets-encryption")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || fail 'The rotation date is not recorded'
 grep -q 'export-recovery-kit.sh' "$STATE/out" || fail 'No reminder to export a new recovery kit'
+grep -q -- '--tag swirl-cloud-duty --priority auth.notice -- {"by": .*"duty": "cluster-key-rotation"' "$STATE/fixture/journal" ||
+  fail 'The rotation is not written to the host journal'
 jq -e '.data.completions | fromjson | .["cluster-key-rotation"].note == "K3s secrets-encryption key rotated"' "$STATE/fixture/duty.json" >/dev/null || \
   fail 'The rotation is not recorded in the control calendar'
 

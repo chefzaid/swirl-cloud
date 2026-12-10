@@ -42,14 +42,30 @@ class ControlCalendarTest(unittest.TestCase):
                 return stored["completions"]
             applied.append(json.loads(stdin))
             return ""
-        with mock.patch.object(duties, "kubectl", side_effect=kubectl):
+        with mock.patch.object(duties, "kubectl", side_effect=kubectl), mock.patch.object(duties, "journal") as journal:
             entry = duties.record("access-review", "sheets", by="ada", when=NOW)
             with self.assertRaises(ValueError):
                 duties.record("not-a-duty")
+        journal.assert_called_once_with("access-review", entry)
         completions = json.loads(applied[0]["data"]["completions"])
         self.assertEqual({"game-day", "access-review"}, set(completions))
         self.assertEqual({"done": "2026-11-14T00:00:00Z", "by": "ada", "note": "sheets"}, entry)
         self.assertEqual(("infra", "swirl-cloud-duties"), (applied[0]["metadata"]["namespace"], applied[0]["metadata"]["name"]))
+
+    def test_each_completion_goes_to_the_host_journal(self):
+        entry = {"done": "2026-11-14T00:00:00Z", "by": "ada", "note": "sheets"}
+        with mock.patch.object(duties.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            duties.journal("access-review", entry)
+        command = run.call_args.args[0]
+        self.assertEqual(["logger", "--tag", "swirl-cloud-duty", "--priority", "auth.notice", "--"], command[:6])
+        self.assertEqual({"duty": "access-review", **entry}, json.loads(command[6]))
+        # No logger (a pod) or a refusal: the ConfigMap keeps it, and the person is told.
+        for effect in (FileNotFoundError("logger"), None):
+            with self.subTest(effect=effect), mock.patch("sys.stderr") as stderr, \
+                    mock.patch.object(duties.subprocess, "run", side_effect=effect,
+                                      return_value=mock.Mock(returncode=1, stderr="no /dev/log")):
+                duties.journal("access-review", entry)
+            self.assertIn("ConfigMap only", "".join(call.args[0] for call in stderr.write.call_args_list))
 
     def test_status_report_names_overdue_duties(self):
         import importlib.util

@@ -39,6 +39,8 @@ case "$*" in
     else printf '{"items":[%s]}' "$(node cp1 "$plane" True)"; fi ;;
 esac
 STUB
+# The duty's journal copy (scripts/lib/duties.py) goes to a file, not the host journal.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FIXTURE/journal"\n' > "$BIN/logger"
 chmod +x "$BIN"/*
 
 run() {

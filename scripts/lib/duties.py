@@ -1,12 +1,17 @@
 """Control calendar (config/control-calendar.yaml): periodic duties, when each was
 last done, and which are overdue. Completions live in the ConfigMap
 infra/swirl-cloud-duties as {id: {"done": ISO time, "by": who, "note": text}}, so
-the status report and the evidence pack read them without root."""
+the status report and the evidence pack read them without root. That entry is
+mutable; each completion is also written to the host journal (tag
+swirl-cloud-duty), which journald stamps with the login of the person signed in
+(_AUDIT_LOGINUID, which `sudo` and $USER cannot change), and which the nightly
+audit seal exports, signs and chains: the append-only record."""
 from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import yaml
 
@@ -44,7 +49,25 @@ def record(duty, note="", by=None, when=None):
     completions[duty] = {"done": (when or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "by": by or os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown", "note": note[:300]}
     publish(completions)
+    journal(duty, completions[duty])
     return completions[duty]
+
+
+def journal(duty, entry):
+    """The append-only copy of a completion, in the host journal; a host without
+    logger (a pod) only says so."""
+    message = json.dumps({"duty": duty, **entry}, sort_keys=True)
+    try:
+        result = subprocess.run(["logger", "--tag", "swirl-cloud-duty", "--priority", "auth.notice", "--", message],
+                                capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        result = None
+        reason = str(error)
+    else:
+        reason = result.stderr.strip()
+    if result is None or result.returncode:
+        print(f"[WARN] {duty} is recorded in the ConfigMap only: the host journal refused it ({reason or 'logger failed'})",
+              file=sys.stderr)
 
 
 def publish(completions, duties=None):

@@ -263,6 +263,16 @@ Every hour each control plane reads them into Prometheus
 from `swirl-cloud-duty-metrics.timer`), which attests the manual controls that name
 the duties.
 
+That ConfigMap holds only the latest completion of each duty, and anyone who can
+write it can change it. Each completion is therefore also written to the host
+journal with the tag `swirl-cloud-duty` (`journalctl -t swirl-cloud-duty`), where
+journald records the login of the person signed in to the server
+(`_AUDIT_LOGINUID`), which neither `sudo` nor `$USER` changes. The nightly
+[audit seal](#audit-seals) exports the journal, so every completion ends up in a
+signed, chained day that cannot be edited without showing. A completion recorded
+from a pod, which has no host journal, is kept in the ConfigMap only, and the
+command says so.
+
 ## Change records
 
 `./install.sh --change-log [--since 2026-11-01] [--format json]` lists every change
