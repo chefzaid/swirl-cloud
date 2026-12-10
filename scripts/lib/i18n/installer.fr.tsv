@@ -255,6 +255,8 @@ The requested worker count is already present; no worker enrollment is needed.	L
 This host is a K3s worker. Run this installer on the bootstrap control-plane host.	Ce serveur est un worker K3s. Lancez cet installateur sur le serveur de plan de contrôle d'amorçage.
 Using LAN address $K3S_PRIVATE_ADDRESS on $K3S_PRIVATE_INTERFACE for cluster traffic.	Utilisation de l'adresse LAN $K3S_PRIVATE_ADDRESS sur $K3S_PRIVATE_INTERFACE pour le trafic du cluster.
 Vault configurator is not executable: $VAULT_BOOTSTRAP_SCRIPT	Le configurateur Vault n'est pas exécutable : $VAULT_BOOTSTRAP_SCRIPT
+Scheduling the daily refresh of the portal's first steps...	Planification de l'actualisation quotidienne des premières étapes du portail...
+The first steps are not refreshed daily; rerun scripts/configure-first-steps-refresh.sh.	Les premières étapes ne sont pas actualisées chaque jour ; relancez scripts/configure-first-steps-refresh.sh.
 Verifying the installed platform...	Vérification de la plateforme installée...
 helm not found.	helm introuvable.
 kubectl not found.	kubectl introuvable.

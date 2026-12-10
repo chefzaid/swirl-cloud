@@ -36,6 +36,7 @@ if [[ -z "$ROOT" && $EUID -ne 0 ]]; then echo 'wipe-node.sh must run as root' >&
 PLATFORM_UNITS=(
   swirl-cloud-k3s-backup swirl-cloud-k3s-backup-verify swirl-cloud-postgres-dump
   swirl-cloud-vault-unseal swirl-cloud-evidence-pack swirl-cloud-audit-seal
+  swirl-cloud-first-steps
 )
 # Platform state. K3s' own uninstaller removes its data first; these catch
 # what it leaves and what the platform added beside it.
@@ -50,7 +51,7 @@ PLATFORM_PATHS=(
   /var/lib/swirl-cloud              # Vault unseal key and bootstrap token, recovery state, evidence packs
   /etc/swirl-cloud                  # installer settings, off-node backup credentials
   /var/backups/swirl-cloud          # on-node backups (off-node copies stay)
-  /usr/local/lib/swirl-cloud        # timer helpers and the evidence source snapshot
+  /usr/local/lib/swirl-cloud        # timer helpers, the evidence source snapshot, the first-steps copy
   /root/.kube
 )
 

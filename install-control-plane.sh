@@ -1312,6 +1312,11 @@ if [[ "$CONFIGURE_CLOUDFLARE" == true && "$CONFIGURE_PLATFORM_MAIL" == true ]]; 
 fi
 
 if [[ "$RUN_K8S_FEATURES" == true ]]; then
+    # The verification below publishes the first steps; this timer keeps them
+    # current afterwards, so a step done later leaves the portal within a day.
+    step "Scheduling the daily refresh of the portal's first steps..."
+    "$SCRIPT_DIR/scripts/configure-first-steps-refresh.sh" || \
+        warn "The first steps are not refreshed daily; rerun scripts/configure-first-steps-refresh.sh."
     step "Verifying the installed platform..."
     # Endpoint probes stay warnings while new DNS records propagate; failures stop here.
     VERIFY_REPORT="$(mktemp /tmp/swirl-cloud-verify.XXXXXX)"

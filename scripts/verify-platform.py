@@ -500,7 +500,9 @@ def accepted_steps():
 def first_steps():
     """Safety steps a new installation still owes, as (done, step, command); done is None when unknown."""
     def root_test(*command):
-        result = subprocess.run(["sudo", "-n", *command], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        # The daily refresh (swirl-cloud-first-steps.service) runs as root, without sudo.
+        prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        result = subprocess.run([*prefix, *command], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
         return None if "password" in result.stderr else result.returncode == 0
     steps = [(root_test("test", "-s", "/var/lib/swirl-cloud/recovery-kit.json"),
               RECOVERY_KIT_STEP,
@@ -523,7 +525,8 @@ FIRST_STEPS = "swirl-cloud-first-steps"
 
 def publish_first_steps(steps, now=None):
     """Pending and unknown steps in infra/swirl-cloud-first-steps, which the portal
-    shows administrators (k8s/files/portal-gate.mjs); a failure only skips it."""
+    shows administrators (k8s/files/portal-gate.mjs); a failure only skips it
+    and returns None."""
     now = now or datetime.now(timezone.utc)
     record = {"checked_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
               "pending": [{"step": step, "command": command} for done, step, command in steps if done is False],
@@ -535,7 +538,7 @@ def publish_first_steps(steps, now=None):
         subprocess.run(["kubectl", REQUEST_TIMEOUT, "apply", "-f", "-"], input=json.dumps(document),
                        capture_output=True, text=True, timeout=60, check=True)
     except (OSError, subprocess.SubprocessError):
-        pass
+        return None
     return record
 
 
@@ -544,8 +547,8 @@ def check_first_steps(report):
     # An accepted step that is not done is neither owed nor published to the portal.
     waived = [step for done, step, _ in steps if not done and step in accepted]
     owed = [entry for entry in steps if entry[1] not in waived]
-    if any(done is not None for done, _, _ in steps):
-        publish_first_steps(owed)
+    # Nothing is published when no step could be checked.
+    published = any(done is not None for done, _, _ in steps) and publish_first_steps(owed) is not None
     pending = [f"{step} - {command}" for done, step, command in owed if done is False]
     unknown = [step for done, step, _ in owed if done is None]
     details = pending + [f"{step} - unknown (needs passwordless sudo or Keycloak)" for step in unknown] + \
@@ -558,6 +561,7 @@ def check_first_steps(report):
         report.add(PASS, FIRST_STEPS_CHECK, f"every safety step done or accepted ({len(waived)} in {ACCEPTED_STEPS})", details)
     else:
         report.add(PASS, FIRST_STEPS_CHECK, "recovery kit exported, off-site backups and two administrators")
+    return published
 
 
 def check_duties(report):
@@ -626,6 +630,14 @@ def check_api_dry_run(report):
                [] if result.returncode == 0 else (result.stdout + result.stderr).strip().splitlines()[-5:])
 
 
+def first_steps_only(report, as_json):
+    """Refresh infra/swirl-cloud-first-steps without the whole verification, so a
+    step done since the last --status leaves the portal within a day."""
+    published = check_first_steps(report)
+    print(json.dumps(report.results, indent=2) if as_json else report.text())
+    return 0 if published else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
@@ -634,10 +646,15 @@ def main():
     parser.add_argument("--api-dry-run", action="store_true", help="also run validate-repository.sh --live")
     parser.add_argument("--backup-max-age-hours", type=int, default=26)
     parser.add_argument("--lang", choices=("en", "fr"), help="report language (default: SWIRL_CLOUD_LANG, else English)")
+    parser.add_argument("--first-steps", action="store_true",
+                        help="only check the first steps and publish them for the portal (swirl-cloud-first-steps.timer); "
+                             "exits 1 when nothing could be checked or published")
     args = parser.parse_args()
     if args.lang:
         os.environ["SWIRL_CLOUD_LANG"] = args.lang
     report = Report()
+    if args.first_steps:
+        return first_steps_only(report, args.json)
     checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_longhorn, check_storage_profile,
               check_tls_secrets, check_mail] + ([] if args.skip_endpoints else [check_ingress])
     for check in checks:

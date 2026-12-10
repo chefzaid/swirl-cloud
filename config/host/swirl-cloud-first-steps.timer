@@ -1,0 +1,14 @@
+[Unit]
+Description=Refresh the Swirl Cloud portal's first steps daily
+
+[Timer]
+# Away from the 02:15 backup, 03:15 Longhorn backups and 05:00 archives; the
+# scripts that complete a step (recovery kit, off-site backups) also start it.
+OnBootSec=15min
+OnCalendar=*-*-* 06:40:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+Unit=swirl-cloud-first-steps.service
+
+[Install]
+WantedBy=timers.target

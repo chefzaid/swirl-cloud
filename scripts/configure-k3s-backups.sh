@@ -216,3 +216,8 @@ elif [[ "$CONFIGURE_OFFSITE_BACKUPS" == "true" ]]; then
 else
   echo "K3s backups are enabled locally; no off-node destination is configured."
 fi
+# The portal's first steps drop the off-site copy now, not at the daily refresh.
+if systemctl cat swirl-cloud-first-steps.service >/dev/null 2>&1; then
+  sudo systemctl start --no-block swirl-cloud-first-steps.service ||
+    echo "The portal's first steps refresh at the next daily run (swirl-cloud-first-steps.timer)." >&2
+fi

@@ -5,7 +5,9 @@ a disabled second one does not count, and an unreachable Keycloak marks the
 step unknown rather than done. Alert notifications are no step while the owner
 keeps them paused. The result is published for the administrators' portal,
 unless nothing could be checked. A step the owner accepted in
-/etc/swirl-cloud/accepted-steps is neither owed nor published, unless it is done."""
+/etc/swirl-cloud/accepted-steps is neither owed nor published, unless it is done.
+The daily refresh (--first-steps) checks as root without sudo, runs no other
+check, and fails when nothing could be checked or published."""
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -63,7 +65,7 @@ class Publishing(unittest.TestCase):
         self.assertEqual(record, json.loads(document["data"]["steps.json"]))
         # A cluster that cannot be written to only skips the publication.
         with mock.patch.object(verify.subprocess, "run", side_effect=verify.subprocess.CalledProcessError(1, "kubectl")):
-            verify.publish_first_steps(steps)
+            self.assertIsNone(verify.publish_first_steps(steps))
 
     def test_nothing_known_publishes_nothing(self):
         report = mock.Mock()
@@ -111,6 +113,40 @@ class AcceptedSteps(unittest.TestCase):
             (False, verify.RECOVERY_KIT_STEP, "kit"), (True, verify.OFF_SITE_STEP, "off"), (True, verify.ADMINISTRATOR_STEP, "admin")])
         self.assertEqual(3, len(published))
         self.assertEqual((verify.WARN, "1 of 3 safety steps still to do"), (status, summary))
+
+
+class DailyRefresh(unittest.TestCase):
+    def root_commands(self, euid):
+        with mock.patch.object(verify.os, "geteuid", return_value=euid), \
+                mock.patch.object(verify, "enabled_administrators", return_value=["zaid"]), \
+                mock.patch.object(verify.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            verify.first_steps()
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_root_checks_without_sudo(self):
+        self.assertEqual([["test", "-s", "/var/lib/swirl-cloud/recovery-kit.json"],
+                          ["grep", "-Eqs", "^(RESTIC_REPOSITORY|BACKUP_NFS_EXPORT)=.", "/etc/swirl-cloud/backup.env"]],
+                         self.root_commands(0))
+        self.assertTrue(all(command[:2] == ["sudo", "-n"] for command in self.root_commands(1000)))
+
+    def run_refresh(self, steps, published):
+        with mock.patch.object(verify.sys, "argv", ["verify-platform.py", "--first-steps"]), \
+                mock.patch.object(verify, "first_steps", return_value=steps), \
+                mock.patch.object(verify, "accepted_steps", return_value=set()), \
+                mock.patch.object(verify, "publish_first_steps", return_value={} if published else None) as publish, \
+                mock.patch.object(verify, "check_nodes") as nodes, mock.patch.object(verify, "check_backup") as backup, \
+                mock.patch("builtins.print"):
+            code = verify.main()
+        self.assertFalse(nodes.called or backup.called, "the refresh runs no other check")
+        return code, publish.called
+
+    def test_exit_code(self):
+        known = [(False, verify.RECOVERY_KIT_STEP, "kit"), (True, verify.OFF_SITE_STEP, "off")]
+        self.assertEqual((0, True), self.run_refresh(known, published=True))
+        # The cluster refused the ConfigMap: the unit fails, so the journal shows it.
+        self.assertEqual((1, True), self.run_refresh(known, published=False))
+        # Nothing could be checked: nothing is published, and the unit fails.
+        self.assertEqual((1, False), self.run_refresh([(None, verify.RECOVERY_KIT_STEP, "kit")], published=True))
 
 
 if __name__ == "__main__":

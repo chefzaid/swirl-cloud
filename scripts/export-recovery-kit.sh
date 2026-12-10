@@ -133,3 +133,8 @@ info "Move it and its passphrase off this host now, then check it with: $0 --ver
 if [[ "$separate" == true ]]; then
     info "Nightly archives will omit the Vault keys while they match this kit."
 fi
+# The portal's first steps drop the recovery kit now, not at the daily refresh.
+if systemctl cat swirl-cloud-first-steps.service >/dev/null 2>&1; then
+    sudo systemctl start --no-block swirl-cloud-first-steps.service ||
+        info "The portal's first steps refresh at the next daily run (swirl-cloud-first-steps.timer)."
+fi
