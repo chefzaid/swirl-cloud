@@ -150,6 +150,8 @@ source "$SCRIPT_DIR/lib/platform-files.sh"
 units="$STATE/host/units"
 mkdir -p "$units"
 for name in kept edited chmodded deleted vanished; do printf 'as installed\n' > "$units/$name.service"; done
+# A known mode whatever the umask, so the later chmod changes it.
+chmod 0644 "$units"/*.service
 python3 -c "$PLATFORM_FILES_RECORDER" path "$STATE/platform-files" "$units" "$units"/{kept,edited,chmodded,deleted,vanished}.service
 printf 'edited by hand\n' > "$units/edited.service"
 chmod 0600 "$units/chmodded.service"
