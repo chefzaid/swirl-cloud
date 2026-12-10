@@ -640,7 +640,7 @@ import subprocess
 import tempfile
 
 LOG = "/var/log/aide/aide.log"
-PLATFORM_FILES = "/var/lib/swirl-cloud/platform-files"
+PLATFORM_FILES = "/var/lib/swirl-cloud/platform-files.d/manifest"
 DPKG_LOGS = ("/var/log/dpkg.log.1", "/var/log/dpkg.log")
 METRICS = "/var/lib/node_exporter/textfile_collector"
 STAMP = re.compile(r"^Start timestamp: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
@@ -739,7 +739,7 @@ rows += ["# HELP swirl_cloud_aide_package_entries Files of the last AIDE check t
          "# TYPE swirl_cloud_aide_package_entries gauge"]
 rows += [f'swirl_cloud_aide_package_entries{{change="{change}"}} {found.count("package")}' for change, found in kinds.items()]
 rows += ["# HELP swirl_cloud_aide_platform_entries Files of the last AIDE check that the platform's scripts installed, "
-         "unchanged since (/var/lib/swirl-cloud/platform-files).",
+         "unchanged since (/var/lib/swirl-cloud/platform-files.d/manifest).",
          "# TYPE swirl_cloud_aide_platform_entries gauge"]
 rows += [f'swirl_cloud_aide_platform_entries{{change="{change}"}} {found.count("platform")}' for change, found in kinds.items()]
 rows += ["# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE check started.",

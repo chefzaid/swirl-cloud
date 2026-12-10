@@ -5,12 +5,14 @@
 # A path exclusion would hide exactly where persistence is planted; a record only
 # covers a file while it still holds what the platform wrote.
 #
-# The manifest is root-only, one path a line, tab-separated:
+# The manifest is root-only, in a folder of its own that the sandboxed seal and
+# pack services may write (ReadWritePaths) without the rest of /var/lib/swirl-cloud;
+# one path a line, tab-separated:
 #   file <sha256> <mode:uid:gid> <recorded epoch> <path>
 #   dir - <mode:uid:gid> <epoch> <path>
 #   link <target> - <epoch> <path>
 #   removed - - <epoch> <path>     (a path the platform deleted)
-PLATFORM_FILES_MANIFEST="${SWIRL_PLATFORM_FILES:-/var/lib/swirl-cloud/platform-files}"
+PLATFORM_FILES_MANIFEST="${SWIRL_PLATFORM_FILES:-/var/lib/swirl-cloud/platform-files.d/manifest}"
 
 # shellcheck disable=SC2016
 PLATFORM_FILES_RECORDER='

@@ -69,4 +69,13 @@ done
 for shipper in add-k3s-workers.sh reconcile-control-plane-access.sh; do
     grep -q 'lib/platform-files.sh' "$ROOT/scripts/$shipper" || fail "$shipper does not ship the library configure-node-security.sh sources"
 done
+# Sandboxed services that record (the nightly seal, the monthly pack) may write the
+# manifest's own folder, and only that folder of /var/lib/swirl-cloud.
+for unit in swirl-cloud-audit-seal.service swirl-cloud-evidence-pack.service; do
+    grep -Eq '^ReadWritePaths=.* -/var/lib/swirl-cloud/platform-files\.d( |$)' "$ROOT/config/host/$unit" ||
+        fail "$unit cannot write the platform files record"
+    grep -Eq '^ReadWritePaths=.*(^| )/var/lib/swirl-cloud( |$)' "$ROOT/config/host/$unit" && fail "$unit may write all of /var/lib/swirl-cloud"
+done
+[[ "$(dirname "$(bash -c "source '$ROOT/scripts/lib/platform-files.sh'; echo \"\$PLATFORM_FILES_MANIFEST\"")")" == /var/lib/swirl-cloud/platform-files.d ]] ||
+    fail 'The manifest is not in its own folder'
 printf '[PASS] Platform files record\n'

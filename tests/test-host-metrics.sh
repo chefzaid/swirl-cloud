@@ -17,7 +17,7 @@ mkdir -p "$METRICS_DIR" "$STATE/scripts"
 # Capture what the baseline would install; move host paths under $STATE.
 write_root_file() {
     [[ "$1" == /usr/local/sbin/* ]] || { cat >/dev/null; return 0; }
-    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g; s#/var/lib/swirl-cloud/platform-files#$STATE/platform-files#g" \
+    sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g; s#/var/lib/swirl-cloud/platform-files.d/manifest#$STATE/platform-files#g" \
         > "$STATE/scripts/${1##*/}"
 }
 sudo() { :; }

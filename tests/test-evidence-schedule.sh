@@ -263,8 +263,8 @@ timer="$ROOT/config/host/swirl-cloud-evidence-pack.timer" service="$ROOT/config/
 grep -Fqx 'OnCalendar=*-*-01 04:30:00 UTC' "$timer" || fail 'The pack is not monthly'
 grep -Fqx 'Persistent=true' "$timer" || fail 'A missed month is not caught up'
 grep -Fqx 'ProtectSystem=strict' "$service" || fail 'The service may write the whole system'
-grep -Fqx 'ReadWritePaths=/var/lib/swirl-cloud/evidence /var/lib/node_exporter/textfile_collector' "$service" || \
-  fail 'The service writes more than the evidence and its metrics'
+grep -Fqx 'ReadWritePaths=/var/lib/swirl-cloud/evidence /var/lib/node_exporter/textfile_collector -/var/lib/swirl-cloud/platform-files.d' "$service" || \
+  fail 'The service writes more than the evidence, its metrics and the platform files record'
 grep -Fq 'secret/data/platform' "$ROOT/scripts/configure-vault.sh" && fail 'External Secrets may read the signing key'
 
 printf '[PASS] Evidence pack schedule\n'

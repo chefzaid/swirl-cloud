@@ -17,7 +17,7 @@ PrivateTmp=true
 ProtectHome=read-only
 ProtectSystem=strict
 ReadOnlyPaths=/etc/rancher/k3s /var/lib/swirl-cloud
-ReadWritePaths=/var/lib/swirl-cloud/evidence /var/lib/node_exporter/textfile_collector
+ReadWritePaths=/var/lib/swirl-cloud/evidence /var/lib/node_exporter/textfile_collector -/var/lib/swirl-cloud/platform-files.d
 LockPersonality=true
 RestrictSUIDSGID=true
 

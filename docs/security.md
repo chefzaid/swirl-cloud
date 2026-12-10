@@ -225,7 +225,7 @@ Kubernetes networking:
   between (`swirl_cloud_aide_package_entries`) and those the platform's own
   scripts installed (`swirl_cloud_aide_platform_entries`): each host script
   records what it writes (content hash, mode and owner, a link's target, a
-  deletion) in the root-only `/var/lib/swirl-cloud/platform-files`
+  deletion) in the root-only `/var/lib/swirl-cloud/platform-files.d/manifest`
   (`scripts/lib/platform-files.sh`), and a file counts as the platform's only
   while it still matches that record, so an edited, re-permissioned or planted
   file stays a finding. No path is excluded for it. State that changes on its own
