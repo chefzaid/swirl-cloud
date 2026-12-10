@@ -18,6 +18,7 @@ TOKEN_FILE="${SWIRL_VAULT_TOKEN_FILE:-/var/lib/swirl-cloud/vault-bootstrap-token
 METRICS_DIR="${SWIRL_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 VAULT_LIB="${SWIRL_VAULT_LIB:-/usr/local/lib/swirl-cloud/vault-access.sh}"
 PLATFORM_FILES_LIB="${SWIRL_PLATFORM_FILES_LIB:-/usr/local/lib/swirl-cloud/platform-files.sh}"
+TSA_ENV="${SWIRL_EVIDENCE_TSA_ENV:-/etc/swirl-cloud/evidence-tsa.env}"
 KEY_PATH=secret/platform/evidence-signing
 METRICS_FILE="$METRICS_DIR/swirl_cloud_audit_seal.prom"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
@@ -77,6 +78,14 @@ else
   record_platform_tree() { echo "[WARN] $PLATFORM_FILES_LIB is missing; rerun configure-evidence-schedule.sh" >&2; }
   record_platform_files() { record_platform_tree "$@"; }
 fi
+# An outside time-stamping authority, when configured (configure-evidence-schedule.sh --tsa-url).
+EVIDENCE_TSA_URL="" EVIDENCE_TSA_CA=""
+if [[ -r "$TSA_ENV" ]]; then
+  # shellcheck source=/dev/null
+  source "$TSA_ENV"
+fi
+tsa_args=()
+[[ -z "$EVIDENCE_TSA_URL" ]] || tsa_args=(--tsa-url "$EVIDENCE_TSA_URL" --tsa-ca "$EVIDENCE_TSA_CA")
 vault_pod="$(vault_runtime_pod infra)" || fail 'Vault is not reachable or is sealed'
 
 vault_field() {
@@ -96,8 +105,18 @@ agent_pid="$SSH_AGENT_PID"
 vault_field private_key | ssh-add -q - || fail "the private key at Vault $KEY_PATH could not be loaded"
 
 [[ -r "$EVIDENCE_DIR/allowed_signers" ]] || fail "no $EVIDENCE_DIR/allowed_signers; rerun configure-evidence-schedule.sh"
-HOME="$work_dir" python3 "$SOURCE_DIR/scripts/audit-seal.py" seal --sign-key "$work_dir/evidence.pub" --output-dir "$SEALS_DIR"
+HOME="$work_dir" python3 "$SOURCE_DIR/scripts/audit-seal.py" seal --sign-key "$work_dir/evidence.pub" --output-dir "$SEALS_DIR" \
+  "${tsa_args[@]}"
+if [[ -n "$EVIDENCE_TSA_URL" ]]; then
+  # A day whose stamp failed (the TSA was down) is stamped now; verify then requires every token.
+  python3 "$SOURCE_DIR/scripts/audit-seal.py" stamp --output-dir "$SEALS_DIR" "${tsa_args[@]}" || \
+    echo "audit seal: the time-stamping authority did not answer; the next run retries" >&2
+  verify_tsa=(--tsa-ca "$EVIDENCE_TSA_CA")
+else
+  verify_tsa=()
+fi
 python3 "$SOURCE_DIR/scripts/audit-seal.py" verify --output-dir "$SEALS_DIR" --allowed-signers "$EVIDENCE_DIR/allowed_signers" \
+  "${verify_tsa[@]}" \
   || fail "the audit seal chain does not verify"
 # Only a chain that verifies is recorded as the platform's own.
 record_platform_tree "$SEALS_DIR"

@@ -5,7 +5,10 @@ first, and the point in time is released; each manifest names its files'
 hashes and links to the previous day's manifest; verify finds a changed file,
 an extra file, a removed or reordered day and a bad signature; a sealed day is
 never rewritten and an earlier day cannot be added after a later one; after
-downtime every missing day is sealed in order."""
+downtime every missing day is sealed in order. With a time-stamping authority each
+manifest gets an RFC 3161 token; a failed stamp leaves the day sealed and `stamp`
+retries it; from the first stamped day on, a missing, foreign or other-content
+token is a problem, and earlier days are not."""
 from datetime import date
 import gzip
 import importlib.util
@@ -13,11 +16,14 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from tsa_fixture import LocalTSA  # noqa: E402
 spec = importlib.util.spec_from_file_location("seal", ROOT / "scripts/audit-seal.py")
 seal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seal)
@@ -137,6 +143,72 @@ class Seal(unittest.TestCase):
         manifest.chmod(0o600)
         manifest.write_text(manifest.read_text().replace('"documents": 5', '"documents": 4', 1))
         self.assertIn("2026-11-28: the signature does not verify", seal.verify(self.output, signers))
+
+
+class Timestamps(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.tsa = LocalTSA(Path(cls.folder.name) / "tsa")
+        cls.other = LocalTSA(Path(cls.folder.name) / "other")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.output = Path(self.enterContext(tempfile.TemporaryDirectory())) / "seals"
+        self.enterContext(mock.patch.object(seal, "PAGE", 2))
+        self.failing = False
+
+    def stamper(self, path, tsa=None):
+        if self.failing:
+            raise seal.timestamp.TimestampError("the TSA did not answer")
+        return seal.timestamp.stamp(path, "https://tsa.example/", (tsa or self.tsa).ca, send=(tsa or self.tsa).send)
+
+    def seal_day(self, day, stamped=True):
+        return seal.seal(date.fromisoformat(day), self.output, request=FakeElasticsearch(3),
+                         stamper=self.stamper if stamped else None)[0]
+
+    def test_each_day_is_stamped_from_the_first_stamped_one(self):
+        self.seal_day("2026-11-26", stamped=False)
+        first = self.seal_day("2026-11-27")
+        self.seal_day("2026-11-28")
+        self.assertTrue((first / seal.TOKEN).is_file())
+        self.assertEqual([], seal.verify(self.output, tsa_ca=self.tsa.ca))
+        self.assertEqual([], seal.file_problems(first, json.loads((first / "MANIFEST.json").read_text())))
+        # A day after it without a token, or with one from another authority, is a problem.
+        (self.output / "2026-11-28" / seal.TOKEN).unlink()
+        self.assertEqual(["2026-11-28: " + str(self.output / "2026-11-28" / "MANIFEST.json") + " has no time-stamp token"],
+                         seal.verify(self.output, tsa_ca=self.tsa.ca))
+        self.stamper(self.output / "2026-11-28" / "MANIFEST.json", tsa=self.other)
+        self.assertEqual(1, len(seal.verify(self.output, tsa_ca=self.tsa.ca)))
+        # Without --tsa-ca nothing about tokens is checked.
+        self.assertEqual([], seal.verify(self.output))
+
+    def test_a_failed_stamp_leaves_the_day_sealed_and_is_retried(self):
+        self.seal_day("2026-11-27")
+        self.failing = True
+        missed = self.seal_day("2026-11-28")
+        self.assertFalse((missed / seal.TOKEN).exists())
+        self.assertEqual(1, len(seal.verify(self.output, tsa_ca=self.tsa.ca)))
+        self.failing = False
+        self.assertEqual(["2026-11-28"], seal.stamp(self.output, self.stamper))
+        self.assertEqual([], seal.verify(self.output, tsa_ca=self.tsa.ca))
+        self.assertEqual([], seal.stamp(self.output, self.stamper))
+
+    def test_a_changed_manifest_breaks_its_token(self):
+        day = self.seal_day("2026-11-27")
+        manifest = day / "MANIFEST.json"
+        manifest.chmod(0o600)
+        manifest.write_text(manifest.read_text().replace('"documents": 3', '"documents": 2', 1))
+        self.assertTrue(any("2026-11-27" in problem and "verif" in problem.lower()
+                            for problem in seal.verify(self.output, tsa_ca=self.tsa.ca)))
+
+    def test_stamping_needs_the_authority(self):
+        with self.assertRaises(SystemExit):
+            seal.main(["stamp", "--output-dir", str(self.output), "--tsa-url", "https://tsa.example/",
+                       "--tsa-ca", str(self.output / "missing.pem")])
 
 
 if __name__ == "__main__":

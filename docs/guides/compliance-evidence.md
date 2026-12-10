@@ -148,6 +148,37 @@ sudo python3 scripts/audit-seal.py verify --output-dir /var/lib/swirl-cloud/audi
   --allowed-signers /var/lib/swirl-cloud/evidence/allowed_signers
 ```
 
+### Outside time-stamps
+
+The signatures above prove who signed, not when: whoever holds the platform's
+Vault could rebuild last year's pack and sign it again. A time-stamping authority
+(TSA) outside the platform closes that gap. Give the setup its URL and its
+certificate authority:
+
+```bash
+scripts/configure-evidence-schedule.sh --tsa-url https://tsa.example.eu/tsa --tsa-ca tsa-root.pem
+```
+
+Each night's seal manifest then gets an RFC 3161 token beside it
+(`MANIFEST.json.tsr`), and each monthly pack one too (`<pack>.tar.gz.tsr`). Only
+SHA-256 digests leave the host. A token is checked against the request and the
+authority before it is kept. A night when the TSA does not answer leaves the day
+sealed but unstamped and fails the run (`AuditSealFailed`); the next run stamps
+it. A pack the TSA did not stamp fails its run (`EvidencePackFailed`). From the
+first stamped day on, every later day must carry a valid token:
+
+```bash
+sudo python3 scripts/audit-seal.py verify --output-dir /var/lib/swirl-cloud/audit-seals \
+  --allowed-signers /var/lib/swirl-cloud/evidence/allowed_signers --tsa-ca tsa-root.pem
+python3 scripts/lib/timestamp.py verify swirl-cloud-evidence-<time>.tar.gz --tsa-ca tsa-root.pem
+```
+
+An auditor checks a token with `openssl ts -verify -data FILE -in FILE.tsr
+-CAfile tsa-root.pem`, without access to the platform. For evidence under eIDAS,
+choose a qualified trust service from the EU Trusted List; commercial ones charge
+a few cents per token (about 31 a month here). The setting is kept in
+`/etc/swirl-cloud/evidence-tsa.env`; `--no-tsa` removes it.
+
 The seals go off the node with the host backup. The off-site storage has no
 retention lock today, so the seals are tamper-evident, not tamper-proof: someone
 with root on the host could delete them, but not change one unnoticed. A

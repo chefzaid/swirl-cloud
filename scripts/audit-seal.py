@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Daily seal of the platform's audit records (TODO §36, tamper-evident store).
 
-  audit-seal.py seal [--day YYYY-MM-DD] [--sign-key PUBLIC_KEY] [--output-dir DIR]
-  audit-seal.py verify [--output-dir DIR] [--allowed-signers FILE]
+  audit-seal.py seal [--day YYYY-MM-DD] [--sign-key PUBLIC_KEY] [--output-dir DIR] [--tsa-url URL --tsa-ca PEM]
+  audit-seal.py stamp --tsa-url URL --tsa-ca PEM [--output-dir DIR]
+  audit-seal.py verify [--output-dir DIR] [--allowed-signers FILE] [--tsa-ca PEM]
 
 `seal` exports one UTC day (yesterday by default) of the identity, Kubernetes
 API, database and security-finding audit indices, Vault's audit log and the
@@ -12,7 +13,11 @@ document count and the SHA-256 of the previous day's manifest, and signs it
 (ssh-keygen -Y sign; the timer signs with the evidence key held in Vault, through
 an agent). Each day therefore vouches for every day before it: a file changed,
 a day removed or the order changed breaks a hash, a link or a signature, which
-`verify` reports. The seals live in /var/lib/swirl-cloud/audit-seals, which the
+`verify` reports. With a time-stamping authority, each day's manifest also gets
+an RFC 3161 token (MANIFEST.json.tsr, scripts/lib/timestamp.py) proving when it
+existed, which the platform's own key cannot: a stamp that fails leaves the day
+sealed and `stamp` retries it, and from the first stamped day on, `verify
+--tsa-ca` requires a valid token on every day. The seals live in /var/lib/swirl-cloud/audit-seals, which the
 host backup copies off the node. Without a retention lock at the storage
 provider this is tamper-evident, not tamper-proof: someone with root can delete
 the seals, but cannot change one without the change showing.
@@ -29,6 +34,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
+import timestamp  # noqa: E402
 
 OUTPUT = Path(os.environ.get("SWIRL_AUDIT_SEALS", "/var/lib/swirl-cloud/audit-seals"))
 NAMESPACE = "swirl-cloud-audit-seal"
@@ -41,6 +47,7 @@ SOURCES = {"identity": ("identity-audit-*", None), "kubernetes": ("kubernetes-au
            "host": ("kubernetes-logs-host-*", None)}
 PAGE = 2000
 MANIFEST = "MANIFEST.json"
+TOKEN = MANIFEST + timestamp.SUFFIX
 
 
 def elasticsearch(method, path, body=None):
@@ -100,7 +107,7 @@ def days(output):
     return sorted(p for p in output.iterdir() if p.is_dir() and len(p.name) == 10) if output.exists() else []
 
 
-def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
+def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, stamper=None):
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory = output / day.isoformat()
     if directory.exists():
@@ -122,6 +129,11 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None):
     (partial / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     if sign_key:
         (signer or ssh_sign)(sign_key, partial / MANIFEST)
+    if stamper:
+        try:
+            stamper(partial / MANIFEST)
+        except timestamp.TimestampError as error:
+            print(f"{day}: sealed without an outside time-stamp ({error}); `stamp` retries it", file=sys.stderr)
     for path in partial.iterdir():
         path.chmod(0o400)
     partial.rename(directory)
@@ -148,7 +160,7 @@ def file_problems(directory, manifest):
     """Files the manifest does not list, and listed files missing or changed."""
     problems = []
     listed = manifest.get("files", {})
-    present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig"}
+    present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig", TOKEN}
     for name in sorted(present - set(listed)):
         problems.append(f"{directory.name}: {name} is not in the manifest")
     for name, entry in sorted(listed.items()):
@@ -170,9 +182,40 @@ def signature_problems(directory, allowed_signers, signer_id):
     return [f"{directory.name}: the signature does not verify"] if result.returncode else []
 
 
-def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence"):
+def stamped_since(output):
+    """The sealed days from the first one with a time-stamp token on: each must have one."""
+    sealed = days(output)
+    first = next((index for index, directory in enumerate(sealed) if (directory / TOKEN).exists()), len(sealed))
+    return sealed[first:]
+
+
+def timestamp_problems(directory, manifest, tsa_ca):
+    """The day's token is from the TSA, for this manifest, and not older than the seal."""
+    try:
+        when = timestamp.verify(directory / MANIFEST, tsa_ca)
+    except timestamp.TimestampError as error:
+        return [f"{directory.name}: {error}"]
+    sealed_at = manifest.get("sealed_at")
+    if sealed_at and when < datetime.fromisoformat(sealed_at) - timedelta(minutes=5):
+        return [f"{directory.name}: time-stamped {when.isoformat()}, before it was sealed"]
+    return []
+
+
+def stamp(output, stamper):
+    """Stamps the days after the first stamped one whose stamp failed; returns them."""
+    done = []
+    for directory in stamped_since(output):
+        if not (directory / TOKEN).exists():
+            stamper(directory / MANIFEST)
+            (directory / TOKEN).chmod(0o400)
+            done.append(directory.name)
+    return done
+
+
+def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence", tsa_ca=None):
     """Problems found across every sealed day, oldest first (empty when intact)."""
     problems, previous = [], None
+    stamped = {directory.name for directory in stamped_since(output)} if tsa_ca else set()
     for directory in days(output):
         try:
             manifest = json.loads((directory / MANIFEST).read_text())
@@ -184,6 +227,8 @@ def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence"):
         problems += file_problems(directory, manifest)
         if allowed_signers:
             problems += signature_problems(directory, allowed_signers, signer_id)
+        if directory.name in stamped:
+            problems += timestamp_problems(directory, manifest, tsa_ca)
         previous = directory
     return problems
 
@@ -209,27 +254,49 @@ def main(argv=None):
     seal_parser.add_argument("--day", type=date.fromisoformat)
     seal_parser.add_argument("--sign-key", type=Path, help="SSH key (or public key with its agent) that signs the manifest")
     seal_parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    stamp_parser = commands.add_parser("stamp")
+    stamp_parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    for each in (seal_parser, stamp_parser):
+        each.add_argument("--tsa-url", required=each is stamp_parser, help="RFC 3161 time-stamping authority")
+        each.add_argument("--tsa-ca", type=Path, required=each is stamp_parser, help="its certificate authority (PEM)")
     verify_parser = commands.add_parser("verify")
     verify_parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     verify_parser.add_argument("--allowed-signers", type=Path)
     verify_parser.add_argument("--signer", default="evidence")
+    verify_parser.add_argument("--tsa-ca", type=Path, help="check the time-stamp tokens against this authority")
     args = parser.parse_args(argv)
+    stamper = None
+    if args.command in ("seal", "stamp") and args.tsa_url:
+        if not args.tsa_ca or not args.tsa_ca.is_file():
+            raise SystemExit("--tsa-url needs --tsa-ca, the authority's certificate (PEM)")
+        def stamper(path):
+            return timestamp.stamp(path, args.tsa_url, args.tsa_ca)
+    if args.command == "stamp":
+        try:
+            done = stamp(args.output_dir, stamper)
+        except timestamp.TimestampError as error:
+            print(f"Time-stamping failed: {error}", file=sys.stderr)
+            return 1
+        print(f"Time-stamped {len(done)} day(s) whose stamp had failed{': ' + ', '.join(done) if done else ''}.")
+        return 0
     if args.command == "seal":
         # Checked before any day is exported, so a wrong path cannot leave half-sealed days.
         if args.sign_key and not args.sign_key.is_file():
             raise SystemExit(f"--sign-key {args.sign_key} is not a readable file")
         for day in [args.day] if args.day else pending_days(args.output_dir):
-            directory, manifest = seal(day, args.output_dir, args.sign_key)
+            directory, manifest = seal(day, args.output_dir, args.sign_key, stamper=stamper)
             total = sum(entry["documents"] for entry in manifest["files"].values())
             print(f"Sealed {day}: {total} audit records in {directory}")
         return 0
-    problems = verify(args.output_dir, args.allowed_signers, args.signer)
+    problems = verify(args.output_dir, args.allowed_signers, args.signer, args.tsa_ca)
     sealed = len(days(args.output_dir))
     if problems:
         print("\n".join(problems))
         print(f"{len(problems)} problem(s) across {sealed} sealed days.")
         return 1
-    print(f"{sealed} sealed days intact{' and signed' if args.allowed_signers else ''}.")
+    stamped = len(stamped_since(args.output_dir)) if args.tsa_ca else 0
+    print(f"{sealed} sealed days intact{' and signed' if args.allowed_signers else ''}"
+          f"{f', {stamped} time-stamped by the TSA' if stamped else ''}.")
     return 0
 
 

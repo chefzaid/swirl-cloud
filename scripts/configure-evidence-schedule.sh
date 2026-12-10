@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sign an evidence pack every month on the control plane (TODO §36).
 #
-#   scripts/configure-evidence-schedule.sh [--rotate-key] [--run-now]
+#   scripts/configure-evidence-schedule.sh [--rotate-key] [--run-now] [--tsa-url URL --tsa-ca PEM | --no-tsa]
 #
 # Creates the signing key in Vault at secret/platform/evidence-signing when it
 # is missing (owner's decision, 2026-11-29: the key lives in Vault, so the timer
@@ -16,19 +16,43 @@
 # /var/lib/swirl-cloud/evidence/allowed_signers, so packs signed before a
 # rotation still verify. Packs stay in /var/lib/swirl-cloud/evidence, which the
 # host backup copies off the node.
+#
+# --tsa-url and --tsa-ca name an RFC 3161 time-stamping authority outside the
+# platform and its certificate authority: each nightly seal and monthly pack then
+# carries a token proving when it existed (TODO §65). Only SHA-256 digests are
+# sent. The setting is kept in /etc/swirl-cloud/evidence-tsa.env for later runs;
+# --no-tsa removes it.
 set -euo pipefail
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 ROTATE=false
 RUN_NOW=false
-for argument in "$@"; do
-  case "$argument" in
+TSA_URL="" TSA_CA_SOURCE="" NO_TSA=false
+original_arguments=("$@")
+while (( $# )); do
+  case "$1" in
     --rotate-key) ROTATE=true ;;
     --run-now) RUN_NOW=true ;;
+    --tsa-url) shift; TSA_URL="${1:-}" ;;
+    --tsa-ca) shift; TSA_CA_SOURCE="${1:-}" ;;
+    --no-tsa) NO_TSA=true ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
+  shift
 done
+set -- "${original_arguments[@]}"
+# Checked before any change: a TSA needs its authority, reached over HTTPS or HTTP
+# (tokens are signed, so the transport need not be trusted).
+if [[ -n "$TSA_URL$TSA_CA_SOURCE" ]]; then
+  [[ "$NO_TSA" != true ]] || { echo "--no-tsa cannot be combined with --tsa-url or --tsa-ca." >&2; exit 2; }
+  [[ "$TSA_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?$ ]] || { echo "--tsa-url must be an http(s) URL." >&2; exit 2; }
+  if [[ ! -r "$TSA_CA_SOURCE" ]] || ! grep -q 'BEGIN CERTIFICATE' "$TSA_CA_SOURCE"; then
+    echo "--tsa-ca must be the authority's certificate in PEM." >&2
+    exit 2
+  fi
+  TSA_CA_SOURCE="$(cd "$(dirname "$TSA_CA_SOURCE")" && pwd)/$(basename "$TSA_CA_SOURCE")"
+fi
 
 if [[ $EUID -ne 0 ]]; then
   command -v sudo >/dev/null 2>&1 || { echo "sudo is required to configure the evidence pack schedule." >&2; exit 1; }
@@ -43,6 +67,8 @@ EVIDENCE_DIR="${SWIRL_EVIDENCE_DIR:-/var/lib/swirl-cloud/evidence}"
 SEALS_DIR="${SWIRL_AUDIT_SEALS:-/var/lib/swirl-cloud/audit-seals}"
 METRICS_DIR="${SWIRL_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 TOKEN_FILE="${SWIRL_VAULT_TOKEN_FILE:-/var/lib/swirl-cloud/vault-bootstrap-token}"
+TSA_ENV="${SWIRL_EVIDENCE_TSA_ENV:-/etc/swirl-cloud/evidence-tsa.env}"
+TSA_CA="$(dirname "$TSA_ENV")/evidence-tsa-ca.pem"
 KEY_PATH=secret/platform/evidence-signing
 NAMESPACE=swirl-cloud-evidence
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
@@ -134,6 +160,17 @@ install -o root -g root -m 0750 "$REPO_ROOT/scripts/audit-seal-daily.sh" "$SBIN_
 for unit in swirl-cloud-evidence-pack.service swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.service swirl-cloud-audit-seal.timer; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"
 done
+if [[ -n "$TSA_URL" ]]; then
+  install -d -o root -g root -m 0755 "$(dirname "$TSA_ENV")"
+  install -o root -g root -m 0644 "$TSA_CA_SOURCE" "$TSA_CA"
+  printf 'EVIDENCE_TSA_URL=%q\nEVIDENCE_TSA_CA=%q\n' "$TSA_URL" "$TSA_CA" > "$TSA_ENV.partial"
+  chmod 0644 "$TSA_ENV.partial"
+  mv -f "$TSA_ENV.partial" "$TSA_ENV"
+  echo "Seals and packs are time-stamped by $TSA_URL."
+elif [[ "$NO_TSA" == true ]]; then
+  rm -f -- "$TSA_ENV" "$TSA_CA"
+  echo "Seals and packs are no longer time-stamped by an outside authority."
+fi
 systemctl daemon-reload
 systemctl enable --now swirl-cloud-evidence-pack.timer swirl-cloud-audit-seal.timer >/dev/null
 # For AIDE's weekly report: what this setup installed is the platform's own.
@@ -141,7 +178,7 @@ record_platform_tree "$LIB_DIR/source"
 record_platform_files "$LIB_DIR" "$LIB_DIR/vault-access.sh" "$LIB_DIR/platform-files.sh" "$EVIDENCE_DIR" \
   "$EVIDENCE_DIR/allowed_signers" "$SEALS_DIR" "$SBIN_DIR/swirl-cloud-evidence-pack" "$SBIN_DIR/swirl-cloud-audit-seal" \
   "$UNIT_DIR"/swirl-cloud-{evidence-pack,audit-seal}.{service,timer} \
-  "$UNIT_DIR"/timers.target.wants/swirl-cloud-{evidence-pack,audit-seal}.timer
+  "$UNIT_DIR"/timers.target.wants/swirl-cloud-{evidence-pack,audit-seal}.timer "$TSA_ENV" "$TSA_CA"
 
 echo "Monthly evidence packs: $EVIDENCE_DIR (timer swirl-cloud-evidence-pack.timer)."
 echo "Daily audit seals: $SEALS_DIR (timer swirl-cloud-audit-seal.timer)."

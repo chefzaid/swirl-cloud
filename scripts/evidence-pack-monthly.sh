@@ -16,6 +16,7 @@ TOKEN_FILE="${SWIRL_VAULT_TOKEN_FILE:-/var/lib/swirl-cloud/vault-bootstrap-token
 METRICS_DIR="${SWIRL_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 VAULT_LIB="${SWIRL_VAULT_LIB:-/usr/local/lib/swirl-cloud/vault-access.sh}"
 PLATFORM_FILES_LIB="${SWIRL_PLATFORM_FILES_LIB:-/usr/local/lib/swirl-cloud/platform-files.sh}"
+TSA_ENV="${SWIRL_EVIDENCE_TSA_ENV:-/etc/swirl-cloud/evidence-tsa.env}"
 KEY_PATH=secret/platform/evidence-signing
 METRICS_FILE="$METRICS_DIR/swirl_cloud_evidence_pack.prom"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
@@ -67,6 +68,14 @@ fail() { echo "evidence pack: $*" >&2; exit 1; }
 [[ -f "$SOURCE_DIR/scripts/compliance-report.py" ]] || fail "no platform source under $SOURCE_DIR; rerun configure-evidence-schedule.sh"
 # shellcheck source=scripts/lib/vault-access.sh
 source "$VAULT_LIB"
+# An outside time-stamping authority, when configured (configure-evidence-schedule.sh --tsa-url).
+EVIDENCE_TSA_URL="" EVIDENCE_TSA_CA=""
+if [[ -r "$TSA_ENV" ]]; then
+  # shellcheck source=/dev/null
+  source "$TSA_ENV"
+fi
+tsa_args=()
+[[ -z "$EVIDENCE_TSA_URL" ]] || tsa_args=(--tsa-url "$EVIDENCE_TSA_URL" --tsa-ca "$EVIDENCE_TSA_CA")
 # What this run writes is recorded for AIDE's weekly report (scripts/lib/platform-files.sh).
 if [[ -r "$PLATFORM_FILES_LIB" ]]; then
   # shellcheck source=scripts/lib/platform-files.sh
@@ -105,5 +114,12 @@ latest="$(find "$EVIDENCE_DIR" -maxdepth 1 -type f -name '*.tar.gz' -newer "$wor
 [[ -n "$latest" ]] || fail 'compliance-report.py wrote no evidence pack'
 python3 "$SOURCE_DIR/scripts/compliance-report.py" --verify "$EVIDENCE_DIR/$latest" \
   --allowed-signers "$EVIDENCE_DIR/allowed_signers" --signer evidence > /dev/null || fail "$latest does not verify"
-record_platform_files "$EVIDENCE_DIR" "$EVIDENCE_DIR/$latest"
+pack_files=("$EVIDENCE_DIR/$latest")
+if [[ -n "$EVIDENCE_TSA_URL" ]]; then
+  # An outside proof of when the pack existed; a pack the TSA did not stamp fails the run.
+  python3 "$SOURCE_DIR/scripts/lib/timestamp.py" stamp "$EVIDENCE_DIR/$latest" "${tsa_args[@]}" ||
+    fail "the time-stamping authority did not stamp $latest; stamp it with scripts/lib/timestamp.py"
+  pack_files+=("$EVIDENCE_DIR/$latest.tsr")
+fi
+record_platform_files "$EVIDENCE_DIR" "${pack_files[@]}"
 echo "Signed evidence pack: $EVIDENCE_DIR/$latest"

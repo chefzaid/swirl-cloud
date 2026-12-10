@@ -16,6 +16,7 @@ external services in their repositories.
 | OVHcloud API | OVH SAS (France) | Optional vRack attachment of new servers | Server and vRack service names | Attach servers manually |
 | S3-compatible or NFS backup target | Chosen by the operator | Encrypted off-node recovery archives and volume backups | Archives encrypted before upload (restic); volume backups through an encrypting gateway ([ADR 0040](../adr/0040-encrypted-volume-backups.md)) | Keep archives on another host you control |
 | SMTP relay | Chosen by the operator | Optional [platform mail](platform-mail.md): alerts, Keycloak account emails, GitLab notifications and Odoo mail | Message content and recipient addresses; the relay login | Leave platform mail off, or run your own mail server |
+| RFC 3161 time-stamping authority (optional) | Chosen by the operator; an EU qualified trust service under eIDAS for evidence an auditor accepts | An outside proof of when each nightly audit seal and monthly evidence pack existed ([outside time-stamps](compliance-evidence.md#outside-time-stamps)) | The SHA-256 digest of each seal manifest and pack, and a random nonce; never their content | Leave `--tsa-url` unset |
 | Cloudflare Workers | Cloudflare, Inc. (United States) | Optional [outage watch](service-levels.md#outage-watch) checking public endpoints from outside the cluster | The public endpoint list, the relay login (as a Worker secret) and the outage emails it sends | Leave the outage watch undeployed |
 
 ## Software and update sources

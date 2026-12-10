@@ -58,6 +58,7 @@ for command in systemctl journalctl; do printf '#!/usr/bin/env bash\necho "%s $*
 # The runners record their output as the test user; production runs them as root.
 printf '#!/usr/bin/env bash\nexec "$@"\n' > "$BIN/sudo"
 export SWIRL_PLATFORM_FILES="$STATE/platform-files" SWIRL_PLATFORM_FILES_LIB="$ROOT/scripts/lib/platform-files.sh"
+export SWIRL_EVIDENCE_TSA_ENV="$STATE/etc/evidence-tsa.env"
 recorded() { awk -F '\t' -v path="$1" '$5 == path {print $1}' "$SWIRL_PLATFORM_FILES" 2>/dev/null; }
 chmod +x "$BIN"/*
 export VAULT TMPDIR="$STATE/tmp"
@@ -109,7 +110,8 @@ second_key="$(< "$VAULT/public_key")"
 # The runner, with a stand-in for compliance-report.py that signs as the real
 # one does (ssh-keygen -Y sign -f PUBLIC_KEY) and hands --verify to the real one.
 SOURCE="$STATE/source"
-mkdir -p "$SOURCE/scripts"
+mkdir -p "$SOURCE/scripts/lib"
+ln -s "$ROOT/scripts/lib/timestamp.py" "$SOURCE/scripts/lib/timestamp.py"
 cat > "$SOURCE/scripts/compliance-report.py" <<EOF
 import os, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
@@ -192,7 +194,7 @@ cat > "$SOURCE/scripts/audit-seal.py" <<EOF
 import importlib.util, os, sys
 from pathlib import Path
 args = sys.argv[1:]
-if args[0] == "verify":
+if args[0] in ("verify", "stamp"):
     os.execv(sys.executable, [sys.executable, "$ROOT/scripts/audit-seal.py"] + args)
 spec = importlib.util.spec_from_file_location("seal", "$ROOT/scripts/audit-seal.py")
 seal = importlib.util.module_from_spec(spec)
@@ -201,8 +203,12 @@ assert os.environ.get("SSH_AUTH_SOCK"), "no agent"
 key, out = Path(args[args.index("--sign-key") + 1]), Path(args[args.index("--output-dir") + 1])
 def request(method, path, body=None):
     return {"id": "pit"} if "_pit" in path and method == "POST" else {"hits": {"hits": []}} if path == "/_search" else {}
+stamper = None
+if "--tsa-url" in args:
+    url, ca = args[args.index("--tsa-url") + 1], args[args.index("--tsa-ca") + 1]
+    stamper = lambda path: seal.timestamp.stamp(path, url, ca)
 for day in seal.pending_days(out):
-    seal.seal(day, out, key, request=request)
+    seal.seal(day, out, key, request=request, stamper=stamper)
 EOF
 seal_run() {
   env PATH="$BIN:$PATH" SWIRL_EVIDENCE_SOURCE="$SOURCE" SWIRL_EVIDENCE_DIR="$EVIDENCE" SWIRL_METRICS_DIR="$METRICS" \
@@ -220,6 +226,30 @@ python3 "$ROOT/scripts/audit-seal.py" verify --output-dir "$STATE/seals" --allow
   fail 'The seal run is not recorded as a success'
 [[ -z "$(private_keys_on_disk)" ]] || fail 'The seal run left a private key on disk'
 pgrep -f "ssh-agent -s -a $STATE/tmp" >/dev/null && fail 'The seal ssh-agent outlives the run'
+# With an outside time-stamping authority (a local one over HTTP here), the setup
+# keeps it, and the seal and the pack each carry a token that verifies.
+python3 "$ROOT/tests/tsa_fixture.py" "$STATE/tsa" "$STATE/tsa.port" & tsa_pid=$!
+trap 'kill "$tsa_pid" 2>/dev/null; rm -rf "$STATE"' EXIT
+for _ in $(seq 100); do [[ -s "$STATE/tsa.port" ]] && break; sleep 0.1; done
+[[ -s "$STATE/tsa.port" ]] || fail 'The local TSA did not start'
+if configure --tsa-url "http://127.0.0.1:$(< "$STATE/tsa.port")/tsa" > /dev/null 2>&1; then fail '--tsa-url without --tsa-ca is accepted'; fi
+configure --tsa-url "http://127.0.0.1:$(< "$STATE/tsa.port")/tsa" --tsa-ca "$STATE/tsa/ca.pem" > /dev/null || fail 'The TSA setup fails'
+{ grep -q '^EVIDENCE_TSA_URL=http://127.0.0.1:' "$SWIRL_EVIDENCE_TSA_ENV" && cmp -s "$STATE/tsa/ca.pem" "$STATE/etc/evidence-tsa-ca.pem"; } ||
+  fail 'The TSA setting is not kept'
+{ configure > /dev/null && [[ -s "$SWIRL_EVIDENCE_TSA_ENV" ]]; } || fail 'A rerun without TSA options drops the TSA'
+rm -rf "${STATE:?}/seals/"20*
+seal_run > /dev/null || fail 'A time-stamped seal run fails'
+sealed="$(find "$STATE/seals" -mindepth 1 -maxdepth 1 -type d -name '20*' | head -1)"
+python3 "$ROOT/scripts/lib/timestamp.py" verify "$sealed/MANIFEST.json" --tsa-ca "$STATE/tsa/ca.pem" > /dev/null ||
+  fail 'The seal carries no token that verifies'
+run > /dev/null || fail 'A time-stamped pack run fails'
+pack="$(find "$EVIDENCE" -maxdepth 1 -name '*.tar.gz' -newer "$sealed/MANIFEST.json" | sort | tail -1)"
+python3 "$ROOT/scripts/lib/timestamp.py" verify "$pack" --tsa-ca "$STATE/tsa/ca.pem" > /dev/null || fail 'The pack carries no token that verifies'
+# An authority that does not answer fails the pack run, so its alert fires.
+kill "$tsa_pid"; wait "$tsa_pid" 2>/dev/null || true
+if run > /dev/null 2>&1; then fail 'A pack run passes without its token'; fi
+{ configure --no-tsa > /dev/null && [[ ! -e "$SWIRL_EVIDENCE_TSA_ENV" && ! -e "$STATE/etc/evidence-tsa-ca.pem" ]]; } || fail '--no-tsa keeps the TSA'
+seal_run > /dev/null || fail 'A seal run after --no-tsa fails'
 seal_success="$(seal_metric swirl_cloud_audit_seal_last_success_timestamp_seconds)"
 # A changed seal fails the run's own check and keeps the last success.
 sleep 1
