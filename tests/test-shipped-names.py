@@ -21,7 +21,6 @@ BRANDING = "the sign-in and portal branding, waiting on Needs Input (whose name 
 KNOWN = {
     "k8s/platform/vault.yaml": "Indezy's read of the relay key, waiting on Needs Input",
     "k8s/platform/homepage.yaml": ICONS,
-    "k8s/files/homepage-icons/designxprint.png": ICONS,
     "k8s/files/homepage-icons/indezy.svg": ICONS,
     "k8s/files/homepage-icons/swirl-demo-app.svg": ICONS,
     "k8s/files/homepage-icons/thoughty.svg": ICONS,

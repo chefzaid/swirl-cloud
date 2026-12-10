@@ -79,9 +79,6 @@ data:
     # swirl-cloud:file homepage-icons/external-secrets.svg
   kafbat.svg: |
     # swirl-cloud:file homepage-icons/kafbat.svg
-binaryData:
-  designxprint.png: |-
-    # swirl-cloud:file homepage-icons/designxprint.png
 ---
 apiVersion: v1
 kind: ConfigMap
