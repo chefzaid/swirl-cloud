@@ -20,12 +20,15 @@ BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepo
 LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
            "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
            "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
-           "kibana"}
+           "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
+# Calls no setting of the pod names: Kafka brokers replicate from each other on the
+# broker listener, at addresses the controllers hand out.
+PEERS = {"kafka": {((("app", "kafka"),), 9092)}}
 # The API server's addresses are the control planes', different on every installation.
 API = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 6443, "protocol": "TCP"}]}
 
@@ -67,6 +70,9 @@ def addresses(container):
         if variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS")) and "RUNBOOK" not in variable["name"] \
                 and "value" in variable:
             yield from URL.findall(variable["value"]) or [variable["value"]]
+        # Kafka's controller quorum: id@host:port, comma-separated.
+        if variable["name"].endswith("_VOTERS") and "value" in variable:
+            yield from (voter.partition("@")[2] for voter in variable["value"].split(",") if "@" in voter)
     for argument in container.get("args", []) + container.get("command", []):
         value = argument.partition("=")[2]
         if re.match(r"^[a-z][a-z0-9+.-]*://", value) or re.fullmatch(r"[a-z0-9.-]+:\d+", value):
@@ -82,6 +88,8 @@ def mounted_addresses(template, docs):
         if doc["metadata"]["name"] in names:
             for text in (doc.get("data") or {}).values():
                 yield from URL.findall(text)
+                # host:port settings in quotes (Logstash's bootstrap_servers, for one).
+                yield from re.findall(r'"([a-z0-9.-]+:\d+)"', text)
 
 
 def destinations(template, docs=(), zone="internal.example.com"):
@@ -92,12 +100,17 @@ def destinations(template, docs=(), zone="internal.example.com"):
         host = urlparse(address if "://" in address else "tcp://" + address).hostname or ""
         if host in ("localhost", "127.0.0.1") or not re.fullmatch(r"[a-z0-9.-]+", host):
             return
-        if host.endswith("." + zone):
-            names.add(host[:-len(zone) - 1])
-        elif "." not in host:
-            names.add(host)
-        elif strict:
-            raise AssertionError(f"{address} is outside the cluster")
+        for suffix in ("." + zone, ".infra.svc.cluster.local", ".infra.svc"):
+            if host.endswith(suffix):
+                host = host[:-len(suffix)]
+                break
+        else:
+            if "." in host:
+                if strict:
+                    raise AssertionError(f"{address} is outside the cluster")
+                return
+        # A StatefulSet pod behind its headless Service: pod-0.service.
+        names.add(host.rsplit(".", 1)[-1])
 
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
         for address in addresses(container):
@@ -143,7 +156,7 @@ class InfraEgress(unittest.TestCase):
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))
                     allowed |= {(labels, port["port"]) for port in rule["ports"]}
-                needed = set()
+                needed = set(PEERS.get(app, set()))
                 for name in destinations(template, docs):
                     if name in RELEASED:
                         selector, port = RELEASED[name]
