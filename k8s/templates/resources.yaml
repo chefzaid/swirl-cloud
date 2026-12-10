@@ -89,6 +89,9 @@
 {{- $content = replace "__GITOPS_REPOSITORY_URL__" (required "gitopsRepositoryURL is required" $root.Values.gitopsRepositoryURL) $content -}}
 {{- $content = replace "__CLOUDFLARE_ACCESS_TEAM_NAME__" (required "cloudflareAccessTeamName is required" $root.Values.cloudflareAccessTeamName) $content -}}
 {{- $content = replace "__APPS_ENABLED__" (toString $root.Values.appsEnabled) $content -}}
+{{- range $token, $key := dict "__TLS_SOURCE__" "tlsSource" "__TLS_ACME_SERVER__" "tlsAcmeServer" "__TLS_ACME_EMAIL__" "tlsAcmeEmail" -}}
+{{- $content = replace $token (toString (get $root.Values $key | default "")) $content -}}
+{{- end -}}
 {{- range $token, $key := dict "__SOC_SYSLOG_HOST__" "host" "__SOC_SYSLOG_PORT__" "port" "__SOC_SYSLOG_SOURCES__" "sources" "__SOC_SYSLOG_CA__" "ca" -}}
 {{- $content = replace $token (index $soc $key) $content -}}
 {{- end -}}

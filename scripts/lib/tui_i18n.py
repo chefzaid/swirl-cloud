@@ -203,6 +203,14 @@ FR = {
     "Critical and warning alerts are emailed here; defaults to the platform administrator's email.":
         "Les alertes critiques et d'avertissement y sont envoyées ; par défaut l'e-mail de l'administrateur de la plateforme.",
     "Configure Cloudflare public DNS, TLS and Access?": "Configurer le DNS public, le TLS et Access de Cloudflare ?",
+    "Where should the HTTPS certificate come from?": "D'où doit venir le certificat HTTPS ?",
+    "Defaults to cloudflare with Cloudflare, acme (Let's Encrypt, renewed automatically) for other internet-exposed servers, "
+    "and self-signed for local ones.": "Par défaut cloudflare avec Cloudflare, acme (Let's Encrypt, renouvelé automatiquement) "
+    "pour les autres serveurs exposés à Internet, et self-signed pour les serveurs locaux.",
+    "ACME directory URL": "URL du répertoire ACME",
+    "Empty is Let's Encrypt; use its staging directory for test installations.":
+        "Vide : Let's Encrypt ; son répertoire de test (staging) pour les installations d'essai.",
+    "Email for the certificate authority's notices (optional)": "E-mail pour les avis de l'autorité de certification (facultatif)",
     "Defaults to true for internet-exposed servers.": "Par défaut oui pour les serveurs exposés à Internet.",
     "Cloudflare User API Token (cfut_...)": "Jeton d'API utilisateur Cloudflare (cfut_...)",
     "Protect administration hosts with Cloudflare Access?": "Protéger les sites d'administration avec Cloudflare Access ?",

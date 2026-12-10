@@ -77,6 +77,7 @@ bash tests/test-lynis-schedule.sh
 bash tests/test-evidence-schedule.sh
 bash tests/test-first-steps-refresh.sh
 bash tests/test-platform-files.sh
+bash tests/test-acme-dns.sh
 bash tests/test-wipe-node.sh
 bash tests/test-configure-local-tls.sh
 bash tests/test-system-hardening.sh

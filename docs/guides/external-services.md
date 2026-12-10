@@ -16,6 +16,7 @@ external services in their repositories.
 | OVHcloud API | OVH SAS (France) | Optional vRack attachment of new servers | Server and vRack service names | Attach servers manually |
 | S3-compatible or NFS backup target | Chosen by the operator | Encrypted off-node recovery archives and volume backups | Archives encrypted before upload (restic); volume backups through an encrypting gateway ([ADR 0040](../adr/0040-encrypted-volume-backups.md)) | Keep archives on another host you control |
 | SMTP relay | Chosen by the operator | Optional [platform mail](platform-mail.md): alerts, Keycloak account emails, GitLab notifications and Odoo mail | Message content and recipient addresses; the relay login | Leave platform mail off, or run your own mail server |
+| ACME certificate authority (`TLS_SOURCE=acme`) | Let's Encrypt (Internet Security Research Group, United States) by default; any ACME CA through `TLS_ACME_SERVER` | Browser-trusted certificates for the platform hosts without Cloudflare ([ADR 0042](../adr/0042-edge-without-cloudflare.md)) | The platform host names, an account key and, if set, `TLS_ACME_EMAIL`; certificates are published in Certificate Transparency logs | Cloudflare's Origin CA, or an EU ACME CA through `TLS_ACME_SERVER` |
 | RFC 3161 time-stamping authority (optional) | Chosen by the operator; an EU qualified trust service under eIDAS for evidence an auditor accepts | An outside proof of when each nightly audit seal and monthly evidence pack existed ([outside time-stamps](compliance-evidence.md#outside-time-stamps)) | The SHA-256 digest of each seal manifest and pack, and a random nonce; never their content | Leave `--tsa-url` unset |
 | Cloudflare Workers | Cloudflare, Inc. (United States) | Optional [outage watch](service-levels.md#outage-watch) checking public endpoints from outside the cluster | The public endpoint list, the relay login (as a Worker secret) and the outage emails it sends | Leave the outage watch undeployed |
 
@@ -26,7 +27,7 @@ Downloads only; these services learn the requesting address and what was downloa
 | Source | Provider | Delivers |
 | --- | --- | --- |
 | `docker.io`, `registry-1.docker.io` | Docker, Inc. (United States) | Most container images |
-| `quay.io` | Red Hat (United States) | Keycloak, Prometheus exporters and other images |
+| `quay.io` | Red Hat (United States) | Keycloak, Prometheus exporters, cert-manager (`TLS_SOURCE=acme`) and other images |
 | `ghcr.io` | GitHub (United States) | External Secrets, Homepage, Kafbat UI, CloudNativePG, the Grafana dashboard sidecar and Trivy node-collector images; the Trivy vulnerability database |
 | `mirror.gcr.io` | Google (United States) | Trivy vulnerability database mirror, tried before `ghcr.io` |
 | `registry.k8s.io` | Kubernetes project | kube-state-metrics and Kubernetes images |
@@ -34,7 +35,7 @@ Downloads only; these services learn the requesting address and what was downloa
 | `docker.elastic.co` | Elastic N.V. (Netherlands) | Elasticsearch, Kibana and Logstash images |
 | `cr.fluentbit.io` | Fluent Bit project | The Fluent Bit image |
 | `raw.githubusercontent.com` (each release's install script, checked against a checksum pinned in `config/platform.env`), GitHub releases | K3s project | K3s installer and binaries |
-| Helm chart repositories (`charts.longhorn.io`, `helm.releases.hashicorp.com`, GitHub Pages) | Respective projects | Platform Helm charts at pinned versions |
+| Helm chart repositories (`charts.longhorn.io`, `helm.releases.hashicorp.com`, `charts.jetstack.io` for `TLS_SOURCE=acme`, GitHub Pages) | Respective projects | Platform Helm charts at pinned versions |
 | Ubuntu archives | Canonical Ltd. (United Kingdom) | Operating-system packages and security updates |
 | `install.crowdsec.net`, CrowdSec package repository | CrowdSec SAS (France) | CrowdSec packages on internet-exposed hosts |
 | `rdap.org` | RDAP bootstrap service | Registrar and DNSSEC check for the domain name during installation |

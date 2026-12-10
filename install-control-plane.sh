@@ -413,6 +413,8 @@ install_pinned_helm() {
 
 # shellcheck source=scripts/lib/tls.sh
 source "$SCRIPT_DIR/scripts/lib/tls.sh"
+# shellcheck source=scripts/lib/acme-dns.sh
+source "$SCRIPT_DIR/scripts/lib/acme-dns.sh"
 
 # ---------- Installation input file ----------------------------------------------
 if [[ -n "$INSTALL_ENV_FILE" ]]; then
@@ -743,6 +745,27 @@ fi
 [[ "$CLOUDFLARE_ACCESS_TEAM_NAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ && ${#CLOUDFLARE_ACCESS_TEAM_NAME} -le 63 ]] || \
     error "CLOUDFLARE_ACCESS_TEAM_NAME must be a single lowercase DNS label."
 export CLOUDFLARE_ACCESS_TEAM_NAME
+# Where the certificate comes from (ADR 0042): Cloudflare's Origin CA with Cloudflare,
+# ACME (cert-manager) on other internet-exposed servers, self-signed on local ones.
+if [[ -z "${TLS_SOURCE:-}" ]]; then
+    if [[ "$CONFIGURE_CLOUDFLARE" == true ]]; then
+        TLS_SOURCE=cloudflare
+    elif [[ "$SERVER_EXPOSURE" == internet ]]; then
+        TLS_SOURCE=acme
+    else
+        TLS_SOURCE=self-signed
+    fi
+fi
+case "$TLS_SOURCE" in
+    cloudflare) [[ "$CONFIGURE_CLOUDFLARE" == true ]] || error "TLS_SOURCE=cloudflare needs CONFIGURE_CLOUDFLARE=true." ;;
+    acme|self-signed) [[ "$CONFIGURE_CLOUDFLARE" != true ]] || \
+        error "With Cloudflare the certificate comes from its Origin CA; leave TLS_SOURCE empty or set it to cloudflare." ;;
+    *) error "TLS_SOURCE must be cloudflare, acme or self-signed." ;;
+esac
+if [[ "$TLS_SOURCE" == self-signed && "$SERVER_EXPOSURE" == internet ]]; then
+    warn "TLS_SOURCE=self-signed on an internet-exposed server: browsers warn on every page and the certificate is not renewed."
+fi
+export TLS_SOURCE
 
 [[ "$REPOSITORY_SOURCE" =~ ^(github|gitlab)$ ]] || error "REPOSITORY_SOURCE must be github or gitlab."
 export REPOSITORY_SOURCE GITLAB_PROJECTS
@@ -1053,7 +1076,7 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
     step "Publishing host security policy record..."
     kubectl apply -f "$K8S_DIR/base/host-security-config.yaml"
 
-    if [[ "$CONFIGURE_CLOUDFLARE" != "true" && ( "$INSTALL_INGRESS" == "true" || "$INSTALL_VAULT_STACK" == "true" || "$DEPLOY_PLATFORM_SERVICES" == "true" || "$DEPLOY_ODOO" == "true" ) ]]; then
+    if [[ "$TLS_SOURCE" == self-signed && ( "$INSTALL_INGRESS" == "true" || "$INSTALL_VAULT_STACK" == "true" || "$DEPLOY_PLATFORM_SERVICES" == "true" || "$DEPLOY_ODOO" == "true" ) ]]; then
         step "Ensuring HTTPS TLS secret..."
         tls_domains=("$CLOUDFLARE_ZONE" "*.$CLOUDFLARE_ZONE")
         ensure_tls_secret infra "$TLS_SECRET_NAME" "${tls_domains[@]}"
@@ -1098,6 +1121,16 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
             INGRESS_HELM_TIMEOUT="$INGRESS_HELM_TIMEOUT" CLOUDFLARE_ENABLE_HSTS="$ingress_hsts" \
             INGRESS_EDGE_ONLY="$ingress_edge_only" SERVER_EXPOSURE="$SERVER_EXPOSURE" \
             "$SCRIPT_DIR/scripts/configure-ingress.sh"
+        if [[ "$TLS_SOURCE" == acme ]]; then
+            step "Installing cert-manager for ACME certificates..."
+            "$PLATFORM_RELEASE_SCRIPT" cert-manager
+            step "Checking that the platform's names resolve before certificates are ordered..."
+            mapfile -t acme_hosts < <(acme_platform_hosts "$K8S_DIR" "$TLS_SECRET_NAME" "$INSTALL_APPS")
+            (( ${#acme_hosts[@]} )) || error "No platform Ingress names the certificate $TLS_SECRET_NAME."
+            if ! acme_wait_for_dns "${ACME_DNS_WAIT_SECONDS:-600}" "${acme_hosts[@]}"; then
+                info "Continuing: each certificate is issued once its names resolve (kubectl get certificates -A)."
+            fi
+        fi
     fi
 
     if [[ "$CONFIGURE_CLOUDFLARE" == "true" ]]; then

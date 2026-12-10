@@ -91,6 +91,20 @@ def cloudflare(values):
         or flag(values, "HIGH_AVAILABILITY_ENABLED")
 
 
+def tls_source(values):
+    """Where the certificate comes from (ADR 0042): as chosen, else Cloudflare's Origin
+    CA with Cloudflare, ACME on other internet-exposed servers, self-signed locally."""
+    if values.get("TLS_SOURCE"):
+        return values["TLS_SOURCE"]
+    if cloudflare(values):
+        return "cloudflare"
+    return "acme" if (values.get("SERVER_EXPOSURE") or "internet") == "internet" else "self-signed"
+
+
+def acme(values):
+    return tls_source(values) == "acme"
+
+
 def platform_services(values):
     return flag(values, "DEPLOY_PLATFORM_SERVICES", "true") or (values.get("INSTALL_SCOPE") or "apps") == "apps"
 
@@ -299,6 +313,15 @@ INPUTS = (
     # Public access
     Input("CONFIGURE_CLOUDFLARE", PUBLIC_ACCESS_SECTION, "Configure Cloudflare public DNS, TLS and Access?", kind="bool",
           help="Defaults to true for internet-exposed servers."),
+    Input("TLS_SOURCE", PUBLIC_ACCESS_SECTION, "Where should the HTTPS certificate come from?", kind="choice",
+          choices=("cloudflare", "acme", "self-signed"),
+          help="Defaults to cloudflare with Cloudflare, acme (Let's Encrypt, renewed automatically) for other "
+               "internet-exposed servers, and self-signed for local ones."),
+    Input("TLS_ACME_SERVER", PUBLIC_ACCESS_SECTION, "ACME directory URL", when=acme,
+          pattern=re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%-]*\Z"),
+          help="Empty is Let's Encrypt; use its staging directory for test installations."),
+    Input("TLS_ACME_EMAIL", PUBLIC_ACCESS_SECTION, "Email for the certificate authority's notices (optional)", when=acme,
+          pattern=re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+\Z")),
     Input("CLOUDFLARE_API_TOKEN", PUBLIC_ACCESS_SECTION, "Cloudflare User API Token (cfut_...)", kind="secret", express=True,
           pattern=re.compile(r"cfut_\S+\Z"), when=cloudflare, required=lambda v: True,
           help="Permissions are listed in docs/dns.md#cloudflare."),
@@ -474,6 +497,10 @@ def validate(values):
     for left, right in (("K3S_CONTROL_PLANE_HOSTS", "K3S_CONTROL_PLANE_IPS"), ("K3S_WORKER_HOSTS", "K3S_WORKER_IPS")):
         if values.get(left) and values.get(right):
             problems.append(f"{left}/{right}: use only one")
+    if values.get("TLS_SOURCE") == "cloudflare" and not cloudflare(values):
+        problems.append("TLS_SOURCE: cloudflare needs CONFIGURE_CLOUDFLARE=true")
+    if values.get("TLS_SOURCE") in ("acme", "self-signed") and cloudflare(values):
+        problems.append("TLS_SOURCE: with Cloudflare the certificate comes from its Origin CA (cloudflare)")
     if values.get("INTERNAL_DNS_ZONE") and values.get("INTERNAL_DNS_ZONE") == values.get("PLATFORM_DOMAIN"):
         problems.append("INTERNAL_DNS_ZONE: must differ from PLATFORM_DOMAIN")
     problems.extend(backup_problems(values))

@@ -17,6 +17,7 @@ FIELDS = {
     "GITOPS_REPOSITORY_URL": "gitopsRepositoryURL", "KAFKA_CLUSTER_ID": "kafkaClusterId",
     "PORTAL_LANGUAGE": "portalLanguage", "SOC_SYSLOG_HOST": "socSyslogHost", "SOC_SYSLOG_PORT": "socSyslogPort",
     "SOC_SYSLOG_SOURCES": "socSyslogSources", "SOC_SYSLOG_CA": "socSyslogCa",
+    "TLS_SOURCE": "tlsSource", "TLS_ACME_SERVER": "tlsAcmeServer", "TLS_ACME_EMAIL": "tlsAcmeEmail",
 }
 
 

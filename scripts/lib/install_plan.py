@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 
-from install_inputs import flag
+from install_inputs import flag, tls_source
 
 INSTALLED, MISSING, DRIFT, FAILED, SKIPPED = "installed", "missing", "drift", "failed", "skipped"
 IDENTITY_ROW = "Installation identity"
@@ -188,6 +188,11 @@ def plan(root, values, state_dir):
             ("External Secrets", "INSTALL_VAULT_STACK", "DEFAULT_EXTERNAL_SECRETS_CHART_VERSION", "external-secrets", "infra"),
             ("Argo CD", "INSTALL_ARGOCD", "DEFAULT_ARGOCD_CHART_VERSION", "argocd", "infra")):
         rows.append(release_row(contract, name, pin, releases.get(release), selected(values, component), reachable))
+    # cert-manager issues the certificates of TLS_SOURCE=acme (ADR 0042).
+    acme = tls_source(values) == "acme"
+    if acme or releases.get("cert-manager"):
+        rows.append(release_row(contract, "cert-manager (ACME certificates)", "DEFAULT_CERT_MANAGER_CHART_VERSION",
+                                releases.get("cert-manager"), acme and selected(values, "INSTALL_INGRESS"), reachable))
 
     for name, component, apps, namespace in (
             ("Data stores", "DEPLOY_DATA_STORES", contract.get("DATASTORE_WAIT_APPS", ""), "infra"),

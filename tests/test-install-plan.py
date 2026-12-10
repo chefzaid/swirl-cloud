@@ -21,6 +21,7 @@ DEFAULT_TRAEFIK_CHART_VERSION=42.4.1
 DEFAULT_VAULT_CHART_VERSION="0.34.1"
 DEFAULT_EXTERNAL_SECRETS_CHART_VERSION=2.15.0
 DEFAULT_ARGOCD_CHART_VERSION='10.18.0'
+DEFAULT_CERT_MANAGER_CHART_VERSION=v1.21.3
 DATASTORE_WAIT_APPS=postgres,redis
 PLATFORM_WAIT_APPS=keycloak,grafana
 """
@@ -184,6 +185,13 @@ class Plan(unittest.TestCase):
         self.assertEqual("reconcile", self.plan(Host(), {"SERVER_EXPOSURE": "local", "CONFIGURE_CLOUDFLARE": "true"})[0]
                          ["Cloudflare DNS, TLS, Access"][2])
         self.assertEqual("skip", self.plan(Host(), {"CONFIGURE_CLOUDFLARE": "false"})[0]["Cloudflare DNS, TLS, Access"][2])
+
+    def test_cert_manager_only_for_acme_certificates(self):
+        name = "cert-manager (ACME certificates)"
+        self.assertNotIn(name, self.plan(Host())[0])
+        self.assertNotIn(name, self.plan(Host(), {"SERVER_EXPOSURE": "local"})[0])
+        self.assertEqual(("missing", "not installed", "install"), self.plan(Host(), {"CONFIGURE_CLOUDFLARE": "false"})[0][name])
+        self.assertEqual("install", self.plan(Host(), {"SERVER_EXPOSURE": "local", "TLS_SOURCE": "acme"})[0][name][2])
 
     def test_off_site_backups_are_shown(self):
         self.assertEqual("nightly timer enabled; off-node S3 selected",

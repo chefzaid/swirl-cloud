@@ -41,6 +41,11 @@ platform_identity_defaults() {
         }
     fi
     SOC_SYSLOG_CA="${SOC_SYSLOG_CA:-}"
+    # Where the certificate comes from (ADR 0042): cloudflare, acme or self-signed,
+    # derived by the installer when empty; acme orders from TLS_ACME_SERVER, Let's
+    # Encrypt when empty.
+    TLS_SOURCE="${TLS_SOURCE:-}" TLS_ACME_SERVER="${TLS_ACME_SERVER:-}" TLS_ACME_EMAIL="${TLS_ACME_EMAIL:-}"
+    export TLS_SOURCE TLS_ACME_SERVER TLS_ACME_EMAIL
     export ORGANIZATION_NAME ORGANIZATION_SLUG GITLAB_GROUP_PATH GITLAB_GROUP_NAME
     export GITLAB_PROJECT_NAME GITLAB_PROJECT_PATH KEYCLOAK_REALM TLS_SECRET_NAME
     export CLOUDFLARE_TLS_SECRET_NAME SONAR_ALM_SETTING CLOUDFLARE_ACCESS_IDP_NAME KAFKA_CLUSTER_ID
@@ -94,6 +99,15 @@ platform_identity_validate() {
     }
     [[ "$PORTAL_LANGUAGE" == en || "$PORTAL_LANGUAGE" == fr ]] || {
         printf '[ERROR] PORTAL_LANGUAGE must be en or fr.\n' >&2; return 1;
+    }
+    [[ -z "$TLS_SOURCE" || "$TLS_SOURCE" =~ ^(cloudflare|acme|self-signed)$ ]] || {
+        printf '[ERROR] TLS_SOURCE must be cloudflare, acme or self-signed.\n' >&2; return 1;
+    }
+    [[ -z "$TLS_ACME_SERVER" || "$TLS_ACME_SERVER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%-]*$ ]] || {
+        printf '[ERROR] TLS_ACME_SERVER must be the HTTPS directory URL of an ACME certificate authority.\n' >&2; return 1;
+    }
+    [[ -z "$TLS_ACME_EMAIL" || "$TLS_ACME_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || {
+        printf '[ERROR] TLS_ACME_EMAIL must be an email address.\n' >&2; return 1;
     }
     [[ -z "$SOC_SYSLOG_HOST" ]] && return 0
     [[ ${#SOC_SYSLOG_HOST} -le 253 && "$SOC_SYSLOG_HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || {

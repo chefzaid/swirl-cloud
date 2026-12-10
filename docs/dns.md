@@ -1,6 +1,6 @@
 # Public DNS And Ingress
 
-The platform owns the managed Cloudflare zone, platform hostnames, origin TLS, the
+The platform owns the managed Cloudflare zone (or, without Cloudflare, [ACME certificates](#without-cloudflare-acme-certificates)), platform hostnames, origin TLS, the
 Traefik ingress controller and cluster-only service names. Applications own their
 hostnames, Ingress resources and redirects. See also
 [private node transport](guides/node-enrollment.md#private-node-network) and
@@ -186,6 +186,35 @@ interrupted connection
 ([replicas versus load balancers](https://developers.cloudflare.com/tunnel/routing/#replicas-versus-load-balancers)).
 Uploads still pass Cloudflare's request limits. Verify Registry push/pull and
 application login through the tunnel before relying on failover.
+
+## Without Cloudflare: ACME certificates
+
+`TLS_SOURCE` chooses where the platform certificate comes from
+([ADR 0042](adr/0042-edge-without-cloudflare.md)): `cloudflare` (Cloudflare's
+Origin CA, the default with Cloudflare), `acme` (the default for an
+internet-exposed server without Cloudflare) or `self-signed` (the default for a
+local server; set it explicitly on an internet-exposed one and browsers warn on
+every page). With `acme`:
+
+- after Traefik, the installer installs cert-manager
+  (`scripts/reconcile-platform-release.sh cert-manager`, chart and images pinned)
+  into its own `cert-manager` namespace;
+- it lists the platform's host names and waits up to `ACME_DNS_WAIT_SECONDS`
+  (600) until each resolves; without a DNS provider API you create an `A` (and
+  `AAAA`) record per name, pointing at the server, before or during the
+  installation;
+- the chart (`tlsSource: acme`) renders a ClusterIssuer `swirl-cloud-acme` and,
+  in `infra` and `corp`, a Certificate `platform-tls` that writes
+  `TLS_SECRET_NAME` for exactly the hosts the namespace's platform Ingresses
+  serve; cert-manager orders it over HTTP-01 through Traefik (port 80 must reach
+  the server) and renews it before expiry.
+
+`TLS_ACME_SERVER` names another ACME directory (Let's Encrypt's staging one for
+test installations, or another certificate authority); `TLS_ACME_EMAIL` is
+optional. Check progress with `kubectl get certificates -A` and
+`kubectl describe certificate platform-tls -n infra`. Application hosts and
+wildcards (DNS-01) are later steps of the ADR, and this path has not yet been
+exercised by an installation on a domain outside Cloudflare.
 
 ## Related Guides
 

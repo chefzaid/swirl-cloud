@@ -380,3 +380,13 @@ Recorded sizing profile $SIZING_PROFILE on the platform Argo CD Application.	Pro
 Cannot read the pods per node of sizing profile $SIZING_PROFILE.	Impossible de lire le nombre de pods par nœud du profil de dimensionnement $SIZING_PROFILE.
 Letting administrators sign in to kubectl through Keycloak...	Connexion des administrateurs à kubectl par Keycloak...
 The K3s $K3S_INSTALL_VERSION install script does not match its pinned checksum; refusing to run it.	Le script d'installation de K3s $K3S_INSTALL_VERSION ne correspond pas à son empreinte épinglée ; exécution refusée.
+Checking that the platform's names resolve before certificates are ordered...	Vérification que les noms de la plateforme se résolvent avant la commande des certificats...
+Continuing: each certificate is issued once its names resolve (kubectl get certificates -A).	Poursuite : chaque certificat est émis dès que ses noms se résolvent (kubectl get certificates -A).
+Installing cert-manager for ACME certificates...	Installation de cert-manager pour les certificats ACME...
+No platform Ingress names the certificate $TLS_SECRET_NAME.	Aucun Ingress de la plateforme ne nomme le certificat $TLS_SECRET_NAME.
+TLS_SOURCE must be cloudflare, acme or self-signed.	TLS_SOURCE doit valoir cloudflare, acme ou self-signed.
+TLS_SOURCE=cloudflare needs CONFIGURE_CLOUDFLARE=true.	TLS_SOURCE=cloudflare nécessite CONFIGURE_CLOUDFLARE=true.
+TLS_SOURCE=self-signed on an internet-exposed server: browsers warn on every page and the certificate is not renewed.	TLS_SOURCE=self-signed sur un serveur exposé à Internet : les navigateurs avertissent sur chaque page et le certificat n'est pas renouvelé.
+These names do not resolve yet: ${missing[*]}. Create A (and AAAA) records pointing at this server; cert-manager retries until they do.	Ces noms ne se résolvent pas encore : ${missing[*]}. Créez des enregistrements A (et AAAA) vers ce serveur ; cert-manager réessaie jusqu'à ce qu'ils existent.
+Waiting for DNS records: ${missing[*]}	En attente des enregistrements DNS : ${missing[*]}
+With Cloudflare the certificate comes from its Origin CA; leave TLS_SOURCE empty or set it to cloudflare.	Avec Cloudflare, le certificat vient de son autorité Origin CA ; laissez TLS_SOURCE vide ou mettez cloudflare.
