@@ -115,3 +115,14 @@ and 5 identical certificates a week.
   alert, then the installation test on a domain outside Cloudflare. Done when
   that test installation serves a trusted certificate that renews (a forced
   renewal counts) and an application onboards with its own.
+
+## Implementation (2026-12-10)
+
+In source, tested by render and unit tests, not yet by an installation on a
+domain outside Cloudflare: `TLS_SOURCE`, `TLS_ACME_SERVER` and `TLS_ACME_EMAIL`
+(installer inputs and recorded identity, `tlsSource` on the root Application);
+`scripts/reconcile-platform-release.sh cert-manager` (`config/cert-manager-values.yaml`);
+`k8s/templates/acme-certificates.yaml`; the DNS wait (`scripts/lib/acme-dns.sh`);
+the `ACMECertificateNotReady` alert. The self-signed certificate is no longer
+refused on an internet-exposed server when chosen explicitly: the installer warns.
+Applications' certificates and DNS-01 are not built yet.
