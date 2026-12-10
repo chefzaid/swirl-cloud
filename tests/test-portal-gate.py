@@ -22,7 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVICES = [
     {"name": "Applications - PROD", "services": [
         {"name": "Shop", "href": "https://shop.example.com", "icon": "/icons/shop.svg", "description": "Sells <b>things</b> & more",
-         "namespace": "apps", "podSelector": "app=shop-web"}]},
+         "namespace": "apps", "podSelector": "app=shop-web"},
+        {"name": "Bakery", "href": "https://bakery.example.com", "icon": "https://bakery.example.com/favicon.svg", "description": "Bread"},
+        {"name": "Lookalike", "href": "https://look.example.com", "icon": "https://look.example.com.evil.net/x.svg", "description": "Fake"},
+        {"name": "Ported", "href": "https://port.example.com", "icon": "https://port.example.com:8443/x.svg", "description": "Port"},
+        {"name": "Website", "href": "https://example.com", "icon": "https://example.com/favicon.ico", "description": "Site"}]},
     {"name": "Applications - UAT", "services": [
         {"name": "Shop UAT", "href": "https://shop-uat.example.com", "icon": "mdi-cart-outline", "description": "Test shop",
          "namespace": "apps-uat", "podSelector": "app=shop-web"}]},
@@ -314,6 +318,27 @@ class NoticesOff(GateServer):
                 self.assertNotIn(hidden, page)
         self.assertEqual((200, "[]"), self.get("/gate/notices.json", "platform-admins")[:2])
         self.assertEqual(404, self.get("/gate/notices.json")[0])
+
+
+class OwnIcons(GateServer):
+    """An application's icon from its own host on the platform's domain shows, and
+    the page admits exactly those hosts; any other address shows no icon."""
+    EXTRA = {"GATE_PUBLIC_DOMAIN": "example.com"}
+
+    def test_own_icons_only(self):
+        _, page, headers = self.get("/")
+        self.assertIn('<img src="https://bakery.example.com/favicon.svg"', page)
+        self.assertIn('<img src="https://example.com/favicon.ico"', page)
+        for foreign in ("evil.net", "port.example.com:8443"):
+            self.assertNotIn(foreign, page)
+        self.assertIn("img-src 'self' https://cdn.jsdelivr.net https://example.com https://*.example.com;", headers["Content-Security-Policy"])
+
+
+class NoDomain(GateServer):
+    def test_without_the_domain_no_outside_icon_shows(self):
+        _, page, headers = self.get("/")
+        self.assertNotIn("bakery.example.com/favicon.svg", page)
+        self.assertIn("img-src 'self' https://cdn.jsdelivr.net;", headers["Content-Security-Policy"])
 
 
 if __name__ == "__main__":

@@ -31,6 +31,9 @@ const FIRST_STEPS = process.env.GATE_FIRST_STEPS || "/first-steps/steps.json";
 const FIRST_STEPS_DAYS = 35;
 // Off unless set to "true": the owner turns notices on, nothing else does.
 const SHOW_NOTICES = process.env.GATE_SHOW_NOTICES === "true";
+// Applications show their own icon from their own host on the platform's domain
+// or the domain itself (gethomepage.dev/icon: https://shop.<domain>/icon.svg); no other site.
+const PUBLIC_DOMAIN = (process.env.GATE_PUBLIC_DOMAIN || "").toLowerCase();
 // What a person who is not an administrator may fetch besides the page itself.
 const ASSETS = /^\/(icons\/[\w.-]+|api\/config\/custom\.css)$/;
 
@@ -198,9 +201,22 @@ function classify(service, groupName, groups) {
 // inline style attribute), or a dashboard icon.
 const mdiName = (name) => (/^mdi-[a-z0-9-]+$/.test(name || "") ? name.slice(4) : null);
 
+function ownIcon(name) {
+  if (!PUBLIC_DOMAIN || !/^https:\/\//.test(name || "")) return null;
+  try {
+    const url = new URL(name);
+    const host = url.hostname === PUBLIC_DOMAIN || url.hostname.endsWith(`.${PUBLIC_DOMAIN}`);
+    const own = host && !url.port && !url.username && !url.password;
+    return own ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function icon(name) {
   if (!name) return "";
   if (name.startsWith("/")) return `<img src="${escape(name)}" alt="" width="24" height="24">`;
+  if (ownIcon(name)) return `<img src="${escape(ownIcon(name))}" alt="" width="24" height="24">`;
   if (mdiName(name)) return `<span class="mdi mdi-${mdiName(name)}"></span>`;
   if (/^[a-z0-9-]+\.(png|svg|webp)$/.test(name)) {
     return `<img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/${name.split(".").pop()}/${name}" alt="" width="24" height="24">`;
@@ -333,7 +349,8 @@ async function staff(req, res, groups) {
     const person = req.headers["x-auth-request-email"] || req.headers["x-auth-request-user"] || "";
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; img-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'nonce-${nonce}'; `
+      "Content-Security-Policy": `default-src 'none'; img-src 'self' https://cdn.jsdelivr.net${PUBLIC_DOMAIN ? ` https://${PUBLIC_DOMAIN} https://*.${PUBLIC_DOMAIN}` : ""}; `
+        + `style-src 'self' 'nonce-${nonce}'; `
         + `script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     });
     res.end(req.method === "HEAD" ? undefined : page(sections, person, text, language, nonce, notices));
