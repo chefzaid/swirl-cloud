@@ -59,18 +59,34 @@ def tier(amount, recommended, minimum):
     return WARN if amount >= minimum else FAIL
 
 
-def supported(root):
-    """The tested systems and architectures in config/platform.env, as the installer reads them."""
+def platform_settings(root):
+    """config/platform.env as the installer sources it."""
     settings = {}
     for line in (Path(root) / "config/platform.env").read_text().splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.startswith("#"):
             settings[key.strip()] = value.strip()
+    return settings
+
+
+def supported(root):
+    """The tested systems and architectures in config/platform.env, as the installer reads them."""
+    settings = platform_settings(root)
     return ([s for s in settings.get("SUPPORTED_SYSTEMS", "").split(",") if s],
             [a for a in settings.get("SUPPORTED_ARCHITECTURES", "").split(",") if a])
 
 
 UNTESTED = "the installer refuses it unless you choose Install anyway (--allow-untested-system)"
+# Checks whose failure the installer refuses on a first installation unless --allow-undersized-host.
+SIZE_CHECKS = ("CPU", "Memory", "Free disk")
+
+
+def sizes(root):
+    """{"CPUS"|"MEMORY_GIB"|"FREE_DISK_GIB": (minimum, recommended)} from config/platform.env,
+    which scripts/lib/host-size.sh reads too."""
+    settings = platform_settings(root)
+    return {name: (int(settings[f"MINIMUM_{name}"]), int(settings[f"RECOMMENDED_{name}"]))
+            for name in ("CPUS", "MEMORY_GIB", "FREE_DISK_GIB")}
 
 
 def system_checks(root=Path(__file__).resolve().parents[2]):
@@ -88,15 +104,19 @@ def system_checks(root=Path(__file__).resolve().parents[2]):
     code, _ = command("sudo", "-n", "true")
     results.append((PASS, "sudo", "passwordless") if code == 0 else
                    (WARN, "sudo", "will ask for your password when the installation starts"))
+    size = sizes(root)
     cpus = os.cpu_count() or 0
-    results.append((tier(cpus, 8, 4), "CPU", f"{cpus} cores (8+ recommended)"))
+    minimum, recommended = size["CPUS"]
+    results.append((tier(cpus, recommended, minimum), "CPU", f"{cpus} cores ({recommended}+ recommended)"))
     memory = next((int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
                    if line.startswith("MemTotal:")), 0)
-    results.append((tier(memory, 24 * GIB, 12 * GIB), "Memory",
-                    f"{memory / GIB:.0f} GiB (24+ GiB recommended for every platform service)"))
+    minimum, recommended = size["MEMORY_GIB"]
+    results.append((tier(memory, recommended * GIB, minimum * GIB), "Memory",
+                    f"{memory / GIB:.0f} GiB ({recommended}+ GiB recommended for every platform service)"))
     free = shutil.disk_usage("/var/lib" if Path("/var/lib").exists() else "/").free
-    results.append((tier(free, 100 * GIB, 40 * GIB), "Free disk",
-                    f"{free / GIB:.0f} GiB under /var/lib (100+ GiB recommended)"))
+    minimum, recommended = size["FREE_DISK_GIB"]
+    results.append((tier(free, recommended * GIB, minimum * GIB), "Free disk",
+                    f"{free / GIB:.0f} GiB under /var/lib ({recommended}+ GiB recommended)"))
     return results
 
 

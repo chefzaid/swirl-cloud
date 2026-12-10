@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 import longhorn_space  # noqa: E402
 from install_inputs import (FILE_SUFFIX, INPUTS, SCHEMA_VERSION, SECTIONS, TRUE, VERSION_KEY, InputError,  # noqa: E402
                             applies, check_value, parse, read, read_secret_file, resolve, validate, write)
-from tui_checks import FAIL, credential_checks, host_checks, render, unit_exists  # noqa: E402
+from tui_checks import FAIL, SIZE_CHECKS, credential_checks, host_checks, render, unit_exists  # noqa: E402
 from tui_dialog import Cancelled, Dialog  # noqa: E402
 from tui_i18n import set_language  # noqa: E402
 from install_plan import plan, render as render_plan  # noqa: E402
@@ -375,9 +375,11 @@ def install(dialog, values, output):
                          "K3s and every selected platform service. A first installation takes 30-60 minutes. "
                          "Reruns keep existing data.", False, "Install", "Cancel"):
         return
-    # Confirmed despite an untested system: the installer would refuse it otherwise.
+    # Confirmed despite an untested system or a host below the minimum size: the
+    # installer would refuse it otherwise.
     untested = ["--allow-untested-system"] if any(c[1] in ("Operating system", "Architecture") for c in failures) else []
-    code, log = run_logged("Install", [str(ENGINE), "--env-file", str(output), *untested])
+    undersized = ["--allow-undersized-host"] if any(c[1] in SIZE_CHECKS for c in failures) else []
+    code, log = run_logged("Install", [str(ENGINE), "--env-file", str(output), *untested, *undersized])
     if code:
         dialog.message(f"The installation stopped (exit code {code}). Last lines:\n\n{tail(log)}\n\nFull log: {log}")
         return

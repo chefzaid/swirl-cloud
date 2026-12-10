@@ -31,7 +31,7 @@ These figures are for one server running every platform service plus a few appli
 | Minimum (the host check passes) | 8 cores | 24 GiB | 100 GiB free under `/var/lib` |
 | Recommended | 16 cores | 64 GiB | 500 GB NVMe |
 
-At the minimum, the platform leaves little room for your applications or for rolling updates. On top of your data, keep 30 GiB of disk free for backups and upgrades. The host check fails below 4 cores, 12 GiB of memory or 40 GiB of free disk, and warns between those values and the minimum.
+At the minimum, the platform leaves little room for your applications or for rolling updates. On top of your data, keep 30 GiB of disk free for backups and upgrades. The host check fails below 4 cores, 12 GiB of memory or 40 GiB of free disk, and warns between those values and the minimum. Below them, a first installation stops, from the setup hub, an input file or Ansible alike, unless you choose **Install anyway** (`--allow-undersized-host`); reruns on an installed server are not checked.
 
 ### Sizing profiles
 

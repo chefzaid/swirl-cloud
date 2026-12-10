@@ -68,6 +68,9 @@ The installer engine. Start guided setup with ./install.sh instead.
   --allow-untested-system
                     Install on a system or architecture outside the tested ones
                     (config/platform.env SUPPORTED_SYSTEMS, docs/deployment.md).
+  --allow-undersized-host
+                    Install on a first control plane below the minimum CPU,
+                    memory or free disk (config/platform.env MINIMUM_*).
 USAGE
 }
 
@@ -76,6 +79,7 @@ INSTALL_ENV_FILE=""
 VALIDATE_ONLY=false
 SECRETS_STDIN=false
 ALLOW_UNTESTED_SYSTEM=false
+ALLOW_UNDERSIZED_HOST=false
 if (( $# == 0 )) && [[ -t 0 && -t 1 ]]; then
     # One interactive entry point: the setup hub collects inputs and runs this engine.
     echo "Starting the setup hub (./install.sh); use --prompts for plain terminal questions." >&2
@@ -94,6 +98,7 @@ while (( $# > 0 )); do
         --secrets-stdin) SECRETS_STDIN=true ;;
         --prompts) ;;
         --allow-untested-system) ALLOW_UNTESTED_SYSTEM=true ;;
+        --allow-undersized-host) ALLOW_UNDERSIZED_HOST=true ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -125,6 +130,17 @@ if [[ "$VALIDATE_ONLY" != true ]]; then
             exit 1
         fi
         echo "[WARN] $system_problem; continuing (--allow-untested-system)." >&2
+    fi
+    # The minimum size, on a first installation only: a rerun must still repair a
+    # platform whose volumes have since filled the disk.
+    # shellcheck source=scripts/lib/host-size.sh
+    source "$SCRIPT_DIR/scripts/lib/host-size.sh"
+    if ! systemctl cat k3s.service >/dev/null 2>&1 && ! size_problem="$(host_size_problem)"; then
+        if [[ "$ALLOW_UNDERSIZED_HOST" != true ]]; then
+            echo "[ERROR] $size_problem. Pass --allow-undersized-host to install anyway." >&2
+            exit 1
+        fi
+        echo "[WARN] $size_problem; continuing (--allow-undersized-host)." >&2
     fi
 fi
 

@@ -39,6 +39,7 @@ on this platform's releases.
 | Architecture | x86_64 | GitLab Omnibus is amd64-only, so another architecture is refused the same way (`SUPPORTED_ARCHITECTURES`). |
 | Kubernetes | K3s at the version pinned in `config/platform.env` | Installed by the platform; existing clusters are not adopted. |
 | Topology | One server, or three or more control planes with the HA profile | HA profiles are not yet drill-tested on three hosts. |
+| First control plane size | At least `MINIMUM_CPUS`, `MINIMUM_MEMORY_GIB` and `MINIMUM_FREE_DISK_GIB` free under `/var/lib` in `config/platform.env` (4 cores, 12 GiB, 40 GiB) | The setup hub and the installer read the same values; below one, a first installation stops, the input file and Ansible included, unless `--allow-undersized-host` (the hub's **Install anyway**). Reruns on an installed server are not checked, so a platform whose volumes filled the disk can still be repaired. The hub warns below `RECOMMENDED_*`. Joining servers are not checked. |
 
 Sizes for one server running every platform service plus a few applications,
 measured in October 2026 (platform services request about 5.4 cores and 16 GiB;
@@ -328,8 +329,10 @@ ansible-playbook -i ansible/inventory ansible/install.yml \
 
 `-e installer_env_file=/secure/install.env` uses an
 [input file](#setup-hub-and-the-input-file) instead of `installer_environment` and
-the process environment, and `-e allow_untested_system=true` passes
-`--allow-untested-system` for a system outside the [support matrix](#support-matrix).
+the process environment, `-e allow_untested_system=true` passes
+`--allow-untested-system` for a system outside the [support matrix](#support-matrix),
+and `-e allow_undersized_host=true` passes `--allow-undersized-host` for a first
+control plane below its minimum size.
 The task uses `no_log`; on failure, rerun the shell installer with the same inputs
 to see diagnostics.
 
