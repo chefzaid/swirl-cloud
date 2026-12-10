@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Bootstrap embedded etcd without reinstalling or resetting an existing server.
 set -euo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 umask 077
 
@@ -54,6 +62,7 @@ k3s_ha_prepare() {
         return 1
     fi
     rm -f -- "$config_file"
+    record_platform_files "$(dirname "$config_path")" "$config_path"
     if [[ "$existing_server" == true ]]; then
         printf '[INFO] Converting the bootstrap server from SQLite to embedded etcd.\n'
         sudo systemctl restart k3s

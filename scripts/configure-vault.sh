@@ -1,5 +1,13 @@
 #!/bin/bash
 set -euo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 
 NAMESPACE="${1:-infra}"
@@ -111,6 +119,9 @@ install_host_unseal_service() {
     "$REPO_ROOT/config/host/swirl-cloud-vault-unseal.timer" /etc/systemd/system/swirl-cloud-vault-unseal.timer
   sudo systemctl daemon-reload
   sudo systemctl enable --now swirl-cloud-vault-unseal.timer >/dev/null
+  # Not the unseal key and token beside it: their hashes have no place in a list.
+  record_platform_files /usr/local/sbin/swirl-cloud-vault-unseal /etc/systemd/system/swirl-cloud-vault-unseal.{service,timer} \
+    /etc/systemd/system/timers.target.wants/swirl-cloud-vault-unseal.timer
 }
 
 require_cmd kubectl

@@ -2,6 +2,14 @@
 # Give the Kubernetes API one address that survives the loss of any control
 # plane: a keepalived VIP on vRack/LAN or a Tailscale Service on Tailscale.
 set -euo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 umask 077
 
@@ -221,6 +229,7 @@ install_content() {
     CONTENT_CHANGED=false
     if ! sudo test -f "$path" || ! sudo cmp -s "$temporary" "$path"; then
         sudo install -D -o root -g root -m "$mode" "$temporary" "$path"
+        record_platform_files "$(dirname "$path")" "$path"
         CONTENT_CHANGED=true
     fi
     rm -f -- "$temporary"

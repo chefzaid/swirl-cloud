@@ -6,6 +6,14 @@
 # applies it now (a short API outage; workloads keep running), otherwise the
 # next K3s restart does. Root's kubeconfig keeps working for emergencies.
 set -Eeuo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 CONFIG_ROOT=/etc/rancher/k3s
 DROPIN_PATH="$CONFIG_ROOT/config.yaml.d/41-swirl-cloud-oidc.yaml"
@@ -62,6 +70,7 @@ main() {
     dropin > "$temporary"
     if ! sudo cmp -s "$temporary" "$DROPIN_PATH" 2>/dev/null; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$DROPIN_PATH"
+        record_platform_files "$(dirname "$DROPIN_PATH")" "$DROPIN_PATH"
         changed=true
     fi
     if ! systemctl cat k3s.service >/dev/null 2>&1; then

@@ -409,12 +409,15 @@ install_pinned_helm() {
         error "Helm ${DEFAULT_HELM_VERSION} archive checksum mismatch; refusing to install it."
     tar -xzf "$helm_archive" -C "$INSTALLER_TEMP_DIR" "linux-$arch/helm"
     sudo install -o root -g root -m 0755 "$INSTALLER_TEMP_DIR/linux-$arch/helm" /usr/local/bin/helm
+    record_platform_files /usr/local/bin/helm
 }
 
 # shellcheck source=scripts/lib/tls.sh
 source "$SCRIPT_DIR/scripts/lib/tls.sh"
 # shellcheck source=scripts/lib/acme-dns.sh
 source "$SCRIPT_DIR/scripts/lib/acme-dns.sh"
+# shellcheck source=scripts/lib/platform-files.sh
+source "$SCRIPT_DIR/scripts/lib/platform-files.sh"
 
 # ---------- Installation input file ----------------------------------------------
 if [[ -n "$INSTALL_ENV_FILE" ]]; then

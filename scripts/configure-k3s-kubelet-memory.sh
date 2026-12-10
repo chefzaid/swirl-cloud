@@ -7,6 +7,14 @@
 # K3s reads both at start: --restart applies them now (the kubelet, and on a server
 # the API, restart briefly; workloads keep running), otherwise the next K3s restart does.
 set -Eeuo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 CONFIG_ROOT=/etc/rancher/k3s
 DROPIN_PATH="$CONFIG_ROOT/config.yaml.d/30-swirl-cloud-kubelet-memory.yaml"
@@ -207,17 +215,20 @@ main() {
     dropin > "$temporary"
     if ! sudo cmp -s "$temporary" "$DROPIN_PATH" 2>/dev/null; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$DROPIN_PATH"
+        record_platform_files "$(dirname "$DROPIN_PATH")" "$DROPIN_PATH"
         changed=true
     fi
     shutdown_config > "$temporary"
     if ! sudo cmp -s "$temporary" "$KUBELET_CONFIG_PATH" 2>/dev/null; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$KUBELET_CONFIG_PATH"
+        record_platform_files "$(dirname "$KUBELET_CONFIG_PATH")" "$KUBELET_CONFIG_PATH"
         changed=true
     fi
     # The kubelet arms its shutdown manager only when it starts, hence a restart too.
     logind_config > "$temporary"
     if ! sudo cmp -s "$temporary" "$LOGIND_PATH" 2>/dev/null; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$LOGIND_PATH"
+        record_platform_files "$(dirname "$LOGIND_PATH")" "$LOGIND_PATH"
         # As the kubelet does: logind rereads its drop-ins on SIGHUP; sessions stay.
         if systemctl is-active --quiet systemd-logind; then
             sudo systemctl kill --signal=SIGHUP systemd-logind

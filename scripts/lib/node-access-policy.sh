@@ -120,6 +120,8 @@ persist_control_plane_ssh_policy() {
     sudo install -D -o root -g root -m 0644 "$policy_file" "$PRIVATE_NETWORK_CIDR_STATE"
   fi
   rm -f "$policy_file"
+  # configure-node-security.sh records these for AIDE's weekly report (lib/platform-files.sh).
+  record_platform_files "$CONTROL_PLANE_SSH_STATE" "$PRIVATE_NETWORK_CIDR_STATE"
 }
 
 allow_control_plane_ssh() {

@@ -3,6 +3,14 @@
 # config.yaml.d drop-in. K3s reads it at start: --restart applies it now (a short
 # API outage; workloads keep running), otherwise the next K3s restart does.
 set -Eeuo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_ROOT=/etc/rancher/k3s
@@ -75,6 +83,7 @@ temporary="$(mktemp)"
 trap 'rm -f "$temporary"' EXIT
 if ! sudo cmp -s "$POLICY_SOURCE" "$POLICY_PATH" 2>/dev/null; then
     sudo install -D -o root -g root -m 0600 "$POLICY_SOURCE" "$POLICY_PATH"
+    record_platform_files "$(dirname "$POLICY_PATH")" "$POLICY_PATH"
     changed=true
 fi
 dropin > "$temporary"
@@ -82,9 +91,11 @@ dropin > "$temporary"
 # binary (also kubectl) reads every drop-in when it starts.
 if ! sudo cmp -s "$temporary" "$DROPIN_PATH" 2>/dev/null; then
     sudo install -D -o root -g root -m 0644 "$temporary" "$DROPIN_PATH"
+    record_platform_files "$(dirname "$DROPIN_PATH")" "$DROPIN_PATH"
     changed=true
 elif [[ "$(sudo stat -c %a "$DROPIN_PATH")" != 644 ]]; then
     sudo chmod 0644 "$DROPIN_PATH"
+    record_platform_files "$DROPIN_PATH"
 fi
 sudo install -d -o root -g root -m 0700 "$(dirname "$LOG_PATH")"
 

@@ -61,7 +61,9 @@ grep -q 'Could not record platform files' <<< "$output" || fail "A failed record
 
 # Every script that installs host files records them.
 for script in configure-node-security.sh configure-evidence-schedule.sh configure-first-steps-refresh.sh configure-k3s-backups.sh \
-    audit-seal-daily.sh evidence-pack-monthly.sh; do
+    audit-seal-daily.sh evidence-pack-monthly.sh configure-k3s-api-endpoint.sh configure-k3s-kubelet-memory.sh configure-k3s-audit.sh \
+    configure-k3s-oidc.sh configure-k3s-control-plane-network.sh configure-ha-control-planes.sh configure-k3s-ha.sh \
+    configure-k3s-apparmor.sh configure-longhorn-host.sh configure-vault.sh lib/node-access-policy.sh ../install-control-plane.sh; do
     grep -Eq 'record_platform_(files|tree) ' "$ROOT/scripts/$script" || fail "$script installs host files without recording them"
 done
 for shipper in add-k3s-workers.sh reconcile-control-plane-access.sh; do

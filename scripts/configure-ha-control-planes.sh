@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Disable timeout-based storage detach before enabling fenced HA recovery.
 set -euo pipefail
+# What this script writes on the host is recorded for AIDE's weekly report
+# (lib/platform-files.sh, shipped beside it to other nodes).
+if [[ -r "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh" ]]; then
+    # shellcheck source=lib/platform-files.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/lib/platform-files.sh"
+else
+    record_platform_files() { echo "[WARN] lib/platform-files.sh is missing; AIDE will count these as findings: $*" >&2; }
+fi
 set +x
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_ROOT=/etc/rancher/k3s
@@ -38,6 +46,7 @@ prepare_local() {
     printf '# Managed by scripts/configure-ha-control-planes.sh\nkube-controller-manager-arg+:\n  - disable-force-detach-on-timeout=true\n' > "$temporary"
     if ! sudo test -f "$CONFIG_PATH" || ! sudo cmp -s "$temporary" "$CONFIG_PATH"; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$CONFIG_PATH"
+        record_platform_files "$(dirname "$CONFIG_PATH")" "$CONFIG_PATH"
     fi
     rm -f "$temporary"
 }
