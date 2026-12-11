@@ -161,6 +161,51 @@ class AppImporterTests(unittest.TestCase):
             self.assertEqual(rep_rw["mappedDataServices"], ["postgres", "valkey"])
             self.assertNotIn("rwsecret", raw_rw)
 
+            # 6. Plain Kubernetes / Helm export
+            k_src = Path(tmp) / "k8s-export"
+            k_src.mkdir()
+            (k_src / "release.yaml").write_text(
+                "---\n".join(yaml.safe_dump(d, sort_keys=False) for d in [
+                    {
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "metadata": {"name": "invoice-api"},
+                        "spec": {
+                            "template": {
+                                "spec": {
+                                    "containers": [{
+                                        "name": "api",
+                                        "image": "registry.eu.internal/fin/invoice-api:3.4.0",
+                                        "ports": [{"containerPort": 8090}],
+                                        "readinessProbe": {"httpGet": {"path": "/readyz", "port": 8090}},
+                                        "env": [
+                                            {"name": "CURRENCY", "value": "EUR"},
+                                            {"name": "DB_PASSWORD", "value": "inline-secret"},
+                                            {"name": "SIGNING_KEY", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}},
+                                        ],
+                                    }]
+                                }
+                            }
+                        },
+                    },
+                    {
+                        "apiVersion": "apps/v1",
+                        "kind": "StatefulSet",
+                        "metadata": {"name": "postgres"},
+                        "spec": {"template": {"spec": {"containers": [{"name": "pg", "image": "postgres:16"}]}}},
+                    },
+                ]),
+                encoding="utf-8",
+            )
+            rep_k, cont_k, raw_k = self._import_and_compile(k_src, Path(tmp) / "k-out", Path(tmp) / "k-comp")
+            self.assertEqual(rep_k["sourcePlatform"], "k8s")
+            self.assertEqual(cont_k["name"], "invoice-api")
+            self.assertEqual(cont_k["port"], 8090)
+            self.assertEqual(cont_k["healthPath"], "/readyz")
+            self.assertEqual(rep_k["mappedDataServices"], ["postgres"])
+            self.assertIn("SIGNING_KEY", rep_k["vaultSecretsToMigrate"])
+            self.assertNotIn("inline-secret", raw_k)
+
 
 if __name__ == "__main__":
     unittest.main()

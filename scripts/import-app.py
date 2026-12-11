@@ -105,8 +105,12 @@ def detect_source(src_dir):
         return "railway"
     if (root / "docker-compose.yml").exists() or (root / "compose.yaml").exists():
         return "compose"
+    for cand in sorted(root.glob("*.y*ml")):
+        text = cand.read_text(encoding="utf-8", errors="ignore")
+        if "apiVersion:" in text and "kind:" in text:
+            return "k8s"
     raise ImportErrorBase(
-        f"Could not detect Heroku/Scalingo, Clever Cloud, Render, Qovery, Railway, or Docker Compose files in {root}"
+        f"Could not detect Heroku/Scalingo, Clever Cloud, Render, Qovery, Railway, Compose, or Kubernetes YAML files in {root}"
     )
 
 
@@ -365,6 +369,82 @@ def parse_railway(src_dir):
     }
 
 
+def parse_k8s_manifests(src_dir):
+    root = Path(src_dir)
+    if yaml is None:
+        raise ImportErrorBase("PyYAML is required to import Kubernetes manifests")
+    docs = []
+    for f in sorted(list(root.glob("*.yaml")) + list(root.glob("*.yml"))):
+        for doc in yaml.safe_load_all(f.read_text(encoding="utf-8")):
+            if isinstance(doc, dict) and doc.get("apiVersion") and doc.get("kind"):
+                docs.append(doc)
+    if not docs:
+        raise ImportErrorBase(f"No Kubernetes manifests found in {root}")
+
+    mapped_data, unmapped, secret_keys = [], [], []
+    app_dep = None
+    for doc in docs:
+        kind = str(doc.get("kind", ""))
+        name = str((doc.get("metadata") or {}).get("name") or "")
+        if kind in ("Deployment", "StatefulSet"):
+            containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+            first_img = str(containers[0].get("image", "")) if containers else ""
+            addon_hit = _normalize_addon(first_img) or _normalize_addon(name)
+            if addon_hit:
+                if addon_hit not in mapped_data:
+                    mapped_data.append(addon_hit)
+            elif app_dep is None and kind == "Deployment":
+                app_dep = doc
+            else:
+                unmapped.append(f"extra-k8s-{kind.lower()}:{name}")
+        elif kind not in ("Service", "Ingress", "ConfigMap", "Secret", "ServiceAccount", "HorizontalPodAutoscaler", "PodDisruptionBudget"):
+            unmapped.append(f"k8s-custom:{kind}/{name}")
+
+    if app_dep is None:
+        raise ImportErrorBase("Kubernetes export contains no application Deployment")
+
+    app_name = _slugify((app_dep.get("metadata") or {}).get("name") or root.name)
+    containers = (((app_dep.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+    c0 = containers[0]
+    raw_image = str(c0.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
+    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
+        raw_image = raw_image.split(":")[0] + ":1.0.0"
+
+    port = 8080
+    for p in c0.get("ports") or []:
+        cp = int((p or {}).get("containerPort") or 0)
+        if 1024 <= cp <= 65535:
+            port = cp
+            break
+
+    probe = c0.get("readinessProbe") or c0.get("livenessProbe") or {}
+    health_path = str(((probe.get("httpGet") or {}).get("path")) or "/healthz")
+
+    raw_env = {}
+    for item in c0.get("env") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        if "valueFrom" in item and isinstance(item["valueFrom"], dict) and "secretKeyRef" in item["valueFrom"]:
+            secret_keys.append(str(item["name"]).upper())
+        elif "value" in item:
+            raw_env[item["name"]] = item["value"]
+
+    safe_env, extra_secrets = _split_env(raw_env)
+    all_secrets = sorted(set(secret_keys) | set(extra_secrets))
+    return {
+        "source": "k8s",
+        "name": app_name,
+        "image": raw_image,
+        "port": port,
+        "healthPath": health_path,
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": all_secrets,
+        "unmapped": unmapped,
+        "notes": [f"Imported from {len(docs)} Kubernetes/Helm manifest objects"],
+    }
+
+
 def import_application(src_dir, output_dir, *, source="auto"):
     chosen = detect_source(src_dir) if source == "auto" else source
     parsers = {
@@ -374,6 +454,7 @@ def import_application(src_dir, output_dir, *, source="auto"):
         "qovery": parse_qovery,
         "railway": parse_railway,
         "compose": parse_compose,
+        "k8s": parse_k8s_manifests,
     }
     if chosen not in parsers:
         raise ImportErrorBase(f"Unsupported source platform {chosen!r}")
@@ -438,7 +519,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source_dir", help="Directory containing Heroku, Clever Cloud, Render, or Compose files")
     parser.add_argument("--output", required=True, help="Output directory for swirl-app.yaml and migration report")
-    parser.add_argument("--source", choices=("auto", "heroku", "clever", "render", "qovery", "railway", "compose"), default="auto")
+    parser.add_argument("--source", choices=("auto", "heroku", "clever", "render", "qovery", "railway", "compose", "k8s"), default="auto")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = parser.parse_args()
 
