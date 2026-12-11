@@ -103,7 +103,8 @@ exec rclone serve s3 secure: --addr :8080 --auth-key "$S3_ACCESS_KEY,$S3_SECRET_
        spec:{replicas:1,strategy:{type:"Recreate"},selector:{matchLabels:$labels},
          template:{metadata:{labels:$labels},
            spec:{automountServiceAccountToken:false,enableServiceLinks:false,priorityClassName:"platform-standard",
-             securityContext:{seccompProfile:{type:"RuntimeDefault"}},
+             # UID 100: the user an NFS export such as OVHcloud Backup Storage maps every write to.
+             securityContext:{runAsNonRoot:true,runAsUser:100,runAsGroup:100,seccompProfile:{type:"RuntimeDefault"}},
              containers:[{name:"rclone",image:$image,command:["sh","-c",$script],
                envFrom:[{secretRef:{name:$name}}],env:$env,ports:[{name:"s3",containerPort:8080}],
                readinessProbe:{tcpSocket:{port:"s3"},periodSeconds:10},

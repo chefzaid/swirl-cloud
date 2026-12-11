@@ -125,9 +125,10 @@ longhorn="$(jq -c 'select(.kind == "Secret" and .metadata.name == "swirl-cloud-v
   fail 'Longhorn does not use the gateway with its own key'
 if grep -Fq -e "$PASSWORD" -e "$SECRET_KEY" <<< "$longhorn"; then fail 'Longhorn holds a storage secret'; fi
 deployment="$(jq -c 'select(.kind == "List") | .items[] | select(.kind == "Deployment")' "$STATE/applied")"
-jq -e '.spec.template.spec.containers[0] | (.image | test("^docker.io/rclone/rclone:[0-9.]+@sha256:[0-9a-f]{64}$"))
+jq -e '(.spec.template.spec.securityContext | .runAsNonRoot and .runAsUser == 100) and
+  (.spec.template.spec.containers[0] | (.image | test("^docker.io/rclone/rclone:[0-9.]+@sha256:[0-9a-f]{64}$"))
   and .securityContext.readOnlyRootFilesystem and (.securityContext.capabilities.drop == ["ALL"])
-  and any(.env[]; .name == "RCLONE_CONFIG_SECURE_REMOTE" and .value == "storage:backups/volume-backups")' <<< "$deployment" >/dev/null || \
+  and any(.env[]; .name == "RCLONE_CONFIG_SECURE_REMOTE" and .value == "storage:backups/volume-backups"))' <<< "$deployment" >/dev/null || \
   fail "The gateway is not pinned, hardened or pointed at the bucket: $deployment"
 jq -e 'select(.kind == "List") | .items[] | select(.kind == "NetworkPolicy") | .spec.ingress == [{"from":[{"podSelector":{}}],"ports":[{"protocol":"TCP","port":8080}]}]' \
   "$STATE/applied" >/dev/null || fail 'The gateway admits more than Longhorn'

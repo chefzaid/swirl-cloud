@@ -545,7 +545,8 @@ its volume is encrypted, so its `default` BackupTarget is
 (`longhorn-system/volume-backup-gateway`, [volume-backup-gateway.sh](../scripts/lib/volume-backup-gateway.sh)):
 rclone serving S3 over an rclone crypt folder, `volume-backups/` in the bucket or
 in `BACKUP_NFS_PATH` on the export (a soft-mounted PersistentVolume), next to
-restic's. Every object, names included, is encrypted (XSalsa20-Poly1305) with a
+restic's. It runs as UID 100, the user the OVHcloud export maps every write to,
+so it can delete what it wrote earlier as root. Every object, names included, is encrypted (XSalsa20-Poly1305) with a
 key derived from the backup repository password, rclone's second password being
 the fixed `swirl-cloud-volume-backups`. Longhorn holds only the gateway's own key
 (`swirl-cloud-volume-backup`); the storage's keys and the password stay in the
