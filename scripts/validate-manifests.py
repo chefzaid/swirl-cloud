@@ -82,11 +82,13 @@ def source_syntax():
     files = {ROOT / name for name in run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if name}
     for path in sorted(files):
         # Packaged charts and vendored images are not text sources.
-        if not path.is_file() or path.suffix in {".tgz", ".png"}:
+        if not path.is_file() or path.suffix == ".tgz" or BINARY_FILE.search(path.name):
             continue
         text = path.read_text()
         if path.suffix == ".py":
             compile(text, str(path), "exec")
+        elif path.suffix in {".js", ".mjs"} and "darkreader" not in path.parts and "web_dark_mode" not in path.parts:
+            run("node", "--check", str(path))
         elif path.suffix in {".yaml", ".yml", ".values"} and "templates" not in path.parts:
             list(yaml.safe_load_all(text))
         elif path.suffix == ".json":
@@ -228,14 +230,17 @@ def installer_parity(stage, runtime, apps, label):
 
 
 def rendered_resource_policy(runtime, owned, ha, apps, label):
+    owned_docs = []
     for doc in runtime.values():
-        # Vendored dependencies own their image schema. Enforce our digest
-        # policy on platform-owned resources; lint renders dependencies too.
+        # Vendored dependencies own their image schema. Enforce our digest,
+        # workload and embedded-script policies on platform-owned resources.
         if identity(doc) in owned:
+            owned_docs.append(doc)
+            workload_policy(doc)
             for image in images(doc):
                 require(DIGEST.search(image), f"{label}: unpinned rendered image {image}")
-        if not ha and apps:
             embedded_syntax(doc)
+    apply_size(owned_docs)
 
 
 def render_profile(output, env, ha, apps, phase, shared_data):

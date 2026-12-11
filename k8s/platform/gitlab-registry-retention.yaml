@@ -149,7 +149,7 @@ data:
         next
       end
 
-      packages =api.all_pages("projects/#{project_id}/packages")
+      packages = api.all_pages("projects/#{project_id}/packages")
       packages.each do |package|
         created_at = package['created_at']
         unless created_at

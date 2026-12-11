@@ -10,6 +10,8 @@ Group=root
 Environment=HOME=/run/swirl-cloud-postgres-dump
 RuntimeDirectory=swirl-cloud-postgres-dump
 ExecStart=/usr/local/sbin/swirl-cloud-postgres-dump
+TimeoutStartSec=1h
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only

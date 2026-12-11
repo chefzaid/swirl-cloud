@@ -61,7 +61,7 @@ class AdminAccess(unittest.TestCase):
     def test_grants_are_recorded_before_the_membership(self):
         for argv, group in ((["grant", "--user", "alice", "--hours", "2"], "platform-admins"),
                             (["grant-role", "--user", "alice", "--group", "access-grafana", "--until",
-                              date.today().isoformat()], "access-grafana")):
+                              datetime.now(timezone.utc).date().isoformat()], "access-grafana")):
             argv += ["--reason", "INC-1234 investigation", "--approved-by", "bob"]
             with self.subTest(command=argv[0]):
                 events = self.run_grant(*argv)

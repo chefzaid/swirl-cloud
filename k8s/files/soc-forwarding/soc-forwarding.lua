@@ -16,13 +16,24 @@ end
 local encode
 
 local function encode_table(value)
-  local keys, count = {}, 0
+  local keys, count, is_array = {}, 0, true
   for key in pairs(value) do
     count = count + 1
     keys[count] = key
+    if type(key) ~= 'number' or key < 1 or key ~= math.floor(key) then
+      is_array = false
+    end
   end
-  -- A table holding exactly 1..n is a JSON array; an empty one is an object.
-  if count > 0 and count == #value then
+  -- A table holding exactly integer keys 1..count is a JSON array; an empty one is an object.
+  if count > 0 and is_array then
+    for position = 1, count do
+      if value[position] == nil then
+        is_array = false
+        break
+      end
+    end
+  end
+  if count > 0 and is_array then
     local items = {}
     for position = 1, count do items[position] = encode(value[position]) end
     return '[' .. table.concat(items, ',') .. ']'

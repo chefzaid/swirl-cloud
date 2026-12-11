@@ -23,11 +23,11 @@ rules:
   - level: None
     users: ["system:kube-proxy", "system:kube-scheduler", "system:kube-controller-manager", "system:apiserver"]
     verbs: ["get", "list", "watch"]
-  # Reads of credentials are always recorded (metadata only).
+  # Reads of credentials and interactive pod/service exec/proxy are always recorded (metadata only).
   - level: Metadata
     resources:
       - group: ""
-        resources: ["secrets", "configmaps", "serviceaccounts/token"]
+        resources: ["secrets", "configmaps", "serviceaccounts/token", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy", "nodes/proxy"]
       - group: authentication.k8s.io
         resources: ["tokenreviews"]
   # Other controller reads are routine; record every change and every human read.

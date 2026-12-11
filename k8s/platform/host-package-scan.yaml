@@ -17,7 +17,7 @@ metadata:
 data:
   metrics.tpl: |
     {{- range . }}{{- range .Vulnerabilities }}
-    swirl_cloud_host_vulnerability{vuln_id="{{ .VulnerabilityID | replace "\"" "" }}",severity="{{ .Severity | lower | title }}",package="{{ .PkgName | replace "\"" "" }}",installed_version="{{ .InstalledVersion | replace "\"" "" }}",fixed_version="{{ .FixedVersion | replace "\"" "" }}"} 1
+    swirl_cloud_host_vulnerability{vuln_id="{{ .VulnerabilityID | replace "\\" "\\\\" | replace "\"" "" | replace "\n" " " }}",severity="{{ .Severity | lower | title }}",package="{{ .PkgName | replace "\\" "\\\\" | replace "\"" "" | replace "\n" " " }}",installed_version="{{ .InstalledVersion | replace "\\" "\\\\" | replace "\"" "" | replace "\n" " " }}",fixed_version="{{ .FixedVersion | replace "\\" "\\\\" | replace "\"" "" | replace "\n" " " }}"} 1
     {{- end }}{{- end }}
   scan.sh: |
     #!/bin/sh

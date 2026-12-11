@@ -101,7 +101,11 @@ stream() {  # stream <source> <reference...>: the dump, decompressed, on standar
     esac
 }
 
-mapfile -t available < <(dumps | awk '!seen[$1]++')
+dumps_raw="$(dumps)"
+mapfile -t available < <(awk '!seen[$1]++' <<< "$dumps_raw")
+if [[ ${#available[@]} -eq 1 && -z "${available[0]}" ]]; then
+    available=()
+fi
 [[ ${#available[@]} -gt 0 ]] || error "No PostgreSQL dump was found here or in the off-node repository."
 if [[ "$list" == true ]]; then
     printf '%s\n' "${available[@]}" | awk '{ printf "%s  %s\n", $1, ($2 == "local" ? "on this server" : "off-node") }'

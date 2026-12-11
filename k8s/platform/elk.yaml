@@ -572,7 +572,7 @@ spec:
                 code="$(kubernetes_curl -sS -o /tmp/zammad-secret.json -w '%{http_code}' --cacert "$sa/ca.crt" \
                   https://kubernetes.default.svc/api/v1/namespaces/corp/secrets/zammad-elasticsearch-credentials || true)"
                 if [ "$code" = 200 ]; then
-                  ZAMMAD_PASSWORD="$(sed -n 's/^ *"ELASTICSEARCH_PASSWORD": *"\([^"]*\)".*/\1/p' /tmp/zammad-secret.json | base64 -d)"
+                  ZAMMAD_PASSWORD="$(sed -n 's/.*"ELASTICSEARCH_PASSWORD"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/zammad-secret.json | base64 -d)"
                   break
                 fi
                 # No corp namespace or no help desk on this installation.

@@ -83,6 +83,20 @@ ensure_packages() {
 }
 
 case "${1:-}" in
+    --lang)
+        [[ $# -ge 2 && ( "$2" == "en" || "$2" == "fr" ) ]] || { echo "[ERROR] --lang must be en or fr." >&2; exit 1; }
+        export SWIRL_CLOUD_LANG="$2"
+        shift 2
+        ;;
+    --lang=*)
+        lang_value="${1#--lang=}"
+        [[ "$lang_value" == "en" || "$lang_value" == "fr" ]] || { echo "[ERROR] --lang must be en or fr." >&2; exit 1; }
+        export SWIRL_CLOUD_LANG="$lang_value"
+        shift
+        ;;
+esac
+
+case "${1:-}" in
     --env-file|--env-file=*)
         ensure_packages engine
         exec "$ROOT/install-control-plane.sh" "$@"

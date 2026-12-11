@@ -159,7 +159,7 @@ sudo systemctl restart application-cluster-firewall.service
 "$ROOT/scripts/configure-k3s-kubelet-memory.sh"
 if [[ "$installed" == false ]]; then
     fetch_k3s_installer "$DEFAULT_K3S_INSTALL_VERSION" "$work/install-k3s.sh" || exit 1
-    sudo env INSTALL_K3S_VERSION="$DEFAULT_K3S_INSTALL_VERSION" sh "$work/install-k3s.sh" server \
+    sudo env INSTALL_K3S_VERSION="$DEFAULT_K3S_INSTALL_VERSION" sh -c 'umask 022; exec sh "$@"' sh "$work/install-k3s.sh" server \
         --disable traefik --disable local-storage --secrets-encryption --write-kubeconfig-mode 600 \
         --node-name "$cluster_name" --node-ip "$private_ip" --advertise-address "$private_ip" \
         --bind-address "$private_ip" --tls-san "$private_ip" --flannel-iface tailscale0 \
@@ -167,6 +167,7 @@ if [[ "$installed" == false ]]; then
         --cluster-cidr "$pod_cidr" --kube-apiserver-arg 'api-audiences=https://kubernetes.default.svc.cluster.local,vault' \
         --node-label "swirl-cloud.io/application-environment=$environment" \
         --node-label 'svccontroller.k3s.cattle.io/enablelb=true'
+    sudo chmod 0644 /etc/systemd/system/k3s.service
 fi
 # shellcheck disable=SC2024
 sudo cat /etc/rancher/k3s/k3s.yaml > "$work/kubeconfig.yaml"

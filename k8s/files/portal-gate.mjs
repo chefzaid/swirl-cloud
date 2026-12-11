@@ -35,7 +35,7 @@ const SHOW_NOTICES = process.env.GATE_SHOW_NOTICES === "true";
 // or the domain itself (gethomepage.dev/icon: https://shop.<domain>/icon.svg); no other site.
 const PUBLIC_DOMAIN = (process.env.GATE_PUBLIC_DOMAIN || "").toLowerCase();
 // What a person who is not an administrator may fetch besides the page itself.
-const ASSETS = /^\/(icons\/[\w.-]+|api\/config\/custom\.css)$/;
+const ASSETS = /^\/(icons\/(?!\.{1,2}$)(?!.*\.\.)[\w.-]+|api\/config\/custom\.css)$/;
 
 const TEXT = {
   en: { search: "Search apps and services", none: "Nothing matches.", locked: "Ask for access", docs: "Docs", account: "Account",
@@ -173,14 +173,16 @@ async function cachedVersions(host) {
 
 // Administrators: the request goes to Homepage as it came.
 function passThrough(req, res) {
-  const proxied = http.request({ ...UPSTREAM, path: req.url, method: req.method, headers: req.headers }, (response) => {
+  const proxied = http.request({ ...UPSTREAM, path: req.url, method: req.method, headers: req.headers, timeout: 15000 }, (response) => {
     res.writeHead(response.statusCode, response.headers);
     response.pipe(res);
   });
+  proxied.on("timeout", () => proxied.destroy(new Error("upstream timed out")));
   proxied.on("error", () => {
     if (!res.headersSent) res.writeHead(502);
     res.end();
   });
+  res.on("close", () => { if (!res.writableEnded) proxied.destroy(); });
   req.pipe(proxied);
 }
 
@@ -240,9 +242,10 @@ function page(sections, person, text, language, nonce, notices = []) {
     const locked = service.state === "locked";
     const mailSubject = `${text.subject}: ${service.name}`;
     const mailBody = `${text.body} ${service.name}. (${person})`;
+    const safeHref = /^https?:\/\//i.test(service.href || "") ? service.href : "#";
     const href = locked
       ? `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(mailBody)}`
-      : service.href;
+      : safeHref;
     const badge = locked ? `<span class="badge">${escape(text.locked)}</span>` : "";
     return `<li><a class="card${locked ? " locked" : ""}" href="${escape(href)}"${locked ? "" : ' target="_blank" rel="noreferrer"'}>`
       + `<span class="tile">${icon(service.icon)}</span><span class="what"><span class="name">${escape(service.name)}</span>`
@@ -282,7 +285,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(
 .notice.now{border-color:var(--swirl-orange)}.notice time{color:var(--swirl-muted);margin:0 6px}
 .empty,.none{margin:28px 4px;color:var(--swirl-muted)}.none{display:none}[hidden]{display:none!important}
 ${masks}</style></head><body><main>
-<header><span class="brand"><img src="/icons/swirl.svg" alt="" width="34" height="34"><span>Swirl<i>.</i></span></span>
+<header><span class="brand"><img src="/icons/swirl.svg" alt="" width="34" height="34"><span>${escape(title)}</span></span>
 <input class="find" type="search" placeholder="${escape(text.search)}" aria-label="${escape(text.search)}" autocomplete="off">
 <span class="who"><span>${escape(person)}</span>${docsUrl ? `<a href="${escape(docsUrl)}" target="_blank" rel="noreferrer">${escape(text.docs)}</a>` : ""}${accountUrl ? `<a href="${escape(accountUrl)}">${escape(text.account)}</a>` : ""}${signOutUrl ? `<a href="${escape(signOutUrl)}">${escape(text.signOut)}</a>` : ""}</span></header>
 ${noticeList(notices, language)}${body}<p class="none">${escape(text.none)}</p></main>

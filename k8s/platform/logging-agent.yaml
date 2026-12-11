@@ -89,7 +89,7 @@ data:
         Path                      /var/log/containers/*.log
         # Trivy scan pods print compressed reports the operator already stores as
         # resources, and are deleted before their metadata can be read.
-        Exclude_Path              /var/log/containers/scan-vulnerabilityreport-*_infra_*.log
+        Exclude_Path              /var/log/containers/scan-vulnerabilityreport-*_trivy-system_*.log,/var/log/containers/scan-vulnerabilityreport-*_infra_*.log
         multiline.parser          cri, docker
         Tag                       kube.*
         DB                        /var/lib/fluent-bit/tail-containers.db
@@ -804,6 +804,7 @@ spec:
             - sh
             - -c
             - |
+              set -eu
               # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
               # never in an argument the process list shows.
               curl_as() {
@@ -824,7 +825,7 @@ spec:
               curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/ilm-policy.json \
-                http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-logs >/dev/null || exit 1
+                http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-logs >/dev/null
               curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/index-template.json \
@@ -1015,6 +1016,7 @@ spec:
             - sh
             - -c
             - |
+              set -eu
               # curl_as (scripts/lib/elastic_shell.py): the credential in a curl config on a pipe,
               # never in an argument the process list shows.
               curl_as() {
@@ -1035,7 +1037,7 @@ spec:
               curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/audit-ilm-policy.json \
-                http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-audit-30d >/dev/null || exit 1
+                http://elasticsearch.__INTERNAL_DNS_ZONE__:9200/_ilm/policy/swirl-cloud-audit-30d >/dev/null
               curl_as "${ELASTICSEARCH_USERNAME}" "${ELASTICSEARCH_PASSWORD}" -fsS -X PUT \
                 -H 'Content-Type: application/json' \
                 --data-binary @/config/events-template.json \

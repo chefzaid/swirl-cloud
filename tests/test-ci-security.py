@@ -20,7 +20,13 @@ class CiSecurity(unittest.TestCase):
         self.assertIn("--exit-code 1", CI["swirl-secret-detection"]["script"][0])
         self.assertNotIn("allow_failure", CI["swirl-secret-detection"])
         for job in ("swirl-dependency-scan", "swirl-image-scan"):
-            self.assertTrue(CI[job]["allow_failure"])
+            self.assertNotIn("allow_failure", CI[job], f"{job} must not hardcode allow_failure above rules")
+            rules = CI[job]["rules"]
+            enforced = [r for r in rules if '$SWIRL_SECURITY_ENFORCE == "true"' in r.get("if", "")]
+            advisory = [r for r in rules if r.get("allow_failure") is True]
+            self.assertEqual(len(enforced), 1, f"{job} needs an enforcement rule")
+            self.assertIs(enforced[0]["allow_failure"], False, f"{job} must block when SWIRL_SECURITY_ENFORCE is true")
+            self.assertTrue(advisory, f"{job} needs a non-blocking advisory rule")
             self.assertIn('"$SWIRL_SECURITY_ENFORCE" = true', "\n".join(CI[job]["script"]))
             self.assertTrue(all("--server" in line for line in CI[job]["script"] if line.lstrip().startswith("trivy ")))
         self.assertIn("sbom.cdx.json", CI["swirl-image-scan"]["artifacts"]["paths"])

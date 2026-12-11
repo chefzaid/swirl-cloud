@@ -354,7 +354,7 @@ verify_endpoint() {
 write_kubeconfig() {
     local path="$1" cluster host
     [[ -n "$path" ]] || error "--kubeconfig requires a destination path."
-    [[ ! -e "$path" ]] || error "$path already exists; choose a new path."
+    [[ ! -e "$path" && ! -L "$path" ]] || error "$path already exists; choose a new path."
     load_record || error "No API endpoint is recorded; run --reconcile first."
     host="${RECORD_HOSTNAME:-$RECORD_ADDRESS}"
     sudo cat /etc/rancher/k3s/k3s.yaml | tee "$path" >/dev/null
@@ -468,7 +468,7 @@ reconcile() {
             [[ "$remote_dir" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory on $name"
             ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
             scp "${scp_options[@]}" "$SCRIPT_DIR/configure-k3s-api-endpoint.sh" "$target:$remote_dir/" </dev/null
-            scp "${scp_options[@]}" "$SCRIPT_DIR/lib/network.sh" "$target:$remote_dir/lib/" </dev/null
+            scp "${scp_options[@]}" "$SCRIPT_DIR/lib/network.sh" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/" </dev/null
             printf -v command 'bash %q' "$remote_dir/configure-k3s-api-endpoint.sh"
             ssh -n "${ssh_options[@]}" "$target" "$command --apply-local $(printf '%q ' "${apply_args[@]}")"
             if ! ssh -n "${ssh_options[@]}" "$target" "$command --check-sans $(printf '%q' "$sans")"; then

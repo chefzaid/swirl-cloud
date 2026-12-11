@@ -10,8 +10,23 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
-# The record directory is root-owned on a host; here sudo just runs the command.
-sudo() { "$@"; }
+# The record directory is root-owned on a host; here sudo runs the command and
+# strips install ownership flags so tests pass for non-root developers too.
+sudo() {
+    if [[ "${1:-}" == install ]]; then
+        shift
+        local args=()
+        while (( $# )); do
+            case "$1" in
+                -o|-g) shift 2 ;;
+                *) args+=("$1"); shift ;;
+            esac
+        done
+        command install "${args[@]}"
+        return
+    fi
+    "$@"
+}
 SCRIPT_DIR="$ROOT"
 K3S_INSTALL_VERSION=v1.36.4+k3s1
 export INSTALL_RECORD_DIR="$WORK/runs"

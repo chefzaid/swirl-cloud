@@ -10,6 +10,8 @@ Group=root
 Environment=HOME=/run/swirl-cloud-k3s-backup
 RuntimeDirectory=swirl-cloud-k3s-backup
 ExecStart=/usr/local/sbin/swirl-cloud-k3s-backup
+TimeoutStartSec=4h
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only

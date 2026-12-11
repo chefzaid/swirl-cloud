@@ -102,13 +102,28 @@ data:
     server="http://keycloak:8080/auth"
     response_file="/tmp/keycloak-response.json"
 
+    curl_escape() {
+      ce_rest="$1" ce_out=""
+      while [ -n "$ce_rest" ]; do
+        ce_char="${ce_rest%"${ce_rest#?}"}"
+        ce_rest="${ce_rest#?}"
+        case "$ce_char" in \\|\") ce_out="$ce_out\\$ce_char" ;; *) ce_out="$ce_out$ce_char" ;; esac
+      done
+      printf '%s' "$ce_out"
+    }
+
     login() {
+      kc_user="$(curl_escape "$KC_BOOTSTRAP_ADMIN_USERNAME")"
+      kc_pass="$(curl_escape "$KC_BOOTSTRAP_ADMIN_PASSWORD")"
       token_response="$(curl --fail --silent --show-error \
-        --data-urlencode client_id=admin-cli \
-        --data-urlencode grant_type=password \
-        --data-urlencode "username=$KC_BOOTSTRAP_ADMIN_USERNAME" \
-        --data-urlencode "password=$KC_BOOTSTRAP_ADMIN_PASSWORD" \
-        "$server/realms/master/protocol/openid-connect/token")"
+        --config /dev/fd/3 \
+        "$server/realms/master/protocol/openid-connect/token" 3<<KC_LOGIN
+    data-urlencode = "client_id=admin-cli"
+    data-urlencode = "grant_type=password"
+    data-urlencode = "username=$kc_user"
+    data-urlencode = "password=$kc_pass"
+    KC_LOGIN
+      )"
       access_token="$(printf '%s' "$token_response" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
       test -n "$access_token"
     }
@@ -124,21 +139,25 @@ data:
       body="${3:-}"
       last_request="$method $path"
       if [ -n "$body" ]; then
-        curl --silent --show-error \
+        printf '%s' "$body" | curl --silent --show-error \
           --output "$response_file" \
           --write-out '%{http_code}' \
           --request "$method" \
-          --header "Authorization: Bearer $access_token" \
+          --header @/dev/fd/3 \
           --header 'Content-Type: application/json' \
-          --data "$body" \
-          "$server/admin/$path"
+          --data-binary @- \
+          "$server/admin/$path" 3<<KC_AUTH
+    Authorization: Bearer $access_token
+    KC_AUTH
       else
         curl --silent --show-error \
           --output "$response_file" \
           --write-out '%{http_code}' \
           --request "$method" \
-          --header "Authorization: Bearer $access_token" \
-          "$server/admin/$path"
+          --header @/dev/fd/3 \
+          "$server/admin/$path" 3<<KC_AUTH
+    Authorization: Bearer $access_token
+    KC_AUTH
       fi
     }
 

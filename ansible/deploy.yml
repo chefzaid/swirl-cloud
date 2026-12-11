@@ -155,7 +155,7 @@
     tailscale_mesh_name: >-
       {{ lookup('ansible.builtin.env', 'TAILSCALE_MESH_NAME') | default(default_tailscale_mesh, true) }}
     tailscale_node_hostname: >-
-      {{ lookup('ansible.builtin.env', 'TAILSCALE_NODE_HOSTNAME') | default(inventory_hostname, true) }}
+      {{ lookup('ansible.builtin.env', 'TAILSCALE_NODE_HOSTNAME') | default(lookup('ansible.builtin.pipe', 'hostname -s'), true) }}
     tailscale_key_expiry: >-
       {{ lookup('ansible.builtin.env', 'TAILSCALE_AUTH_KEY_EXPIRY_SECONDS') | default(default_tailscale_key_expiry, true) }}
     ovh_vrack_account_enabled: "{{ ovh_vrack_automate_account | default(false) | bool }}"
@@ -194,7 +194,7 @@
     longhorn_backup_cron: "{{ lookup('ansible.builtin.env', 'LONGHORN_BACKUP_CRON') | default('15 3 * * *', true) }}"
     longhorn_backup_exclude: >-
       {{ lookup('ansible.builtin.env', 'LONGHORN_BACKUP_EXCLUDE')
-         | default('gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0', true) }}
+         | default('gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1 infra/elasticsearch-data infra/prometheus-data infra/gitlab-artifacts', true) }}
     gitlab_admin_token: "{{ lookup('ansible.builtin.env', 'GITLAB_ADMIN_TOKEN') }}"
     github_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') }}"
     repository_sync_enabled: >-
@@ -411,6 +411,7 @@
         fail_msg: >-
           Cloudflare automation requires internet exposure, CLOUDFLARE_API_TOKEN,
           and CLOUDFLARE_ACCESS_ALLOWED_EMAILS when Access is enabled.
+      no_log: true
       when: cloudflare_enabled
 
     - name: Validate optional repository synchronization inputs
@@ -912,13 +913,23 @@
       no_log: true
       when: vault_stack_effective and high_availability_mode == 'true'
 
-    - name: Wait for infrastructure secrets
+    - name: List applied infrastructure secrets
+      ansible.builtin.command: >-
+        kubectl get externalsecrets -n {{ infra_namespace }}
+        -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
+      register: applied_infra_external_secrets
+      changed_when: false
+      when: vault_stack_effective
+
+    - name: Wait for applied infrastructure secrets
       ansible.builtin.command: >-
         kubectl wait --for=condition=Ready externalsecret/{{ item }}
         -n {{ infra_namespace }} --timeout={{ external_secret_wait_timeout }}
       loop: "{{ external_secret_names }}"
       changed_when: false
-      when: vault_stack_effective
+      when:
+        - vault_stack_effective
+        - item in (applied_infra_external_secrets.stdout_lines | default([]))
 
     - name: Wait for host agent secrets
       ansible.builtin.command: >-
@@ -981,6 +992,14 @@
       loop: "{{ platform_manifests }}"
       register: platform_apply
       changed_when: "'created' in platform_apply.stdout or 'configured' in platform_apply.stdout"
+      when: platform_services_enabled
+
+    - name: Wait for all infrastructure secrets after platform manifests
+      ansible.builtin.command: >-
+        kubectl wait --for=condition=Ready externalsecret/{{ item }}
+        -n {{ infra_namespace }} --timeout={{ external_secret_wait_timeout }}
+      loop: "{{ external_secret_names }}"
+      changed_when: false
       when: platform_services_enabled
 
     - name: Reconcile hardened system controller templates

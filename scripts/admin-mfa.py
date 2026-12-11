@@ -26,6 +26,7 @@ trap 'rm -f "$c"' EXIT
 KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $k config credentials --config "$c" --server http://localhost:8080/auth --realm master \
   --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 group=$($k get groups -r "$1" --config "$c" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)
+[ -n "$group" ] || exit 0
 for user in $($k get "groups/$group/members" -r "$1" --config "$c" -q max=1000 --fields id --format csv --noquotes); do
   name=$($k get "users/$user" -r "$1" --config "$c" --fields username --format csv --noquotes)
   actions=$($k get "users/$user" -r "$1" --config "$c" --fields requiredActions --format csv --noquotes)

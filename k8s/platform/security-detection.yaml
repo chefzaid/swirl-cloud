@@ -52,6 +52,7 @@ data:
   smtp.mjs: |
     # swirl-cloud:file smtp.mjs
   detect.mjs: |
+    import { createHash } from "node:crypto";
     import { relayFromEnvironment, sendMail } from "./smtp.mjs";
     // Each rule returns findings for the recent window. Every run re-posts the
     // current findings with a 30-minute end time, so an alert stays active while
@@ -80,7 +81,8 @@ data:
 
     async function search(index, body) {
       const response = await fetch(`${elasticsearch}/${index}/_search?ignore_unavailable=true&allow_no_indices=true`, {
-        method: "POST", headers: { Authorization: esAuth, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        method: "POST", headers: { Authorization: esAuth, "Content-Type": "application/json" }, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`${index}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
       return response.json();
     }
@@ -136,7 +138,8 @@ data:
     const LOOPBACK = /^(127\.|::1$|localhost$)/;
     async function vaultRootTokenUsed() {
       const result = await search("kubernetes-logs-v2-*", { size: 50, sort: [{ "@timestamp": "asc" }],
-        query: { bool: { filter: [{ term: { "kubernetes.container_name": "vault" } },
+        query: { bool: { filter: [{ term: { "kubernetes.namespace_name": "infra" } },
+                                  { term: { "kubernetes.container_name": "vault" } },
                                   { range: { "@timestamp": { gte: minutes(15) } } },
                                   { match_phrase: { log: "display_name root" } }] } } });
       const uses = (result.hits?.hits || []).map((hit) => hit._source).filter((line) => line.type === "request"
@@ -156,7 +159,8 @@ data:
     // (application_json.log, streamed by the gitlab-audit-log container).
     async function gitlabRootSignedIn() {
       const result = await search("kubernetes-logs-v2-*", { size: 20, sort: [{ "@timestamp": "asc" }],
-        query: { bool: { filter: [{ term: { "kubernetes.container_name": "gitlab-audit-log" } },
+        query: { bool: { filter: [{ term: { "kubernetes.namespace_name": "infra" } },
+                                  { term: { "kubernetes.container_name": "gitlab-audit-log" } },
                                   { range: { "@timestamp": { gte: minutes(15) } } },
                                   { match_phrase: { message: "Successful Login" } }] } } });
       const signins = (result.hits?.hits || []).map((hit) => hit._source)
@@ -484,18 +488,27 @@ data:
       startsAt: new Date(now).toISOString(), endsAt: new Date(now + 30 * 60000).toISOString() }));
     if (alerts.length) {
       const response = await fetch(`${alertmanager}/api/v2/alerts`, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(alerts) });
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(alerts),
+        signal: AbortSignal.timeout(15000) });
       if (!response.ok) failures.push(`Alertmanager: HTTP ${response.status}`);
       // Keep a findings history for incident timelines (one document per
       // finding and hour, so the five-minute reruns do not duplicate it).
       const hour = new Date(now).toISOString().slice(0, 13);
       const index = `security-findings-${hour.slice(0, 7).replace("-", ".")}`;
-      const bulk = findings.flatMap(({ summary, description, ...labels }) => [
+      const bulk = findings.flatMap(({ summary, description, ...labels }) => {
         // "create" keeps the first sighting; later runs in the hour conflict harmlessly.
-        JSON.stringify({ create: { _index: index, _id: `${Object.values(labels).join("|")}@${hour}` } }),
-        JSON.stringify({ "@timestamp": new Date(now).toISOString(), ...labels, summary, description })]).join("\n") + "\n";
+        const rawId = `${Object.values(labels).join("|")}@${hour}`;
+        const docId = Buffer.byteLength(rawId) <= 512
+          ? rawId
+          : `${labels.alertname}|${createHash("sha256").update(rawId).digest("hex")}@${hour}`;
+        return [
+          JSON.stringify({ create: { _index: index, _id: docId } }),
+          JSON.stringify({ "@timestamp": new Date(now).toISOString(), ...labels, summary, description }),
+        ];
+      }).join("\n") + "\n";
       const stored = await fetch(`${elasticsearch}/_bulk`, { method: "POST",
-        headers: { Authorization: esAuth, "Content-Type": "application/x-ndjson" }, body: bulk });
+        headers: { Authorization: esAuth, "Content-Type": "application/x-ndjson" }, body: bulk,
+        signal: AbortSignal.timeout(15000) });
       if (!stored.ok) failures.push(`findings history: HTTP ${stored.status}`);
       else {
         // One log line per finding first stored this hour, which Fluent Bit can

@@ -15,7 +15,7 @@ const label = (value) => String(value).replace(/[\\"\n]/g, "_");
 export function collect(base = root, now = Date.now()) {
   const rows = [];
   let errors = 0;
-  for (const [directory, scope] of [[`${base}/server/tls`, "server"], [`${base}/agent`, "agent"]]) {
+  for (const [directory, scope] of [[`${base}/server/tls`, "server"], [`${base}/server/tls/etcd`, "etcd"], [`${base}/agent`, "agent"]]) {
     let names;
     try {
       names = readdirSync(directory).filter((name) => name.endsWith(".crt")).sort();

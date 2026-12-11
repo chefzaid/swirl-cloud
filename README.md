@@ -5,7 +5,7 @@ delivery, identity, storage, databases, observability, security and Odoo under y
 own domain, installed by script and kept in sync with GitOps.
 
 [![K3s](https://img.shields.io/badge/K3s-1.36-yellow.svg)](https://k3s.io/)
-[![Argo CD](https://img.shields.io/badge/Argo%20CD-3.5-orange.svg)](https://argo-cd.readthedocs.io/)
+[![Argo CD](https://img.shields.io/badge/Argo%20CD-3.6-orange.svg)](https://argo-cd.readthedocs.io/)
 [![Traefik](https://img.shields.io/badge/Traefik-3.7-blue.svg)](https://traefik.io/)
 [![License](https://img.shields.io/badge/License-GPL%203.0-lightgrey.svg)](LICENSE)
 

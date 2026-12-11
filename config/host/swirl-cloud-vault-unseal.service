@@ -12,6 +12,8 @@ Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 RuntimeDirectory=swirl-cloud-vault-unseal
 Environment=HOME=/run/swirl-cloud-vault-unseal
 ExecStart=/usr/local/sbin/swirl-cloud-vault-unseal
+TimeoutStartSec=50s
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

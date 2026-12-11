@@ -124,7 +124,7 @@ extraObjects:
       name: ingress-proxy-trust
       namespace: infra
     data:
-      trustedIPs: '{{ join "," .Values.ports.websecure.forwardedHeaders.trustedIPs }}'
+      trustedIPs: '{{ join "," (.Values.ports.websecure.forwardedHeaders.trustedIPs | default (list)) }}'
   - apiVersion: traefik.io/v1alpha1
     kind: Middleware
     metadata:

@@ -8,9 +8,15 @@ server:
   shareProcessNamespace: true
   statefulSet:
     securityContext:
+      pod:
+        seccompProfile:
+          type: RuntimeDefault
       container:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
   volumes:
     - name: audit
       persistentVolumeClaim:

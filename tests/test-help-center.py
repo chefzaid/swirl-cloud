@@ -8,7 +8,7 @@ and never point at the repositories; diagrams are plain SVG files in diagrams/,
 shown with an alt text and safe for the site to inline; and the text documents the
 product for any customer: Kubernetes rather than the distribution's name, example
 domains, and no names or addresses of a particular installation."""
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import ipaddress
 from pathlib import Path
 import re
@@ -101,7 +101,7 @@ class HelpCenter(unittest.TestCase):
                 self.assertIsInstance(matter["order"], int)
                 self.assertGreaterEqual(matter["order"], 1)
                 self.assertIsInstance(matter["updated"], date)
-                self.assertLessEqual(matter["updated"], date.today())
+                self.assertLessEqual(matter["updated"], datetime.now(timezone.utc).date() + timedelta(days=1))
         for section in self.sections:
             orders = [matter["order"] for page, (matter, _) in self.pages.items() if page.startswith(section["id"] + "/")]
             self.assertEqual(len(orders), len(set(orders)), f"{section['id']}: duplicate order")

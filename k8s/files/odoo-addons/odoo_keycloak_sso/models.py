@@ -11,7 +11,7 @@ class ResUsers(models.Model):
         # Sign the bootstrap email in as Odoo's existing administrator instead
         # of creating a second, unprivileged user.
         sso_primary_email = os.environ['SSO_PRIMARY_EMAIL']
-        if validation.get('email') == sso_primary_email:
+        if validation.get('email') == sso_primary_email and validation.get('email_verified') is True:
             administrator = self.env.ref('base.user_admin').sudo()
             administrator.write({
                 'login': sso_primary_email,

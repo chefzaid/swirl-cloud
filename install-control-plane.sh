@@ -203,7 +203,7 @@ BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH="${BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH:-
 BACKUP_KEEP_LOCAL="${BACKUP_KEEP_LOCAL:-true}"
 BACKUP_TIME="${BACKUP_TIME:-02:15 UTC}"
 LONGHORN_BACKUP_CRON="${LONGHORN_BACKUP_CRON:-15 3 * * *}"
-LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1}"
+LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1 infra/elasticsearch-data infra/prometheus-data infra/gitlab-artifacts}"
 CONFIGURE_PLATFORM_MAIL="${CONFIGURE_PLATFORM_MAIL:-}"
 PLATFORM_MAIL_HOST="${PLATFORM_MAIL_HOST:-}"
 PLATFORM_MAIL_PORT="${PLATFORM_MAIL_PORT:-}"
@@ -366,6 +366,9 @@ cleanup_private_credentials() {
     if [[ -n "$RENDERED_CONFIG_DIR" && "$RENDERED_CONFIG_DIR" == /tmp/swirl-cloud-rendered.* && -d "$RENDERED_CONFIG_DIR" ]]; then
         rm -r -- "$RENDERED_CONFIG_DIR"
     fi
+    if [[ -n "${VERIFY_REPORT:-}" && -f "$VERIFY_REPORT" ]]; then
+        rm -f -- "$VERIFY_REPORT"
+    fi
 }
 # Credentials are cleared first, so a recording problem can never skip it.
 finish_installer() {
@@ -374,7 +377,9 @@ finish_installer() {
     install_record_finish "$status"
 }
 trap finish_installer EXIT
-trap cleanup_private_credentials HUP INT TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 download_installer() {
     local url="$1" filename="$2" destination_variable="$3" destination
@@ -539,7 +544,7 @@ fi
 installer_prompt_section "Host prerequisites and K3s nodes" \
     "Choose host preparation and K3s installation; additional servers and workers join over SSH."
 if command -v k3s &>/dev/null; then
-    warn "K3s detected: $(k3s --version | head -1)"
+    warn "K3s detected: $(k3s --version | awk 'NR==1')"
     K3S_DEFAULT="N"
 else
     K3S_DEFAULT="Y"
@@ -925,7 +930,7 @@ if [[ "$RUN_K8S_FEATURES" == "true" ]]; then
         mkdir -p ~/.kube
         chmod 700 ~/.kube
         sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
-        sudo chown "$USER":"$USER" ~/.kube/config
+        sudo chown "$(id -u):$(id -g)" ~/.kube/config
         chmod 600 ~/.kube/config
 
         [[ -x "$K3S_REGISTRY_MIRROR_SCRIPT" ]] || \
@@ -1401,8 +1406,8 @@ longhorn_replicas="$(kubectl -n infra get configmap swirl-cloud-topology --ignor
 echo "  Longhorn replicas: ${longhorn_replicas:-not recorded in infra/swirl-cloud-topology}"
 echo ""
 echo "Installed versions:"
-command -v java >/dev/null 2>&1 && echo "  Java: $(java -version 2>&1 | head -1)"
-command -v mvn >/dev/null 2>&1 && echo "  Maven: $(mvn -version 2>&1 | head -1)"
+command -v java >/dev/null 2>&1 && echo "  Java: $(java -version 2>&1 | awk 'NR==1')"
+command -v mvn >/dev/null 2>&1 && echo "  Maven: $(mvn -version 2>&1 | awk 'NR==1')"
 command -v node >/dev/null 2>&1 && echo "  Node: $(node -v)"
 command -v docker >/dev/null 2>&1 && echo "  Docker: $(docker --version)"
 if command -v helm >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then

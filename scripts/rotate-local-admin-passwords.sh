@@ -103,7 +103,10 @@ cleanup() {
   vault_token=""
   unset LOCAL_ADMIN_PASSWORD local_admin_password vault_token
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 start_forward() {
   local service_name="$1"
@@ -417,7 +420,9 @@ wait_secret_value "$NAMESPACE" elasticsearch-security-bootstrap ADMIN_PASSWORD
 wait_secret_value "$NAMESPACE" elasticsearch-security-bootstrap ELASTIC_PASSWORD
 
 info "Restarting password consumers with synchronized Secrets..."
-rollout_restart postgres
+if kubectl -n "$NAMESPACE" get deployment postgres >/dev/null 2>&1; then
+  rollout_restart postgres
+fi
 rollout_restart mongodb
 rollout_restart elasticsearch 600s
 rollout_restart grafana

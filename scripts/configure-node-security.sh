@@ -276,7 +276,9 @@ up() { systemctl is-active --quiet "$1" && echo 1 || echo 0; }
     echo '---'
     if fail2ban-client ping >/dev/null 2>&1; then
       for jail in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ' ' | tr ',' ' '); do
-        [[ "$jail" =~ ^[A-Za-z0-9_-]+$ ]] && fail2ban-client get "$jail" banip
+        if [[ "$jail" =~ ^[A-Za-z0-9_-]+$ ]]; then
+          fail2ban-client get "$jail" banip 2>/dev/null || true
+        fi
       done
     fi
     echo '---'
@@ -285,9 +287,13 @@ up() { systemctl is-active --quiet "$1" && echo 1 || echo 0; }
     nft list ruleset 2>/dev/null || :
   } | python3 /usr/local/lib/swirl-cloud/intrusion-enforcement.py
   # UFW active and both INPUT policies dropping; a failed reload once left it off.
+  # Capture before grep so a large iptables rule set cannot trigger SIGPIPE under pipefail.
   firewall=0
-  if ufw status 2>/dev/null | grep -qx 'Status: active' && iptables -S INPUT | grep -qx -- '-P INPUT DROP' &&
-      { ! grep -qx 'IPV6=yes' /etc/default/ufw || ip6tables -S INPUT | grep -qx -- '-P INPUT DROP'; }; then
+  ufw_state="$(ufw status 2>/dev/null || true)"
+  ipt4_rules="$(iptables -S INPUT 2>/dev/null || true)"
+  ipt6_rules="$(ip6tables -S INPUT 2>/dev/null || true)"
+  if grep -qx 'Status: active' <<< "$ufw_state" && grep -qx -- '-P INPUT DROP' <<< "$ipt4_rules" &&
+      { ! grep -qx 'IPV6=yes' /etc/default/ufw 2>/dev/null || grep -qx -- '-P INPUT DROP' <<< "$ipt6_rules"; }; then
     firewall=1
   fi
   printf '# HELP swirl_cloud_host_firewall_active Whether UFW is active with default-deny INPUT for IPv4 and IPv6.\n'
@@ -357,6 +363,7 @@ configure_lynis_control_plane() {
   if [[ -x "$SCRIPT_DIR/audit-cluster-nodes.sh" ]]; then
     sudo install -D -o root -g root -m 0755 \
       "$SCRIPT_DIR/audit-cluster-nodes.sh" /usr/local/sbin/swirl-cloud-audit-nodes
+    record_platform_files /usr/local/sbin/swirl-cloud-audit-nodes
   fi
   [[ -x "$SCRIPT_DIR/configure-lynis-schedule.sh" ]] || \
     err "The Lynis schedule reconciler is missing or not executable"

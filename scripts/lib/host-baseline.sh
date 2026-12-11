@@ -875,7 +875,9 @@ EOF
     sudo mv "$legacy_backup" "/var/backups/swirl-cloud/config/etc/logrotate.d/$(basename "$legacy_backup")"
   done < <(sudo find /etc/logrotate.d -maxdepth 1 -type f -name '*.bak-*' -print)
 
-  if sudo logrotate --debug /etc/logrotate.conf 2>&1 | grep -q '^error:'; then
+  local logrotate_debug
+  logrotate_debug="$(sudo logrotate --debug /etc/logrotate.conf 2>&1 || true)"
+  if grep -q '^error:' <<< "$logrotate_debug"; then
     err "The generated logrotate configuration failed validation"
   fi
   sudo systemctl restart systemd-journald

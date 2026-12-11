@@ -32,14 +32,33 @@ if [[ $EUID -ne 0 ]]; then
     sudo_command=(sudo)
 fi
 
+temporary_files=()
+cleanup() {
+    if (( ${#temporary_files[@]} )); then
+        rm -f -- "${temporary_files[@]}"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+install_content() {
+    local mode="$1" destination="$2" content="$3" tmp
+    tmp="$(mktemp)"
+    temporary_files+=("$tmp")
+    chmod 0600 "$tmp"
+    printf '%s\n' "$content" > "$tmp"
+    "${sudo_command[@]}" install -o root -g root -m "$mode" "$tmp" "$destination"
+    rm -f -- "$tmp"
+}
+
 registry_dir="${REGISTRY_CONFIG%/*}"
 "${sudo_command[@]}" install -d -o root -g root -m 0755 "$registry_dir"
 changed=false
 
 if ! "${sudo_command[@]}" test -f "$REGISTRY_CONFIG"; then
-    printf 'mirrors:\n  "%s":\n    endpoint:\n      - "%s"\n' \
-        "$REGISTRY_HOST" "$REGISTRY_ENDPOINT" | \
-        "${sudo_command[@]}" install -o root -g root -m 0600 /dev/stdin "$REGISTRY_CONFIG"
+    install_content 0600 "$REGISTRY_CONFIG" "$(printf 'mirrors:\n  "%s":\n    endpoint:\n      - "%s"' "$REGISTRY_HOST" "$REGISTRY_ENDPOINT")"
     changed=true
 elif ! "${sudo_command[@]}" awk -v quoted="\"$REGISTRY_HOST\":" -v plain="$REGISTRY_HOST:" '
         # The host must be a key under the top-level mirrors mapping; the same name
@@ -51,7 +70,7 @@ elif ! "${sudo_command[@]}" awk -v quoted="\"$REGISTRY_HOST\":" -v plain="$REGIS
     "${sudo_command[@]}" grep -Eq '^mirrors:[[:space:]]*$' "$REGISTRY_CONFIG" || \
         error "$REGISTRY_CONFIG exists without a top-level mirrors mapping"
     temporary_config="$(mktemp)"
-    trap 'rm -f "$temporary_config"' EXIT
+    temporary_files+=("$temporary_config")
     "${sudo_command[@]}" awk \
         -v registry_host="$REGISTRY_HOST" \
         -v registry_endpoint="$REGISTRY_ENDPOINT" '
@@ -62,8 +81,7 @@ elif ! "${sudo_command[@]}" awk -v quoted="\"$REGISTRY_HOST\":" -v plain="$REGIS
           }
         ' "$REGISTRY_CONFIG" > "$temporary_config"
     "${sudo_command[@]}" install -o root -g root -m 0600 "$temporary_config" "$REGISTRY_CONFIG"
-    rm -f "$temporary_config"
-    trap - EXIT
+    rm -f -- "$temporary_config"
     changed=true
 fi
 
@@ -71,7 +89,7 @@ fi
 images_config="$(printf "version = 3\n\n[plugins.'io.containerd.cri.v1.images']\n  discard_unpacked_layers = %s\n" "$DISCARD_UNPACKED_LAYERS")"
 if [[ "$("${sudo_command[@]}" cat "$CONTAINERD_DROPIN" 2>/dev/null)" != "$images_config" ]]; then
     "${sudo_command[@]}" install -d -o root -g root -m 0755 "${CONTAINERD_DROPIN%/*}"
-    printf '%s\n' "$images_config" | "${sudo_command[@]}" install -o root -g root -m 0644 /dev/stdin "$CONTAINERD_DROPIN"
+    install_content 0644 "$CONTAINERD_DROPIN" "$images_config"
     changed=true
 fi
 

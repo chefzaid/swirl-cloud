@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "$SCRIPT_DIR/lib/platform-files.sh" ]]; then
+  # shellcheck source=lib/platform-files.sh
+  source "$SCRIPT_DIR/lib/platform-files.sh"
+fi
+
 if [[ $EUID -ne 0 ]]; then
   command -v sudo >/dev/null 2>&1 || {
     echo "sudo is required to configure the Lynis schedule." >&2
@@ -157,4 +163,10 @@ if systemctl cat lynis.timer >/dev/null 2>&1; then
   systemctl mask --now lynis.timer >/dev/null
 fi
 systemctl enable --now swirl-cloud-lynis.timer >/dev/null
+if declare -F record_platform_files >/dev/null; then
+  record_platform_files /usr/local/sbin/swirl-cloud-lynis-monthly \
+    /etc/systemd/system/swirl-cloud-lynis.service \
+    /etc/systemd/system/swirl-cloud-lynis.timer \
+    /etc/systemd/system/timers.target.wants/swirl-cloud-lynis.timer
+fi
 echo "Lynis timer configured for the 15th of every month at 03:00 local time."

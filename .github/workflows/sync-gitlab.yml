@@ -119,18 +119,18 @@ jobs:
             github_head="$(git rev-parse --verify "$github_ref" 2>/dev/null || true)"
             gitlab_head="$(git rev-parse --verify "$gitlab_ref" 2>/dev/null || true)"
 
-            # Dependabot owns its branches on GitHub: it force-pushes each rebase
-            # and deletes the branch when its pull request closes. GitLab mirrors
-            # them, replacing or deleting only the exact copy fetched above, and
-            # they are never merged or copied back to GitHub.
-            if [[ "$branch" == dependabot/* ]]; then
+            # Dependency bots (Dependabot and Renovate) own their branches on GitHub:
+            # they force-push rebases and delete branches when pull requests close.
+            # GitLab mirrors them, replacing or deleting only the exact copy fetched
+            # above, and they are never merged or copied back to GitHub.
+            if [[ "$branch" == dependabot/* || "$branch" == renovate/* ]]; then
               if [[ -z "$github_head" ]]; then
-                echo "Deleting GitLab branch $branch, which Dependabot removed"
+                echo "Deleting GitLab branch $branch, which the dependency bot removed"
                 git push --force-with-lease="refs/heads/$branch:$gitlab_head" gitlab ":refs/heads/$branch"
               elif [[ "$github_head" == "$gitlab_head" ]]; then
                 echo "Branch $branch already matches at $github_head"
               else
-                echo "Mirroring Dependabot branch $branch to GitLab at $github_head"
+                echo "Mirroring dependency-bot branch $branch to GitLab at $github_head"
                 git push --force-with-lease="refs/heads/$branch:$gitlab_head" gitlab "$github_head:refs/heads/$branch"
               fi
               continue
@@ -217,8 +217,10 @@ jobs:
           rotation_threshold="$(date -u -d '+90 days' +%F)"
           token_metadata="$(
             curl --fail-with-body --silent --show-error \
-              --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-              "$GITLAB_API_URL/personal_access_tokens/self"
+              --header @/dev/fd/3 \
+              "$GITLAB_API_URL/personal_access_tokens/self" 3<<GITLAB_AUTH
+          PRIVATE-TOKEN: $GITLAB_TOKEN
+          GITLAB_AUTH
           )"
           token_expires_at="$(printf '%s\n' "$token_metadata" | jq -r '.expires_at')"
           if [[ "$rotation_requested" == "true" || "$token_expires_at" < "$rotation_threshold" ]]; then
@@ -226,9 +228,11 @@ jobs:
             rotated_token="$(
               curl --fail-with-body --silent --show-error \
                 --request POST \
-                --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+                --header @/dev/fd/3 \
                 --form-string "expires_at=$new_expiration" \
-                "$GITLAB_API_URL/personal_access_tokens/self/rotate"
+                "$GITLAB_API_URL/personal_access_tokens/self/rotate" 3<<GITLAB_AUTH
+          PRIVATE-TOKEN: $GITLAB_TOKEN
+          GITLAB_AUTH
             )"
             new_token="$(printf '%s\n' "$rotated_token" | jq -er '.token')"
             printf '%s' "$new_token" |

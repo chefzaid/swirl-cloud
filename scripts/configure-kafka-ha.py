@@ -413,8 +413,13 @@ class Migration:
             if not full_replication(parts):
                 plan = assignment(parts)
                 self.write("reassignment.json", plan)
-                self.tool(self.broker(), ["sh", "-ceu", "cat > /tmp/swirl-cloud-kafka-ha-reassignment.json"], json.dumps(plan).encode())
-                self.admin("kafka-reassign-partitions", "--reassignment-json-file", "/tmp/swirl-cloud-kafka-ha-reassignment.json", "--execute")
+                reassignment_file = "/tmp/swirl-cloud-kafka-ha-reassignment.json"
+                broker = self.broker()
+                self.tool(broker, ["sh", "-ceu", f"cat > {reassignment_file}"], json.dumps(plan).encode())
+                try:
+                    self.admin("kafka-reassign-partitions", "--reassignment-json-file", reassignment_file, "--execute")
+                finally:
+                    self.tool(broker, ["rm", "-f", "--", reassignment_file])
                 self.wait(lambda: full_replication(self.topics()), "Partition replication did not reach RF=3/full ISR; write policy remains unchanged")
             # Set broker overrides as well as defaults, so an earlier dynamic setting
             # cannot weaken the durability policy.

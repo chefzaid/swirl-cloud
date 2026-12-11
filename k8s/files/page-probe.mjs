@@ -128,7 +128,9 @@ const dnsLabel = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 function backendOrigin(namespace, backend) {
   const [service, port] = String(backend).split(":");
   if (!dnsLabel.test(namespace || "") || !dnsLabel.test(service || "") || !/^\d{1,5}$/.test(port || "")) return null;
-  return { tls: false, address: `${service}.${namespace}.svc.${clusterDomain}`, port: Number(port) };
+  const portNumber = Number(port);
+  if (portNumber < 1 || portNumber > 65535) return null;
+  return { tls: false, address: `${service}.${namespace}.svc.${clusterDomain}`, port: portNumber };
 }
 
 export async function probe({ host, path, namespace, backend, pages = [] }) {

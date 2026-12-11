@@ -222,7 +222,8 @@ esac
 ''')
         stub(bin_dir, "cat", 'args=()\nfor a in "$@"; do args+=("${a/#\\/sys\\/class\\/net/$HOST/sys}"); done\nexec /bin/cat "${args[@]}"\n')
         stub(bin_dir, "find", 'if [[ "$1" == /sys/class/net ]]; then shift; set -- "$HOST/sys" "$@"; fi\nexec /usr/bin/find "$@"\n')
-        stub(bin_dir, "install", 'echo "install $*" >> "$HOST/calls"\ntarget="$HOST${!#}"\nmkdir -p "$(dirname "$target")"\n/bin/cat > "$target"\n')
+        stub(bin_dir, "sudo", 'if [[ "${1:-}" == "-v" ]]; then exit 0; fi\nexec "$@"\n')
+        stub(bin_dir, "install", 'echo "install $*" >> "$HOST/calls"\ntarget="$HOST${!#}"\nsource="${@: -2:1}"\nmkdir -p "$(dirname "$target")"\n/bin/cat "$source" > "$target"\n')
         # rm: managed files map into the fake host; everything else is the real rm.
         stub(bin_dir, "rm", 'args=()\nfor a in "$@"; do args+=("${a/#\\/etc/$HOST/etc}"); done\n'
              'PATH="${PATH#*:}" exec rm "${args[@]}"\n')
@@ -261,7 +262,8 @@ fi
         self.assertEqual(result.stdout.strip(), "eno2")
         self.assertEqual(self.managed.read_text(), "network:\n  version: 2\n  ethernets:\n    eno2:\n      dhcp4: false\n"
                          "      dhcp6: false\n      addresses:\n        - 10.50.0.12/24\n")
-        self.assertIn("install -o root -g root -m 0600 /dev/stdin /etc/netplan/90-swirl-cloud-vrack.yaml", (self.host / "calls").read_text())
+        self.assertRegex((self.host / "calls").read_text(),
+                         r"install -o root -g root -m 0600 .*/vrack-netplan\.yaml /etc/netplan/90-swirl-cloud-vrack\.yaml")
         # Already configured: nothing is written again.
         (self.host / "calls").write_text("")
         result = self.node(*args)

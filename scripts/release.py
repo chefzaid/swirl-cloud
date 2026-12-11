@@ -194,7 +194,14 @@ def record_problem(name, record, records):
             or not str(record["source"]).startswith("https://") or not str(record["obligations"]).strip():
         return (f"{name}: licence must be an SPDX expression, customer_use allowed or decision-needed, "
                 "source an https URL and obligations non-empty")
-    if not END_OF_LIFE.match(str(record["end_of_life"])) or not str(record["support_source"]).startswith("https://") \
+    eol = record["end_of_life"]
+    eol_valid = isinstance(eol, str) and bool(END_OF_LIFE.match(eol))
+    if eol_valid and re.match(r"\d{4}-", eol):
+        try:
+            date.fromisoformat(eol)
+        except ValueError:
+            eol_valid = False
+    if not eol_valid or not str(record["support_source"]).startswith("https://") \
             or not str(record["maintainer"]).strip() or not str(record["jurisdiction"]).strip():
         return (f"{name}: end_of_life must be a quoted date, no-date, latest-only or unverified, "
                 "support_source an https URL, and maintainer and jurisdiction non-empty")

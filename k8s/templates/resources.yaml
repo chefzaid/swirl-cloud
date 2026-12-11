@@ -29,7 +29,7 @@
 {{- $extra = printf "%s%s" $extra (toJson $sized) -}}
 {{- end -}}
 {{- if and (eq $annotation "swirl-cloud.io/logging-agent") $soc.host -}}
-{{- $extra = toJson $soc -}}
+{{- $extra = printf "%s%s" $extra (toJson $soc) -}}
 {{- range $file, $_ := $root.Files.Glob "files/soc-forwarding/*" -}}
 {{- $extra = printf "%s%s" $extra ($root.Files.Get $file) -}}
 {{- end -}}

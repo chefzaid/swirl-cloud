@@ -66,16 +66,20 @@ fi
 
 # The Vault token is checked before a GitLab administrator token is created.
 sudo test -s "$VAULT_TOKEN_FILE" || fail "Vault bootstrap token is missing from $VAULT_TOKEN_FILE"
-gitlab_acquire_admin_token
 
 work_dir="$(mktemp -d /tmp/swirl-cloud-gitlab-ci.XXXXXX)"
 cleanup() {
-  rm -r -- "$work_dir"
+  rm -rf -- "$work_dir"
   gitlab_revoke_ephemeral_admin_token
   unset GITLAB_RETENTION_TOKEN vault_token runner_token retention_api_token \
     elastic_ci_username elastic_ci_password 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+gitlab_acquire_admin_token
 api_config="$work_dir/curl-api.conf"
 printf 'silent\nshow-error\nheader = "PRIVATE-TOKEN: %s"\n' "$GITLAB_ADMIN_TOKEN" > "$api_config"
 

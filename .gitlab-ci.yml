@@ -19,9 +19,17 @@ variables:
   # only quality:sonar (docs/operations.md#source-analysis).
   SONAR_SCAN_ONLY: "false"
 
-validate:repository:
-  stage: validate
+.alpine-job:
   image: "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+  cache:
+    key: swirl-cloud-alpine-tools-v2
+    paths:
+      - .cache/apk/
+    policy: pull
+
+validate:repository:
+  extends: .alpine-job
+  stage: validate
   cache:
     key: swirl-cloud-alpine-tools-v2
     paths:
@@ -35,7 +43,7 @@ validate:repository:
     VALIDATION_JOBS: "8"
   before_script:
     - mkdir -p "$APK_CACHE_DIR"
-    - apk add --cache-dir "$APK_CACHE_DIR" ansible-core bash coreutils findutils git grep helm jq nftables nodejs openssh-client openssh-keygen openssl prometheus py3-jsonschema py3-requests py3-yaml python3 shellcheck sqlite tzdata util-linux
+    - apk add --cache-dir "$APK_CACHE_DIR" ansible-core bash coreutils curl findutils git grep helm jq libsodium luajit nftables nodejs openssh-client openssh-keygen openssl prometheus py3-jsonschema py3-requests py3-yaml python3 shellcheck sqlite tzdata util-linux
   script:
     - bash scripts/validate-repository.sh
   rules:
@@ -44,13 +52,8 @@ validate:repository:
     - when: on_success
 
 verify:gitops:
+  extends: .alpine-job
   stage: verify
-  image: "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-  cache:
-    key: swirl-cloud-alpine-tools-v2
-    paths:
-      - .cache/apk/
-    policy: pull
   before_script:
     - mkdir -p "$APK_CACHE_DIR"
     - apk add --cache-dir "$APK_CACHE_DIR" jq kubectl
@@ -62,7 +65,7 @@ verify:gitops:
         revision="$(printf '%s' "$application" | jq -r '.status.sync.revision // empty')"
         sync="$(printf '%s' "$application" | jq -r '.status.sync.status // empty')"
         health="$(printf '%s' "$application" | jq -r '.status.health.status // empty')"
-        if [[ "$revision" == "$CI_COMMIT_SHA" && "$sync" == "Synced" && "$health" == "Healthy" ]]; then
+        if [ "$revision" = "$CI_COMMIT_SHA" ] && [ "$sync" = "Synced" ] && [ "$health" = "Healthy" ]; then
           printf 'Argo CD reconciled swirl-cloud at %s\n' "$revision"
           exit 0
         fi
@@ -77,50 +80,52 @@ verify:gitops:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 verify:delivery-platform:
+  extends: .alpine-job
   stage: verify
   needs:
     - job: verify:gitops
       artifacts: false
-  image: "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-  cache:
-    key: swirl-cloud-alpine-tools-v2
-    paths:
-      - .cache/apk/
-    policy: pull
   before_script:
     - mkdir -p "$APK_CACHE_DIR"
     - apk add --cache-dir "$APK_CACHE_DIR" curl jq kubectl
   script:
     - test -n "$ELASTICSEARCH_CI_USERNAME" && test -n "$ELASTICSEARCH_CI_PASSWORD"
-    - curl --fail --silent --show-error http://gitlab.infra.svc.cluster.local/-/readiness >/dev/null
-    - curl --fail --silent --show-error http://prometheus.infra.svc.cluster.local:9090/-/ready >/dev/null
-    - curl --fail --silent --show-error http://grafana.infra.svc.cluster.local:3000/api/health | jq -e '.database == "ok"' >/dev/null
-    - kubectl rollout status deployment/trivy-operator -n trivy-system --timeout=300s
-    - kubectl rollout status statefulset/trivy-server -n trivy-system --timeout=300s
-    - kubectl get crd vulnerabilityreports.aquasecurity.github.io configauditreports.aquasecurity.github.io exposedsecretreports.aquasecurity.github.io >/dev/null
-    - kubectl get configmap grafana-trivy-security-dashboard -n infra >/dev/null
-    # trivy-system admits only Prometheus (default-deny ingress), so read the operator's series there.
     - |
+      es_curl() {
+        ca_rest="$ELASTICSEARCH_CI_USERNAME:$ELASTICSEARCH_CI_PASSWORD" ca_quoted=""
+        while [ -n "$ca_rest" ]; do
+          ca_char="${ca_rest%"${ca_rest#?}"}"
+          ca_rest="${ca_rest#?}"
+          case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+        done
+        curl -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
+      user = "$ca_quoted"
+      ES_CURL_CONFIG
+      }
+      curl --fail --silent --show-error http://gitlab.infra.svc.cluster.local/-/readiness >/dev/null
+      curl --fail --silent --show-error http://prometheus.infra.svc.cluster.local:9090/-/ready >/dev/null
+      curl --fail --silent --show-error http://grafana.infra.svc.cluster.local:3000/api/health | jq -e '.database == "ok"' >/dev/null
+      kubectl rollout status deployment/trivy-operator -n trivy-system --timeout=300s
+      kubectl rollout status statefulset/trivy-server -n trivy-system --timeout=300s
+      kubectl get crd vulnerabilityreports.aquasecurity.github.io configauditreports.aquasecurity.github.io exposedsecretreports.aquasecurity.github.io >/dev/null
+      kubectl get configmap grafana-trivy-security-dashboard -n infra >/dev/null
+      # trivy-system admits only Prometheus (default-deny ingress), so read the operator's series there.
       curl --get --fail --silent --show-error \
         --data-urlencode 'query=count({__name__=~"trivy_.+"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) > 0' >/dev/null
-    - curl --fail --silent --show-error --user "$ELASTICSEARCH_CI_USERNAME:$ELASTICSEARCH_CI_PASSWORD" http://elasticsearch.infra.svc.cluster.local:9200/_cluster/health | jq -e '.status == "green" or .status == "yellow"' >/dev/null
-    - test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://gitlab-registry.infra.svc.cluster.local:5050/v2/)" = "401"
-    - kubectl get configmap grafana-gitlab-delivery-dashboard -n infra >/dev/null
-    - |
+      es_curl --fail --silent --show-error http://elasticsearch.infra.svc.cluster.local:9200/_cluster/health | jq -e '.status == "green" or .status == "yellow"' >/dev/null
+      test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://gitlab-registry.infra.svc.cluster.local:5050/v2/)" = "401"
+      kubectl get configmap grafana-gitlab-delivery-dashboard -n infra >/dev/null
       curl --get --fail --silent --show-error \
         --data-urlencode 'query=max(up{namespace="infra",app="gitlab"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) == 1' >/dev/null
-    - |
       curl --get --fail --silent --show-error \
         --data-urlencode 'query=max(up{namespace="trivy-system",pod=~"trivy-operator.*"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) == 1' >/dev/null
-    - |
-      curl --get --fail --silent --show-error \
-        --user "$ELASTICSEARCH_CI_USERNAME:$ELASTICSEARCH_CI_PASSWORD" \
+      es_curl --get --fail --silent --show-error \
         --data-urlencode 'q=kubernetes.pod_name:gitlab*' \
         http://elasticsearch.infra.svc.cluster.local:9200/kubernetes-logs-*/_count |
         jq -e '.count > 0' >/dev/null
@@ -130,13 +135,11 @@ verify:delivery-platform:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 verify:registry-write:
+  extends: .alpine-job
   stage: verify
-  image: "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-  cache:
-    key: swirl-cloud-alpine-tools-v2
-    paths:
-      - .cache/apk/
-    policy: pull
+  needs:
+    - job: verify:gitops
+      artifacts: false
   before_script:
     - mkdir -p "$APK_CACHE_DIR"
     - apk add --cache-dir "$APK_CACHE_DIR" curl jq
@@ -144,32 +147,46 @@ verify:registry-write:
     - |
       registry_url=http://gitlab-registry.infra.svc.cluster.local:5050
       repository="$CI_PROJECT_PATH/ci-smoke"
+      ca_rest="$CI_REGISTRY_USER:$CI_REGISTRY_PASSWORD" ca_quoted=""
+      while [ -n "$ca_rest" ]; do
+        ca_char="${ca_rest%"${ca_rest#?}"}"
+        ca_rest="${ca_rest#?}"
+        case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
+      done
       registry_token="$(
-        curl --fail --silent --show-error \
-          --user "$CI_REGISTRY_USER:$CI_REGISTRY_PASSWORD" \
+        curl -K /dev/fd/3 --fail --silent --show-error \
           --get \
           --data-urlencode service=container_registry \
           --data-urlencode "scope=repository:$repository:pull,push" \
-          http://gitlab.infra.svc.cluster.local/jwt/auth |
+          http://gitlab.infra.svc.cluster.local/jwt/auth 3<<REG_AUTH |
+      user = "$ca_quoted"
+      REG_AUTH
           jq -er '.token'
       )"
+      reg_curl() {
+        curl --header @/dev/fd/3 "$@" 3<<REG_BEARER
+      Authorization: Bearer $registry_token
+      REG_BEARER
+      }
       config='{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]},"config":{}}'
       config_digest="sha256:$(printf '%s' "$config" | sha256sum | cut -d' ' -f1)"
       config_size="$(printf '%s' "$config" | wc -c | tr -d ' ')"
+      upload_headers="$(
+        reg_curl --fail --silent --show-error --dump-header - --output /dev/null --request POST \
+          "$registry_url/v2/$repository/blobs/uploads/"
+      )"
       upload_location="$(
-        curl --dump-header - --output /dev/null --request POST \
-          --header "Authorization: Bearer $registry_token" \
-          "$registry_url/v2/$repository/blobs/uploads/" |
+        printf '%s\n' "$upload_headers" |
           awk 'BEGIN { IGNORECASE=1 } /^location:/ { sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit }'
       )"
+      test -n "$upload_location"
       upload_path="$(printf '%s' "$upload_location" | sed -E 's#^https?://[^/]+##')"
       case "$upload_path" in
         *\?*) upload_path="$upload_path&digest=$config_digest" ;;
         *) upload_path="$upload_path?digest=$config_digest" ;;
       esac
       printf '%s' "$config" |
-        curl --fail --silent --show-error --request PUT \
-          --header "Authorization: Bearer $registry_token" \
+        reg_curl --fail --silent --show-error --request PUT \
           --header 'Content-Type: application/octet-stream' \
           --data-binary @- "$registry_url$upload_path" >/dev/null
       manifest="$(
@@ -179,12 +196,10 @@ verify:registry-write:
           '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:$digest,size:$size},layers:[]}'
       )"
       printf '%s' "$manifest" |
-        curl --fail --silent --show-error --request PUT \
-          --header "Authorization: Bearer $registry_token" \
+        reg_curl --fail --silent --show-error --request PUT \
           --header 'Content-Type: application/vnd.oci.image.manifest.v1+json' \
           --data-binary @- "$registry_url/v2/$repository/manifests/ci-smoke" >/dev/null
-      curl --fail --silent --show-error \
-        --header "Authorization: Bearer $registry_token" \
+      reg_curl --fail --silent --show-error \
         --header 'Accept: application/vnd.oci.image.manifest.v1+json' \
         "$registry_url/v2/$repository/manifests/ci-smoke" |
         jq -e --arg digest "$config_digest" '.config.digest == $digest and (.layers | length) == 0' >/dev/null

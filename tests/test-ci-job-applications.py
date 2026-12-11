@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cel_subset import CelError, Parser, admit, evaluate  # noqa: E402
 
 CONTEXT = {"__INTERNAL_DNS_ZONE__": "swirl.internal", "__PUBLIC_DOMAIN__": "swirlit.dev",
+           "__GITLAB_GROUP_PATH__": "swirl", "__GITLAB_PROJECT_NAME__": "swirl-cloud",
            "__GITOPS_REPOSITORY_URL__": "http://gitlab.swirl.internal/swirl/swirl-cloud.git"}
 CI_JOB = "system:serviceaccount:gitlab-runners:gitlab-ci-job"
 
@@ -141,6 +142,8 @@ class Policy(unittest.TestCase):
                 "look-alike host": "http://gitlab.swirl.internal.evil.example/x.git",
                 "plain HTTP to the public host": "http://gitlab.swirlit.dev/swirl/shop.git",
                 "the platform repository": "http://gitlab.swirl.internal/swirl/swirl-cloud.git",
+                "the platform repository on the public address": "https://gitlab.swirlit.dev/swirl/swirl-cloud.git",
+                "the platform repository on the public address without .git": "https://gitlab.swirlit.dev/swirl/swirl-cloud",
                 "without .git": "http://gitlab.swirl.internal/swirl/swirl-cloud",
                 "upper case": "http://gitlab.swirl.internal/Swirl/Swirl-Cloud.git",
                 "trailing slash": "http://gitlab.swirl.internal/swirl/swirl-cloud/",
@@ -169,8 +172,15 @@ class Projects(unittest.TestCase):
         blocked = {(item["group"], item["kind"]) for item in default["namespaceResourceBlacklist"]}
         self.assertLessEqual({("rbac.authorization.k8s.io", "*"), ("external-secrets.io", "SecretStore"),
                               ("external-secrets.io", "PushSecret")}, blocked)
-        self.assertEqual(default["sourceRepos"], ["http://gitlab.swirl.internal/**", "https://gitlab.swirlit.dev/**",
-                                                  "!" + CONTEXT["__GITOPS_REPOSITORY_URL__"]])
+        self.assertEqual(default["sourceRepos"], [
+            "http://gitlab.swirl.internal/**",
+            "https://gitlab.swirlit.dev/**",
+            "!" + CONTEXT["__GITOPS_REPOSITORY_URL__"],
+            "!http://gitlab.swirl.internal/swirl/swirl-cloud",
+            "!http://gitlab.swirl.internal/swirl/swirl-cloud.git",
+            "!https://gitlab.swirlit.dev/swirl/swirl-cloud",
+            "!https://gitlab.swirlit.dev/swirl/swirl-cloud.git",
+        ])
 
     def test_the_root_application_leaves_default_before_it_narrows(self):
         def wave(document):

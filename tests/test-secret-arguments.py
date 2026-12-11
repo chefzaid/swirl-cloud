@@ -108,7 +108,13 @@ class SecretArguments(unittest.TestCase):
         # Names and public values that only look like secrets.
         allowed = {"--arg secret \"$TLS_SECRET_NAME\"", "--arg secret \"$credential_secret\"", "--arg name \"$SYNC_TOKEN_NAME\"",
                    "--arg encrypted_value \"$encrypted_admin_token\""}
-        offenders = [f"{path.name}:{number}" for path in sorted((ROOT / "scripts").rglob("*.sh"))
+        targets = [
+            *sorted((ROOT / "scripts").rglob("*.sh")),
+            ROOT / ".gitlab-ci.yml",
+            *sorted((ROOT / "ci").glob("*.yml")),
+            *sorted((ROOT / ".github/workflows").glob("*.y*ml")),
+        ]
+        offenders = [f"{path.relative_to(ROOT)}:{number}" for path in targets if path.is_file()
                      for number, line in enumerate(path.read_text().splitlines(), 1)
                      if pattern.search(line) and not any(name in line for name in allowed)]
         self.assertEqual(offenders, [])

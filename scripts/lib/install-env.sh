@@ -6,14 +6,18 @@
 INSTALL_ENV_PROBLEMS=()
 
 install_env_import() {
-    local file="$1" from_stdin="${2:-false}" tool name value problems secrets="" flag=()
+    local file="$1" from_stdin="${2:-false}" tool name value problems secrets="" flag=() fd pid
     tool="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/install-inputs.py"
     [[ -r "$file" ]] || { printf '[ERROR] Installation input file is not readable: %s\n' "$file" >&2; return 1; }
 
     # The file is the only source of installation inputs; ignore the caller's shell.
-    while IFS= read -r name; do
+    exec {fd}< <(python3 "$tool" names)
+    pid=$!
+    while IFS= read -r -u "$fd" name; do
         unset "$name"
-    done < <(python3 "$tool" names)
+    done
+    exec {fd}<&-
+    wait "$pid" || return 1
 
     if [[ "$from_stdin" == true ]]; then
         # Secret NAME=value lines arrive on stdin and are passed on through pipes
@@ -24,9 +28,13 @@ install_env_import() {
     if ! problems="$(printf '%s\n' "$secrets" | python3 "$tool" check "$file" "${flag[@]}")"; then
         mapfile -t INSTALL_ENV_PROBLEMS <<< "$problems"
     fi
-    while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    exec {fd}< <(printf '%s\n' "$secrets" | python3 "$tool" pairs "$file" "${flag[@]}")
+    pid=$!
+    while IFS= read -r -u "$fd" -d '' name && IFS= read -r -u "$fd" -d '' value; do
         printf -v "$name" '%s' "$value"
         export "${name?}"
-    done < <(printf '%s\n' "$secrets" | python3 "$tool" pairs "$file" "${flag[@]}")
+    done
+    exec {fd}<&-
     secrets=""
+    wait "$pid" || return 1
 }

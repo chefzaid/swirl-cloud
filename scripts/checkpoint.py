@@ -31,6 +31,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 CLASS = "longhorn-snapshot"
@@ -138,15 +139,26 @@ def database_dump(directory, checkpoint):
                  str(Path(__file__).resolve().parent / "lib/postgres-access.sh")).stdout.strip()
     path = directory / f"{checkpoint}-postgresql.sql.gz"
     digest = hashlib.sha256()
-    process = subprocess.Popen(["kubectl", "-n", "infra", "exec", target, "-c", "postgres", "--", "sh", "-c",
-                                'exec pg_dumpall -U "$POSTGRES_USER" --clean --if-exists'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
-        for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
-            out.write(chunk)
-    if process.wait() != 0:
-        path.unlink()
-        raise SystemExit("pg_dumpall failed: " + process.stderr.read().decode(errors="replace").strip()[-300:])
+    env = dict(os.environ, KUBECTL_REMOTE_COMMAND_WEBSOCKETS="false")
+    with tempfile.TemporaryFile() as stderr_file:
+        process = subprocess.Popen(
+            ["kubectl", "-n", "infra", "exec", target, "-c", "postgres", "--", "sh", "-c",
+             'exec pg_dumpall -U "${POSTGRES_USER:-postgres}" --clean --if-exists'],
+            stdout=subprocess.PIPE, stderr=stderr_file, env=env)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
+                for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+                    out.write(chunk)
+        except BaseException:
+            process.kill()
+            process.wait()
+            path.unlink(missing_ok=True)
+            raise
+        if process.wait() != 0:
+            path.unlink(missing_ok=True)
+            stderr_file.seek(0)
+            raise SystemExit("pg_dumpall failed: " + stderr_file.read().decode(errors="replace").strip()[-300:])
     with path.open("rb") as written:
         for block in iter(lambda: written.read(1 << 20), b""):
             digest.update(block)

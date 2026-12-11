@@ -45,7 +45,10 @@ cleanup() {
         rm -rf -- "$TEMP_DIR"
     fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
     cat <<'EOF'
@@ -351,6 +354,7 @@ configure_node() {
     fi
     if [[ -z "$PRIVATE_INTERFACE" && -n "$PRIVATE_INTERFACE_MAC" ]]; then
         while IFS= read -r candidate_interface; do
+            [[ -r "/sys/class/net/$candidate_interface/address" ]] || continue
             if [[ "$(cat "/sys/class/net/$candidate_interface/address")" == "${PRIVATE_INTERFACE_MAC,,}" ]]; then
                 PRIVATE_INTERFACE="$candidate_interface"
                 info "Matched OVHcloud private NIC MAC $PRIVATE_INTERFACE_MAC to $PRIVATE_INTERFACE."
@@ -428,7 +432,8 @@ configure_node() {
             backup_file="$TEMP_DIR/netplan-backup.yaml"
             "${SUDO[@]}" cp "$config_file" "$backup_file"
         fi
-        printf '%s\n' "$config_content" | "${SUDO[@]}" install -o root -g root -m 0600 /dev/stdin "$config_file"
+        printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-netplan.yaml"
+        "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-netplan.yaml" "$config_file"
         if ! "${SUDO[@]}" netplan generate || ! "${SUDO[@]}" netplan apply; then
             if [[ -n "$backup_file" ]]; then
                 "${SUDO[@]}" cp "$backup_file" "$config_file"
@@ -451,7 +456,8 @@ iface $PRIVATE_INTERFACE inet static
             backup_file="$TEMP_DIR/ifupdown-backup"
             "${SUDO[@]}" cp "$config_file" "$backup_file"
         fi
-        printf '%s\n' "$config_content" | "${SUDO[@]}" install -o root -g root -m 0600 /dev/stdin "$config_file"
+        printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-ifupdown"
+        "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-ifupdown" "$config_file"
         if ! "${SUDO[@]}" ifup "$PRIVATE_INTERFACE"; then
             if [[ -n "$backup_file" ]]; then
                 "${SUDO[@]}" cp "$backup_file" "$config_file"
@@ -465,7 +471,7 @@ iface $PRIVATE_INTERFACE inet static
     fi
 
     for _ in {1..15}; do
-        interface_owning_ip "$PRIVATE_IP" >/dev/null && break
+        [[ -n "$(interface_owning_ip "$PRIVATE_IP")" ]] && break
         sleep 1
     done
     [[ "$(interface_owning_ip "$PRIVATE_IP")" == "$configured_interface" ]] || \

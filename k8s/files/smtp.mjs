@@ -8,10 +8,18 @@ import tls from "node:tls";
 
 function reader(socket) {
   let buffer = "";
+  let failure = null;
   const waiting = [];
   const lines = [];
   const deliver = () => {
-    while (waiting.length && lines.length) waiting.shift()(lines.shift());
+    while (waiting.length && lines.length) waiting.shift().resolve(lines.shift());
+    if (failure) {
+      while (waiting.length) waiting.shift().reject(failure);
+    }
+  };
+  const fail = (error) => {
+    if (!failure) failure = error instanceof Error ? error : new Error(String(error));
+    deliver();
   };
   socket.on("data", (chunk) => {
     buffer += chunk.toString("utf8");
@@ -22,13 +30,20 @@ function reader(socket) {
     }
     deliver();
   });
-  const next = () => new Promise((resolve) => { waiting.push(resolve); deliver(); });
+  socket.on("error", fail);
+  socket.on("close", () => fail(new Error("SMTP connection closed unexpectedly")));
+  socket.on("end", () => fail(new Error("SMTP connection ended unexpectedly")));
+  const next = () => new Promise((resolve, reject) => { waiting.push({ resolve, reject }); deliver(); });
   // A reply is one or more lines; "250-" continues, "250 " ends it.
   return async () => {
     let line = await next();
     while (/^\d{3}-/.test(line)) line = await next();
     return Number(line.slice(0, 3));
   };
+}
+
+function assertHeaderSafe(label, value) {
+  if (/[\r\n]/.test(String(value))) throw new Error(`SMTP ${label} contains a line break`);
 }
 
 function connect(options) {
@@ -64,6 +79,7 @@ export async function sendMail(relay, mail) {
       socket = await new Promise((resolve, reject) => {
         const secure = tls.connect({ socket, servername: relay.host }, () => resolve(secure));
         secure.once("error", reject);
+        secure.setTimeout(20000, () => secure.destroy(new Error("timed out")));
       });
       reply = reader(socket);
       write(`EHLO ${domain}`);
@@ -77,9 +93,11 @@ export async function sendMail(relay, mail) {
       write(Buffer.from(relay.password || "").toString("base64"));
       await expect("AUTH", [235]);
     }
+    assertHeaderSafe("sender", relay.from);
     write(`MAIL FROM:<${relay.from}>`);
     await expect("MAIL FROM", [250]);
     for (const address of mail.to) {
+      assertHeaderSafe("recipient", address);
       write(`RCPT TO:<${address}>`);
       await expect("RCPT TO", [250, 251]);
     }

@@ -47,6 +47,10 @@ spec:
     - http://gitlab.__INTERNAL_DNS_ZONE__/**
     - https://gitlab.__PUBLIC_DOMAIN__/**
     - "!__GITOPS_REPOSITORY_URL__"
+    - "!http://gitlab.__INTERNAL_DNS_ZONE__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__"
+    - "!http://gitlab.__INTERNAL_DNS_ZONE__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__.git"
+    - "!https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__"
+    - "!https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__.git"
   destinations:
     - server: https://kubernetes.default.svc
       namespace: apps

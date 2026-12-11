@@ -210,7 +210,7 @@ K3S_NODE_NETWORK_CIDR is required with vRack nodes.	K3S_NODE_NETWORK_CIDR est re
 K3S_PRIVATE_ADDRESS is required with vRack nodes.	K3S_PRIVATE_ADDRESS est requis avec des nœuds vRack.
 K3s AppArmor configurator is not executable: $K3S_APPARMOR_SCRIPT	Le configurateur AppArmor de K3s n'est pas exécutable : $K3S_APPARMOR_SCRIPT
 K3s backup configurator is not executable: $K3S_BACKUP_SCRIPT	Le configurateur de sauvegarde K3s n'est pas exécutable : $K3S_BACKUP_SCRIPT
-K3s detected: $(k3s --version | head -1)	K3s détecté : $(k3s --version | head -1)
+K3s detected: $(k3s --version | awk 'NR==1')	K3s détecté : $(k3s --version | awk 'NR==1')
 K3s private-network configurator not found or not executable: $K3S_NETWORK_SCRIPT	Configurateur du réseau privé K3s introuvable ou non exécutable : $K3S_NETWORK_SCRIPT
 K3s registry mirror configurator is not executable: $K3S_REGISTRY_MIRROR_SCRIPT	Le configurateur du miroir de registre K3s n'est pas exécutable : $K3S_REGISTRY_MIRROR_SCRIPT
 LAN transport requires an RFC1918 node CIDR: ${K3S_NODE_NETWORK_CIDR:-none}	Le transport LAN exige un CIDR de nœuds RFC1918 : ${K3S_NODE_NETWORK_CIDR:-none}

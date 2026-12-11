@@ -59,16 +59,20 @@ def vault_keys(namespace, app, shared):
     return keys
 
 
+def matches_app_name(name, app):
+    return name == app or name.startswith((app + "-", app + "_"))
+
+
 def namespaced(namespaces, app):
     hosts, claims, vault = set(), [], set()
     for namespace in sorted(namespaces):
         shared = namespace in ("apps", "corp", "infra")
         for ingress in kubectl_json("-n", namespace, "get", "ingress")["items"]:
-            if shared and not ingress["metadata"]["name"].startswith(app):
+            if shared and not matches_app_name(ingress["metadata"]["name"], app):
                 continue
             hosts |= {rule["host"] for rule in ingress["spec"].get("rules", []) if rule.get("host")}
         for claim in kubectl_json("-n", namespace, "get", "pvc")["items"]:
-            if shared and not claim["metadata"]["name"].startswith(app):
+            if shared and not matches_app_name(claim["metadata"]["name"], app):
                 continue
             claims.append(f"{namespace}/{claim['metadata']['name']} ({claim['spec'].get('resources', {}).get('requests', {}).get('storage', '?')})")
         vault |= vault_keys(namespace, app, shared)
@@ -82,7 +86,7 @@ def postgres(app):
     sql = (f"SELECT 'role ' || rolname FROM pg_roles WHERE rolname LIKE '{prefix}%' ESCAPE '\\' "
            f"UNION ALL SELECT 'database ' || datname FROM pg_database WHERE datname LIKE '{prefix}%' ESCAPE '\\' ORDER BY 1;")
     out = run("kubectl", "-n", "infra", "exec", "-i", target, "-c", "postgres", "--", "sh", "-c",
-              'exec psql -X -qAt -U "$POSTGRES_USER" -d postgres', stdin=sql)
+              'exec psql -X -qAt -U "${POSTGRES_USER:-postgres}" -d postgres', stdin=sql)
     return [line for line in out.splitlines() if line.strip()]
 
 
@@ -128,7 +132,7 @@ done
 '''
     out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s", stdin=script)
     return [f"{line.split(' ', 1)[0]}: {line.split(' ', 1)[1]}" for line in out.splitlines()
-            if " " in line and line.split(" ", 1)[1].startswith(app)]
+            if " " in line and matches_app_name(line.split(" ", 1)[1], app)]
 
 
 def plan(app, sources=None):

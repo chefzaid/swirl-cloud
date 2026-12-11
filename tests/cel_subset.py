@@ -24,6 +24,51 @@ class CelError(Exception):
     pass
 
 
+STRING_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
+
+
+def unescape_string(raw):
+    def replace(match):
+        escaped = match.group(1)
+        if escaped in STRING_ESCAPES:
+            return STRING_ESCAPES[escaped]
+        if escaped.startswith("u") and len(escaped) == 5:
+            return chr(int(escaped[1:], 16))
+        if escaped.startswith("x") and len(escaped) == 3:
+            return chr(int(escaped[1:], 16))
+        return "\\" + escaped
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", replace, raw)
+
+
+def re2_anchor_end(pattern):
+    """Replace unescaped $ outside [...] character classes with \\Z (RE2 semantics)."""
+    out, in_class, index = [], False, 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            out.append(pattern[index:index + 2])
+            index += 2
+            continue
+        if char == "[" and not in_class:
+            in_class = True
+            out.append(char)
+        elif char == "]" and in_class:
+            in_class = False
+            out.append(char)
+        elif char == "$" and not in_class:
+            out.append(r"\Z")
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def cel_equal(left, right):
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    return left == right
+
+
 def tokens(text):
     position, found = 0, []
     while position < len(text):
@@ -36,7 +81,7 @@ def tokens(text):
         kind = match.lastgroup
         value = match.group(kind)
         if kind == "string":
-            value = bytes(value[1:-1], "utf-8").decode("unicode_escape")
+            value = unescape_string(value[1:-1])
         elif kind == "number":
             value = int(value)
         found.append((kind, value))
@@ -108,10 +153,14 @@ class Parser:
         while True:
             if self.peek("."):
                 self.take()
-                _, name = self.take()
+                kind, name = self.take()
+                if kind != "name":
+                    raise CelError(f"expected field name, found {name!r}")
                 if name in MACROS and self.peek("("):
                     self.take("(")
-                    _, variable = self.take()
+                    var_kind, variable = self.take()
+                    if var_kind != "name":
+                        raise CelError(f"expected macro variable name, found {variable!r}")
                     self.take(",")
                     body = self.ternary()
                     self.take(")")
@@ -172,6 +221,8 @@ def evaluate(node, scope):
     if kind == "index":
         target, key = evaluate(node[1], scope), evaluate(node[2], scope)
         if isinstance(target, list):
+            if not isinstance(key, int) or isinstance(key, bool) or key < 0 or key >= len(target):
+                raise CelError(f"index out of range: {key!r}")
             return target[key]
         return field(target, key)
     if kind == "macro":
@@ -221,14 +272,14 @@ def evaluate(node, scope):
         methods = {"lowerAscii": lambda: target.lower(), "startsWith": lambda: target.startswith(values[0]),
                    "endsWith": lambda: target.endswith(values[0]), "contains": lambda: values[0] in target,
                    # RE2, as in Kubernetes: $ is the end of the text, not also before a final newline.
-                   "matches": lambda: re.search(re.sub(r"(?<!\\)\$", r"\\Z", values[0]), target) is not None,
+                   "matches": lambda: re.search(re2_anchor_end(values[0]), target) is not None,
                    "substring": lambda: target[values[0]:values[1] if len(values) > 1 else None],
                    "split": lambda: target.split(values[0])}
         if name not in methods:
             raise CelError(f"unsupported method {name}")
         return methods[name]()
     left, right = evaluate(node[1], scope), evaluate(node[2], scope)
-    operations = {"==": lambda: left == right, "!=": lambda: left != right, "<": lambda: left < right,
+    operations = {"==": lambda: cel_equal(left, right), "!=": lambda: not cel_equal(left, right), "<": lambda: left < right,
                   "<=": lambda: left <= right, ">": lambda: left > right, ">=": lambda: left >= right,
                   "+": lambda: left + right, "-": lambda: left - right, "in": lambda: left in right}
     return operations[kind]()
@@ -253,8 +304,11 @@ def admit(policy, obj, old=None, request=None):
     them with failurePolicy Fail (an evaluation error refuses)."""
     spec = policy["spec"]
     scope = {"object": obj, "oldObject": old, "request": request or {}, "variables": {}}
-    for variable in spec.get("variables", []):
-        scope["variables"][variable["name"]] = evaluate(Parser(variable["expression"]).parse(), scope)
+    try:
+        for variable in spec.get("variables", []):
+            scope["variables"][variable["name"]] = evaluate(Parser(variable["expression"]).parse(), scope)
+    except CelError as error:
+        return False, f"error: {error}"
     for validation in spec["validations"]:
         try:
             if not truth(evaluate(Parser(validation["expression"]).parse(), scope)):

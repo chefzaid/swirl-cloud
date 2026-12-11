@@ -23,5 +23,8 @@ __pycache__/
 *.retry
 .DS_Store
 
-# Release bundles from scripts/release.py
+# Release bundles and local scan/report output
 /dist/
+/reports/
+.trivy-cache/
+.scannerwork/

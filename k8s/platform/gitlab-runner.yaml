@@ -193,10 +193,20 @@ spec:
         variables.oldRepositoryPath
     - name: platformRepository
       expression: "'__GITOPS_REPOSITORY_URL__'.lowerAscii()"
+    - name: platformRepositoryTrimmed
+      expression: >-
+        variables.platformRepository.endsWith('/') ? variables.platformRepository.substring(0, size(variables.platformRepository) - 1) : variables.platformRepository
     - name: platformRepositoryPath
       expression: >-
-        variables.platformRepository.endsWith('.git') ? variables.platformRepository.substring(0, size(variables.platformRepository) - 4) :
-        variables.platformRepository
+        variables.platformRepositoryTrimmed.endsWith('.git') ? variables.platformRepositoryTrimmed.substring(0, size(variables.platformRepositoryTrimmed) - 4) :
+        variables.platformRepositoryTrimmed
+    - name: platformRepositoryName
+      expression: >-
+        variables.platformRepositoryPath.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') ?
+          variables.platformRepositoryPath.substring(size('http://gitlab.__INTERNAL_DNS_ZONE__/'), size(variables.platformRepositoryPath)) :
+        variables.platformRepositoryPath.startsWith('https://gitlab.__PUBLIC_DOMAIN__/') ?
+          variables.platformRepositoryPath.substring(size('https://gitlab.__PUBLIC_DOMAIN__/'), size(variables.platformRepositoryPath)) :
+        variables.platformRepositoryPath
   validations:
     - expression: >-
         object.metadata.name != 'swirl-cloud' &&
@@ -215,7 +225,8 @@ spec:
     - expression: >-
         !has(object.spec.sources) && has(object.spec.source) &&
         (variables.repository.startsWith('http://gitlab.__INTERNAL_DNS_ZONE__/') || variables.repository.startsWith('https://gitlab.__PUBLIC_DOMAIN__/')) &&
-        variables.repositoryPath != variables.platformRepositoryPath
+        variables.repositoryName != variables.platformRepositoryName &&
+        variables.repositoryName != '__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__'.lowerAscii()
       message: "CI jobs may only deploy one repository on the platform GitLab, other than the platform's own"
       reason: Forbidden
     # A job may redeploy an Application, never repoint another project's: an

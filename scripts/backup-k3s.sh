@@ -138,7 +138,10 @@ remove_vault_snapshot() {
   kubectl exec -n infra "$vault_snapshot_pod" -- rm -f -- "$vault_snapshot_path" >/dev/null 2>&1 || true
   vault_snapshot_path=""
 }
-trap 'remove_vault_snapshot; rm -rf -- "$staging_dir"; offsite_unmount' EXIT
+trap 'remove_vault_snapshot; rm -rf -- "$staging_dir" "${HOST_BACKUP_STAGING:-}"; offsite_unmount' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install -d -m 0700 "$staging_dir/k3s-db" "$staging_dir/k3s-server" \
   "$staging_dir/k3s-config" "$staging_dir/vault" "$staging_dir/application-data" \
   "$staging_dir/kubernetes" "$staging_dir/gitlab" "$staging_dir/elasticsearch"

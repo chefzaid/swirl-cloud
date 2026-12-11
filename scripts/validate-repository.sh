@@ -31,7 +31,12 @@ for path in "${candidates[@]}"; do
     [[ -f "$path" ]] || continue
     source_files+=("$path")
     if [[ "$path" == *.sh ]]; then
-        bash -n "$path"
+        first_line="$(head -n 1 "$path")"
+        if [[ "$first_line" == "#!/bin/sh"* || "$first_line" == "#!/usr/bin/env sh"* ]]; then
+            sh -n "$path"
+        else
+            bash -n "$path"
+        fi
         shell_scripts+=("$path")
     fi
 done
@@ -132,14 +137,16 @@ if [[ "$LIVE" == true ]]; then
 import sys, yaml
 source, target = sys.argv[1], sys.argv[2]
 live, served = set(sys.argv[3].split()), set(sys.argv[4].split())
-documents = [d for d in yaml.safe_load_all(open(source)) if d]
+with open(source) as src:
+    documents = [d for d in yaml.safe_load_all(src) if d]
 declared = {d["metadata"]["name"] for d in documents if d.get("kind") == "Namespace"}
 pending = (declared | {"cnpg-system"}) - live
 activation_groups = {"postgresql.cnpg.io"}
 kept = [d for d in documents
         if d.get("metadata", {}).get("namespace") not in pending
         and not (d.get("apiVersion", "").split("/")[0] in activation_groups and d.get("apiVersion") not in served)]
-yaml.safe_dump_all(kept, open(target, "w"), sort_keys=False)
+with open(target, "w") as dst:
+    yaml.safe_dump_all(kept, dst, sort_keys=False)
 print(len(documents) - len(kept))
 PY
 )"
@@ -150,7 +157,7 @@ PY
 fi
 
 git diff --check
-if grep -IEq '((cfat|cfut)_[[:alnum:]]{20,}|tskey-(api|auth)-[[:alnum:]_-]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' "${source_files[@]}"; then
+if grep -IEq '((cfat|cfut)_[[:alnum:]]{20,}|tskey-(api|auth)-[[:alnum:]_-]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- "${source_files[@]}"; then
     printf 'Recognizable token or private key found in repository sources.\n' >&2
     exit 1
 fi

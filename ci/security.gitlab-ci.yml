@@ -48,7 +48,13 @@ swirl-dependency-scan:
     when: always
     expire_in: 30 days
     paths: [dependency-scan.json]
-  allow_failure: true
+  rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
+    - if: '$SWIRL_SECURITY_ENFORCE == "true"'
+      allow_failure: false
+    - when: on_success
+      allow_failure: true
 
 swirl-image-scan:
   extends: .swirl-trivy
@@ -67,6 +73,10 @@ swirl-image-scan:
     when: always
     expire_in: 400 days
     paths: [sbom.cdx.json, image-scan.json]
-  allow_failure: true
   rules:
+    - if: '$SONAR_SCAN_ONLY == "true"'
+      when: never
+    - if: '$SWIRL_IMAGE && $SWIRL_SECURITY_ENFORCE == "true"'
+      allow_failure: false
     - if: $SWIRL_IMAGE
+      allow_failure: true

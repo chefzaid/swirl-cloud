@@ -104,9 +104,17 @@ generate_secret() {
 install_host_secret() {
   local value="$1"
   local destination="$2"
+  local destination_dir="${destination%/*}"
+  local tmp="${destination}.tmp.$$"
 
-  # Straight to the root-only file: no copy left in /tmp if install fails or is interrupted.
-  printf '%s' "$value" | sudo install -o root -g root -m 0600 /dev/stdin "$destination"
+  # Write to a root-only sibling file and replace atomically: no copy in /tmp,
+  # and works on both GNU and uutils coreutils install (which fails on /dev/stdin
+  # when the destination already exists).
+  sudo install -d -o root -g root -m 0700 "$destination_dir"
+  sudo rm -f -- "$tmp"
+  sudo install -o root -g root -m 0600 /dev/null "$tmp"
+  printf '%s' "$value" | sudo tee "$tmp" >/dev/null
+  sudo mv -f -- "$tmp" "$destination"
 }
 
 install_host_unseal_service() {
@@ -191,7 +199,9 @@ configure_vault_sso() {
   secret_json="$(json_string "$client_secret")" || exit 1
   if ! output="$(printf '{"oidc_discovery_url":%s,"oidc_client_id":"vault","oidc_client_secret":%s,"default_role":"platform-admin"}\n' \
       "$discovery_json" "$secret_json" | vault_stdin_auth "$root_token" write auth/oidc/config 2>&1 >/dev/null)"; then
-    [[ "$output" == *"oidc discovery URL"* ]] || error "Vault rejected its OIDC configuration: $output"
+    if [[ "${VAULT_SSO_ONLY:-false}" == "true" ]] || [[ "$output" != *"oidc discovery URL"* ]]; then
+      error "Vault rejected its OIDC configuration: $output"
+    fi
     warn "Vault SSO sign-in waits until Keycloak answers at $discovery_url; the installer retries after the platform services, or rerun ./install.sh."
   fi
 
@@ -257,12 +267,13 @@ fi
 status_json="$(vault_cmd status -format=json 2>/dev/null || true)"
 [[ -n "$status_json" ]] || error "Unable to read Vault status after unseal."
 
+sealed="$(echo "$status_json" | jq -r '.sealed')"
+[[ "$sealed" == "false" ]] || error "Vault remains sealed after unseal attempt."
+
 if [[ "${VAULT_SSO_ONLY:-false}" == "true" ]]; then
   configure_vault_sso
   exit 0
 fi
-sealed="$(echo "$status_json" | jq -r '.sealed')"
-[[ "$sealed" == "false" ]] || error "Vault remains sealed after unseal attempt."
 
 if [[ "$VAULT_HA_ENABLED" == true ]]; then
   info "Joining and unsealing all Vault Raft peers..."

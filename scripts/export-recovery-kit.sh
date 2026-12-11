@@ -52,6 +52,9 @@ command -v openssl >/dev/null || error "openssl is required."
 workdir="$(mktemp -d)"
 cleanup() { rm -rf -- "$workdir"; passphrase=""; confirmation=""; }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 read_passphrase() {
     IFS= read -rsp "$1: " passphrase </dev/tty

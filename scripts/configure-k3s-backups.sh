@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+set +x
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -49,6 +51,9 @@ cleanup() {
   unset BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY BACKUP_REPOSITORY_PASSWORD 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 command -v sudo >/dev/null || { echo "sudo is required." >&2; exit 1; }
 command -v k3s >/dev/null || { echo "K3s is not installed." >&2; exit 1; }

@@ -15,9 +15,9 @@ def request(url, *, token=None, ca=None, accept=(200,)):
     headers = {"Authorization": "Bearer " + token} if token else {}
     req = urllib.request.Request(url, headers=headers)
     try:
-        response = urllib.request.urlopen(req, context=context, timeout=10)
-        status = response.status
-        data = response.read(1024 * 1024)
+        with urllib.request.urlopen(req, context=context, timeout=10) as response:
+            status = response.status
+            data = response.read(1024 * 1024)
     except urllib.error.HTTPError as error:
         status, data = error.code, b""
     if status not in accept:
@@ -26,7 +26,7 @@ def request(url, *, token=None, ca=None, accept=(200,)):
 
 
 if settings["mode"] == "api":
-    token = Path("/credentials/token").read_text()
+    token = Path("/credentials/token").read_text().strip()
     request(settings["server"] + "/apis/apps/v1/namespaces/" + settings.get("namespace", "apps") + "/deployments?limit=1", token=token, ca=CA_FILE)
     request(settings["server"] + "/api/v1/namespaces/infra/secrets?limit=1", token=token, ca=CA_FILE, accept=(403,))
     request(settings["server"] + "/api/v1/nodes?limit=1", token=token, ca=CA_FILE, accept=(403,))

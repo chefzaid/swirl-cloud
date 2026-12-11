@@ -36,12 +36,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           if [[ -z "${EXPOSURE_ADDRESSES:-}" || -z "${PUBLIC_DOMAIN:-}" ]]; then
             echo "EXPOSURE_ADDRESSES or PUBLIC_DOMAIN is not configured; nothing to do."
             exit 0
           fi
-          git clone --quiet --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
-          python3 -m pip install --quiet --user pyyaml
+          askpass="$(mktemp)"
+          trap 'rm -f -- "$askpass"' EXIT
+          cat > "$askpass" <<'EOF'
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *) printf '%s\n' "$GITHUB_TOKEN" ;;
+          esac
+          EOF
+          chmod 0700 "$askpass"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" \
+            git clone --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" repo
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
           args=(--domain "$PUBLIC_DOMAIN" --output-dir report)
           IFS=',' read -r -a addresses <<< "$EXPOSURE_ADDRESSES"
           for address in "${addresses[@]}"; do args+=(--address "${address// /}"); done
@@ -49,5 +61,9 @@ jobs:
           args+=(--allowed-ports "${ports[@]}")
           status=0
           python3 repo/scripts/exposure-check.py "${args[@]}" || status=$?
-          cat report/exposure-*.md >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          reports=(report/exposure-*.md)
+          if (( ${#reports[@]} )); then
+            cat "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit "$status"

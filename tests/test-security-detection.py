@@ -93,9 +93,10 @@ MOCK = textwrap.dedent("""\
           return reply(200, { hits: { hits: [] }, aggregations: { clients: { buckets } } });
         }
         if (index === "kubernetes-logs-v2-*" && body.size) {
-          // Vault's audit lines, from its container only.
-          const container = body.query.bool.filter[0].term["kubernetes.container_name"];
-          const hits = (fixture.vault || []).filter((line) => line.kubernetes.container_name === container);
+          // Vault and GitLab audit lines, matching both namespace and container filters.
+          const value = (line, path) => path.split(".").reduce((node, key) => node?.[key], line);
+          const terms = (body.query.bool.filter || []).filter((clause) => clause.term).map((clause) => Object.entries(clause.term)[0]);
+          const hits = (fixture.vault || []).filter((line) => terms.every(([path, wanted]) => value(line, path) === wanted));
           return reply(200, { hits: { hits: hits.map((line) => ({ _source: line })) } });
         }
         if (index === "identity-audit-*" && body.size) {
@@ -218,11 +219,11 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertEqual({("EmergencyAccountUsed", "admin")}, {alert for alert in alerts if alert[0] == "EmergencyAccountUsed"})
 
     def test_vault_root_token_used_from_outside_the_pod(self):
-        def audit(address, name="root", kind="request", path="secret/data/infra/keycloak"):
-            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"container_name": "vault"}, "type": kind,
+        def audit(address, name="root", kind="request", path="secret/data/infra/keycloak", namespace="infra"):
+            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"namespace_name": namespace, "container_name": "vault"}, "type": kind,
                     "auth": {"display_name": name, "policies": [name]}, "request": {"remote_address": address, "path": path}}
         automation = [audit("127.0.0.1"), audit("::1"), audit("10.42.0.9", name="kubernetes-infra-external-secrets"),
-                      audit("10.42.0.9", kind="response")]
+                      audit("10.42.0.9", kind="response"), audit("10.42.0.17", namespace="apps")]
         alerts, _ = self.run_detection([], vault=automation)
         self.assertFalse([alert for alert in alerts if alert[1] == "vault-root-token"], "automation raises nothing")
         alerts, _ = self.run_detection([], vault=automation + [audit("10.42.0.17", path="sys/policies/acl")])
@@ -232,10 +233,11 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertIn("sys/policies/acl", finding["description"])
 
     def test_gitlab_root_web_sign_in(self):
-        def line(message, container="gitlab-audit-log"):
-            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"container_name": container}, "message": message}
+        def line(message, container="gitlab-audit-log", namespace="infra"):
+            return {"@timestamp": "2026-10-27T11:55:00.000Z", "kubernetes": {"namespace_name": namespace, "container_name": container}, "message": message}
         quiet = [line("Successful Login: username=zaid ip=192.0.2.4 method=openid_connect admin=true"),
-                 line("Successful Login: username=root ip=192.0.2.9 method=standard admin=true", container="gitlab")]
+                 line("Successful Login: username=root ip=192.0.2.9 method=standard admin=true", container="gitlab"),
+                 line("Successful Login: username=root ip=192.0.2.10 method=standard admin=true", namespace="apps")]
         alerts, _ = self.run_detection([], vault=quiet)
         self.assertFalse([alert for alert in alerts if alert[1] == "gitlab-root"])
         alerts, _ = self.run_detection([], vault=quiet + [line("Successful Login: username=root ip=203.0.113.5 method=standard admin=true")])

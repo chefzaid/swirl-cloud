@@ -146,7 +146,9 @@ main() {
             [[ "$actual_source" == "$source_ip" && "$actual_target" == "$address" && "$actual_port" == "$port" ]] || error "Private SSH identity mismatch"
             remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-ha-control-plane.XXXXXX')"
             [[ "$remote_dir" =~ ^/tmp/swirl-cloud-ha-control-plane\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory"
+            ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
             scp "${scp_options[@]}" "$SCRIPT_DIR/configure-ha-control-planes.sh" "$target:$remote_dir/"
+            scp "${scp_options[@]}" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/"
             printf -v command 'HIGH_AVAILABILITY_ENABLED=true bash %q' "$remote_dir/configure-ha-control-planes.sh"
             ssh -n "${ssh_options[@]}" "$target" "$command --prepare-local"
             if ! ssh -n "${ssh_options[@]}" "$target" "$command --verify-local"; then
