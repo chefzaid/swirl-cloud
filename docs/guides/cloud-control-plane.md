@@ -84,6 +84,29 @@ paired with a Cozystack-first Kubernetes manifest driver
   and [`scripts/generate-estate-tofu.py`](../../scripts/generate-estate-tofu.py)
   target existing Kubernetes, OpenStack, and CloudStack estates.
 
+- **Sovereign compliance, governance & fleet operations:**
+  [`scripts/lib/cloud_oidc.py`](../../scripts/lib/cloud_oidc.py) verifies live
+  Keycloak JWKS `RS256`/`ES256` bearer JWTs directly in `/v1` API (rejecting
+  `alg: none` and `HS256` with rotation-aware JWKS caching);
+  [`scripts/lib/cloud_pg_schema.py`](../../scripts/lib/cloud_pg_schema.py)
+  generates PostgreSQL 16+ DDL (`FOR UPDATE SKIP LOCKED` HA worker leases) and
+  deterministic SQLite-to-PostgreSQL migration dumps;
+  [`scripts/swirl-tofu-bridge.py`](../../scripts/swirl-tofu-bridge.py) plans and
+  applies OpenTofu HCL across self-hosted and hosted `/v1` endpoints;
+  [`scripts/lib/cloud_fleet.py`](../../scripts/lib/cloud_fleet.py) aggregates
+  zero-PII multi-cluster partner heartbeats;
+  [`scripts/lib/api_gateway_service.py`](../../scripts/lib/api_gateway_service.py)
+  implements per-consumer isolated rate limits, monthly quotas, and OpenAPI
+  validation ([ADR 0051](../adr/0051-api-management-gateway.md));
+  [`scripts/lib/cloud_images.py`](../../scripts/lib/cloud_images.py),
+  [`scripts/lib/cloud_runner_cache.py`](../../scripts/lib/cloud_runner_cache.py),
+  [`scripts/lib/project_drains.py`](../../scripts/lib/project_drains.py),
+  [`scripts/lib/cloud_sleep.py`](../../scripts/lib/cloud_sleep.py), and
+  [`scripts/detect-app-source.py`](../../scripts/detect-app-source.py) cover VM
+  images, CI build caches, TLS telemetry drains, sleeping non-prod services, and
+  zero-Dockerfile 9-runtime EOL checks; all governance and cloud commands are
+  wired directly into [`install.sh`](../../install.sh).
+
 ## Quick start (5-minute local sandbox)
 
 ```bash
@@ -97,13 +120,14 @@ read-only MCP keys, exports ready-to-apply Cozystack YAML and OpenTofu HCL
 (`exports/main.tf`), and optionally serves `/v1/openapi.json` and `/v1/metrics`
 on `127.0.0.1`.
 
-Drive the running API remotely with `scripts/swirl-cli.py`:
+Drive the running API remotely with `scripts/swirl-cli.py` (or `./install.sh --cloud`):
 
 ```bash
 export SWIRL_CLOUD_API_KEY="$(cat /tmp/swirl-dev-sandbox/keys/developer.key)"
-python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox vm list
-python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox meter
-python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox export-tofu
+./install.sh --cloud --api-url http://127.0.0.1:8090 --org demo --project sandbox vm list
+./install.sh --cloud --api-url http://127.0.0.1:8090 --org demo --project sandbox meter
+./install.sh --cloud --api-url http://127.0.0.1:8090 --org demo --project sandbox export-tofu > /tmp/main.tf
+python3 scripts/swirl-tofu-bridge.py plan /tmp/main.tf --endpoint http://127.0.0.1:8090/v1
 ```
 
 ## Verification
@@ -112,6 +136,10 @@ python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --projec
 python3 tests/test-cloud-sizes.py
 python3 tests/test-cloud-control-plane.py
 python3 tests/test-cloud-api-full.py
+python3 tests/test-cloud-oidc.py
+python3 tests/test-cloud-pg-schema.py
+python3 tests/test-tofu-bridge.py
 python3 tests/test-cloud-isolation.py
 python3 tests/test-cloud-policy-matrix.py
+python3 tests/test-install-governance-flags.py
 ```
