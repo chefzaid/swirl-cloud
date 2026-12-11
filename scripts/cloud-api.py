@@ -118,8 +118,12 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/invoice": {
                 "get": {"summary": "Monthly EUR invoice from locked order-time metering intervals"},
             },
+            "/v1/projects/{org}/{project}/freeze": {
+                "get": {"summary": "Check release freeze status for a project environment"},
+                "put": {"summary": "Set or clear a release freeze for a project environment"},
+            },
             "/v1/projects/{org}/{project}/events": {
-                "get": {"summary": "Append-only project audit events"},
+                "get": {"summary": "Append-only project audit events (supports ?role=agent filter)"},
             },
             "/v1/orgs/{org}/suspend": {
                 "post": {"summary": "Suspend an organization (abuse kill-switch, stops workloads & revokes keys)"},
@@ -439,12 +443,29 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                             measured_availability_pct=avail,
                         )
                         return self._send(200, inv)
+                    if section == "freeze" and len(parts) == 5:
+                        query = parse_qs(parsed.query)
+                        env_name = query.get("env", ["prod"])[0]
+                        if method == "GET":
+                            plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
+                            return self._send(200, plane.get_release_freeze(org_id, project_id, env=env_name))
+                        if method == "PUT":
+                            body = self._read_json()
+                            return self._send(200, plane.set_release_freeze(
+                                org_id, project_id,
+                                env=body.get("env", env_name),
+                                frozen=bool(body.get("frozen", True)),
+                                reason=body.get("reason", "scheduled release freeze"),
+                                actor=actor, role=role,
+                            ))
                     if section == "events" and len(parts) == 5 and method == "GET":
                         query = parse_qs(parsed.query)
                         limit = int(query["limit"][0]) if "limit" in query else 100
                         offset = int(query["offset"][0]) if "offset" in query else 0
+                        role_filter = query.get("role", [None])[0]
                         return self._send(200, {"items": plane.list_audit_events(
-                            org_id, project_id, limit=limit, offset=offset, actor=actor, role=role
+                            org_id, project_id, limit=limit, offset=offset,
+                            role_filter=role_filter, actor=actor, role=role,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
             except cp.AuthorizationError as exc:

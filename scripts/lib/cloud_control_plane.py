@@ -219,6 +219,16 @@ CREATE TABLE IF NOT EXISTS org_suspensions (
     suspended_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS release_freezes (
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    env TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    set_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, project_id, env)
+);
+
 CREATE TABLE IF NOT EXISTS org_order_policies (
     org_id TEXT PRIMARY KEY,
     monthly_ceiling_eur REAL,
@@ -326,7 +336,8 @@ def principal_from_oidc_claims(claims, org_id, project_id):
     raise AuthorizationError(f"OIDC user {actor!r} has no access group for {org_id}/{project_id}")
 
 
-def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None):
+def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None,
+              release_frozen=False, freeze_reason=None):
     """Single policy decision point shared by HTTP API, CLI, OpenTofu and MCP."""
     if role not in ROLES:
         return False, f"Unknown role {role!r}"
@@ -346,6 +357,9 @@ def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None):
                 return False, "Agent tokens are read-only by default"
             if (tags or {}).get("env") == "prod":
                 return False, "Agent tokens cannot mutate prod-tagged resources"
+            if release_frozen:
+                env_name = (tags or {}).get("env", "prod")
+                return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
             return True, "allowed"
         if role not in MUTATING_ROLES:
             return False, f"Role {role!r} is not permitted to mutate resources"
@@ -354,6 +368,9 @@ def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None):
             for key, expected in tag_scope.items():
                 if resource_tags.get(key) != expected:
                     return False, f"Tag policy requires {key}={expected}"
+        if release_frozen:
+            env_name = (tags or {}).get("env", "prod")
+            return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
         return True, "allowed"
     return False, f"Unknown action {action!r}"
 
@@ -401,9 +418,62 @@ class CloudControlPlane:
              result, reason),
         )
 
+    def set_release_freeze(self, org_id, project_id, *, env="prod", frozen=True,
+                           reason="scheduled release freeze", actor="system", role="admin", now=None):
+        """Enable or clear a release freeze for (org, project, env), enforced by authorize()."""
+        self._enforce(actor, role, "org_policy.set", org_id, project_id, now=now)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            if frozen:
+                self.conn.execute(
+                    """INSERT INTO release_freezes (org_id, project_id, env, reason, set_by, set_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(org_id, project_id, env) DO UPDATE SET
+                         reason=excluded.reason, set_by=excluded.set_by, set_at=excluded.set_at""",
+                    (org_id, project_id, env, reason, actor, ts),
+                )
+            else:
+                self.conn.execute(
+                    "DELETE FROM release_freezes WHERE org_id=? AND project_id=? AND env=?",
+                    (org_id, project_id, env),
+                )
+            state = {"env": env, "frozen": bool(frozen), "reason": reason if frozen else None}
+            self._record_audit(actor, role, "release_freeze.set", org_id, project_id, f"{project_id}:{env}",
+                               None, state, "allowed", reason if frozen else "freeze lifted", now)
+            self.conn.execute("COMMIT")
+            return state
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def get_release_freeze(self, org_id, project_id, env="prod"):
+        row = self.conn.execute(
+            "SELECT * FROM release_freezes WHERE org_id=? AND project_id=? AND env=?",
+            (org_id, project_id, env),
+        ).fetchone()
+        if row is None:
+            return {"env": env, "frozen": False, "reason": None}
+        return {"env": row["env"], "frozen": True, "reason": row["reason"], "set_by": row["set_by"], "set_at": row["set_at"]}
+
     def _enforce(self, actor, role, action, org_id, project_id, *, resource_id=None,
                  tags=None, tag_scope=None, allowed_actions=None, now=None):
-        ok, reason = authorize(role, action, tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions)
+        release_frozen = False
+        freeze_reason = None
+        if action in WRITE_ACTIONS:
+            env_tag = (tags or {}).get("env")
+            if env_tag:
+                f_row = self.conn.execute(
+                    "SELECT reason FROM release_freezes WHERE org_id=? AND project_id=? AND env=?",
+                    (org_id, project_id, env_tag),
+                ).fetchone()
+                if f_row is not None:
+                    release_frozen = True
+                    freeze_reason = f_row["reason"]
+        ok, reason = authorize(
+            role, action, tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions,
+            release_frozen=release_frozen, freeze_reason=freeze_reason,
+        )
         if not ok:
             self._record_audit(actor, role, action, org_id, project_id, resource_id,
                                None, None, "denied", reason, now)
@@ -1469,10 +1539,14 @@ class CloudControlPlane:
         return self.conn.execute(f"SELECT count(*) FROM resources WHERE {' AND '.join(clauses)}", params).fetchone()[0]
 
     def list_audit_events(self, org_id, project_id, *, limit=None, offset=0,
-                          actor="system", role="viewer", now=None):
+                          role_filter=None, actor="system", role="viewer", now=None):
         self._enforce(actor, role, "audit.read", org_id, project_id, now=now)
-        query = "SELECT * FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp ASC, id ASC"
+        clauses = ["org_id=?", "project_id=?"]
         params = [org_id, project_id]
+        if role_filter:
+            clauses.append("role=?")
+            params.append(role_filter)
+        query = f"SELECT * FROM audit_events WHERE {' AND '.join(clauses)} ORDER BY timestamp ASC, id ASC"
         if limit is not None:
             bounded = max(1, min(int(limit), 200))
             query += " LIMIT ? OFFSET ?"
