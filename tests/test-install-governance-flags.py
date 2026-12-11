@@ -49,6 +49,9 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
             "--tofu",
             "--pg-schema",
             "--sector-profile",
+            "--upgrade",
+            "--pilot-report",
+            "--cloud-console",
         ):
             self.assertIn(flag, res.stdout, f"Missing {flag} in ./install.sh --help")
 
@@ -132,7 +135,10 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
             self.assertTrue((trust_out / "index.html").is_file())
 
     def test_bill_quote_continuity_and_tenant_help(self) -> None:
-        for flag in ("--bill-quote", "--continuity-pack", "--tenant", "--import-app", "--import-vmware", "--tofu"):
+        for flag in (
+            "--bill-quote", "--continuity-pack", "--tenant", "--import-app",
+            "--import-vmware", "--tofu", "--upgrade", "--pilot-report", "--cloud-console",
+        ):
             res = run_install(flag, "--help")
             self.assertEqual(res.returncode, 0, f"{flag} --help failed: {res.stderr}")
         ddl = run_install("--pg-schema", "ddl")
