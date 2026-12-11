@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Tests for FR/EN Design-Partner Pilot Scorecard generator & Ed25519 signing (TODO §44)."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts/pilot-report.py"
+
+
+class PilotReportTests(unittest.TestCase):
+    def test_signed_french_passing_and_english_blocked_scorecards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            inp_ok = t / "pilot-ok.json"
+            inp_ok.write_text(json.dumps({
+                "partnerName": "Atelier Numérique SAS",
+                "windowStart": "2026-09-01",
+                "windowEnd": "2026-12-01",
+                "milestones": {
+                    "strict_verify_passed": True,
+                    "first_app_in_int": True,
+                    "first_app_in_prod": True,
+                    "first_evidence_pack": True,
+                    "first_restore_drill_passed": True,
+                },
+                "metrics": {
+                    "availability_pct": 99.95,
+                    "deploy_count": 48,
+                    "last_restore_drill_age_days": 14,
+                    "open_overdue_critical_cves": 0,
+                    "compliance_proof_ratio": 0.96,
+                },
+            }), encoding="utf-8")
+
+            key_p = t / "pilot_ed25519"
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_p)], check=True, capture_output=True)
+            out_dir = t / "out"
+            r = subprocess.run(
+                [sys.executable, str(SCRIPT), "--input", str(inp_ok), "--lang", "fr",
+                 "--output", str(out_dir), "--sign-key", str(key_p), "--json"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            card = json.loads(r.stdout)
+            self.assertTrue(card["readyForProduction"])
+            self.assertIn("PRÊT POUR PRODUCTION", card["markdown"])
+            self.assertTrue((out_dir / "pilot-scorecard.json.sig").is_file())
+
+            # Blocked pilot (missing prod milestone & overdue CVE)
+            inp_bad = t / "pilot-bad.json"
+            inp_bad.write_text(json.dumps({
+                "partnerName": "Beta Pilot",
+                "windowStart": "2026-10-01",
+                "windowEnd": "2026-12-01",
+                "milestones": {"strict_verify_passed": True, "first_app_in_int": True},
+                "metrics": {"availability_pct": 98.1, "deploy_count": 4, "last_restore_drill_age_days": 200,
+                            "open_overdue_critical_cves": 2, "compliance_proof_ratio": 0.70},
+            }), encoding="utf-8")
+            r2 = subprocess.run(
+                [sys.executable, str(SCRIPT), "--input", str(inp_bad), "--lang", "en", "--json"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            c2 = json.loads(r2.stdout)
+            self.assertFalse(c2["readyForProduction"])
+            self.assertEqual(len(c2["blockers"]), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
