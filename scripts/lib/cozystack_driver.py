@@ -321,6 +321,49 @@ def render_manifests(resource, size_entry):
             },
         }]
 
+    if kind == "loadbalancer":
+        visibility = spec.get("visibility", "public")
+        ports = spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
+        svc_ports = [{
+            "name": str(p.get("name", f"p{p['port']}")),
+            "protocol": str(p.get("protocol", "TCP")).upper(),
+            "port": int(p["port"]),
+            "targetPort": int(p.get("targetPort", p["port"])),
+        } for p in ports]
+        target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
+        svc_spec = {
+            "type": "LoadBalancer" if visibility == "public" else "ClusterIP",
+            "selector": target_selector,
+            "ports": svc_ports,
+        }
+        if visibility == "public":
+            svc_spec["externalTrafficPolicy"] = "Local"
+        annotations = {"swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz"))}
+        if spec.get("floatingIpId"):
+            annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
+        return [{
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
+            "spec": svc_spec,
+        }]
+
+    if kind == "public_ip":
+        annotations = {
+            "swirl-cloud.io/block-smtp-port-25": "false" if spec.get("allowSmtpPort25") else "true",
+        }
+        if spec.get("reverseDns"):
+            annotations["swirl-cloud.io/reverse-dns"] = str(spec["reverseDns"])
+        return [{
+            "apiVersion": "kubeovn.io/v1",
+            "kind": "OvnEip",
+            "metadata": {"name": name, "labels": labels, "annotations": annotations},
+            "spec": {
+                "externalSubnet": spec.get("externalSubnet", "ovn-external"),
+                "type": "nat",
+            },
+        }]
+
     raise ValueError(f"Unsupported cloud resource kind {kind!r}")
 
 

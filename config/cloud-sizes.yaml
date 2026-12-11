@@ -194,3 +194,18 @@ catalog:
       ephemeralDiskGiB: 80
       monthlyEur: 39.00
       description: "Dedicated disposable VM CI runner for heavy builds"
+
+  loadbalancer:
+    - name: lb-standard
+      family: l4
+      maxTargets: 20
+      transferTiB: 5
+      monthlyEur: 8.00
+      description: "TCP/UDP L4 load balancer with health checks (public or private)"
+
+  public_ip:
+    - name: ip-ipv4
+      family: ipv4
+      version: 4
+      monthlyEur: 2.50
+      description: "Dedicated floating public IPv4 address with reverse DNS"

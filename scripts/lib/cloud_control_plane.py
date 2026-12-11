@@ -33,13 +33,15 @@ PREFIXES = {
     "bucket": "bkt",
     "firewall": "fw",
     "runner": "run",
+    "loadbalancer": "lb",
+    "public_ip": "ip",
 }
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
 READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list", "snapshot.list"}
 WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request", "snapshot.create", "snapshot.restore", "snapshot.delete"}
-ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve"}
+ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve", "org.suspend", "org.unsuspend"}
 
 DEFAULT_QUOTA = {
     "vcpu": 16,
@@ -59,6 +61,8 @@ PROVISION_STEPS = {
     "kubernetes": ["apply_driver", "verify_driver"],
     "bucket": ["apply_driver", "verify_driver"],
     "runner": ["apply_driver", "verify_driver"],
+    "loadbalancer": ["apply_driver", "verify_driver"],
+    "public_ip": ["apply_driver", "verify_driver"],
 }
 
 HOURS_PER_MONTH = 730.0
@@ -198,6 +202,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
     expires_at TEXT NOT NULL,
     last_used_at TEXT,
     revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS org_suspensions (
+    org_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    suspended_by TEXT NOT NULL,
+    suspended_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -580,6 +591,68 @@ class CloudControlPlane:
             raise
         return {"host_id": host_id, "status": "retired"}
 
+    def suspend_organization(self, org_id, *, reason, actor="system", role="admin", now=None):
+        """Operator abuse suspension: blocks new orders, halts VMs/runners and revokes active API keys."""
+        self._enforce(actor, role, "org.suspend", org_id, "platform", now=now)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO org_suspensions (org_id, reason, suspended_by, suspended_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(org_id) DO UPDATE SET reason=excluded.reason, suspended_by=excluded.suspended_by, suspended_at=excluded.suspended_at""",
+                (org_id, reason, actor, ts),
+            )
+            running = self.conn.execute(
+                "SELECT id FROM resources WHERE org_id=? AND kind IN ('vm','runner') AND desired_state='running' AND deleted_at IS NULL",
+                (org_id,),
+            ).fetchall()
+            stopped_ids = []
+            for r in running:
+                self.conn.execute(
+                    "UPDATE resources SET desired_state='stopped', actual_state='stopping', updated_at=? WHERE id=?",
+                    (ts, r["id"]),
+                )
+                self.conn.execute(
+                    """INSERT INTO durable_jobs
+                       (id, resource_id, operation, step_index, steps_json, status,
+                        lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                        last_error, created_at, updated_at)
+                       VALUES (?, ?, 'stop', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                    (new_id("job"), r["id"], json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+                )
+                stopped_ids.append(r["id"])
+            revoked = self.conn.execute(
+                "UPDATE api_keys SET revoked_at=? WHERE org_id=? AND revoked_at IS NULL", (ts, org_id)
+            ).rowcount
+            self._record_audit(actor, role, "org.suspend", org_id, "platform", org_id,
+                               None, {"reason": reason, "stopped": stopped_ids, "revoked_keys": revoked},
+                               "allowed", "organization suspended", now)
+            self.conn.execute("COMMIT")
+            return {"org_id": org_id, "suspended": True, "reason": reason,
+                    "stopped_resources": stopped_ids, "revoked_keys": revoked}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def unsuspend_organization(self, org_id, *, actor="system", role="admin", now=None):
+        self._enforce(actor, role, "org.unsuspend", org_id, "platform", now=now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("DELETE FROM org_suspensions WHERE org_id=?", (org_id,))
+            self._record_audit(actor, role, "org.unsuspend", org_id, "platform", org_id,
+                               {"suspended": True}, {"suspended": False}, "allowed", "organization unsuspended", now)
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return {"org_id": org_id, "suspended": False}
+
+    def _check_not_suspended(self, org_id):
+        row = self.conn.execute("SELECT reason FROM org_suspensions WHERE org_id=?", (org_id,)).fetchone()
+        if row is not None:
+            raise AuthorizationError(f"Organization {org_id!r} is suspended: {row['reason']}")
+
     def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
                         spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, now=None):
@@ -587,6 +660,16 @@ class CloudControlPlane:
             raise ControlPlaneError(f"Unknown resource kind {kind!r}")
         tags = dict(tags or {})
         spec = dict(spec or {})
+        self._check_not_suspended(org_id)
+        # Abuse limit (TODO §54): port 25 is closed by default unless explicitly granted by an admin.
+        if kind == "loadbalancer":
+            for port_cfg in spec.get("ports") or []:
+                if int(port_cfg.get("port", 0)) == 25 and not (spec.get("allowSmtpPort25") and role in ("owner", "admin")):
+                    raise AuthorizationError("Abuse policy blocks port 25 unless explicitly granted by an administrator")
+        if kind == "firewall":
+            for rule in spec.get("egress") or []:
+                if int(rule.get("port", 0)) == 25 and not (spec.get("allowSmtpPort25") and role in ("owner", "admin")):
+                    raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
         self._enforce(actor, role, "resource.create", org_id, project_id,
                       tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         size_entry = self._size_entry(kind, size)

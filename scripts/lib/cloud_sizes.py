@@ -18,7 +18,7 @@ except ImportError:  # stdlib-only container runtime reads JSON catalogue
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG_PATH = ROOT / "config/cloud-sizes.yaml"
 
-CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner")
+CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "loadbalancer", "public_ip")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 CPU_CLASSES = ("shared", "dedicated")
 
@@ -135,6 +135,13 @@ def validate_catalogue(data):
                 capacity_key = (_positive_int(entry, "vcpu", label),
                                 _positive_int(entry, "memoryMiB", label),
                                 _positive_int(entry, "ephemeralDiskGiB", label))
+            elif category == "loadbalancer":
+                capacity_key = (_positive_int(entry, "maxTargets", label),
+                                _positive_int(entry, "transferTiB", label))
+            elif category == "public_ip":
+                ver = entry.get("version")
+                _require(ver in (4, 6), f"{label}: version must be 4 or 6")
+                capacity_key = (ver,)
 
             by_family.setdefault(family, []).append((capacity_key, price, label))
 
@@ -200,4 +207,6 @@ def quota_footprint(category, size_entry):
     if category == "runner":
         return {"vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
                 "volume_gib": size_entry["ephemeralDiskGiB"], "bucket_gib": 0, "resources": 1}
+    if category in ("loadbalancer", "public_ip"):
+        return {"vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0, "resources": 1}
     raise SizeCatalogueError(f"Unsupported category {category!r}")
