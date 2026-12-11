@@ -26,6 +26,7 @@ import api_gateway_service  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
 import cloud_fleet  # noqa: E402
+import cloud_hyok  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
@@ -42,6 +43,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_fleet", cloud_fleet.FLEET_SCHEMA_SQL),
     ("api_gateway_service", api_gateway_service.GATEWAY_SCHEMA_SQL),
     ("operator_transparency_log", operator_transparency_log.TRANSPARENCY_SCHEMA_SQL),
+    ("cloud_hyok", cloud_hyok.HYOK_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -67,6 +69,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "fleet_installations",
     "api_gateway_consumers",
     "operator_transparency_log",
+    "hyok_bindings",
 )
 
 TIMESTAMP_COL_RE = re.compile(
