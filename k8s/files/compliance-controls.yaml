@@ -30,6 +30,7 @@ frameworks:
   cis: CIS Benchmarks
   soc2: SOC 2 Trust Services Criteria
   hds: HDS (Hébergeur de Données de Santé)
+  bsi_c5: BSI C5:2020
 controls:
   - id: identity-sso
     title: Central identity and single sign-on
@@ -41,6 +42,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [CC6.1, CC6.2]
       hds: [EXI11, EXI12]
+      bsi_c5: [IDM-01, IDM-05, IDM-06]
     checks:
       - id: keycloak-available
         proves: tool
@@ -67,6 +69,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [CC6.1]
       hds: [EXI11]
+      bsi_c5: [IDM-07, IDM-09]
     duties: [admin-mfa-review]
     manual:
       - Which platform-admins members use a second factor (./install.sh --admin-mfa status); it is optional, and ./install.sh --admin-mfa require asks every member to enrol.
@@ -81,6 +84,7 @@ controls:
       dora: [Art. 9]
       soc2: [CC6.2, CC6.3]
       hds: [EXI11, EXI13]
+      bsi_c5: [IDM-03, IDM-08]
     duties: [access-review]
     manual:
       - Just-in-time administrator grants for the period (./install.sh --admin-access list).
@@ -97,6 +101,7 @@ controls:
       cis: [Kubernetes 3.2.1, Kubernetes 3.2.2]
       soc2: [CC7.2, CC7.3]
       hds: [EXI15]
+      bsi_c5: [OPS-10, OPS-11, OPS-12]
     checks:
       # The records themselves, not their shippers: the last sealed day holds API,
       # Vault and identity events, in a chain whose run verified it.
@@ -138,6 +143,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [CC7.2, CC7.3]
       hds: [EXI15, EXI21]
+      bsi_c5: [OPS-10, OPS-13, SIM-02]
     checks:
       - id: monitoring-targets
         proves: tool
@@ -162,6 +168,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [CC6.6, CC7.2]
       hds: [EXI15]
+      bsi_c5: [COS-04, OPS-02]
     checks:
       # Bans in force, not only services up: every address banned is in the firewall.
       - id: bans-enforced
@@ -185,6 +192,7 @@ controls:
       cis: ["Ubuntu: host-based firewall"]
       soc2: [CC6.6]
       hds: [EXI11, EXI14]
+      bsi_c5: [COS-01, COS-03]
     checks:
       - id: firewall-active
         description: UFW is active with a default-deny INPUT policy on every host.
@@ -201,6 +209,7 @@ controls:
       cis: [Kubernetes 5.3.2]
       soc2: [CC6.6, CC6.7]
       hds: [EXI11, EXI14]
+      bsi_c5: [COS-02, COS-03]
     checks:
       # Any policy at all proved nothing: a default-deny policy (default-deny*,
       # no ingress rules) must stand in each namespace, so only what a rule names gets in.
@@ -219,6 +228,7 @@ controls:
       cis: [Kubernetes 5.2]
       soc2: [CC6.1, CC6.6]
       hds: [EXI11]
+      bsi_c5: [OPS-03, OPS-04, DEV-03]
     checks:
       # The checks of Trivy's Baseline report, each finding left out while an entry of
       # files/configuration-exceptions.yaml accepts it. KSV-0002 and KSV-0104 are left
@@ -243,6 +253,7 @@ controls:
       cis: [Kubernetes benchmark]
       soc2: [CC7.1]
       hds: [EXI19]
+      bsi_c5: [OPS-03, OPS-04]
     checks:
       # The workload and Role checks of Trivy's CIS report, a cluster role with a
       # Critical finding (Trivy's CIS role checks are all Critical; it publishes no
@@ -283,6 +294,7 @@ controls:
       cis: ["Ubuntu: benchmark audit"]
       soc2: [CC6.6, CC7.1]
       hds: [EXI19]
+      bsi_c5: [OPS-03, OPS-04]
     checks:
       - id: lynis-current
         proves: tool
@@ -304,6 +316,7 @@ controls:
       cis: ["Ubuntu: filesystem integrity checking"]
       soc2: [CC6.8, CC7.2]
       hds: [EXI15, EXI19]
+      bsi_c5: [OPS-01, OPS-02]
     checks:
       # The findings, not only the run: a check passes once a scan ran and found nothing.
       - id: aide-current
@@ -325,6 +338,7 @@ controls:
       cis: ["Ubuntu: software updates"]
       soc2: [CC7.1, CC8.1]
       hds: [EXI19]
+      bsi_c5: [OPS-18, OPS-19]
     checks:
       # The patches themselves: a security update apt still offers after a week means
       # unattended upgrades stopped installing them.
@@ -347,6 +361,7 @@ controls:
       gdpr: [Art. 32(1)(d)]
       soc2: [CC7.1]
       hds: [EXI19]
+      bsi_c5: [OPS-18, OPS-20, DEV-06]
     checks:
       - id: new-critical-vulnerabilities
         description: No running image gained critical vulnerabilities above its triaged baseline.
@@ -381,6 +396,7 @@ controls:
       cis: [Kubernetes 5.4.2]
       soc2: [CC6.1, C1.1]
       hds: [EXI14]
+      bsi_c5: [CRY-03, CRY-04]
     checks:
       - id: vault-unsealed
         proves: tool
@@ -404,6 +420,7 @@ controls:
       gdpr: [Art. 32(1)(a)]
       soc2: [CC6.7]
       hds: [EXI14]
+      bsi_c5: [CRY-01, CRY-02]
     checks:
       - id: certificates-valid
         description: No served certificate expires within 14 days.
@@ -422,6 +439,7 @@ controls:
       gdpr: [Art. 32(1)(c)]
       soc2: [A1.2]
       hds: [EXI16]
+      bsi_c5: [OPS-06, OPS-07, OPS-08]
     checks:
       - id: platform-archive
         proves: tool
@@ -450,6 +468,7 @@ controls:
       gdpr: [Art. 32(1)(c)]
       soc2: [A1.2, A1.3]
       hds: [EXI16]
+      bsi_c5: [BCM-01, BCM-02, BCM-04]
     duties: [restore-drill, game-day]
     manual:
       - Disaster recovery plan with recovery point and recovery time objectives.
@@ -465,6 +484,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [A1.1, A1.2]
       hds: [EXI16]
+      bsi_c5: [BCM-03, OPS-05]
     checks:
       - id: endpoint-budget
         description: No public endpoint is burning its availability budget.
@@ -482,6 +502,7 @@ controls:
       dora: [Art. 9]
       soc2: [CC8.1]
       hds: [EXI19]
+      bsi_c5: [DEV-01, DEV-02, DEV-04]
     checks:
       - id: gitops-in-sync
         description: Every Argo CD application is synced to Git and healthy.
@@ -500,6 +521,7 @@ controls:
       gdpr: [Art. 32(1)(b)]
       soc2: [A1.1]
       hds: [EXI16]
+      bsi_c5: [OPS-05]
     checks:
       - id: storage-headroom
         description: No host filesystem or persistent volume is low on or predicted to run out of space.
@@ -516,6 +538,7 @@ controls:
       gdpr: [Art. 32(2)]
       soc2: [CC3.1, CC3.2]
       hds: [EXI1, EXI4]
+      bsi_c5: [OIS-01, OIS-02, OIS-07]
     duties: [risk-review]
     manual:
       - Approved information security policy and the current risk assessment with treatment decisions.
@@ -530,6 +553,7 @@ controls:
       gdpr: [Art. 33]
       soc2: [CC7.4, CC7.5]
       hds: [EXI21]
+      bsi_c5: [SIM-01, SIM-03, SIM-04]
     duties: [incident-exercise]
     manual:
       - Incident response procedure with roles and the national CSIRT contact (docs/guides/incident-response.md covers the reports and deadlines).
@@ -544,6 +568,7 @@ controls:
       nis2: ["21(2)(i)"]
       soc2: [C1.1, P1.1]
       hds: [EXI26]
+      bsi_c5: [COM-01, COM-02, INQ-01]
     duties: [processing-records-review]
     manual:
       - Completed records of processing (draft with ./install.sh --processing-records) reviewed for the period.
@@ -558,6 +583,7 @@ controls:
       gdpr: [Art. 28]
       soc2: [CC9.2]
       hds: [EXI24, EXI26]
+      bsi_c5: [SSO-01, SSO-02, SSO-03]
     duties: [supplier-review]
     manual:
       - Inventory of external services the platform uses, the data each receives and its jurisdiction (docs/guides/external-services.md, plus the applications' own services).
@@ -571,6 +597,7 @@ controls:
       iso27001: [A.6.1, A.6.3, A.6.5]
       soc2: [CC1.4]
       hds: [EXI7]
+      bsi_c5: [HR-01, HR-03, HR-04]
     duties: [security-awareness]
     manual:
       - Training records for the period and the joiner, mover and leaver procedure.
@@ -585,6 +612,7 @@ controls:
       gdpr: [Art. 32(1)(d)]
       soc2: [CC4.1, CC4.2]
       hds: [EXI29]
+      bsi_c5: [OIS-05, COM-03]
     duties: [policy-review]
     manual:
       - This evidence pack for each period, the latest penetration test or internal audit report and its remediation status.
