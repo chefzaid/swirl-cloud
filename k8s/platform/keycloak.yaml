@@ -218,3 +218,62 @@ spec:
             path: login/messages/messages_en.properties
           - key: messages_fr.properties
             path: login/messages/messages_fr.properties
+
+---
+# Outbound traffic: DNS, PostgreSQL, the other Keycloak pods' JGroups ports and the
+# platform mail relay, nothing else (TODO §6, default-deny egress in infra, staged
+# per service; chosen from an hour of the pod's sockets, its settings and its realms'
+# stored configuration, 2026-12-11: no identity provider, user federation or
+# back-channel logout URL is configured, so it calls nothing on the Internet).
+# tests/test-infra-egress.py keeps it in step with the pod's settings.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    # The other Keycloak pods: its distributed caches find their members in the
+    # database (jdbc-ping), then talk over JGroups' transport (7800) and failure
+    # detection (FD_SOCK2, 7800 + 50000), Keycloak's defaults. Two pods run in HA,
+    # and for the length of a rolling update otherwise.
+    - to:
+        - podSelector:
+            matchLabels: {app: keycloak}
+      ports:
+        - {port: 7800, protocol: TCP}
+        - {port: 57800, protocol: TCP}
+    # The platform mail relay (Vault infra/smtp), which keycloak-sso-reconcile
+    # writes into the realms' mail settings (password reset, verification), outside
+    # the cluster at the address and port each installation chooses: any address on
+    # the submission ports the installer defaults to, 465 (implicit TLS) and 587
+    # (STARTTLS). A relay on another port needs it here (tests/test-infra-egress.py, MAIL).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 465, protocol: TCP}
+        - {port: 587, protocol: TCP}

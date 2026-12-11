@@ -2,9 +2,10 @@
 """Outbound traffic from infra (TODO §6, default-deny egress staged per service):
 each workload limited so far may reach cluster DNS, the infra Services its *_URL
 settings name, on the port each listens on, and, only if it mounts a service account
-token, the Kubernetes API's port, and, only if it loads the platform mail Secret,
-the mail relay's submission ports; nothing else, unless OUTSIDE names the hosts it
-calls outside the cluster, which it then reaches on port 443 only. A URL added to
+token, the Kubernetes API's port, and, only if it loads the platform mail Secret
+(or a job writes it into the workload's own mail settings), the mail relay's
+submission ports; nothing else, unless OUTSIDE names the hosts it calls outside the
+cluster, which it then reaches on port 443 only. A URL added to
 the job without its rule fails here before the job fails in production."""
 import json
 from pathlib import Path
@@ -24,15 +25,19 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
            "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
            "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
-           "homepage", "mailpit", "dbgate", "clamav", "vaultwarden"}
+           "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
 # Calls no setting of the pod names: Kafka brokers replicate from each other on the
-# broker listener, at addresses the controllers hand out.
-PEERS = {"kafka": {((("app", "kafka"),), 9092)}}
+# broker listener, at addresses the controllers hand out. Keycloak's distributed
+# caches find their members in the database (jdbc-ping) and talk over JGroups'
+# transport (7800) and failure detection (FD_SOCK2, 57800), Keycloak's defaults: two
+# pods in HA, and during a rolling update otherwise.
+PEERS = {"kafka": {((("app", "kafka"),), 9092)},
+         "keycloak": {((("app", "keycloak"),), 7800), ((("app", "keycloak"),), 57800)}}
 # The API server's addresses are the control planes', different on every installation.
 API = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 6443, "protocol": "TCP"}]}
 # Hosts outside the cluster each workload calls, on example.com's installation. A
@@ -60,6 +65,8 @@ OUTSIDE = {
     "vaultwarden": {"keycloak.example.com"},
     # freshclam's signature mirror (DatabaseMirror in freshclam.conf), a CDN.
     "clamav": {"database.clamav.net"},
+    # The update center (sonar.updatecenter.url's default, in its binary); telemetry is off.
+    "sonarqube": {"downloads.sonarsource.com"},
 }
 EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
 # The platform mail relay (Vault infra/smtp, Secret platform-mail) is outside the
@@ -88,6 +95,17 @@ def vault_calls():
 
 # Calls of the released workloads that are limited, by RELEASED name.
 RELEASED_CALLS = {"vault": vault_calls}
+
+
+def sonarqube_stored_calls():
+    """The infra Services SonarQube's GitLab integration calls: the URL
+    scripts/configure-sonar-discovery.sh stores in its database."""
+    script = (ROOT / "scripts/configure-sonar-discovery.sh").read_text()
+    return set(re.findall(r"'url': 'https?://([a-z0-9-]+)\.' \+ os\.environ\['INTERNAL_DNS_ZONE'\]", script))
+
+
+# Infra Services a workload calls from settings kept in its own storage, not its pod's.
+STORED_CALLS = {"sonarqube": sonarqube_stored_calls}
 
 
 def render(profile):
@@ -212,6 +230,20 @@ def loads_mail_secret(template):
     return False
 
 
+def mail_configured(docs):
+    """Workloads whose own mail settings a job writes from the platform mail Secret
+    (keycloak-sso-reconcile sets each realm's smtpServer): the infra Services the
+    scripts of such jobs call."""
+    names = set()
+    maps = {doc["metadata"]["name"]: doc.get("data") or {} for doc in infra(docs, "ConfigMap")}
+    for job in infra(docs, "Job"):
+        template = job["spec"]["template"]
+        mounted = {volume["configMap"]["name"] for volume in template["spec"].get("volumes", []) if "configMap" in volume}
+        if loads_mail_secret(template) and any("smtpServer" in text for name in mounted for text in maps.get(name, {}).values()):
+            names |= destinations(template, docs)
+    return names
+
+
 def listening(docs, selector, target):
     """The container port a Service's targetPort reaches on the pods it selects."""
     for doc in workloads(docs):
@@ -239,6 +271,8 @@ class InfraEgress(unittest.TestCase):
                     limited[labels.get("app") or released[tuple(sorted(labels.items()))]] = p
             self.assertEqual(LIMITED, set(limited), profile)
             services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
+            mailing = mail_configured(docs)
+            self.assertIn("keycloak", mailing, f"{profile}: keycloak-sso-reconcile writes Keycloak's realm mail settings")
             for app, policy in limited.items():
                 rules = policy["spec"]["egress"]
                 self.assertEqual(DNS, rules[0], f"{profile}: {app} must reach cluster DNS first")
@@ -253,9 +287,9 @@ class InfraEgress(unittest.TestCase):
                     template = next(pod_template(d) for d in workloads(docs)
                                     if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                     token = template["spec"].get("automountServiceAccountToken") is True
-                    called = destinations(template, docs, outside=outside)
-                    self.assertEqual(loads_mail_secret(template), MAIL in rules,
-                                     f"{profile}: {app} reaches the mail relay's ports if and only if it loads its Secret")
+                    called = destinations(template, docs, outside=outside) | STORED_CALLS.get(app, set)()
+                    self.assertEqual(loads_mail_secret(template) or app in mailing, MAIL in rules,
+                                     f"{profile}: {app} reaches the mail relay's ports if and only if it loads its Secret or a job writes it into its settings")
                 self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it calls it")
                 # Outside hosts its settings name are listed, and only listed workloads reach the edge.
                 self.assertLessEqual(outside, OUTSIDE.get(app, set()), f"{profile}: {app} calls these outside the cluster")

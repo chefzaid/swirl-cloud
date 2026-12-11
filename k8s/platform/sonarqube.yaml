@@ -591,3 +591,58 @@ data:
         <link rel="stylesheet" href="WEB_CONTEXT/css/platform-theme.css?v=1" />
         <script src="WEB_CONTEXT/js/platform-darkreader.js?v=1"></script>
         <script src="WEB_CONTEXT/js/platform-theme.js?v=1"></script>
+
+---
+# Outbound traffic: DNS, PostgreSQL, GitLab's API on its cluster address and HTTPS
+# outside for the update center, nothing else (TODO §6, default-deny egress in
+# infra, staged per service; chosen from an hour of the pod's sockets, its settings,
+# the integrations stored in its database and the URLs in its binary, 2026-12-11).
+# Telemetry is off (SONAR_TELEMETRY_ENABLE), no webhook or mail server is set.
+# tests/test-infra-egress.py keeps it in step with the pod's settings and the GitLab
+# integration scripts/configure-sonar-discovery.sh stores (OUTSIDE names its outside host).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sonarqube-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: sonarqube
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    # The GitLab integration (http://gitlab.__INTERNAL_DNS_ZONE__/api/v4): project
+    # imports from GitLab, which the Sonar project discovery binds.
+    - to:
+        - podSelector:
+            matchLabels: {app: gitlab}
+      ports:
+        - {port: 80, protocol: TCP}
+    # Any address on HTTPS's port only, for the update center
+    # (downloads.sonarsource.com, a CDN; a policy cannot name a host): new versions
+    # and the Marketplace. Every other port, and every cluster service that does
+    # not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}
