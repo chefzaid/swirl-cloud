@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Project-scoped swirl shell / port-forward / logs session & JIT grant broker (TODO §52).
+
+Replaces standing `kubectl` access with audited, role- and environment-gated
+developer sessions: allows `shell`/`port-forward` in non-prod (`int`, `uat`,
+`preview`), strictly requires an approved time-limited JIT grant in `prod`,
+mandates personal short-lived DB logins for database port-forwards, and logs
+both allowed and refused attempts naming the caller.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import secrets
+
+ALLOWED_ACTIONS = frozenset({"logs", "shell", "port-forward"})
+NON_PROD_ENVS = frozenset({"int", "uat", "preview", "dev", "sandbox"})
+
+
+class ExecBrokerAuthError(PermissionError):
+    pass
+
+
+class ExecBrokerError(ValueError):
+    pass
+
+
+def _utc(now: datetime | None = None) -> datetime:
+    dt = now or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def issue_prod_jit_grant(
+    *,
+    grantee: str,
+    approver: str,
+    project: str,
+    reason: str,
+    ttl_minutes: int = 60,
+    now: datetime | None = None,
+) -> dict:
+    """Issue a time-bounded (<= 240 min) production JIT break-glass grant; forbids self-approval."""
+    if not grantee or not approver or grantee == approver:
+        raise ExecBrokerAuthError("Production JIT grant requires a distinct approver")
+    if not reason or not reason.strip():
+        raise ExecBrokerError("Production JIT grant requires a documented reason")
+    if not (5 <= int(ttl_minutes) <= 240):
+        raise ExecBrokerError("JIT grant ttl_minutes must be between 5 and 240")
+    start = _utc(now)
+    end = start + timedelta(minutes=int(ttl_minutes))
+    return {
+        "grant_id": f"jit_{secrets.token_hex(6)}",
+        "grantee": grantee,
+        "approver": approver,
+        "project": project,
+        "env": "prod",
+        "reason": reason.strip(),
+        "issued_at": _iso(start),
+        "expires_at": _iso(end),
+    }
+
+
+class AppExecBroker:
+    """Policy decision point and session auditor for swirl logs/shell/port-forward."""
+
+    def __init__(self) -> None:
+        self.audit_log: list[dict] = []
+        self.sessions: dict[str, dict] = {}
+
+    def _audit(self, *, actor: str, role: str, action: str, project: str, env: str,
+               target: str, allowed: bool, reason: str, now: datetime, session_id: str | None = None) -> None:
+        self.audit_log.append(
+            {
+                "timestamp": _iso(now),
+                "actor": actor,
+                "role": role,
+                "action": action,
+                "project": project,
+                "env": env,
+                "target": target,
+                "allowed": allowed,
+                "reason": reason,
+                "session_id": session_id,
+            }
+        )
+
+    def start_session(
+        self,
+        *,
+        actor: str,
+        role: str,
+        caller_projects: set[str] | list[str],
+        project: str,
+        env: str,
+        action: str,
+        target: str,
+        target_kind: str = "pod",
+        personal_ephemeral_login: bool = False,
+        jit_grant: dict | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        ts = _utc(now)
+        if action not in ALLOWED_ACTIONS:
+            raise ExecBrokerError(f"Unsupported action {action!r}")
+        env_norm = str(env).strip().lower()
+
+        if project not in set(caller_projects):
+            self._audit(
+                actor=actor, role=role, action=action, project=project, env=env_norm,
+                target=target, allowed=False, reason="project_not_assigned", now=ts,
+            )
+            raise ExecBrokerAuthError(f"Caller {actor!r} is not a member of project {project!r}")
+
+        if action == "logs":
+            if role not in ("viewer", "developer", "owner", "admin"):
+                self._audit(
+                    actor=actor, role=role, action=action, project=project, env=env_norm,
+                    target=target, allowed=False, reason="role_denied", now=ts,
+                )
+                raise ExecBrokerAuthError(f"Role {role!r} may not stream logs")
+        else:
+            if role not in ("developer", "owner", "admin"):
+                self._audit(
+                    actor=actor, role=role, action=action, project=project, env=env_norm,
+                    target=target, allowed=False, reason="role_denied", now=ts,
+                )
+                raise ExecBrokerAuthError(f"Role {role!r} may not run {action}")
+
+            if target_kind == "database" and not personal_ephemeral_login:
+                self._audit(
+                    actor=actor, role=role, action=action, project=project, env=env_norm,
+                    target=target, allowed=False, reason="shared_db_credentials_forbidden", now=ts,
+                )
+                raise ExecBrokerAuthError(
+                    "Database port-forward requires a personal short-lived login, never shared app credentials"
+                )
+
+            if env_norm == "prod":
+                if not jit_grant:
+                    self._audit(
+                        actor=actor, role=role, action=action, project=project, env=env_norm,
+                        target=target, allowed=False, reason="prod_jit_grant_required", now=ts,
+                    )
+                    raise ExecBrokerAuthError(
+                        f"Action {action!r} in prod requires an active approved JIT grant"
+                    )
+                exp = datetime.fromisoformat(str(jit_grant["expires_at"]).replace("Z", "+00:00"))
+                if (
+                    jit_grant.get("grantee") != actor
+                    or jit_grant.get("project") != project
+                    or jit_grant.get("env") != "prod"
+                    or jit_grant.get("approver") == actor
+                    or exp <= ts
+                ):
+                    self._audit(
+                        actor=actor, role=role, action=action, project=project, env=env_norm,
+                        target=target, allowed=False, reason="prod_jit_grant_invalid_or_expired", now=ts,
+                    )
+                    raise ExecBrokerAuthError("Production JIT grant is invalid, mismatched, or expired")
+            elif env_norm not in NON_PROD_ENVS:
+                raise ExecBrokerError(f"Unknown environment {env_norm!r}")
+
+        sid = f"exec_{secrets.token_hex(6)}"
+        session = {
+            "session_id": sid,
+            "actor": actor,
+            "role": role,
+            "project": project,
+            "env": env_norm,
+            "action": action,
+            "target": target,
+            "target_kind": target_kind,
+            "started_at": _iso(ts),
+            "ended_at": None,
+            "status": "active",
+        }
+        self.sessions[sid] = session
+        self._audit(
+            actor=actor, role=role, action=action, project=project, env=env_norm,
+            target=target, allowed=True, reason="session_started", now=ts, session_id=sid,
+        )
+        return dict(session)
+
+    def end_session(self, session_id: str, *, now: datetime | None = None) -> dict:
+        ts = _utc(now)
+        sess = self.sessions.get(session_id)
+        if not sess:
+            raise ExecBrokerError(f"Unknown session {session_id!r}")
+        start = datetime.fromisoformat(sess["started_at"].replace("Z", "+00:00"))
+        sess["ended_at"] = _iso(ts)
+        sess["status"] = "ended"
+        sess["duration_seconds"] = max(0, int((ts - start).total_seconds()))
+        self._audit(
+            actor=sess["actor"], role=sess["role"], action=f"{sess['action']}.end",
+            project=sess["project"], env=sess["env"], target=sess["target"],
+            allowed=True, reason="session_ended", now=ts, session_id=session_id,
+        )
+        return dict(sess)
