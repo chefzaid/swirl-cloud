@@ -28,6 +28,11 @@ paired with a Cozystack-first Kubernetes manifest driver.
 - **CLI:** [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) drives the
   control plane for local evaluation, manifest rendering, reconciliation,
   metering, audit inspection, and drift checks.
+- **MCP Server (Agentic DevOps):** [`scripts/cloud-mcp.py`](../../scripts/cloud-mcp.py)
+  speaks JSON-RPC 2.0 over stdio for AI coding agents (Claude Code, Cursor,
+  Codex). Authenticates via `SWIRL_CLOUD_API_KEY`, defaults to read-only,
+  refuses `prod` mutations, and records every allowed or denied call in
+  `audit_events`.
 
 ## Quick start (offline / evaluation)
 

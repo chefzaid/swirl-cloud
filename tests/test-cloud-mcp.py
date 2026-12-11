@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Tests for the read-only-first Swirl Cloud MCP server and agent audit trail."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_control_plane as cp  # noqa: E402
+
+
+class CloudMcpTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="swirl-cloud-mcp-")
+        self.addCleanup(self.tmp.cleanup)
+        self.db_path = Path(self.tmp.name) / "cloud.db"
+        self.plane = cp.CloudControlPlane(self.db_path)
+        self.addCleanup(self.plane.close)
+
+    def _run_mcp(self, requests, *, api_key=None, extra_args=()):
+        env = dict(os.environ)
+        if api_key is not None:
+            env["SWIRL_CLOUD_API_KEY"] = api_key
+        else:
+            env.pop("SWIRL_CLOUD_API_KEY", None)
+        stdin = "\n".join(json.dumps(r) for r in requests) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/cloud-mcp.py"), "--db", str(self.db_path), *extra_args],
+            input=stdin, capture_output=True, text=True, env=env, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def test_readonly_agent_reads_state_and_is_refused_mutations_with_audit_trail(self):
+        vm, _ = self.plane.create_resource(
+            org_id="acme", project_id="web", kind="vm", name="app-1", size="vm-burstable-1"
+        )
+        self.plane.reconcile_all()
+        ro_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="claude-readonly", role="agent",
+            actor="alice", actor_role="admin",
+        )["token"]
+
+        responses = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "swirl_list_resources", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+                "name": "swirl_render_manifests", "arguments": {"resource_id": vm["id"]}
+            }},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+                "name": "swirl_create_sandbox_resource",
+                "arguments": {"kind": "vm", "name": "unauthorized", "size": "vm-burstable-1"},
+            }},
+        ], api_key=ro_key)
+
+        self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "swirl-cloud-mcp")
+        tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
+        self.assertIn("swirl_render_manifests", tool_names)
+        self.assertFalse(responses[2]["result"]["isError"])
+        listed = json.loads(responses[2]["result"]["content"][0]["text"])
+        self.assertEqual(listed[0]["id"], vm["id"])
+        self.assertIn("VirtualMachine", responses[3]["result"]["content"][0]["text"])
+
+        # Mutation refused by single policy decision point and recorded in audit_events.
+        self.assertTrue(responses[4]["result"]["isError"])
+        self.assertIn("read-only", responses[4]["result"]["content"][0]["text"])
+        events = self.plane.list_audit_events("acme", "web", role="viewer")
+        self.assertTrue(any(e["actor"] == "key:claude-readonly" and e["result"] == "denied" for e in events))
+
+    def test_write_scoped_agent_can_create_sandbox_but_is_refused_prod(self):
+        scoped_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="cursor-sandbox", role="agent",
+            allowed_actions={"resource.create", "resource.list", "resource.read", "audit.read"},
+            actor="alice", actor_role="admin",
+        )["token"]
+
+        responses = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "swirl_create_sandbox_resource",
+                "arguments": {"kind": "vm", "name": "pr-42", "size": "vm-burstable-1", "env": "sandbox"},
+            }},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "swirl_create_sandbox_resource",
+                "arguments": {"kind": "vm", "name": "prod-hack", "size": "vm-burstable-1", "env": "prod"},
+            }},
+        ], api_key=scoped_key)
+
+        self.assertFalse(responses[0]["result"]["isError"])
+        created = json.loads(responses[0]["result"]["content"][0]["text"])
+        self.assertTrue(created["resource"]["id"].startswith("vm_"))
+        self.assertEqual(created["resource"]["tags"]["env"], "sandbox")
+
+        self.assertTrue(responses[1]["result"]["isError"])
+        self.assertIn("prod", responses[1]["result"]["content"][0]["text"])
+        events = self.plane.list_audit_events("acme", "web", role="viewer")
+        self.assertTrue(any(e["actor"] == "key:cursor-sandbox" and e["result"] == "allowed" for e in events))
+        self.assertTrue(any(e["actor"] == "key:cursor-sandbox" and e["result"] == "denied" for e in events))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Read-only-first Model Context Protocol (MCP) server for Swirl Cloud (ADR 0043, TODO §52/§64).
+
+Speaks JSON-RPC 2.0 over stdio for AI coding agents (Claude Code, Cursor, Codex).
+Authenticates using a hashed project API key from SWIRL_CLOUD_API_KEY (never via CLI args),
+enforces the single policy decision point (cloud_control_plane.authorize), blocks prod
+mutations for agent tokens, and writes every allowed/denied call to audit_events.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_control_plane as cp  # noqa: E402
+import cloud_placement  # noqa: E402
+import cloud_sizes  # noqa: E402
+
+PROTOCOL_VERSION = "2024-11-05"
+
+TOOLS = [
+    {
+        "name": "swirl_list_sizes",
+        "description": "List canonical fixed-price EUR sizes for VMs, volumes, Postgres, Kamaji Kubernetes, buckets and CI runners.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"category": {"type": "string", "enum": list(cloud_sizes.CATEGORIES)}},
+        },
+    },
+    {
+        "name": "swirl_list_resources",
+        "description": "List cloud resources in the scoped project.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"kind": {"type": "string"}},
+        },
+    },
+    {
+        "name": "swirl_get_quota",
+        "description": "Return current project resource quotas, usage and monthly EUR spending ceiling.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_get_metering",
+        "description": "Return exact relational resource-hour metering and accrued EUR for the project.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_list_events",
+        "description": "Return append-only audit events for the project (including agent actions).",
+        "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+    },
+    {
+        "name": "swirl_render_manifests",
+        "description": "Render declarative Cozystack/Kubernetes manifests for a resource ID in the scoped project.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["resource_id"],
+            "properties": {"resource_id": {"type": "string"}},
+        },
+    },
+    {
+        "name": "swirl_list_hosts",
+        "description": "List enrolled hypervisor hosts and available capacity.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"region": {"type": "string"}},
+        },
+    },
+    {
+        "name": "swirl_create_sandbox_resource",
+        "description": "Create a non-prod sandbox cloud resource (requires an explicitly write-scoped token; prod is refused).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+                "kind": {"type": "string", "enum": list(cp.PREFIXES)},
+                "name": {"type": "string"},
+                "size": {"type": "string"},
+                "region": {"type": "string"},
+                "env": {"type": "string"},
+                "spec": {"type": "object"},
+                "idempotency_key": {"type": "string"},
+            },
+        },
+    },
+]
+
+
+class McpServer:
+    def __init__(self, plane, principal):
+        self.plane = plane
+        self.principal = principal
+
+    def _call_tool(self, name, arguments):
+        args = arguments or {}
+        org = self.principal["org_id"]
+        proj = self.principal["project_id"]
+        actor = self.principal["actor"]
+        role = self.principal["role"]
+        allowed_actions = self.principal.get("allowed_actions")
+        tag_scope = self.principal.get("tag_scope")
+
+        if name == "swirl_list_sizes":
+            return cloud_sizes.list_sizes(args.get("category"), path=self.plane.catalog_path)
+        if name == "swirl_list_resources":
+            return self.plane.list_resources(org, proj, kind=args.get("kind"), actor=actor, role=role)
+        if name == "swirl_get_quota":
+            self.plane._enforce(actor, role, "quota.read", org, proj, allowed_actions=allowed_actions)
+            return self.plane.get_quota(org, proj)
+        if name == "swirl_get_metering":
+            return self.plane.metering_report(org, proj, actor=actor, role=role)
+        if name == "swirl_list_events":
+            return self.plane.list_audit_events(org, proj, limit=args.get("limit", 50), actor=actor, role=role)
+        if name == "swirl_render_manifests":
+            res = self.plane.get_resource(args["resource_id"], actor=actor, role=role)
+            if res["org_id"] != org or res["project_id"] != proj:
+                raise cp.AuthorizationError("Resource belongs to another project")
+            return self.plane.render_resource_manifests(args["resource_id"])
+        if name == "swirl_list_hosts":
+            return self.plane.list_hosts(region=args.get("region"), actor=actor, role=role)
+        if name == "swirl_create_sandbox_resource":
+            env_tag = str(args.get("env") or "sandbox")
+            resource, job = self.plane.create_resource(
+                org_id=org,
+                project_id=proj,
+                kind=args["kind"],
+                name=args["name"],
+                size=args.get("size", "standard"),
+                region=args.get("region", "eu-west-1"),
+                spec=args.get("spec"),
+                tags={"env": env_tag, "managed_by": "mcp"},
+                idempotency_key=args.get("idempotency_key"),
+                actor=actor,
+                role=role,
+                tag_scope=tag_scope,
+                allowed_actions=allowed_actions,
+            )
+            return {"resource": resource, "operation": job}
+        raise cp.ControlPlaneError(f"Unknown MCP tool {name!r}")
+
+    def handle(self, request):
+        req_id = request.get("id")
+        method = request.get("method")
+        params = request.get("params") or {}
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "serverInfo": {"name": "swirl-cloud-mcp", "version": "1.0.0"},
+                    "capabilities": {"tools": {}},
+                },
+            }
+        if method == "notifications/initialized":
+            return None
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+        if method == "tools/call":
+            tool_name = params.get("name")
+            try:
+                payload = self._call_tool(tool_name, params.get("arguments"))
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}],
+                        "isError": False,
+                    },
+                }
+            except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, KeyError, ValueError) as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, sort_keys=True)}],
+                        "isError": True,
+                    },
+                }
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, help="Durable control-plane SQLite database path")
+    parser.add_argument("--org", help="Organization (only used when SWIRL_CLOUD_API_KEY is unset for read-only local mode)")
+    parser.add_argument("--project", help="Project (only used when SWIRL_CLOUD_API_KEY is unset for read-only local mode)")
+    args = parser.parse_args(argv)
+
+    plane = cp.CloudControlPlane(args.db)
+    try:
+        api_key = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+        if api_key:
+            principal = plane.authenticate_api_key(api_key)
+            if principal is None:
+                print("ERROR: SWIRL_CLOUD_API_KEY is invalid, expired or revoked", file=sys.stderr)
+                return 1
+        else:
+            if not args.org or not args.project:
+                print("ERROR: Provide SWIRL_CLOUD_API_KEY or both --org and --project for read-only local mode", file=sys.stderr)
+                return 1
+            principal = {
+                "actor": "mcp:local-readonly",
+                "role": "agent",
+                "org_id": args.org,
+                "project_id": args.project,
+                "allowed_actions": set(cp.READ_ACTIONS),
+                "tag_scope": None,
+            }
+
+        server = McpServer(plane, principal)
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            response = server.handle(json.loads(line))
+            if response is not None:
+                sys.stdout.write(json.dumps(response, sort_keys=True) + "\n")
+                sys.stdout.flush()
+        return 0
+    finally:
+        plane.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
