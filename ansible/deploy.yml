@@ -25,6 +25,8 @@
     SOC_SYSLOG_PORT: "{{ soc_syslog_port }}"
     SOC_SYSLOG_SOURCES: "{{ soc_syslog_sources }}"
     SOC_SYSLOG_CA: "{{ soc_syslog_ca }}"
+    TLS_SOURCE: "{{ tls_source }}"
+    REPOSITORY_SOURCE: "{{ repository_source }}"
 
   vars:
     infra_namespace: infra
@@ -199,10 +201,29 @@
     github_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') }}"
     repository_sync_enabled: >-
       {{ lookup('ansible.builtin.env', 'CONFIGURE_REPOSITORY_SYNC') | default('false', true) | bool }}
+    repository_source: "{{ lookup('ansible.builtin.env', 'REPOSITORY_SOURCE') | default('github', true) | lower }}"
+    gitlab_projects: "{{ lookup('ansible.builtin.env', 'GITLAB_PROJECTS') }}"
     github_username: >-
       {{ lookup('ansible.builtin.env', 'GITHUB_USERNAME') | default(lookup('ansible.builtin.env', 'GITHUB_OWNER'), true) }}
     github_repositories: "{{ lookup('ansible.builtin.env', 'GITHUB_REPOSITORIES') }}"
     deploy_repositories: "{{ lookup('ansible.builtin.env', 'DEPLOY_REPOSITORIES') }}"
+    platform_mail_enabled: >-
+      {{ lookup('ansible.builtin.env', 'CONFIGURE_PLATFORM_MAIL') | default('false', true) | bool }}
+    platform_mail_host: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_HOST') }}"
+    platform_mail_port: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_PORT') }}"
+    platform_mail_tls: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_TLS') | default('starttls', true) }}"
+    platform_mail_username: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_USERNAME') }}"
+    platform_mail_password: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_PASSWORD') }}"
+    platform_mail_from: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_FROM') }}"
+    platform_mail_from_name: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_FROM_NAME') }}"
+    platform_mail_alert_to: "{{ lookup('ansible.builtin.env', 'PLATFORM_MAIL_ALERT_TO') }}"
+    environment_config_file: "{{ lookup('ansible.builtin.env', 'ENVIRONMENT_CONFIG_FILE') }}"
+    tls_source: >-
+      {{ lookup('ansible.builtin.env', 'TLS_SOURCE')
+         | default((cloudflare_enabled | bool) | ternary('cloudflare', (server_exposure_mode == 'internet') | ternary('acme', 'self-signed')), true)
+         | lower }}
+    verify_platform_after_deploy: >-
+      {{ lookup('ansible.builtin.env', 'VERIFY_PLATFORM_AFTER_DEPLOY') | default('true', true) | bool }}
     keycloak_sso_bootstrap_username: "{{ lookup('ansible.builtin.env', 'KEYCLOAK_SSO_BOOTSTRAP_USERNAME') }}"
     keycloak_sso_bootstrap_password: "{{ lookup('ansible.builtin.env', 'KEYCLOAK_SSO_BOOTSTRAP_PASSWORD') }}"
     rotate_local_admin_passwords_enabled: >-
@@ -687,6 +708,19 @@
           failed_when: false
           when: lookup('ansible.builtin.env', 'KUBELET_MAX_PODS') | length == 0
 
+        - name: Configure Kubernetes API audit logging
+          ansible.builtin.command: "{{ repository_root }}/scripts/configure-k3s-audit.sh"
+          register: k3s_audit_result
+          changed_when: "'configured' in k3s_audit_result.stdout or 'updated' in k3s_audit_result.stdout"
+
+        - name: Configure kubectl OIDC authentication through Keycloak
+          ansible.builtin.command: "{{ repository_root }}/scripts/configure-k3s-oidc.sh"
+          environment:
+            PLATFORM_DOMAIN: "{{ platform_domain }}"
+            KEYCLOAK_REALM: "{{ keycloak_realm }}"
+          register: k3s_oidc_result
+          changed_when: "'configured' in k3s_oidc_result.stdout or 'updated' in k3s_oidc_result.stdout"
+
         # KUBELET_MAX_PODS as set, else the profile's (empty: K3s's 110); an unreadable
         # profile passes nothing, so the node keeps its current cap.
         - name: Reserve node memory for the host and K3s and cap its pods (applies at the next K3s restart)
@@ -754,7 +788,7 @@
             K3S_NODE_IDENTITY_FILE: "{{ lookup('ansible.builtin.env', 'K3S_NODE_IDENTITY_FILE') }}"
           when: high_availability_mode == 'true'
 
-        - name: Ensure local TLS certificates when Cloudflare is disabled
+        - name: Ensure local TLS certificates when TLS_SOURCE is self-signed
           ansible.builtin.command:
             argv:
               - "{{ repository_root }}/scripts/configure-local-tls.sh"
@@ -764,7 +798,7 @@
             PLATFORM_DOMAIN: "{{ platform_domain }}"
           register: local_tls
           changed_when: "'Created TLS secret' in local_tls.stdout"
-          when: not cloudflare_enabled and (ingress_effective or vault_stack_effective or platform_services_enabled or odoo_enabled)
+          when: tls_source == 'self-signed' and (ingress_effective or vault_stack_effective or platform_services_enabled or odoo_enabled)
 
         - name: Configure Longhorn host prerequisites
           ansible.builtin.command: "{{ repository_root }}/scripts/configure-longhorn-host.sh"
@@ -849,6 +883,13 @@
             PLATFORM_DOMAIN: "{{ platform_domain }}"
           no_log: true
           when: ingress_effective
+
+        - name: Install cert-manager for ACME certificates
+          ansible.builtin.command:
+            argv:
+              - "{{ platform_release_script }}"
+              - cert-manager
+          when: ingress_effective and tls_source == 'acme'
 
         - name: Configure Cloudflare DNS, TLS, and edge policies
           ansible.builtin.command: "{{ repository_root }}/scripts/configure-cloudflare.sh"
@@ -954,6 +995,27 @@
           loop: "{{ host_agents_external_secret_names }}"
           changed_when: false
           when: vault_stack_effective
+
+        - name: Configure the platform mail relay
+          ansible.builtin.command:
+            argv: >-
+              {{
+                [
+                  repository_root ~ '/scripts/configure-platform-mail.py',
+                  '--host', platform_mail_host,
+                  '--tls', platform_mail_tls,
+                  '--username', platform_mail_username,
+                  '--password-stdin',
+                  '--restart-services',
+                ]
+                + ((platform_mail_port | length > 0) | ternary(['--port', platform_mail_port], []))
+                + ((platform_mail_from | length > 0) | ternary(['--from', platform_mail_from], []))
+                + ((platform_mail_from_name | length > 0) | ternary(['--from-name', platform_mail_from_name], []))
+                + ((platform_mail_alert_to | length > 0) | ternary(['--alert-to', platform_mail_alert_to], []))
+              }}
+            stdin: "{{ platform_mail_password }}\n"
+          no_log: true
+          when: vault_stack_effective and platform_mail_enabled
 
         - name: Prepare replicated platform dependencies before switching canonical services
           ansible.builtin.command: kubectl apply -f {{ k8s_dir }}/ha/platform.yaml
@@ -1152,11 +1214,38 @@
           changed_when: "'created' in argocd_applications_apply.stdout or 'configured' in argocd_applications_apply.stdout"
           when: argocd_enabled
 
-        - name: Import repositories, configure two-way sync, and deploy selected applications
+        - name: Register local application deployment environments
           ansible.builtin.command:
             argv:
-              - "{{ repository_root }}/add-repos.sh"
-              - --yes
+              - python3
+              - -c
+              - >-
+                import os, subprocess, sys;
+                from pathlib import Path;
+                root = Path(os.environ['REPO_ROOT']);
+                sys.path.insert(0, str(root / 'scripts/lib'));
+                from environment_inventory import load_inventory;
+                cfg = os.environ['ENVIRONMENT_CONFIG_FILE'];
+                inv = load_inventory(cfg, allow_partial=True);
+                kubeconfig = os.environ.get('KUBECONFIG', str(Path.home() / '.kube/config'));
+                vtok = os.environ.get('VAULT_BOOTSTRAP_TOKEN_FILE', '/var/lib/swirl-cloud/vault-bootstrap-token');
+                [subprocess.run([sys.executable, str(root / 'scripts/configure-deployment-environments.py'),
+                  '--config', cfg, '--environment', env, '--platform-kubeconfig', kubeconfig,
+                  '--vault-token-file', vtok], check=True)
+                 for env, target in inv['environments'].items() if target['mode'] == 'local']
+          environment:
+            REPO_ROOT: "{{ repository_root }}"
+            ENVIRONMENT_CONFIG_FILE: "{{ environment_config_file }}"
+            VAULT_BOOTSTRAP_TOKEN_FILE: "{{ lookup('ansible.builtin.env', 'VAULT_BOOTSTRAP_TOKEN_FILE') | default('/var/lib/swirl-cloud/vault-bootstrap-token', true) }}"
+          when: argocd_enabled and (environment_config_file | length > 0)
+
+        - name: Import repositories, configure two-way sync, and deploy selected applications
+          ansible.builtin.command:
+            argv: >-
+              {{
+                [repository_root ~ '/add-repos.sh', '--yes']
+                + ((repository_source == 'gitlab') | ternary(['--gitlab'], []))
+              }}
           environment:
             PLATFORM_DOMAIN: "{{ platform_domain }}"
             GITLAB_PUBLIC_URL: "https://gitlab.{{ platform_domain }}"
@@ -1165,6 +1254,8 @@
             GITHUB_ADMIN_TOKEN: "{{ github_admin_token }}"
             GITHUB_USERNAME: "{{ github_username }}"
             GITHUB_REPOSITORIES: "{{ github_repositories }}"
+            GITLAB_PROJECTS: "{{ gitlab_projects }}"
+            REPOSITORY_SOURCE: "{{ repository_source }}"
             DEPLOY_REPOSITORIES: "{{ deploy_repositories }}"
             INTERNAL_DNS_ZONE: "{{ internal_dns_zone }}"
             CLOUDFLARE_API_TOKEN: "{{ cloudflare_api_token }}"
@@ -1173,6 +1264,31 @@
             ONBOARDING_TIMEOUT: "{{ lookup('ansible.builtin.env', 'ONBOARDING_TIMEOUT') | default('3600', true) }}"
           no_log: true
           when: repository_sync_enabled
+
+        - name: Update Cloudflare outage watch if already deployed
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ repository_root }}/scripts/configure-outage-watch.py"
+              - --if-deployed
+          environment:
+            CLOUDFLARE_API_TOKEN: "{{ cloudflare_api_token }}"
+          no_log: true
+          failed_when: false
+          when: cloudflare_enabled and platform_mail_enabled
+
+        - name: Schedule daily refresh of the portal first-steps checklist
+          ansible.builtin.command: "{{ repository_root }}/scripts/configure-first-steps-refresh.sh"
+          failed_when: false
+          when: platform_services_enabled
+
+        - name: Verify the reconciled platform
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ repository_root }}/scripts/verify-platform.py"
+          changed_when: false
+          when: platform_services_enabled and verify_platform_after_deploy
 
         - name: Read final infrastructure pod status
           ansible.builtin.command: kubectl get pods -n {{ infra_namespace }} --no-headers
