@@ -36,6 +36,19 @@
 #   ./install.sh --admin-mfa status|require  administrator second factor (optional by default)
 #   ./install.sh --duty list|done ID     periodic duties: access reviews, drills, reviews (control calendar)
 #   ./install.sh --change-log [--since DATE]  changes to the platform and production, with approvers
+#   ./install.sh --dora-register --output DIR ...  ESA DORA Register of Information CSV tables
+#   ./install.sh --verify-isolation [--json]  multi-tenant cloud isolation canary verification
+#   ./install.sh --sovereignty-report --config FILE [--json]  strict EU / SecNumCloud-IaaS sovereignty score
+#   ./install.sh --proof-on-demand [--proof NAME] [--sign-key KEY]  sandboxed auditor proofs with signature
+#   ./install.sh --tenant [--action render|suspend|offboard] --output DIR FILE  multi-client tenant manifests
+#   ./install.sh --trust-page --output DIR [--enable]  opt-in static Trust Page built from live evidence
+#   ./install.sh --continuity-pack build|verify ...  signed Continuity & Escrow Pack builder and verifier
+#   ./install.sh --fill-questionnaire FORM [--format json|csv]  answer cyber-insurance and SIG Lite forms
+#   ./install.sh --cloud ...             Swirl Cloud CLI (VMs, DBs, K8s, networks, billing, hosts, API keys)
+#   ./install.sh --import-app --output DIR DIR  import Heroku/Scalingo/Clever/Render/Compose to swirl-app.yaml
+#   ./install.sh --compile-app --output DIR FILE  compile swirl-app.yaml into hardened Kubernetes & Argo CD
+#   ./install.sh --detect-app --output DIR DIR  zero-Dockerfile runtime detector and EOL policy gate
+#   ./install.sh --bill-quote quote|export-focus ...  offline cloud-bill-to-fixed-price quote & FOCUS 1.0 export
 set -Eeuo pipefail
 umask 077
 # K3s's kubectl reads /etc/rancher/k3s/k3s.yaml (root-only) unless KUBECONFIG is
@@ -186,6 +199,71 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/change-log.py" "$@"
+        ;;
+    --dora-register)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/generate-dora-register.py" "$@"
+        ;;
+    --verify-isolation)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/verify-cloud-isolation.py" "$@"
+        ;;
+    --sovereignty-report)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/verify-sovereignty-strict.py" "$@"
+        ;;
+    --proof-on-demand)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/run-proof-on-demand.py" "$@"
+        ;;
+    --tenant)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/reconcile-tenant.py" "$@"
+        ;;
+    --trust-page)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/generate-trust-page.py" "$@"
+        ;;
+    --continuity-pack)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/build-continuity-pack.py" "$@"
+        ;;
+    --fill-questionnaire)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/fill-questionnaire.py" "$@"
+        ;;
+    --cloud)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/swirl-cli.py" "$@"
+        ;;
+    --import-app)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/import-app.py" "$@"
+        ;;
+    --compile-app)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/compile-app-contract.py" "$@"
+        ;;
+    --detect-app)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/detect-app-source.py" "$@"
+        ;;
+    --bill-quote)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/cloud-bill-quote.py" "$@"
         ;;
     --checkpoint)
         shift
