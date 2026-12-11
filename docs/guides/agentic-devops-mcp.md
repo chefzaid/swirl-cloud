@@ -1,0 +1,68 @@
+# Agentic DevOps with Swirl Cloud MCP & Sovereign Audit Trail
+
+Swirl Cloud ships a read-only-first **Model Context Protocol (MCP)** server
+([`scripts/cloud-mcp.py`](../../scripts/cloud-mcp.py)) so AI coding agents
+(Claude Code, Cursor, Codex, Antigravity) can inspect infrastructure, quotas,
+metering, manifests, and audit events—and optionally create **non-prod
+sandbox** resources—under strict, cryptographically sealed governance.
+
+## Security Model (One Decision Point)
+
+- **Hashed scoped API keys:** Create an `agent` role key via `swirl-cli.py key create`
+  or `POST /v1/projects/{org}/{project}/keys`. Only its SHA-256 hash is stored;
+  pass the plaintext token exclusively through the `SWIRL_CLOUD_API_KEY`
+  environment variable (never on a command line).
+- **Read-only by default:** Agent keys cannot mutate any resource unless
+  `allowed_actions` explicitly includes `resource.create`.
+- **Hard `prod` & release-freeze guardrails:** `cloud_control_plane.authorize()`
+  unconditionally refuses `env=prod` mutations for `agent` tokens and enforces
+  active release freezes identically across the HTTP API, CLI, OpenTofu, and MCP.
+- **Sovereign audit trail:** Every allowed and denied MCP call is written to
+  `audit_events`, filterable via `GET /v1/projects/{org}/{project}/events?role=agent`,
+  and sealed daily into SHA-256 hash-chained `MANIFEST.json` directories via
+  [`scripts/lib/cloud_evidence.py`](../../scripts/lib/cloud_evidence.py).
+
+## Client Configuration (Claude Code / Cursor / Codex)
+
+Add Swirl Cloud to your MCP client configuration (`.mcp.json` or IDE MCP
+settings):
+
+```json
+{
+  "mcpServers": {
+    "swirl-cloud": {
+      "command": "python3",
+      "args": [
+        "/path/to/swirl-cloud/scripts/cloud-mcp.py",
+        "--db",
+        "/var/lib/swirl-cloud/control-plane.sqlite3"
+      ],
+      "env": {
+        "SWIRL_CLOUD_API_KEY": "${SWIRL_CLOUD_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+## Available MCP Tools
+
+| Tool | Scope | Purpose |
+| --- | --- | --- |
+| `swirl_list_sizes` | Read-only | Inspect canonical fixed-price EUR sizes (`config/cloud-sizes.yaml`) |
+| `swirl_list_resources` | Read-only | List VMs, DBs, VPCs, Kamaji clusters, buckets, Valkey, ClickHouse |
+| `swirl_get_quota` | Read-only | Inspect project resource limits, current usage, and EUR ceiling |
+| `swirl_get_metering` | Read-only | Read exact relational resource-hour usage and accrued EUR |
+| `swirl_list_events` | Read-only | Read append-only project audit log (including prior agent calls) |
+| `swirl_render_manifests` | Read-only | Inspect Cozystack/Kubernetes manifests for a resource in scope |
+| `swirl_list_hosts` | Read-only | Check enrolled hypervisor hosts and available capacity |
+| `swirl_create_sandbox_resource` | Scoped write (non-prod only) | Provision a `sandbox`/`int` preview resource; `prod` is always refused |
+
+## Quick Local Trial
+
+```bash
+python3 scripts/swirl-dev.py --state-dir /tmp/swirl-dev-sandbox
+export SWIRL_CLOUD_API_KEY="$(cat /tmp/swirl-dev-sandbox/keys/mcp-readonly.key)"
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' \
+  | python3 scripts/cloud-mcp.py --db /tmp/swirl-dev-sandbox/control-plane.sqlite3
+```

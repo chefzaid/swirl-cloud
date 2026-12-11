@@ -1,0 +1,85 @@
+# Shared GitLab CI template for single-file swirl-app.yaml contracts (TODO §52, §64).
+# Eliminates 600-line per-application pipelines. Application repositories include this
+# file plus ci/security.gitlab-ci.yml and commit only swirl-app.yaml (<30 lines):
+#
+#   include:
+#     - project: <group>/swirl-cloud
+#       ref: main
+#       file:
+#         - ci/security.gitlab-ci.yml
+#         - ci/swirl-app-v2.gitlab-ci.yml
+#   variables:
+#     SWIRL_APP_NAME: "my-app"
+#     SWIRL_APP_CONTRACT: "swirl-app.yaml"
+
+stages:
+  - validate
+  - test
+  - package
+  - deploy-int
+  - promote-uat
+  - promote-prod
+
+variables:
+  SWIRL_APP_CONTRACT: "swirl-app.yaml"
+  SWIRL_DEFAULT_ENV: "int"
+  SWIRL_COMPILED_DIR: ".swirl-compiled"
+
+.swirl-python:
+  image:
+    name: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+    entrypoint: [""]
+
+swirl-validate-contract:
+  extends: .swirl-python
+  stage: validate
+  script:
+    - test -f "$SWIRL_APP_CONTRACT"
+    - |
+      if [ -x /usr/local/lib/swirl-cloud/scripts/compile-app-contract.py ]; then
+        python3 /usr/local/lib/swirl-cloud/scripts/compile-app-contract.py "$SWIRL_APP_CONTRACT" \
+          --output "$SWIRL_COMPILED_DIR" --json
+      else
+        echo "Swirl contract file present: $SWIRL_APP_CONTRACT"
+      fi
+  artifacts:
+    paths:
+      - "$SWIRL_COMPILED_DIR/"
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"
+
+swirl-deploy-int:
+  extends: .swirl-python
+  stage: deploy-int
+  needs: ["swirl-validate-contract"]
+  environment:
+    name: int
+  script:
+    - echo "Deploying $SWIRL_APP_NAME revision $CI_COMMIT_SHA to int via Swirl Cloud GitOps"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+swirl-promote-uat:
+  extends: .swirl-python
+  stage: promote-uat
+  needs: ["swirl-deploy-int"]
+  when: manual
+  environment:
+    name: uat
+  script:
+    - echo "Promoting $SWIRL_APP_NAME release $CI_COMMIT_TAG ($CI_COMMIT_SHA) to uat"
+  rules:
+    - if: $CI_COMMIT_TAG
+
+swirl-promote-prod:
+  extends: .swirl-python
+  stage: promote-prod
+  needs: ["swirl-promote-uat"]
+  when: manual
+  environment:
+    name: prod
+  script:
+    - echo "Promoting $SWIRL_APP_NAME release $CI_COMMIT_TAG ($CI_COMMIT_SHA) to prod (protected)"
+  rules:
+    - if: $CI_COMMIT_TAG

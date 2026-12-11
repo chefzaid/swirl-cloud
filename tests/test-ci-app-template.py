@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Tests for ci/swirl-app-v2.gitlab-ci.yml shared CI template and pinned images (TODO §52, §64)."""
+
+from pathlib import Path
+import re
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "ci/swirl-app-v2.gitlab-ci.yml"
+DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+class SharedAppCiTemplateTests(unittest.TestCase):
+    def test_template_uses_digest_pinned_licensed_images_and_protected_promotion(self):
+        data = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+        self.assertIn("stages", data)
+        self.assertEqual(
+            data["stages"],
+            ["validate", "test", "package", "deploy-int", "promote-uat", "promote-prod"],
+        )
+
+        # Every image declared in the shared CI template must be pinned by @sha256 digest
+        # and registered in config/third-party-licences.yaml.
+        licences = yaml.safe_load((ROOT / "config/third-party-licences.yaml").read_text(encoding="utf-8"))
+        known_repos = {c["name"] for c in licences.get("components") or licences.get("images") or []}
+        for job_name, job in data.items():
+            if not isinstance(job, dict) or "image" not in job:
+                continue
+            img = job["image"]["name"] if isinstance(job["image"], dict) else str(job["image"])
+            self.assertRegex(img, DIGEST_RE, f"{job_name} image {img!r} is not pinned by @sha256")
+            repo = img.split(":", 1)[0]
+            self.assertIn(repo, known_repos, f"{job_name} image {repo!r} missing from third-party-licences.yaml")
+
+        # int deploys automatically on default branch; uat & prod require tags and manual confirmation.
+        self.assertNotEqual(data["swirl-deploy-int"].get("when"), "manual")
+        self.assertEqual(data["swirl-promote-uat"]["when"], "manual")
+        self.assertEqual(data["swirl-promote-prod"]["when"], "manual")
+        self.assertEqual(data["swirl-promote-prod"]["rules"], [{"if": "$CI_COMMIT_TAG"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -511,9 +511,11 @@ def compile_shared_ci_snippet(cfg):
     return (
         "# Generated from single-file swirl-app contract (TODO §64)\n"
         "include:\n"
-        "  - project: platform/ci-templates\n"
+        "  - project: platform/swirl-cloud\n"
         "    ref: main\n"
-        "    file: /templates/swirl-app-v2.gitlab-ci.yml\n"
+        "    file:\n"
+        "      - ci/security.gitlab-ci.yml\n"
+        "      - ci/swirl-app-v2.gitlab-ci.yml\n"
         "variables:\n"
         f"  SWIRL_APP_NAME: \"{cfg['name']}\"\n"
         f"  SWIRL_DEFAULT_ENV: \"{cfg['environments'][0]}\"\n"
