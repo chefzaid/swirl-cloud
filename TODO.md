@@ -1506,7 +1506,7 @@ Interfaces:
 
 Servers underneath:
 
-- [ ] Hypervisor hosts ordered from providers: the provider modules of §33 order dedicated servers (OVHcloud first), install the host image, enroll the servers as capacity (above) and return them once empty. Everything runs from the control plane, with the owner's approval for each order and a spending ceiling. Capacity planning proposes an order when a region's free capacity falls below a threshold. Feeds the capacity orders of §55.
+- [ ] Hypervisor hosts ordered from providers: the provider modules of §33 order dedicated servers (OVHcloud first), install the host image, enroll the servers as capacity (above) and return them once empty. Everything runs from the control plane, with the owner's approval for each order and a spending ceiling. Capacity planning proposes an order when a region's free capacity falls below a threshold. Feeds the capacity orders of §55. *(In progress: regional headroom evaluator, spending-ceiling guard, dual-approval `capacity_orders` lifecycle, automatic host enrollment, and empty-host return gate implemented in `scripts/lib/cloud_capacity_orders.py` and verified by `tests/test-cloud-capacity-orders.py`; remaining: live OVHcloud/Hetzner API order adapter.)*
 - [ ] Regions and zones: each server belongs to a region (a provider site) and a zone, and resources are created in a chosen region. Private networks stay inside one region until links between regions are designed.
 
 Operations:

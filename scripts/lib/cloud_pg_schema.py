@@ -24,6 +24,7 @@ if str(LIB_DIR) not in sys.path:
 
 import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
+import cloud_capacity_orders  # noqa: E402
 import cloud_console_session  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
@@ -48,6 +49,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_hyok", cloud_hyok.HYOK_SCHEMA_SQL),
     ("ai_training_queue", ai_training_queue.TRAINING_SCHEMA_SQL),
     ("cloud_console_session", cloud_console_session.CONSOLE_SESSION_SCHEMA_SQL),
+    ("cloud_capacity_orders", cloud_capacity_orders.CAPACITY_ORDER_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -76,6 +78,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "hyok_bindings",
     "ai_training_jobs",
     "console_sessions",
+    "capacity_orders",
 )
 
 TIMESTAMP_COL_RE = re.compile(
