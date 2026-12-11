@@ -1,0 +1,100 @@
+# Data-driven Sector Starting Points (TODO §61).
+# Partners (§59) can supply their own profile YAML following this schemaVersion.
+# Each profile assembles existing platform modules, mapped compliance controls
+# (k8s/files/compliance-controls.yaml), add-ons (config/addon-catalogue.yaml),
+# retention rules, and operational duties without custom code.
+schemaVersion: 1
+
+profiles:
+  - id: accounting-law-firm
+    displayName: Accounting & Law Firm (Professional Secrecy & E-Invoicing)
+    sovereigntyMode: strict
+    odooProfile: accounting-practice
+    modules: [keycloak, vault, odoo, nextcloud, portal, compliance-evidence]
+    complianceFrameworks: [iso27001, gdpr]
+    extraCertifications: []
+    addons: [postgres, bucket, grist]
+    retention:
+      auditLogDays: 1825
+      accountingDocumentDays: 3650
+      backupRetentionDays: 90
+    duties:
+      - restore-drill
+      - access-review
+      - supplier-review
+      - recovery-kit
+    sampleApps: [client-document-portal, facturx-invoice-inbox]
+
+  - id: software-agency-msp
+    displayName: Software Company & Multi-Client Hosting Agency
+    sovereigntyMode: strict
+    odooProfile: agency-services
+    modules: [keycloak, vault, gitlab, argocd, monitoring, portal, cloud-control-plane, compliance-evidence]
+    complianceFrameworks: [iso27001, nis2, gdpr, cis]
+    extraCertifications: []
+    addons: [postgres, valkey, bucket, clickhouse]
+    retention:
+      auditLogDays: 365
+      backupRetentionDays: 30
+    duties:
+      - restore-drill
+      - access-review
+      - isolation-canary
+      - vulnerability-triage
+    sampleApps: [multi-tenant-client-portal, staging-preview-stack]
+
+  - id: health-hds
+    displayName: Health Practice & Health Software Vendor (HDS-Ready)
+    sovereigntyMode: strict
+    odooProfile: healthcare-admin
+    modules: [keycloak, vault, monitoring, portal, compliance-evidence, encrypted-backups]
+    complianceFrameworks: [iso27001, gdpr, cis]
+    extraCertifications: [hds]
+    addons: [postgres, valkey, bucket]
+    retention:
+      auditLogDays: 1825
+      healthRecordArchiveDays: 7300
+      backupRetentionDays: 180
+    duties:
+      - restore-drill
+      - access-review
+      - supplier-review
+      - recovery-kit
+      - pentest-annual
+    sampleApps: [patient-intake-api, hds-audit-viewer]
+
+  - id: financial-dora-supplier
+    displayName: Financial Entity ICT Supplier (DORA & NIS2)
+    sovereigntyMode: strict
+    odooProfile: regulated-enterprise
+    modules: [keycloak, vault, gitlab, argocd, monitoring, portal, compliance-evidence, dora-register]
+    complianceFrameworks: [dora, nis2, iso27001, gdpr, cis]
+    extraCertifications: [soc2]
+    addons: [postgres, kafka, bucket]
+    retention:
+      auditLogDays: 1825
+      backupRetentionDays: 90
+    duties:
+      - restore-drill
+      - exit-drill
+      - access-review
+      - supplier-review
+      - dora-register-export
+    sampleApps: [payment-ledger-service, regulatory-reporting-worker]
+
+  - id: small-manufacturer-edge
+    displayName: Small Manufacturer & Edge Sites (ERP/MRP)
+    sovereigntyMode: standard
+    odooProfile: manufacturing-mrp
+    modules: [keycloak, vault, odoo, monitoring, portal, compliance-evidence]
+    complianceFrameworks: [nis2, iso27001, gdpr]
+    extraCertifications: []
+    addons: [postgres, bucket, grist]
+    retention:
+      auditLogDays: 730
+      backupRetentionDays: 60
+    duties:
+      - restore-drill
+      - access-review
+      - edge-site-sync-check
+    sampleApps: [shopfloor-telemetry-collector, quality-control-tables]

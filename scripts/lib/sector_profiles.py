@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Data-driven Sector Starting Points loader and cross-validator (TODO §61)."""
+
+import json
+from pathlib import Path
+import re
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+import addon_contract
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SECTOR_PROFILES_PATH = ROOT / "config/sector-profiles.yaml"
+DEFAULT_CONTROLS_PATH = ROOT / "k8s/files/compliance-controls.yaml"
+PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{2,40}$")
+ALLOWED_EXTRA_CERTS = {"hds", "soc2", "secnumcloud-partner"}
+
+REQUIRED_PROFILE_FIELDS = (
+    "id", "displayName", "sovereigntyMode", "odooProfile", "modules",
+    "complianceFrameworks", "addons", "retention", "duties", "sampleApps",
+)
+
+
+class SectorProfileError(ValueError):
+    """Raised when a sector profile violates schema or references unknown platform items."""
+
+
+def _load_file(path):
+    p = Path(path)
+    raw = p.read_text(encoding="utf-8")
+    if p.suffix.lower() == ".json" or yaml is None:
+        return json.loads(raw)
+    return yaml.safe_load(raw)
+
+
+def _load_control_catalog(controls_path=DEFAULT_CONTROLS_PATH):
+    data = _load_file(controls_path)
+    return data.get("frameworks") or {}, data.get("controls") or []
+
+
+def validate_profile(profile, *, known_frameworks=None, known_addons=None):
+    if not isinstance(profile, dict):
+        raise SectorProfileError("Sector profile must be a mapping")
+    pid = str(profile.get("id") or "")
+    if not PROFILE_ID_RE.match(pid):
+        raise SectorProfileError(f"Invalid sector profile id {pid!r}")
+    for key in REQUIRED_PROFILE_FIELDS:
+        if key not in profile or not profile[key]:
+            raise SectorProfileError(f"Sector profile {pid!r} missing required non-empty field {key!r}")
+
+    if profile["sovereigntyMode"] not in ("strict", "standard"):
+        raise SectorProfileError(f"Sector profile {pid!r} invalid sovereigntyMode {profile['sovereigntyMode']!r}")
+
+    if known_frameworks is not None:
+        for fw in profile["complianceFrameworks"]:
+            if fw not in known_frameworks:
+                raise SectorProfileError(
+                    f"Sector profile {pid!r} references unknown compliance framework {fw!r}"
+                )
+
+    for cert in profile.get("extraCertifications") or []:
+        if cert not in ALLOWED_EXTRA_CERTS:
+            raise SectorProfileError(f"Sector profile {pid!r} unknown extraCertification {cert!r}")
+
+    if known_addons is not None:
+        for addon in profile["addons"]:
+            if addon not in known_addons:
+                raise SectorProfileError(
+                    f"Sector profile {pid!r} references unknown add-on {addon!r} (not in config/addon-catalogue.yaml)"
+                )
+
+    retention = profile["retention"]
+    if not isinstance(retention, dict) or int(retention.get("auditLogDays", 0)) < 90:
+        raise SectorProfileError(f"Sector profile {pid!r} retention.auditLogDays must be >= 90")
+    for rkey, rval in retention.items():
+        if int(rval) <= 0:
+            raise SectorProfileError(f"Sector profile {pid!r} retention.{rkey} must be positive")
+    return profile
+
+
+def load_and_validate_profiles(path=DEFAULT_SECTOR_PROFILES_PATH, *,
+                               controls_path=DEFAULT_CONTROLS_PATH,
+                               addon_catalog_path=addon_contract.DEFAULT_ADDON_CATALOG_PATH):
+    data = _load_file(path)
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise SectorProfileError(f"Invalid sector profiles schema in {path}")
+    raw_profiles = data.get("profiles")
+    if not isinstance(raw_profiles, list) or not raw_profiles:
+        raise SectorProfileError("Sector profiles file must declare a non-empty 'profiles' list")
+
+    frameworks, _ = _load_control_catalog(controls_path)
+    addons = {a["name"] for a in addon_contract.load_and_validate_addons(addon_catalog_path)}
+
+    out = {}
+    for entry in raw_profiles:
+        p = validate_profile(entry, known_frameworks=set(frameworks.keys()), known_addons=addons)
+        if p["id"] in out:
+            raise SectorProfileError(f"Duplicate sector profile id {p['id']!r}")
+        out[p["id"]] = p
+    return out
+
+
+def resolve_sector_setup(profile_id, *, path=DEFAULT_SECTOR_PROFILES_PATH,
+                         controls_path=DEFAULT_CONTROLS_PATH,
+                         addon_catalog_path=addon_contract.DEFAULT_ADDON_CATALOG_PATH):
+    """Resolve a sector profile into its mapped compliance controls, duties, and installer env overrides."""
+    profiles = load_and_validate_profiles(
+        path, controls_path=controls_path, addon_catalog_path=addon_catalog_path
+    )
+    if profile_id not in profiles:
+        raise SectorProfileError(f"Unknown sector profile {profile_id!r}; available: {sorted(profiles)}")
+    prof = profiles[profile_id]
+    _, controls = _load_control_catalog(controls_path)
+    target_fws = set(prof["complianceFrameworks"])
+    mapped_controls = [
+        c["id"]
+        for c in controls
+        if target_fws.intersection((c.get("frameworks") or {}).keys())
+    ]
+
+    return {
+        "profile": prof,
+        "mappedControlCount": len(mapped_controls),
+        "mappedControls": mapped_controls,
+        "installerEnv": {
+            "SWIRL_SECTOR_PROFILE": prof["id"],
+            "SOVEREIGNTY_MODE": prof["sovereigntyMode"],
+            "ODOO_BUSINESS_PROFILE": prof["odooProfile"],
+            "AUDIT_RETENTION_DAYS": str(prof["retention"]["auditLogDays"]),
+        },
+    }
