@@ -37,9 +37,9 @@ PREFIXES = {
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
-READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list"}
-WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update"}
-ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire"}
+READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list"}
+WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request"}
+ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve"}
 
 DEFAULT_QUOTA = {
     "vcpu": 16,
@@ -198,6 +198,21 @@ CREATE TABLE IF NOT EXISTS api_keys (
     expires_at TEXT NOT NULL,
     last_used_at TEXT,
     revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS peerings (
+    id TEXT PRIMARY KEY,
+    source_network_id TEXT NOT NULL,
+    target_network_id TEXT NOT NULL,
+    source_org_id TEXT NOT NULL,
+    source_project_id TEXT NOT NULL,
+    target_org_id TEXT NOT NULL,
+    target_project_id TEXT NOT NULL,
+    endpoint_resource_id TEXT,
+    endpoint_port INTEGER,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    approved_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -656,6 +671,197 @@ class CloudControlPlane:
             self.conn.execute("ROLLBACK")
             raise
 
+    def set_resource_state(self, resource_id, desired_state, *, actor="system", role="developer",
+                           tag_scope=None, allowed_actions=None, now=None):
+        """Start or stop a resource (e.g., KubeVirt VM runStrategy Always <-> Halted)."""
+        if desired_state not in ("running", "stopped"):
+            raise ControlPlaneError(f"Unsupported target state {desired_state!r}")
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL", (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Resource {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"],
+                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        ts = iso(now)
+        op = "stop" if desired_state == "stopped" else "start"
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE resources SET desired_state=?, actual_state=?, updated_at=? WHERE id=?",
+                (desired_state, "stopping" if desired_state == "stopped" else "starting", ts, resource_id),
+            )
+            job_id = new_id("job")
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, ?, 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, op, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
+            self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"],
+                               resource_id, before, after, "allowed", f"state -> {desired_state}", now)
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued"}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def resize_resource(self, resource_id, new_size, *, actor="system", role="developer",
+                        tag_scope=None, allowed_actions=None, now=None):
+        """Resize a resource atomically: checks non-shrinking disk, quota/ceiling delta, host capacity and splits metering."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL", (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Resource {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"],
+                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        old_entry = self._size_entry(before["kind"], before["size"])
+        new_entry = self._size_entry(before["kind"], new_size)
+        old_fp = self._footprint(before["kind"], old_entry)
+        new_fp = self._footprint(before["kind"], new_entry)
+        if new_fp["volume_gib"] < old_fp["volume_gib"]:
+            raise ControlPlaneError(
+                f"Volumes never shrink: {before['size']} ({old_fp['volume_gib']} GiB) -> "
+                f"{new_size} ({new_fp['volume_gib']} GiB)"
+            )
+        new_price = float(new_entry["monthlyEur"])
+        ts = iso(now)
+
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            quota = self.get_quota(before["org_id"], before["project_id"])
+            for key in ("vcpu", "memory_mib", "volume_gib", "bucket_gib"):
+                delta = new_fp[key] - old_fp[key]
+                if quota["used"][key] + delta > quota["limits"][key]:
+                    raise QuotaExceededError(
+                        f"Resize exceeds quota for {key}: used={quota['used'][key]} + delta={delta} > limit={quota['limits'][key]}"
+                    )
+            price_delta = round(new_price - float(before["monthly_eur"]), 2)
+            if quota["used"]["monthly_eur"] + price_delta > quota["limits"]["monthly_ceiling_eur"]:
+                raise QuotaExceededError(
+                    f"Resize exceeds monthly ceiling: {quota['used']['monthly_eur'] + price_delta:.2f} > "
+                    f"{quota['limits']['monthly_ceiling_eur']:.2f} EUR"
+                )
+
+            host_id = before["host_id"]
+            if host_id:
+                usage = self._host_usage_map()
+                old_demand = cloud_placement.effective_demand(before["kind"], old_entry, before["spec"])
+                new_demand = cloud_placement.effective_demand(before["kind"], new_entry, before["spec"])
+                if host_id in usage:
+                    usage[host_id]["vcpu"] = max(0.0, round(usage[host_id]["vcpu"] - old_demand["vcpu"], 4))
+                    usage[host_id]["memory_mib"] = max(0, usage[host_id]["memory_mib"] - old_demand["memory_mib"])
+                    usage[host_id]["disk_gib"] = max(0, usage[host_id]["disk_gib"] - old_demand["disk_gib"])
+                region_hosts = [dict(h) for h in self.conn.execute(
+                    "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (before["region"],)
+                ).fetchall()]
+                chosen = cloud_placement.select_host(
+                    region_hosts, usage, region=before["region"],
+                    arch=before["spec"].get("arch", "x86_64"), demand=new_demand,
+                )
+                host_id = chosen["id"]
+
+            self.conn.execute(
+                "UPDATE resources SET size=?, monthly_eur=?, host_id=?, actual_state='resizing', updated_at=? WHERE id=?",
+                (new_entry["name"], new_price, host_id, ts, resource_id),
+            )
+            self.conn.execute(
+                "UPDATE metering_intervals SET ended_at=? WHERE resource_id=? AND ended_at IS NULL",
+                (ts, resource_id),
+            )
+            self.conn.execute(
+                """INSERT INTO metering_intervals
+                   (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
+                (new_id("mtr"), resource_id, before["org_id"], before["project_id"],
+                 before["kind"], new_entry["name"], new_price, ts),
+            )
+            job_id = new_id("job")
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, 'resize', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
+            self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"],
+                               resource_id, before, after, "allowed", f"resize {before['size']} -> {new_entry['name']}", now)
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued"}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def request_peering(self, source_network_id, target_network_id, *, endpoint_resource_id=None,
+                        endpoint_port=None, actor="system", role="developer", now=None):
+        """Request VPC peering or a private service endpoint between two project networks (dual-owner approval)."""
+        src = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='network' AND deleted_at IS NULL",
+                                (source_network_id,)).fetchone()
+        dst = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='network' AND deleted_at IS NULL",
+                                (target_network_id,)).fetchone()
+        if src is None or dst is None:
+            raise NotFoundError("Both source and target networks must exist")
+        self._enforce(actor, role, "peering.request", src["org_id"], src["project_id"], now=now)
+        if endpoint_resource_id:
+            ep = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL",
+                                   (endpoint_resource_id,)).fetchone()
+            if ep is None or ep["org_id"] != dst["org_id"] or ep["project_id"] != dst["project_id"]:
+                raise ControlPlaneError("Private endpoint resource must belong to the target network's project")
+        ts = iso(now)
+        peer_id = new_id("peer")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO peerings
+                   (id, source_network_id, target_network_id, source_org_id, source_project_id,
+                    target_org_id, target_project_id, endpoint_resource_id, endpoint_port,
+                    status, created_at, approved_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)""",
+                (peer_id, source_network_id, target_network_id, src["org_id"], src["project_id"],
+                 dst["org_id"], dst["project_id"], endpoint_resource_id,
+                 int(endpoint_port) if endpoint_port is not None else None, ts),
+            )
+            peering = dict(self.conn.execute("SELECT * FROM peerings WHERE id=?", (peer_id,)).fetchone())
+            self._record_audit(actor, role, "peering.request", src["org_id"], src["project_id"], peer_id,
+                               None, peering, "allowed", "peering requested", now)
+            self.conn.execute("COMMIT")
+            return peering
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def approve_peering(self, peering_id, *, actor="system", role="owner",
+                        approver_org_id=None, approver_project_id=None, now=None):
+        """Approve a pending peering as the target project's owner/admin and render its NetworkPolicy."""
+        row = self.conn.execute("SELECT * FROM peerings WHERE id=?", (peering_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Peering {peering_id!r} not found")
+        if approver_org_id and (approver_org_id != row["target_org_id"] or approver_project_id != row["target_project_id"]):
+            raise AuthorizationError("Only the target project's owner or admin may approve a peering")
+        self._enforce(actor, role, "peering.approve", row["target_org_id"], row["target_project_id"],
+                      resource_id=peering_id, now=now)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("UPDATE peerings SET status='active', approved_at=? WHERE id=?", (ts, peering_id))
+            peering = dict(self.conn.execute("SELECT * FROM peerings WHERE id=?", (peering_id,)).fetchone())
+            src_net = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (peering["source_network_id"],)).fetchone())
+            dst_net = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (peering["target_network_id"],)).fetchone())
+            policy = cozystack_driver.render_peering_policy(peering, src_net, dst_net)
+            self._record_audit(actor, role, "peering.approve", row["target_org_id"], row["target_project_id"],
+                               peering_id, dict(row), peering, "allowed", "peering approved", now)
+            self.conn.execute("COMMIT")
+            return {"peering": peering, "policy": policy}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
     def delete_resource(self, resource_id, *, retention_days=7, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, now=None):
         row = self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
@@ -1024,9 +1230,15 @@ class CloudControlPlane:
             )
 
         ts = iso(now)
-        final_state = "deleted" if job["operation"] == "delete" else "running"
+        if job["operation"] == "delete":
+            final_state = "deleted"
+        elif job["operation"] == "stop":
+            final_state = "stopped"
+        else:
+            final_state = "running"
         conditions = list(resource["conditions"])
-        conditions.append({"type": "Ready" if final_state == "running" else "Deleted", "status": "True", "timestamp": ts})
+        cond_type = "Deleted" if final_state == "deleted" else ("Stopped" if final_state == "stopped" else "Ready")
+        conditions.append({"type": cond_type, "status": "True", "timestamp": ts})
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(

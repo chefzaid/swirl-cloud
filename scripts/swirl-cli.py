@@ -89,6 +89,15 @@ def build_parser():
             c.add_argument("--backup-s3")
         d = rsub.add_parser("delete")
         d.add_argument("resource_id")
+        if kind == "vm":
+            st = rsub.add_parser("stop")
+            st.add_argument("resource_id")
+            sr = rsub.add_parser("start")
+            sr.add_argument("resource_id")
+        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner"):
+            rz = rsub.add_parser("resize")
+            rz.add_argument("resource_id")
+            rz.add_argument("--size", required=True)
 
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
@@ -224,6 +233,15 @@ def main(argv=None):
             return 0
         if args.action == "delete":
             after, job = plane.delete_resource(args.resource_id, actor=args.actor, role=args.role)
+            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
+            return 0
+        if args.action in ("stop", "start"):
+            target = "stopped" if args.action == "stop" else "running"
+            after, job = plane.set_resource_state(args.resource_id, target, actor=args.actor, role=args.role)
+            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
+            return 0
+        if args.action == "resize":
+            after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
             print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
             return 0
         spec = json.loads(args.spec_json)

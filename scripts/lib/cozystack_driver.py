@@ -315,6 +315,36 @@ def render_manifests(resource, size_entry):
     raise ValueError(f"Unsupported cloud resource kind {kind!r}")
 
 
+def render_peering_policy(peering, source_net, target_net):
+    """Render narrow cross-namespace NetworkPolicy for an approved VPC peering or private endpoint."""
+    src_ns = tenant_namespace(source_net["org_id"], source_net["project_id"])
+    dst_ns = tenant_namespace(target_net["org_id"], target_net["project_id"])
+    name = _k8s_name(peering["id"])
+    labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl-cloud.io/peering-id": peering["id"],
+    }
+    pod_selector = (
+        {"matchLabels": {"swirl-cloud.io/resource-id": peering["endpoint_resource_id"]}}
+        if peering.get("endpoint_resource_id") else {}
+    )
+    ingress_rule = {
+        "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": src_ns}}}],
+    }
+    if peering.get("endpoint_port"):
+        ingress_rule["ports"] = [{"protocol": "TCP", "port": int(peering["endpoint_port"])}]
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": name, "namespace": dst_ns, "labels": labels},
+        "spec": {
+            "podSelector": pod_selector,
+            "policyTypes": ["Ingress"],
+            "ingress": [ingress_rule],
+        },
+    }
+
+
 class InMemoryCozystackDriver:
     """In-memory Cozystack/Kubernetes driver for offline reconciliation and crash tests."""
 
