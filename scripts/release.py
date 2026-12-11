@@ -43,6 +43,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SIGNATURE_NAMESPACE = "swirl-cloud-release"
 IMAGE = re.compile(r"""image:\s*["']?([a-z0-9.-]+(?a::\d+)?/[^\s"'@]+@sha256:[a-f0-9]{64})""")
+IMAGE_NAME = re.compile(r"""image:\s*\n\s+name:\s*["']?([a-z0-9.-]+(?a::\d+)?/[^\s"'@]+@sha256:[a-f0-9]{64})""")
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z")
 LICENCES = "config/third-party-licences.yaml"
 PLATFORM_ENV = "config/platform.env"
@@ -92,7 +93,7 @@ def values_images(data, path, source, found):
         digest = str(data.get("digest", ""))
         if "@sha256:" in tag:
             tag, digest = tag.split("@", 1)
-        if digest.startswith("sha256:") and ("repository" in data or tag):
+        if digest.startswith("sha256:") and ("repository" in data or tag or (path and path[-1] == "image")):
             repository = str(data.get("repository", ""))
             registry = str(data.get("registry", ""))
             chart = Path(source).stem.removesuffix("-values")
@@ -106,10 +107,11 @@ def values_images(data, path, source, found):
 
 
 def file_images(path, text, images):
-    """Images of one file, on image lines or as Helm values fields."""
-    for reference in IMAGE.findall(text):
-        name, tag, digest = split_image(reference)
-        images.setdefault((name, digest), {"name": name, "version": tag, "digest": digest, "source": path})
+    """Images of one file, on image lines, multiline CI image.name blocks, or Helm values fields."""
+    for pattern in (IMAGE, IMAGE_NAME):
+        for reference in pattern.findall(text):
+            name, tag, digest = split_image(reference)
+            images.setdefault((name, digest), {"name": name, "version": tag, "digest": digest, "source": path})
     if path.endswith((".yaml", ".yml")) and (path.startswith("config/") or path == "k8s/values.yaml"):
         try:
             for document in yaml.safe_load_all(text):

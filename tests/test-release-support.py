@@ -44,6 +44,20 @@ class Periods(unittest.TestCase):
         self.assertEqual("supported until 2027-06-10", release.support_text({"end_of_support": "2027-06-10"}))
         self.assertEqual("supported until 3 months after the next release", release.support_text({"end_of_support": None}))
 
+    def test_inventory_extracts_cert_manager_digests_and_multiline_ci_images(self):
+        inv = release.inventory()
+        names = {item["name"] for item in inv["images"]}
+        for expected in (
+            "cert-manager chart image (chart default image)",
+            "cert-manager chart webhook.image (chart default image)",
+            "cert-manager chart cainjector.image (chart default image)",
+            "cert-manager chart acmesolver.image (chart default image)",
+            "cert-manager chart startupapicheck.image (chart default image)",
+        ):
+            self.assertIn(expected, names)
+        sources = {(item["name"], item["source"]) for item in inv["images"]}
+        self.assertIn(("docker.io/library/node", ".gitlab-ci.yml"), sources)
+
 
 class Bundle(unittest.TestCase):
     def setUp(self):

@@ -47,6 +47,7 @@ while (( $# > 0 )); do
 done
 [[ $EUID -ne 0 ]] || error "Run as the installing user; sudo is used for the root-only files."
 command -v openssl >/dev/null || error "openssl is required."
+command -v python3 >/dev/null || error "python3 is required."
 [[ -t 0 ]] || error "The passphrase is read from the terminal."
 
 workdir="$(mktemp -d)"
@@ -71,9 +72,37 @@ fingerprints() {
     done | jq -Rn '[inputs | split(" ") | {(.[1]): .[0]}] | add // {}'
 }
 
+# Encrypt-then-MAC authentication (PBKDF2-HMAC-SHA256 + HMAC-SHA256 over the ciphertext).
+# Reads the passphrase strictly from stdin so it never appears in process arguments.
+compute_mac() {
+    local ciphertext="$1"
+    printf '%s' "$passphrase" | python3 -c '
+import hashlib, hmac, sys
+from pathlib import Path
+pw = sys.stdin.buffer.read()
+data = Path(sys.argv[1]).read_bytes()
+salt = data[:16]
+key = hashlib.pbkdf2_hmac("sha256", pw, b"swirl-cloud-recovery-kit-mac-v1:" + salt, int(sys.argv[2]))
+print(hmac.new(key, data, hashlib.sha256).hexdigest())
+' "$ciphertext" "$ITERATIONS"
+}
+
+verify_mac() {
+    local ciphertext="$1" mac_file="$2" expected actual
+    expected="$(tr -d '[:space:]' < "$mac_file")"
+    actual="$(compute_mac "$ciphertext")"
+    python3 -c 'import hmac, sys; sys.exit(0 if hmac.compare_digest(sys.argv[1], sys.argv[2]) else 1)' \
+        "$expected" "$actual"
+}
+
 if [[ "$mode" == verify ]]; then
     [[ -r "$output" ]] || error "Cannot read $output"
     read_passphrase "Recovery kit passphrase"
+    if [[ -r "${output}.mac" ]]; then
+        verify_mac "$output" "${output}.mac" || error "Wrong passphrase or tampered kit (HMAC verification failed)."
+    else
+        info "No companion ${output}.mac file found; verifying legacy unauthenticated kit."
+    fi
     # A wrong passphrase can pass the padding check, so also require a readable tar.
     if ! printf '%s' "$passphrase" | openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITERATIONS" -pass stdin \
             -in "$output" -out "$workdir/kit.tar" 2>/dev/null || ! tar -tf "$workdir/kit.tar" >/dev/null 2>&1; then
@@ -123,16 +152,19 @@ read_passphrase "Confirm the passphrase"
 printf '%s' "$passphrase" | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITERATIONS" -salt -pass stdin \
     -in "$workdir/kit.tar" -out "$output"
 chmod 600 "$output"
-# Prove the kit decrypts before anyone relies on it.
+compute_mac "$output" > "${output}.mac"
+chmod 600 "${output}.mac"
+# Prove the kit authenticates and decrypts before anyone relies on it.
+verify_mac "$output" "${output}.mac" || { rm -f -- "$output" "${output}.mac"; error "The written kit failed MAC verification; nothing was exported."; }
 printf '%s' "$passphrase" | openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITERATIONS" -pass stdin -in "$output" |
-    cmp -s - "$workdir/kit.tar" || { rm -f -- "$output"; error "The written kit did not decrypt; nothing was exported."; }
+    cmp -s - "$workdir/kit.tar" || { rm -f -- "$output" "${output}.mac"; error "The written kit did not decrypt; nothing was exported."; }
 
 jq -n --arg exported "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson separate "$separate" \
     --argjson files "$(cat "$workdir/kit/fingerprints.json")" \
     '{exported: $exported, separateArchives: $separate, fingerprints: $files}' > "$workdir/manifest.json"
 sudo install -o root -g root -m 0600 "$workdir/manifest.json" "$MANIFEST"
-info "Recovery kit written and verified: $output"
-info "Move it and its passphrase off this host now, then check it with: $0 --verify FILE"
+info "Recovery kit written and verified: $output (authenticated by ${output}.mac)"
+info "Move both files and the passphrase off this host now, then check with: $0 --verify FILE"
 if [[ "$separate" == true ]]; then
     info "Nightly archives will omit the Vault keys while they match this kit."
 fi

@@ -660,5 +660,6 @@ metadata:
     argocd.argoproj.io/sync-wave: "-5"
 spec:
   buffering:
-    maxRequestBodyBytes: 1048576
+    # Matches platform_crm_intake's 10 MiB inbound email limit while keeping RAM buffering at 1 MiB.
+    maxRequestBodyBytes: 10485760
     memRequestBodyBytes: 1048576

@@ -220,6 +220,16 @@ exec /usr/bin/openssl "$@"
         self.assertIn("no longer matches", output)
         code, output = self.run_kit("--verify", str(kit), answers=["wrong-passphrase-entirely"])
         self.assertIn("Wrong passphrase", output)
+        mac_file = Path(str(kit) + ".mac")
+        self.assertTrue(mac_file.exists())
+        self.assertEqual(mac_file.stat().st_mode & 0o777, 0o600)
+        # Flipping a single byte of the ciphertext must fail HMAC verification before decryption.
+        tampered = bytearray(kit.read_bytes())
+        tampered[-1] ^= 0x01
+        kit.write_bytes(bytes(tampered))
+        code, output = self.run_kit("--verify", str(kit), answers=[self.PASSPHRASE])
+        self.assertEqual(code, 1)
+        self.assertIn("HMAC verification failed", output)
 
     def test_short_or_mismatched_passphrases_write_nothing(self):
         kit = self.dir / "kit.enc"

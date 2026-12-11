@@ -433,6 +433,51 @@ components:
     obligations: Keep the licence and NOTICE file in copies.
     notes: Rancher's unchanged mirror of registry.k8s.io/sig-storage/snapshot-controller, as K3s uses for its own
       mirrored images.
+  - name: cert-manager chart acmesolver.image (chart default image)
+    licence: Apache-2.0
+    source: https://github.com/cert-manager/cert-manager
+    maintainer: cert-manager project (CNCF)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://cert-manager.io/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+  - name: cert-manager chart cainjector.image (chart default image)
+    licence: Apache-2.0
+    source: https://github.com/cert-manager/cert-manager
+    maintainer: cert-manager project (CNCF)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://cert-manager.io/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+  - name: cert-manager chart image (chart default image)
+    licence: Apache-2.0
+    source: https://github.com/cert-manager/cert-manager
+    maintainer: cert-manager project (CNCF)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://cert-manager.io/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+  - name: cert-manager chart startupapicheck.image (chart default image)
+    licence: Apache-2.0
+    source: https://github.com/cert-manager/cert-manager
+    maintainer: cert-manager project (CNCF)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://cert-manager.io/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+  - name: cert-manager chart webhook.image (chart default image)
+    licence: Apache-2.0
+    source: https://github.com/cert-manager/cert-manager
+    maintainer: cert-manager project (CNCF)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://cert-manager.io/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
   - name: external-secrets chart certController.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/external-secrets/external-secrets
