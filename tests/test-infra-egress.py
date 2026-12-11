@@ -8,7 +8,9 @@ submission ports; nothing else, unless OUTSIDE names the hosts it calls outside 
 cluster, which it then reaches on port 443 only. Prometheus and the page probe,
 whose in-cluster targets other repositories choose, reach every pod (CLUSTER_WIDE),
 and Prometheus node addresses on its node targets' ports. A URL added to
-the job without its rule fails here before the job fails in production."""
+the job without its rule fails here before the job fails in production. Releases
+installed outside this chart (scripts/reconcile-platform-release.sh) carry their
+pods' policies in their values' extraObjects (RELEASE_VALUES), read with the chart's."""
 import json
 from pathlib import Path
 import re
@@ -29,9 +31,29 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
            "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
            "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab",
-           "mail-relay", "vault-ui-theme", "keycloak-sso-reconcile", "sonarqube-sso-admin-bootstrap"}
-# Services of releases outside this chart: their pods' labels and the port clients call.
-RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
+           "mail-relay", "vault-ui-theme", "keycloak-sso-reconcile", "sonarqube-sso-admin-bootstrap",
+           "argocd-application-controller", "argocd-repo-server", "argocd-server", "argocd-applicationset-controller",
+           "argocd-notifications-controller", "argocd-redis",
+           "external-secrets", "external-secrets-webhook", "external-secrets-cert-controller"}
+# Pods of releases outside this chart: their labels and the port clients call (None
+# when no pod calls them). Argo CD's are selected by name alone: Redis HA's HAProxy
+# (config/argocd-ha-values.yaml) has no instance label.
+RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200),
+            "argocd-application-controller": ({"app.kubernetes.io/name": "argocd-application-controller"}, None),
+            "argocd-repo-server": ({"app.kubernetes.io/name": "argocd-repo-server"}, 8081),
+            "argocd-server": ({"app.kubernetes.io/name": "argocd-server"}, 8080),
+            "argocd-applicationset-controller": ({"app.kubernetes.io/name": "argocd-applicationset-controller"}, 7000),
+            "argocd-notifications-controller": ({"app.kubernetes.io/name": "argocd-notifications-controller"}, None),
+            "argocd-redis": ({"app.kubernetes.io/name": "argocd-redis"}, 6379),
+            "argocd-redis-ha-haproxy": ({"app.kubernetes.io/name": "argocd-redis-ha-haproxy"}, 6379),
+            "external-secrets": ({"app.kubernetes.io/instance": "external-secrets", "app.kubernetes.io/name": "external-secrets"}, None),
+            "external-secrets-webhook": ({"app.kubernetes.io/instance": "external-secrets", "app.kubernetes.io/name": "external-secrets-webhook"}, None),
+            "external-secrets-cert-controller": ({"app.kubernetes.io/instance": "external-secrets",
+                                                  "app.kubernetes.io/name": "external-secrets-cert-controller"}, None)}
+# Releases whose values file adds their pods' policies (extraObjects); the overlays
+# scripts/reconcile-platform-release.sh layers on it (config/<release>-*-values.yaml)
+# must not replace that list.
+RELEASE_VALUES = ("argocd", "external-secrets")
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
@@ -71,6 +93,12 @@ OUTSIDE = {
     "clamav": {"database.clamav.net"},
     # The update center (sonar.updatecenter.url's default, in its binary); telemetry is off.
     "sonarqube": {"downloads.sonarsource.com"},
+    # Argo CD's OIDC issuer (oidc.config in config/argocd-values.yaml).
+    "argocd-server": {"keycloak.example.com"},
+    # The repositories the projects allow outside the cluster: this test's GitOps
+    # repository and https://gitlab.<domain>/ (any HTTPS repository or Helm chart
+    # repository, as a policy cannot name a host).
+    "argocd-repo-server": {"example.com", "gitlab.example.com"},
     # The OIDC token and user information endpoints.
     "grafana": {"keycloak.example.com"},
     # Prometheus's registry probe, and every public Ingress host (availability probes).
@@ -106,7 +134,7 @@ CLUSTER_WIDE = {"prometheus", "page-probe"}
 NODES = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 9100, "protocol": "TCP"}, {"port": 10250, "protocol": "TCP"}]}
 
 
-def vault_calls():
+def vault_calls(docs):
     """Vault's release, whose pods this chart does not render: whether it calls the
     API (it registers itself there and reviews clients' tokens), the ports its Raft
     peers call (join on the API port, replicate on the cluster port) and the hosts
@@ -117,11 +145,80 @@ def vault_calls():
     ports |= {int(port) for port in re.findall(r'cluster_address = "\[::\]:(\d+)"', values[1])}
     script = (ROOT / "scripts/configure-vault.sh").read_text()
     outside = {host + ".example.com" for host in re.findall(r'discovery_url="https://([a-z0-9.-]+)\.\$PLATFORM_DOMAIN/', script)}
-    return token, ports, outside
+    return {"vault": (token, ports, outside, set())}
 
 
-# Calls of the released workloads that are limited, by RELEASED name.
-RELEASED_CALLS = {"vault": vault_calls}
+def argocd_calls(docs):
+    """Argo CD's release, read from its values and this chart's projects: the
+    controller, the repo server and the server call Redis (the chart's redis.server;
+    in HA the HAProxy in front of Redis HA); the controllers and the server call the
+    repo server (repo.server, --argocd-repo-server); the server calls the OIDC issuer
+    and the repo server the repositories the projects and the root Application name.
+    All but Redis and the repo server call the API. No notification service is
+    configured."""
+    values = yaml.safe_load((ROOT / "config/argocd-values.yaml").read_text())
+    ha = yaml.safe_load((ROOT / "config/argocd-ha-values.yaml").read_text())
+    redis = {"argocd-redis"} if values["redis"]["enabled"] else set()
+    if ha["redis-ha"]["enabled"] and ha["redis-ha"]["haproxy"]["enabled"]:
+        redis.add("argocd-redis-ha-haproxy")
+    issuer = re.search(r"^issuer: (\S+)$", values["configs"]["cm"]["oidc.config"], re.M)[1]
+    repositories = [source for project in infra(docs, "AppProject") for source in project["spec"]["sourceRepos"] if not source.startswith("!")]
+    repositories += [application["spec"]["source"]["repoURL"] for application in infra(docs, "Application")]
+    services, outside = set(), set()
+    for repository in repositories:
+        host = urlparse(repository).hostname
+        name = cluster_name(host)
+        if name:
+            services.add(name)
+        else:
+            outside.add(host)
+    repo = {"argocd-repo-server"}
+    return {"argocd-application-controller": (True, set(), set(), repo | redis),
+            "argocd-repo-server": (False, set(), outside, services | redis),
+            "argocd-server": (True, set(), {urlparse(issuer.replace("__PUBLIC_DOMAIN__", "example.com")).hostname}, repo | redis),
+            "argocd-applicationset-controller": (True, set(), set(), repo),
+            "argocd-notifications-controller": (True, set(), set(), repo),
+            "argocd-redis": (False, set(), set(), set())}
+
+
+def external_secrets_calls(docs):
+    """External Secrets' release: the controller calls the API and the secret stores'
+    Vault servers; the certificate controller the API only; the webhook nothing."""
+    stores = [doc for doc in docs if doc["kind"] in ("ClusterSecretStore", "SecretStore")]
+    servers = set()
+    for store in stores:
+        provider = store["spec"]["provider"]
+        if set(provider) != {"vault"}:
+            raise AssertionError(f"{store['metadata']['name']}: a provider other than Vault needs its rule")
+        servers.add(cluster_name(urlparse(provider["vault"]["server"]).hostname))
+    return {"external-secrets": (True, set(), set(), servers),
+            "external-secrets-webhook": (False, set(), set(), set()),
+            "external-secrets-cert-controller": (True, set(), set(), set())}
+
+
+# Calls of the released workloads that are limited, by RELEASED name: whether each
+# calls the API, the ports its own peers call, the hosts outside the cluster and the
+# infra Services or RELEASED pods it calls.
+RELEASED_CALLS = (vault_calls, argocd_calls, external_secrets_calls)
+
+
+def released_policies(releases=RELEASE_VALUES):
+    """The NetworkPolicies the releases outside this chart add through extraObjects."""
+    return [doc for release in releases
+            for doc in yaml.safe_load((ROOT / f"config/{release}-values.yaml").read_text()).get("extraObjects") or []
+            if doc["kind"] == "NetworkPolicy"]
+
+
+def selected(selector):
+    """The label sets a pod selector picks: its matchLabels, and with a single In
+    expression one set per value."""
+    labels = dict(selector.get("matchLabels") or {})
+    expressions = selector.get("matchExpressions") or []
+    if not expressions:
+        return [tuple(sorted(labels.items()))]
+    (expression,) = expressions
+    assert expression["operator"] == "In", expression
+    return [tuple(sorted({**labels, expression["key"]: value}.items())) for value in expression["values"]]
 
 
 def sonarqube_stored_calls():
@@ -249,6 +346,19 @@ def mounted_addresses(template, docs):
                 yield address, False
 
 
+def cluster_name(host, zone="internal.example.com"):
+    """The infra Service a host names, or None for a host outside the cluster."""
+    for suffix in ("." + zone, ".infra.svc.cluster.local", ".infra.svc"):
+        if host.endswith(suffix):
+            host = host[:-len(suffix)]
+            break
+    else:
+        if "." in host:
+            return None
+    # A StatefulSet pod behind its headless Service: pod-0.service.
+    return host.rsplit(".", 1)[-1]
+
+
 def destinations(template, docs=(), zone="internal.example.com", outside=None):
     """The infra Service names a pod is told to call; hosts outside the cluster its
     settings name go to the outside set given, or fail."""
@@ -260,19 +370,14 @@ def destinations(template, docs=(), zone="internal.example.com", outside=None):
         # static answers (--upstream=static://202) are no calls.
         if address.startswith("static://") or host in ("localhost", "127.0.0.1", "0.0.0.0") or not re.fullmatch(r"[a-z0-9.-]+", host):
             return
-        for suffix in ("." + zone, ".infra.svc.cluster.local", ".infra.svc"):
-            if host.endswith(suffix):
-                host = host[:-len(suffix)]
-                break
-        else:
-            if "." in host:
-                if strict:
-                    if outside is None:
-                        raise AssertionError(f"{address} is outside the cluster")
-                    outside.add(host)
-                return
-        # A StatefulSet pod behind its headless Service: pod-0.service.
-        names.add(host.rsplit(".", 1)[-1])
+        name = cluster_name(host, zone)
+        if name is None:
+            if strict:
+                if outside is None:
+                    raise AssertionError(f"{address} is outside the cluster")
+                outside.add(host)
+            return
+        names.add(name)
 
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
         for address in addresses(container):
@@ -347,7 +452,10 @@ class InfraEgress(unittest.TestCase):
         for profile, docs in self.docs.items():
             released = {tuple(sorted(selector.items())): name for name, (selector, _) in RELEASED.items()}
             limited = {}
-            for p in infra(docs, "NetworkPolicy"):
+            released_calls = {}
+            for calls in RELEASED_CALLS:
+                released_calls.update(calls(docs))
+            for p in infra(docs, "NetworkPolicy") + released_policies():
                 if p["spec"].get("policyTypes") == ["Egress"]:
                     labels = p["spec"]["podSelector"]["matchLabels"]
                     limited[labels.get("app") or released[tuple(sorted(labels.items()))]] = p
@@ -363,10 +471,9 @@ class InfraEgress(unittest.TestCase):
                 outside = set()
                 needed = set(PEERS.get(app, set()))
                 if app in RELEASED:
-                    token, ports, outside = RELEASED_CALLS[app]()
+                    token, ports, outside, called = released_calls[app]
                     needed |= {(released_labels, port) for released_labels, name in released.items() if name == app
                                for port in ports}
-                    called = set()
                 else:
                     template = next(pod_template(d) for d in workloads(docs) + infra(docs, "Job")
                                     if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
@@ -392,8 +499,8 @@ class InfraEgress(unittest.TestCase):
                 for rule in (r for r in rules[1:] if r not in (API, EDGE, MAIL, MAIL_OUTSIDE)):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
-                    labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))
-                    allowed |= {(labels, port["port"]) for port in rule["ports"]}
+                    for labels in selected(rule["to"][0]["podSelector"]):
+                        allowed |= {(labels, port["port"]) for port in rule["ports"]}
                 for name in called:
                     if name in RELEASED:
                         selector, port = RELEASED[name]
@@ -410,6 +517,14 @@ class InfraEgress(unittest.TestCase):
                     self.assertIn((labels, port), needed, f"{profile}: {app} may reach {dict(labels)}:{port}, which it never calls")
                 for labels in {labels for labels, _ in needed}:
                     self.assertTrue(any(found == labels for found, _ in allowed), f"{profile}: {app} cannot reach {dict(labels)}")
+
+    def test_release_overlays_keep_the_egress_policies(self):
+        """Helm replaces lists across values files: an overlay's extraObjects would
+        drop the base values' policies."""
+        for release in RELEASE_VALUES:
+            self.assertTrue(released_policies((release,)), release)
+            for overlay in ROOT.glob(f"config/{release}-*-values.yaml"):
+                self.assertNotIn("extraObjects", yaml.safe_load(overlay.read_text()) or {}, overlay.name)
 
     def test_prometheus_reaches_its_node_targets_ports(self):
         """The kubelet's port for jobs with node discovery, and the ports of exporters

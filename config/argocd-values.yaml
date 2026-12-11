@@ -137,3 +137,149 @@ redisSecretInit:
       cpu: '1'
       memory: 64Mi
   securityContext: *id001
+# Outbound traffic of Argo CD's pods (TODO §6, default-deny egress in infra, staged
+# per service; chosen from an hour of each pod's sockets and this configuration,
+# 2026-12-11): cluster DNS, then only what each calls. Pods are selected by
+# app.kubernetes.io/name alone, as Redis HA's HAProxy (config/argocd-ha-values.yaml)
+# has no instance label. tests/test-infra-egress.py keeps them in step with these
+# values. Applied by scripts/reconcile-platform-release.sh argocd.
+extraObjects:
+  # The application controller: the Kubernetes API (the in-cluster destination, and
+  # any other cluster's API on its port), the repo server for manifests and Redis.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-application-controller-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-application-controller
+      policyTypes: [Egress]
+      egress:
+        # Cluster DNS; *.<internal zone> names resolve to infra Services (coredns-custom).
+        - &dns
+          to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - {port: 53, protocol: UDP}
+            - {port: 53, protocol: TCP}
+        # The Kubernetes API, at the control planes' own addresses (different on every
+        # installation): its port only.
+        - &kubernetes-api
+          to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+          ports:
+            - {port: 6443, protocol: TCP}
+        - &repo-server
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: argocd-repo-server
+          ports:
+            - {port: 8081, protocol: TCP}
+        # Redis (redis.server), or in HA the HAProxy in front of Redis HA.
+        - &redis
+          to:
+            - podSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/name
+                    operator: In
+                    values: [argocd-redis, argocd-redis-ha-haproxy]
+          ports:
+            - {port: 6379, protocol: TCP}
+  # The repo server: Redis (its cache), GitLab's cluster Service for the
+  # repositories at http://gitlab.<internal zone>/ and HTTPS outside for the rest:
+  # the GitOps repository when it is hosted elsewhere, https://gitlab.<domain>/
+  # (both allowed by the projects in k8s/platform/argocd-projects.yaml) and Helm
+  # chart repositories. A policy cannot name a host, so any address on 443 only:
+  # a repository on plain HTTP outside the cluster, or on another port, needs its rule.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-repo-server-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-repo-server
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *redis
+        - to:
+            - podSelector:
+                matchLabels:
+                  app: gitlab
+          ports:
+            - {port: 80, protocol: TCP}
+        - &https-outside
+          to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+          ports:
+            - {port: 443, protocol: TCP}
+  # The server: the API, Redis, the repo server and Keycloak's public sign-in
+  # address, its OIDC issuer (oidc.config above; the public edge's address, so any
+  # address on 443 only). Dex is disabled.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-server-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-server
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *kubernetes-api
+        - *repo-server
+        - *redis
+        - *https-outside
+  # The ApplicationSet controller: the API, and the repo server for Git generators.
+  # No SCM provider or pull request generator is configured.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-applicationset-controller-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-applicationset-controller
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *kubernetes-api
+        - *repo-server
+  # The notifications controller: the API and the repo server (--argocd-repo-server).
+  # No notification service is configured (argocd-notifications-cm); one added needs its rule.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-notifications-controller-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-notifications-controller
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *kubernetes-api
+        - *repo-server
+  # Redis: a single server without replication calls nothing.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-redis-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-redis
+      policyTypes: [Egress]
+      egress:
+        - *dns
