@@ -139,6 +139,17 @@ def build_parser():
     hd.add_argument("host_id")
     hr = host_sub.add_parser("retire")
     hr.add_argument("host_id")
+
+    snap_p = sub.add_parser("snapshot", help="Manage VM and volume snapshots and clones")
+    snap_sub = snap_p.add_subparsers(dest="action", required=True)
+    snap_sub.add_parser("list")
+    sc = snap_sub.add_parser("create")
+    sc.add_argument("resource_id")
+    sc.add_argument("--name", required=True)
+    sc.add_argument("--retention-days", type=int, default=14)
+    sr = snap_sub.add_parser("restore")
+    sr.add_argument("snapshot_id")
+    sr.add_argument("--name", required=True)
     return parser
 
 
@@ -187,6 +198,23 @@ def main(argv=None):
             resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
             print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
             return 0
+        if args.command == "snapshot":
+            if args.action == "list":
+                print(json.dumps(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "create":
+                print(json.dumps(plane.create_snapshot(
+                    args.resource_id, name=args.name, retention_days=args.retention_days,
+                    actor=args.actor, role=args.role,
+                ), indent=2, sort_keys=True))
+                return 0
+            if args.action == "restore":
+                res, job = plane.restore_snapshot(
+                    args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role,
+                )
+                print(json.dumps({"resource": res, "operation": job}, indent=2, sort_keys=True))
+                return 0
         if args.command == "host":
             if args.action == "list":
                 print(json.dumps(plane.list_hosts(region=args.region, actor=args.actor, role=args.role),

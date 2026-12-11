@@ -1471,7 +1471,7 @@ Compute:
 - [ ] Images: maintained Ubuntu LTS, Debian and Rocky or AlmaLinux images, rebuilt monthly with security updates and their checksums verified. A project uploads its own image (qcow2 or raw) or makes one from a VM, and shares it within its organization.
 - [ ] cloud-init and metadata: SSH keys from the person's profile or the request, user data, hostname and network settings through a metadata service that only the VM can reach. No password login by default.
 - [ ] Console access: serial and graphical console in the browser, behind Keycloak, each session written to the audit events.
-- [ ] VM snapshots and clones, and scheduled VM backups to the off-site target (§16) with a retention per project; a backup restores into a new VM. The guest agent, when installed, freezes the file systems first.
+- [ ] VM snapshots and clones, and scheduled VM backups to the off-site target (§16) with a retention per project; a backup restores into a new VM. The guest agent, when installed, freezes the file systems first. *Progress 2026-12-11 (source):* `snapshots` table, `create_snapshot` / `list_snapshots` / `restore_snapshot` (clone/restore into a new VM or Volume with quota enforcement), KubeVirt `VirtualMachineSnapshot` and CSI `VolumeSnapshot` rendering, and `swirl-cli.py snapshot` implemented (`tests/test-cloud-snapshots.py`). Remaining: scheduled off-site VM backup exports and guest-agent fs-freeze verification on a live KubeVirt worker.
 - [ ] Live migration for host maintenance and upgrades: updating the hypervisor stack moves the VMs off first and stops none.
 - [ ] GPU VMs: passthrough or shared GPUs on GPU hosts (§31) as sizes of their own, with GPU quotas.
 

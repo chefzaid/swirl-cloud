@@ -37,8 +37,8 @@ PREFIXES = {
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
-READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list"}
-WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request"}
+READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list", "snapshot.list"}
+WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request", "snapshot.create", "snapshot.restore", "snapshot.delete"}
 ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve"}
 
 DEFAULT_QUOTA = {
@@ -198,6 +198,24 @@ CREATE TABLE IF NOT EXISTS api_keys (
     expires_at TEXT NOT NULL,
     last_used_at TEXT,
     revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS snapshots (
+    id TEXT PRIMARY KEY,
+    source_resource_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    snapshot_class TEXT NOT NULL,
+    size TEXT NOT NULL,
+    region TEXT NOT NULL,
+    source_spec_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    retention_days INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    deleted_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS peerings (
@@ -797,6 +815,75 @@ class CloudControlPlane:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+
+    def create_snapshot(self, resource_id, *, name, snapshot_class="longhorn-snapshot",
+                        retention_days=14, actor="system", role="developer", now=None):
+        """Create a VM or Volume snapshot record and render its KubeVirt/CSI snapshot manifest."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL", (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Resource {resource_id!r} not found")
+        src = self._row_to_resource(row)
+        if src["kind"] not in ("vm", "volume"):
+            raise ControlPlaneError(f"Snapshots are supported for vm and volume resources, not {src['kind']!r}")
+        self._enforce(actor, role, "snapshot.create", src["org_id"], src["project_id"],
+                      resource_id=resource_id, tags=src["tags"], now=now)
+        current = utcnow(now)
+        ts = iso(current)
+        expires = iso(current + timedelta(days=int(retention_days)))
+        snap_id = new_id("snap")
+
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO snapshots
+                   (id, source_resource_id, source_kind, org_id, project_id, name, snapshot_class,
+                    size, region, source_spec_json, status, retention_days, created_at, expires_at, deleted_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, NULL)""",
+                (snap_id, src["id"], src["kind"], src["org_id"], src["project_id"], name, snapshot_class,
+                 src["size"], src["region"], json.dumps(src["spec"], sort_keys=True),
+                 int(retention_days), ts, expires),
+            )
+            snap = dict(self.conn.execute("SELECT * FROM snapshots WHERE id=?", (snap_id,)).fetchone())
+            manifest = cozystack_driver.render_snapshot_manifest(snap, src)
+            self._record_audit(actor, role, "snapshot.create", src["org_id"], src["project_id"], snap_id,
+                               None, snap, "allowed", f"snapshot of {resource_id}", now)
+            self.conn.execute("COMMIT")
+            return {"snapshot": snap, "manifest": manifest}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def list_snapshots(self, org_id, project_id, *, actor="system", role="viewer", now=None):
+        self._enforce(actor, role, "snapshot.list", org_id, project_id, now=now)
+        rows = self.conn.execute(
+            "SELECT * FROM snapshots WHERE org_id=? AND project_id=? AND deleted_at IS NULL ORDER BY created_at ASC",
+            (org_id, project_id),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def restore_snapshot(self, snapshot_id, *, new_name, actor="system", role="developer", now=None):
+        """Restore or clone a snapshot into a brand-new VM or Volume inside the same project."""
+        row = self.conn.execute("SELECT * FROM snapshots WHERE id=? AND deleted_at IS NULL", (snapshot_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Snapshot {snapshot_id!r} not found")
+        snap = dict(row)
+        self._enforce(actor, role, "snapshot.restore", snap["org_id"], snap["project_id"],
+                      resource_id=snapshot_id, now=now)
+        spec = json.loads(snap["source_spec_json"])
+        spec["restoredFromSnapshotId"] = snapshot_id
+        return self.create_resource(
+            org_id=snap["org_id"],
+            project_id=snap["project_id"],
+            kind=snap["source_kind"],
+            name=new_name,
+            size=snap["size"],
+            region=snap["region"],
+            spec=spec,
+            tags={"restored_from": snapshot_id},
+            actor=actor,
+            role=role,
+            now=now,
+        )
 
     def request_peering(self, source_network_id, target_network_id, *, endpoint_resource_id=None,
                         endpoint_port=None, actor="system", role="developer", now=None):

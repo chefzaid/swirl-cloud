@@ -354,6 +354,42 @@ def render_peering_policy(peering, source_net, target_net):
     }
 
 
+def render_snapshot_manifest(snapshot, source_resource):
+    """Render KubeVirt VirtualMachineSnapshot or CSI VolumeSnapshot manifest."""
+    ns = tenant_namespace(source_resource["org_id"], source_resource["project_id"])
+    name = _k8s_name(snapshot["id"])
+    src_name = _k8s_name(source_resource["id"])
+    labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl-cloud.io/org": source_resource["org_id"],
+        "swirl-cloud.io/project": source_resource["project_id"],
+        "swirl-cloud.io/snapshot-id": snapshot["id"],
+        "swirl-cloud.io/source-resource-id": source_resource["id"],
+    }
+    if source_resource["kind"] == "vm":
+        return {
+            "apiVersion": "snapshot.kubevirt.io/v1beta1",
+            "kind": "VirtualMachineSnapshot",
+            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "spec": {
+                "source": {
+                    "apiGroup": "kubevirt.io",
+                    "kind": "VirtualMachine",
+                    "name": src_name,
+                }
+            },
+        }
+    return {
+        "apiVersion": "snapshot.storage.k8s.io/v1",
+        "kind": "VolumeSnapshot",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "spec": {
+            "volumeSnapshotClassName": snapshot.get("snapshot_class", "longhorn-snapshot"),
+            "source": {"persistentVolumeClaimName": src_name},
+        },
+    }
+
+
 class InMemoryCozystackDriver:
     """In-memory Cozystack/Kubernetes driver for offline reconciliation and crash tests."""
 
