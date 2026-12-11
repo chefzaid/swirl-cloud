@@ -777,7 +777,9 @@ are all Critical). Failed node checks come from Trivy's node reports through
 kube-state-metrics (`swirl_cloud_trivy_node_infra_failures`). Until the end of its
 review day (UTC) an entry's findings do not count; Trivy still reports them.
 
-Only what a component needs by design is accepted: Longhorn's data plane, the host
+One entry is rule-wide (kind and namespace `*`): by the owner's decision of 2026-12-11, user and group IDs at or below 10000 (`KSV-0020`, `KSV-0021`) are accepted for every workload, reviewed every six months, with user namespaces (`hostUsers: false`) as the later hardening; the validator admits the wildcard for those two checks only.
+
+Otherwise, only what a component needs by design is accepted: Longhorn's data plane, the host
 agents ([ADR 0025](adr/0025-host-agent-namespace-and-infra-pod-security.md)), K3s's
 ServiceLB and CoreDNS, the GitLab Omnibus and Postfix images that start as root,
 and the default, K3s, Longhorn and platform-controller cluster roles. A finding a

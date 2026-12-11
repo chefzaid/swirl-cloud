@@ -378,6 +378,9 @@ def vulnerability_exceptions():
 
 
 CONFIGURATION_KINDS = {"DaemonSet", "Deployment", "StatefulSet", "CronJob", "Pod", "Role", "ClusterRole"}
+# Checks the owner may accept for every workload at once (kind and namespace "*"): the
+# user and group ID rule only (owner's decision of 2026-12-11).
+RULE_WIDE_CHECKS = {"KSV-0020", "KSV-0021"}
 
 
 def trivy_report_name(kind, name):
@@ -405,7 +408,13 @@ def configuration_exceptions():
         cluster = entry.get("kind") == "ClusterRole"
         fields = {"id", "kind", "names", "owner", "reviewed", "review_by", "reason"} | (set() if cluster else {"namespace", "checks"})
         require(set(entry) == fields, f"{label}: fields must be {', '.join(sorted(fields))}")
-        require(entry["kind"] in CONFIGURATION_KINDS, f"{label}: kind must be one of {', '.join(sorted(CONFIGURATION_KINDS))}")
+        rule_wide = entry.get("kind") == "*"
+        require(entry["kind"] in CONFIGURATION_KINDS or rule_wide,
+                f"{label}: kind must be one of {', '.join(sorted(CONFIGURATION_KINDS))}, or * for a rule-wide acceptance")
+        if rule_wide:
+            require(entry.get("namespace") == "*" and entry.get("names") == [".+"]
+                    and set(entry.get("checks") or []) <= RULE_WIDE_CHECKS and entry.get("checks"),
+                    f"{label}: a rule-wide entry has namespace \"*\", names [\".+\"] and only {', '.join(sorted(RULE_WIDE_CHECKS))}")
         require(re.fullmatch(r"[a-z0-9-]+", str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
         ids.add(entry["id"])
         require(entry["names"] and all(isinstance(n, str) and n for n in entry["names"]), f"{label}: names are required")
@@ -418,7 +427,7 @@ def configuration_exceptions():
                     require(name in reports, f"{label}: {name} needs its report name under reports")
                     used.add(name)
         else:
-            require(re.fullmatch(r"[a-z0-9-]+", str(entry["namespace"])), f"{label}: one namespace")
+            require(rule_wide or re.fullmatch(r"[a-z0-9-]+", str(entry["namespace"])), f"{label}: one namespace")
             require(entry["checks"] and all(re.fullmatch(r"KSV-\d{4}", str(c)) for c in entry["checks"]),
                     f"{label}: checks are Trivy IDs, KSV-NNNN")
             require(len(set(entry["checks"])) == len(entry["checks"]), f"{label}: duplicate checks")

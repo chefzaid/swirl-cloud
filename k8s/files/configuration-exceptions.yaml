@@ -14,6 +14,17 @@
 # A review is due at most 183 days after the last one. Fix rather than accept what
 # the platform's own manifests could avoid (docs/security.md#configuration-findings).
 exceptions:
+  # The one rule-wide entry (kind and namespace "*"), which the validator admits for the
+  # user and group ID checks only.
+  - id: uid-gid-above-10000
+    namespace: "*"
+    kind: "*"
+    names: [".+"]
+    checks: [KSV-0020, KSV-0021]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Owner's decision of 2026-12-11 (option a). Running every workload above UID/GID 10000 means a backup and a chown of each data volume per workload (85, every datastore included); the rule's aim, a container user that matches no host account, is left to user namespaces (hostUsers false), planned as later hardening (option c). Reviewed every six months.
   - id: longhorn-manager
     namespace: longhorn-system
     kind: DaemonSet

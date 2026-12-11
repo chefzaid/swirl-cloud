@@ -230,11 +230,16 @@ tests:
   # kubernetes-benchmark / cis-kubernetes: accepted findings (K3s's ServiceLB, the
   # built-in cluster-admin and system:node roles, Longhorn's Role) and a cluster role
   # with only a Medium finding pass; each test then turns one benchmark setting off.
-  # cis-kubernetes: a root container is deployed in infra at 11m.
+  # cis-kubernetes: a root container is deployed in infra at 11m. User and group IDs at
+  # or below 10000 (KSV-0020/0021), accepted for every workload, never turn it red.
   - interval: 1m
     input_series:
       - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
         values: '3x20'
+      - series: 'trivy_configaudits_info{exported_namespace="infra",resource_kind="ReplicaSet",resource_name="postgres-6846ff8cd6",config_audit_id="AVD-KSV-0020",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_configaudits_info{exported_namespace="apps",resource_kind="StatefulSet",resource_name="shop-db",config_audit_id="AVD-KSV-0021",config_audit_success="false"}'
+        values: '1x20'
       - series: 'trivy_configaudits_info{exported_namespace="kube-system",resource_kind="DaemonSet",resource_name="svclb-traefik-dbed2997",config_audit_id="AVD-KSV-0024",config_audit_success="false"}'
         values: '1x20'
       - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-cluster-admin",resource_kind="ClusterRole",resource_name="cluster-admin",severity="Critical"}'

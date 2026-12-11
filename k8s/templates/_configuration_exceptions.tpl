@@ -35,6 +35,11 @@ swirl_cloud:trivy_config_audit_accepted (workloads), swirl_cloud:trivy_rbac_asse
 {{- $selector := printf "exported_namespace=\"%s\",resource_kind=\"Role\",resource_name=~\"%s\",rbac_assessment_id=~\"%s\"" $entry.namespace (join "|" $entry.names) (join "|" $checks) -}}
 {{- $expr := printf "max by (exported_namespace, resource_kind, resource_name, rbac_assessment_id) (trivy_rbacassessments_info{%s})\n%s" $selector $current -}}
 {{- $rules = append $rules (dict "record" "swirl_cloud:trivy_rbac_assessment_accepted" "expr" $expr "labels" $labels) -}}
+{{- else if eq $entry.kind "*" -}}
+{{- /* A rule-wide acceptance (the validator admits only the user and group ID checks):
+     every workload, in every namespace. */ -}}
+{{- $expr := printf "max by (exported_namespace, resource_kind, resource_name, config_audit_id) (trivy_configaudits_info{config_audit_id=~\"%s\"})\n%s" (join "|" $checks) $current -}}
+{{- $rules = append $rules (dict "record" "swirl_cloud:trivy_config_audit_accepted" "expr" $expr "labels" $labels) -}}
 {{- else -}}
 {{- /* Trivy scans a Deployment's ReplicaSets, named <deployment>-<pod template hash>. */ -}}
 {{- $kind := $entry.kind -}}
