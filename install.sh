@@ -58,6 +58,7 @@
 #   ./install.sh --cloud-console --output DIR [--brand-name NAME]  render zero-CDN static Swirl Cloud web console
 #   ./install.sh --cozystack-parity [--json]  verify Cozystack adopt-first CRD & hardening parity
 #   ./install.sh --cloud-reference [--output FILE]  generate help-center API, size & runtime reference
+#   ./install.sh --telemetry show|on|off|rotate  manage opt-in zero-PII install telemetry (off by default)
 set -Eeuo pipefail
 umask 077
 # K3s's kubectl reads /etc/rancher/k3s/k3s.yaml (root-only) unless KUBECONFIG is
@@ -318,6 +319,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/render-cloud-reference.py" "$@"
+        ;;
+    --telemetry)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/lib/install_telemetry.py" "$@"
         ;;
     --checkpoint)
         shift

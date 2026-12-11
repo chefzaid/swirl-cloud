@@ -138,10 +138,17 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
         for flag in (
             "--bill-quote", "--continuity-pack", "--tenant", "--import-app",
             "--import-vmware", "--tofu", "--upgrade", "--pilot-report", "--cloud-console",
-            "--cozystack-parity", "--cloud-reference",
+            "--cozystack-parity", "--cloud-reference", "--telemetry",
         ):
             res = run_install(flag, "--help")
             self.assertEqual(res.returncode, 0, f"{flag} --help failed: {res.stderr}")
+        with tempfile.TemporaryDirectory() as tmp:
+            tstate = pathlib.Path(tmp) / "telemetry.json"
+            tshow = run_install("--telemetry", "show", "--state-file", str(tstate))
+            self.assertEqual(tshow.returncode, 0, tshow.stderr)
+            self.assertFalse(json.loads(tshow.stdout)["state"]["enabled"])
+            tstrict = run_install("--telemetry", "on", "--state-file", str(tstate), "--sovereignty-mode", "strict")
+            self.assertNotEqual(tstrict.returncode, 0)
         parity = run_install("--cozystack-parity", "--json")
         self.assertEqual(parity.returncode, 0, parity.stderr)
         self.assertTrue(json.loads(parity.stdout)["passed"])

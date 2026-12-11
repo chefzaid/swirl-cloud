@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import pathlib
 import re
+import sys
 import uuid
 
 ALLOWED_KEYS = frozenset({
@@ -129,3 +132,58 @@ def build_telemetry_payload(
         "verificationFailedCount": int(verification_failed),
     }
     return validate_telemetry_payload(payload)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Manage opt-in zero-PII install telemetry (off by default; refused in strict/airgap mode)"
+    )
+    parser.add_argument("action", choices=("show", "on", "off", "rotate"))
+    parser.add_argument(
+        "--state-file",
+        default=os.environ.get("SWIRL_TELEMETRY_STATE_FILE", "/var/lib/swirl-cloud/telemetry.json"),
+    )
+    parser.add_argument(
+        "--sovereignty-mode",
+        default=os.environ.get("SOVEREIGNTY_MODE", "default"),
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        if args.action == "show":
+            state = load_telemetry_state(args.state_file)
+            sample = {
+                "schemaVersion": 1,
+                "installationUuid": state["installationUuid"],
+                "releaseVersion": "v0.0.0-sample",
+                "sizingProfile": "light",
+                "nodeCount": 1,
+                "sizeClass": "16GiB",
+                "phaseDurationsSeconds": {"preflight": 12.0},
+                "errorCodes": [],
+                "verificationPassedCount": 1,
+                "verificationFailedCount": 0,
+            }
+            print(json.dumps({"state": state, "sovereigntyMode": args.sovereignty_mode, "schemaV1Sample": sample}, indent=2, sort_keys=True))
+            return 0
+        if args.action == "on":
+            state = set_telemetry_enabled(args.state_file, enabled=True, sovereignty_mode=args.sovereignty_mode)
+        elif args.action == "off":
+            state = set_telemetry_enabled(args.state_file, enabled=False, sovereignty_mode=args.sovereignty_mode)
+        else:
+            cur = load_telemetry_state(args.state_file)
+            state = set_telemetry_enabled(
+                args.state_file,
+                enabled=bool(cur.get("enabled", False)),
+                sovereignty_mode=args.sovereignty_mode,
+                rotate_id=True,
+            )
+        print(json.dumps(state, indent=2, sort_keys=True))
+        return 0
+    except TelemetryPolicyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
