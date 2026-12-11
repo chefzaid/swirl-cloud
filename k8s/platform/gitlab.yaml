@@ -77,8 +77,10 @@ data:
             raise duplicate_user.errors.full_messages.join(", ") if duplicate_user.errors.any?
           end
 
-          # No Service Ping or version checks leave the installation.
-          ApplicationSetting.current.update!(usage_ping_enabled: false, version_check_enabled: false)
+          # No Service Ping, version checks or product usage events (Snowplow, sent to
+          # events.gitlab.net, on by default) leave the installation.
+          ApplicationSetting.current.update!(usage_ping_enabled: false, version_check_enabled: false,
+                                             gitlab_product_usage_data_enabled: false)
 
           puts "Linked Keycloak #{sso_username} to canonical GitLab administrator #{canonical_username}."
         '; then
@@ -555,8 +557,9 @@ spec:
 # database, 2026-12-11). Its PostgreSQL, Redis, Registry, Workhorse and Gitaly run
 # in the pod and answer on loopback or Unix sockets; Argo CD, the runners and
 # Prometheus call it, not the reverse; no GitLab agent, cluster, mirror, system hook
-# or integration is configured, and Service Ping and the version check are off (the
-# bootstrap above). The gitlab-audit-log sidecar shares the pod's network.
+# or integration is configured, and Service Ping, the version check and product
+# usage events are off (the bootstrap above). The gitlab-audit-log sidecar shares
+# the pod's network.
 # tests/test-infra-egress.py keeps it in step with the pod's settings (OUTSIDE names
 # its outside hosts).
 apiVersion: networking.k8s.io/v1
