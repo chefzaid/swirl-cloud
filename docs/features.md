@@ -8,11 +8,11 @@ pieces fit together.
 
 - `./install.sh` setup hub (terminal UI) in English or French, with a recommended component bundle and automatic dependency closure
 - unattended runs from a saved input file (`./install.sh --env-file FILE`) or `install-control-plane.sh --yes`, with every input problem reported before any change
-- Ansible: `install.yml` runs the shell installer on the same inputs; `deploy.yml` is a separate reconciliation playbook, checked for syntax only, without the installer's newer steps (Zammad, the final verification, the report email)
+- Ansible: `install.yml` runs the shell installer on the same inputs; `deploy.yml` reconciles the full control-plane pipeline in parity with `install-control-plane.sh` (including `TLS_SOURCE=acme`, GitLab source, K3s audit/OIDC, platform mail, environments, outage watch, first-steps refresh, and final verification, guarded by `tests/test-ansible-deploy-parity.py`)
 - scopes: `infra` (shared platform) or `apps` (adds Odoo in `corp`)
 - local administrator password alignment across infrastructure services
 - rerunnable steps that keep installed identity, exposure, topology and HA state
-- operator commands on `./install.sh`: `--status`, `--plan`, `--support-bundle`, `--access-review`, `--credential-age`, `--vulnerability-report`, `--policy-report`, `--processing-records`, `--asset-inventory`, `--questionnaire`, `--contract-annex`, `--isms-kit`, `--admin-access`, `--admin-mfa`, `--game-day`, `--duty`, `--change-log`, `--checkpoint`, `--keycloak-keys`, `--notice`, `--data-subject`, `--acceptance`, `--service-report`, `--verify-profile`, `--wipe`
+- operator commands on `./install.sh`: `--status`, `--plan`, `--support-bundle`, `--access-review`, `--credential-age`, `--vulnerability-report`, `--policy-report`, `--processing-records`, `--asset-inventory`, `--questionnaire`, `--contract-annex`, `--isms-kit`, `--admin-access`, `--admin-mfa`, `--game-day`, `--duty`, `--change-log`, `--checkpoint`, `--keycloak-keys`, `--notice`, `--data-subject`, `--acceptance`, `--service-report`, `--verify-profile`, `--wipe`, `--dora-register`, `--verify-isolation`, `--sovereignty-report`, `--proof-on-demand`, `--tenant`, `--trust-page`, `--continuity-pack`, `--fill-questionnaire`, `--cloud`, `--import-app`, `--import-vmware`, `--compile-app`, `--detect-app`, `--bill-quote`, `--tofu`, `--pg-schema`, `--sector-profile`, `--upgrade`, `--pilot-report`, `--cloud-console`, `--cozystack-parity`, `--cloud-reference`, `--telemetry`
 - tooling for semantic [releases](guides/releases.md): a changelog, a CycloneDX SBOM, OpenVEX statements, third-party notices and SSH-signed bundles; a bundle refuses a component past its end of life. No release has been cut yet
 - a record of every installer and Ansible run shown by `--status`, and the installation report emailed when platform mail is configured
 - `./install.sh --wipe` erases the installation (platform data and K3s on every node, the host baseline kept) after the public domain is typed, and writes an [erasure record](operations.md#erasing-an-installation)
@@ -141,7 +141,7 @@ pieces fit together.
 ## Compliance Evidence
 
 - inventory of every external service contacted and the data it receives; vendor telemetry and update checks off in GitLab, Grafana, Kibana, SonarQube, Portainer, Longhorn, Traefik and Odoo
-- control catalog mapped to NIS2, ISO/IEC 27001:2022 Annex A, DORA, GDPR and CIS, evaluated continuously in Prometheus
+- control catalog mapped to NIS2, ISO/IEC 27001:2022 Annex A, DORA, GDPR, CIS, SOC 2 Trust Services Criteria, HDS, and BSI C5:2020, evaluated continuously in Prometheus
 - Compliance Evidence dashboard and a drift alert when a control fails or loses its evidence
 - `./install.sh --compliance` report and a hashed, optionally SSH-signed evidence pack that auditors verify offline
 - [control calendar](guides/compliance-evidence.md#control-calendar): periodic duties (access reviews, drills, reviews) with their period and evidence, recorded by the commands that perform them or `./install.sh --duty done`, and overdue ones in `--status`
@@ -163,6 +163,19 @@ pieces fit together.
 - IT help desk (Zammad) at `support.<domain>`, in `corp` with Odoo: staff open tickets for help and access after signing in through Keycloak; its data sits in the platform PostgreSQL, so the nightly archive holds it
 - staff password manager (Vaultwarden) at `passwords.<domain>` for the Bitwarden browser, desktop and mobile apps, signed in through Keycloak only, data in the platform PostgreSQL and a Longhorn volume ([guide](guides/passwords.md))
 - [Odoo CRM and Live Chat](guides/odoo-website.md) for the company website: idempotent lead intake with a scoped key, and an English/French chatbot that turns out-of-hours chats into leads, in the website's plum colours
+
+## Cloud Control Plane, Cozystack Substrate & Sovereign Tooling (Source-Implemented)
+
+The following capabilities are implemented and verified offline in the repository
+([Cloud Control Plane guide](guides/cloud-control-plane.md),
+[SecNumCloud on partner IaaS](guides/secnumcloud-partner-iaas.md),
+[ADRs 0043–0053](architecture.md#accepted-adrs)); live cluster deployment and
+hardware rehearsals remain tracked in [TODO.md](../TODO.md):
+
+- **Hybrid control plane & Cozystack driver:** relational resource store (`SQLite` + generated `PostgreSQL 16+` HA DDL with `FOR UPDATE SKIP LOCKED`), durable lease-based job engine, `/v1` OpenAPI 3.1 API with Keycloak JWKS OIDC + hashed API keys, `swirl` CLI, local 5-minute `swirl-dev.py` sandbox, zero-CDN `/console/` web UI, OpenTofu HCL bridge, and declarative Cozystack manifest rendering across 12 resource kinds (`vm`, `volume`, `network`, `firewall`, `postgres`, `valkey`, `clickhouse`, `kubernetes`, `bucket`, `runner`, `loadbalancer`, `public_ip`) verified by `./install.sh --cozystack-parity`
+- **Compute, storage, networking & AI/GPU:** VM lifecycle (create/start/stop/resize/rebuild/snapshots/serial+VNC console sessions), Kube-OVN VPC peering, stateful security groups, WireGuard site-to-site VPN + key rotation, multi-tenant S3 bucket policies/lifecycle/SigV4 presigned URLs, provider capacity auto-order planning, VMware vSphere/RVTools exit planner, shared/sleeping GPU scheduling, Kueue training queue, ACL-enforced pgvector RAG index, and Sovereign AI Gateway policy with EU AI Act Art. 50 & Annex III guards
+- **Developer self-service & DX:** zero-Dockerfile 9-runtime detector + EOL enforcement (Paketo CNB + rootless Buildah, ADR 0053), OCI base-image rebase planner, multi-platform importers (Heroku/Scalingo, Clever Cloud, Render, Qovery, Railway, Compose, K8s/Helm), staged deployment DAGs, scheduled `CronJob` + Argo CD lifecycle hook jobs, declarative Traefik edge rules & Gateway API (`HTTPRoute`/`TCPRoute`/`UDPRoute` + `public`/`staff-only`/`private` exposure), HMAC-SHA256 deployment webhooks, expiring environment clones with mandatory `prod` anonymization, hierarchical team config with write-only secret masking, `prod` JIT exec broker, PSS-restricted `code-server` dev workspaces, and kind-driven custom environment topologies
+- **EU compliance, partner & exit tooling:** DORA register, GDPR Art. 15–17 DSR orchestrator, EU CRA Art. 14 reporting & Annex V conformity pack, EU Data Act Art. 25–30 switching terms, NIS2 Art. 21(2)(g) awareness tracker, zero-CDN read-only Auditor Room, WORM Object-Lock backup verifier, <=8h OpenSSH CA broker, Joiner/Mover/Leaver lifecycle, customer-approved support access + vendor handover, Ed25519 offline non-disruptive licences, 11-domain sovereign full-export manifest verifier, HYOK customer KMS kill-switch, AMD SEV-SNP confidential VMs, operator transparency log, white-label EN/FR/DE MSP partner branding, edge/air-gap transfer bundles, and opt-in zero-PII install telemetry (`--telemetry`)
 
 ## High Availability Readiness
 

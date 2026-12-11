@@ -200,6 +200,21 @@ paired with a Cozystack-first Kubernetes manifest driver
     `scripts/lib/app_exec_broker.py` (`logs`/`shell`/`port-forward` with `prod`
     JIT grants), and `scripts/lib/custom_environments.py` (kind-driven custom
     deployment topologies).
+- **Sovereign AI governance, customer-controlled support, licensing & full exit:**
+  - `scripts/lib/ai_gateway_policy.py` pins `confidential`/`restricted` data
+    strictly to in-cluster local models, enforces per-project EUR budgets with
+    zero prompt-content logging, attaches EU AI Act Art. 50 headers, and gates
+    Annex III high-risk uses on named human oversight.
+  - `scripts/lib/support_access_broker.py` enforces customer-admin approval and
+    <=8h auto-expiry for vendor support (never granting Vault/HYOK recovery keys)
+    and plans full vendor-to-self-operated handovers.
+  - `scripts/lib/offline_licence.py` verifies Ed25519 offline licences with zero
+    phone-home while guaranteeing expiry never stops running workloads.
+  - `scripts/lib/full_export_manifest.py` builds and offline-verifies 11-domain
+    sovereign export manifests with mandatory customer-key-encrypted Vault KV.
+  - `scripts/lib/cloud_validation.py` centralizes DNS-slug, CIDR, UTC ISO-8601,
+    and anti-SSRF HTTPS URL validation across the cloud compiler and webhook
+    modules.
 
 ## Quick start (5-minute local sandbox)
 

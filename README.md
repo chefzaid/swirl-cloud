@@ -77,7 +77,7 @@ Specialized procedures:
 - [Capacity planning](./docs/guides/capacity-planning.md): headroom and what to add
 - [Cost showback](./docs/guides/cost-showback.md): cost per environment and workload
 - [Platform reports](./docs/guides/platform-reports.md): monthly availability, cost and compliance
-- [Compliance evidence](./docs/guides/compliance-evidence.md): NIS2, ISO/IEC 27001, DORA, GDPR and CIS
+- [Compliance evidence](./docs/guides/compliance-evidence.md): NIS2, ISO/IEC 27001, DORA, GDPR, CIS, SOC 2, HDS and BSI C5
 - [Security detection](./docs/guides/security-detection.md): alerts on suspicious activity
 - [SOC forwarding](./docs/guides/soc-forwarding.md): audit events and findings to a SOC over syslog
 - [Incident response](./docs/guides/incident-response.md): incident records and NIS2/GDPR deadlines
@@ -88,6 +88,8 @@ Specialized procedures:
 - [Releases](./docs/guides/releases.md): versioning, SBOM and signed bundles
 - [Exit plan](./docs/guides/exit-plan.md): operating without the vendor or moving data elsewhere
 - [Self-operation](./docs/guides/self-operation.md): routine checks, updates and credentials without the vendor
+- [Cloud control plane](./docs/guides/cloud-control-plane.md): Cozystack-first cloud API, CLI, sandbox, OpenTofu bridge and sovereign tooling
+- [SecNumCloud on partner IaaS](./docs/guides/secnumcloud-partner-iaas.md): `SOVEREIGNTY_MODE=strict` profile and shared-responsibility matrix
 
 ## Roadmap
 
