@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Tests for air-gapped whole-lifecycle transfer bundles and SOVEREIGNTY_MODE=airgap manifest gate (TODO §59)."""
+
+from __future__ import annotations
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+
+import edge_airgap_bundle as airgap  # noqa: E402
+
+
+class EdgeAirgapBundleTests(unittest.TestCase):
+    def test_signed_7_feed_bundle_build_verify_and_tamper_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            art = t / "artifacts"
+            art.mkdir()
+            feeds = {}
+            for name in sorted(airgap.REQUIRED_FEED_TYPES):
+                f = art / f"{name}.tar.gz"
+                f.write_bytes(f"payload-{name}-v1.4.0".encode("utf-8"))
+                feeds[name] = f
+
+            key_path = t / "airgap_ed25519"
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_path)], check=True, capture_output=True)
+            pub = (key_path.with_suffix(".pub")).read_text(encoding="utf-8").strip()
+            signers = t / "allowed_signers"
+            signers.write_text(f"swirl-cloud-airgap {pub}\n", encoding="utf-8")
+
+            built = airgap.build_airgap_transfer_bundle(
+                release_version="v1.4.0",
+                bundle_dir=t / "bundle",
+                feeds=feeds,
+                local_registry="registry.airgap.internal",
+                local_ntp_server="ntp.airgap.internal",
+                sign_key=key_path,
+            )
+
+            ok, errs = airgap.verify_airgap_transfer_bundle(
+                manifest_path=built["manifestPath"],
+                artifacts_dir=art,
+                allowed_signers_file=signers,
+            )
+            self.assertTrue(ok, errs)
+
+            # Tamper with Trivy DB artifact -> immediately rejected
+            (art / "trivy-db.tar.gz").write_bytes(b"corrupted-trivy-db")
+            ok2, errs2 = airgap.verify_airgap_transfer_bundle(
+                manifest_path=built["manifestPath"],
+                artifacts_dir=art,
+                allowed_signers_file=signers,
+            )
+            self.assertFalse(ok2)
+            self.assertTrue(any("trivy-db" in e for e in errs2))
+
+    def test_airgap_manifest_gate_blocks_public_registries_and_external_domains(self) -> None:
+        good_doc = {
+            "kind": "Deployment",
+            "metadata": {"name": "api"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"name": "app", "image": "registry.airgap.internal/swirl/api@sha256:" + "a" * 64}
+                        ]
+                    }
+                }
+            },
+        }
+        ok, errs = airgap.verify_airgap_manifests([good_doc], local_registry="registry.airgap.internal")
+        self.assertTrue(ok, errs)
+
+        bad_doc = {
+            "kind": "Deployment",
+            "metadata": {"name": "leaky-app"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {
+                                "name": "app",
+                                "image": "docker.io/library/nginx:latest",
+                                "env": [{"name": "API", "value": "https://api.cloudflare.com/client/v4"}],
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+        ok_bad, errs_bad = airgap.verify_airgap_manifests([bad_doc], local_registry="registry.airgap.internal")
+        self.assertFalse(ok_bad)
+        self.assertGreaterEqual(len(errs_bad), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

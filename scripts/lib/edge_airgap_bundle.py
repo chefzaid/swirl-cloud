@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Air-gapped whole-lifecycle transfer bundle builder, Ed25519 verifier,
+and zero-internet manifest gate for SOVEREIGNTY_MODE=airgap (TODO §59).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import tempfile
+
+REQUIRED_FEED_TYPES = frozenset({
+    "platform-release",
+    "oci-images",
+    "trivy-db",
+    "clamav-cvd",
+    "ai-model-catalogue",
+    "os-packages",
+    "breached-passwords",
+})
+
+PUBLIC_REGISTRY_PREFIXES = (
+    "docker.io/",
+    "index.docker.io/",
+    "ghcr.io/",
+    "quay.io/",
+    "registry.k8s.io/",
+    "gcr.io/",
+    "mirror.gcr.io/",
+    "public.ecr.aws/",
+    "docker.elastic.co/",
+    "cr.fluentbit.io/",
+)
+
+FORBIDDEN_AIRGAP_DOMAINS_RE = re.compile(
+    r"(cloudflare\.com|tailscale\.com|github\.com|raw\.githubusercontent\.com|"
+    r"acme-v02\.api\.letsencrypt\.org|cdn\.jsdelivr\.net|unpkg\.com|fonts\.googleapis\.com)",
+    flags=re.IGNORECASE,
+)
+
+
+class AirgapError(ValueError):
+    """Raised when an air-gapped bundle or manifest violates offline sovereignty rules."""
+
+
+def _sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_airgap_transfer_bundle(
+    *,
+    release_version: str,
+    bundle_dir: str | pathlib.Path,
+    feeds: dict[str, str | pathlib.Path],
+    local_registry: str,
+    local_ntp_server: str,
+    sign_key: str | pathlib.Path | None = None,
+    namespace: str = "swirl-cloud-airgap",
+) -> dict:
+    """Create a SHA-256 + optional Ed25519-signed air-gapped transfer manifest covering all 7 lifecycle feeds."""
+    missing = sorted(REQUIRED_FEED_TYPES - set(feeds))
+    if missing:
+        raise AirgapError(f"Air-gap transfer bundle missing required feeds: {', '.join(missing)}")
+    if not local_registry or local_registry.startswith(PUBLIC_REGISTRY_PREFIXES):
+        raise AirgapError(f"local_registry must be an internal mirror, got {local_registry!r}")
+    if not local_ntp_server or "." not in local_ntp_server:
+        raise AirgapError("local_ntp_server must specify a local/internal time source")
+
+    bdir = pathlib.Path(bundle_dir)
+    bdir.mkdir(parents=True, exist_ok=True)
+    recorded_feeds: dict[str, dict] = {}
+    for feed_name in sorted(feeds):
+        fpath = pathlib.Path(feeds[feed_name])
+        if not fpath.is_file():
+            raise AirgapError(f"Feed {feed_name!r} artifact not found: {fpath}")
+        recorded_feeds[feed_name] = {
+            "filename": fpath.name,
+            "sizeBytes": fpath.stat().st_size,
+            "sha256": _sha256_file(fpath),
+        }
+
+    manifest: dict[str, object] = {
+        "schemaVersion": 1,
+        "sovereigntyMode": "airgap",
+        "releaseVersion": release_version,
+        "localRegistry": local_registry,
+        "localNtpServer": local_ntp_server,
+        "feeds": recorded_feeds,
+    }
+    manifest_path = bdir / "AIRGAP_BUNDLE_MANIFEST.json"
+    canonical = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
+    manifest_path.write_text(canonical, encoding="utf-8")
+
+    sig_path = None
+    if sign_key is not None:
+        res = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            raise AirgapError(f"Failed to sign air-gap manifest: {res.stderr.strip()}")
+        sig_path = manifest_path.with_suffix(".json.sig")
+
+    return {
+        "manifestPath": str(manifest_path),
+        "signaturePath": str(sig_path) if sig_path else None,
+        "manifest": manifest,
+    }
+
+
+def verify_airgap_transfer_bundle(
+    *,
+    manifest_path: str | pathlib.Path,
+    artifacts_dir: str | pathlib.Path,
+    allowed_signers_file: str | pathlib.Path | None = None,
+    signer_identity: str = "swirl-cloud-airgap",
+    namespace: str = "swirl-cloud-airgap",
+) -> tuple[bool, list[str]]:
+    """Verify Ed25519 signature and SHA-256 checksums of all 7 offline lifecycle feeds on entry."""
+    mpath = pathlib.Path(manifest_path)
+    adir = pathlib.Path(artifacts_dir)
+    errors: list[str] = []
+    if not mpath.is_file():
+        return False, [f"Manifest not found: {mpath}"]
+
+    if allowed_signers_file is not None:
+        sig_path = mpath.with_suffix(".json.sig")
+        if not sig_path.is_file():
+            errors.append(f"Missing Ed25519 signature file: {sig_path}")
+        else:
+            with mpath.open("rb") as fh:
+                res = subprocess.run(
+                    [
+                        "ssh-keygen", "-Y", "verify",
+                        "-f", str(allowed_signers_file),
+                        "-I", signer_identity,
+                        "-n", namespace,
+                        "-s", str(sig_path),
+                    ],
+                    stdin=fh, capture_output=True, text=True, check=False,
+                )
+            if res.returncode != 0:
+                errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
+
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    feeds = manifest.get("feeds") or {}
+    missing = sorted(REQUIRED_FEED_TYPES - set(feeds))
+    if missing:
+        errors.append(f"Manifest missing required feeds: {', '.join(missing)}")
+
+    for feed_name, meta in sorted(feeds.items()):
+        fpath = adir / meta["filename"]
+        if not fpath.is_file():
+            errors.append(f"Missing feed artifact for {feed_name}: {meta['filename']}")
+            continue
+        actual_sha = _sha256_file(fpath)
+        if actual_sha != meta["sha256"]:
+            errors.append(f"SHA-256 mismatch for {feed_name} ({meta['filename']}): tamper detected")
+
+    return len(errors) == 0, errors
+
+
+def _extract_images(obj) -> list[str]:
+    found: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "image" and isinstance(v, str):
+                found.append(v)
+            else:
+                found.extend(_extract_images(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            found.extend(_extract_images(item))
+    return found
+
+
+def verify_airgap_manifests(docs: list[dict], *, local_registry: str) -> tuple[bool, list[str]]:
+    """SOVEREIGNTY_MODE=airgap gate: fail if any manifest reaches outside local_registry or public domains."""
+    errors: list[str] = []
+    reg_prefix = local_registry.rstrip("/") + "/"
+
+    for idx, doc in enumerate(docs):
+        name = f"{doc.get('kind', 'Resource')}/{(doc.get('metadata') or {}).get('name', idx)}"
+        for img in _extract_images(doc):
+            if not img.startswith(reg_prefix):
+                errors.append(f"{name}: image {img!r} does not come from local air-gap registry {reg_prefix!r}")
+            if "@sha256:" not in img:
+                errors.append(f"{name}: image {img!r} must be pinned by @sha256 digest in airgap mode")
+        serialized = json.dumps(doc)
+        m = FORBIDDEN_AIRGAP_DOMAINS_RE.search(serialized)
+        if m:
+            errors.append(f"{name}: forbidden external internet domain reference {m.group(0)!r} in airgap mode")
+
+    return len(errors) == 0, errors
