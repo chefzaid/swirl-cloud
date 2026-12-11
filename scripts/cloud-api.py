@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cozystack_driver  # noqa: E402
@@ -150,10 +151,11 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
-    Authenticates static tokens (tests/bootstrap) AND hashed DB API keys (swirl_k_*).
+    Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
+    and optional Keycloak OIDC RS256/ES256 bearer JWTs verified against JWKS.
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
     limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=120, window_seconds=60.0)
@@ -187,13 +189,31 @@ def make_handler(plane, tokens, *, rate_limiter=None):
             raw = self.rfile.read(length) if length else b"{}"
             return json.loads(raw.decode("utf-8"))
 
-        def _auth(self):
+        def _auth(self, parts):
             header = self.headers.get("Authorization", "")
             if not header.startswith("Bearer "):
                 return None
             token = header[len("Bearer "):].strip()
             if token in tokens:
                 return tokens[token]
+            if oidc_verifier is not None and token.count(".") == 2:
+                try:
+                    claims = oidc_verifier.verify_jwt(token)
+                except cloud_oidc.OidcError:
+                    return None
+                if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "projects":
+                    org_id, project_id = parts[2], parts[3]
+                elif len(parts) >= 3 and parts[0] == "v1" and parts[1] == "orgs":
+                    org_id, project_id = parts[2], "platform"
+                else:
+                    org_id, project_id = "platform", "platform"
+                principal = cp.principal_from_oidc_claims(claims, org_id, project_id)
+                raw_groups = {g.lstrip("/") for g in (claims.get("groups") or [])}
+                realm_roles = set((claims.get("realm_access") or {}).get("roles") or [])
+                if "platform-admins" in (raw_groups | realm_roles):
+                    principal["org_id"] = None
+                    principal["project_id"] = None
+                return principal
             return plane.authenticate_api_key(token)
 
         def _dispatch(self, method):
@@ -212,7 +232,10 @@ def make_handler(plane, tokens, *, rate_limiter=None):
             if parsed.path == "/v1/price-promise" and method == "GET":
                 return self._send(200, cloud_billing.load_and_validate_price_history(catalog_path=plane.catalog_path))
 
-            principal = self._auth()
+            try:
+                principal = self._auth(parts)
+            except cp.AuthorizationError as exc:
+                return self._send(403, {"error": str(exc)})
             if principal is None:
                 return self._send(401, {"error": "Unauthorized"})
             actor = principal["actor"]
@@ -510,13 +533,28 @@ def main():
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
     parser.add_argument("--rate-limit", type=int, default=120, help="Max requests per actor per minute (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
+    parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
+    parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")
+    parser.add_argument("--oidc-jwks-url", help="Keycloak JWKS endpoint URL")
+    parser.add_argument("--oidc-jwks-file", help="Local JWKS JSON file (for air-gapped or test deployments)")
     args = parser.parse_args()
 
     tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
+    oidc_verifier = None
+    if args.oidc_issuer:
+        oidc_verifier = cloud_oidc.OidcJwtVerifier(
+            issuer=args.oidc_issuer,
+            audience=args.oidc_audience or "swirl-cloud-api",
+            jwks_url=args.oidc_jwks_url,
+            jwks_file=args.oidc_jwks_file,
+        )
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver, catalog_path=args.catalog)
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
-    server = ThreadingHTTPServer((args.bind, args.port), make_handler(plane, tokens, rate_limiter=limiter))
+    server = ThreadingHTTPServer(
+        (args.bind, args.port),
+        make_handler(plane, tokens, rate_limiter=limiter, oidc_verifier=oidc_verifier),
+    )
     try:
         server.serve_forever()
     finally:
