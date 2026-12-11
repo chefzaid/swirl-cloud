@@ -165,3 +165,45 @@ spec:
             cidr: 0.0.0.0/0
       ports:
         - {port: 6443, protocol: TCP}
+
+---
+# Least-privilege admission guardrail (TODO Bugs): Role/infra/checkpoint-expiry
+# holds delete on ConfigMaps in infra because checkpoint records have dynamic IDs;
+# this policy restricts that ServiceAccount strictly to ConfigMaps named
+# checkpoint-* carrying label swirl-cloud.io/checkpoint and labelled VolumeSnapshots.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-checkpoint-expiry-scope
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["configmaps"]
+      - apiGroups: ["snapshot.storage.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["volumesnapshots"]
+  matchConditions:
+    - name: is-checkpoint-expiry-sa
+      expression: "request.userInfo.username == 'system:serviceaccount:infra:checkpoint-expiry'"
+  validations:
+    - expression: "has(oldObject.metadata.labels) && 'swirl-cloud.io/checkpoint' in oldObject.metadata.labels"
+      message: "checkpoint-expiry may only delete objects labelled swirl-cloud.io/checkpoint"
+      reason: Forbidden
+    - expression: "oldObject.kind != 'ConfigMap' || oldObject.metadata.name.startsWith('checkpoint-')"
+      message: "checkpoint-expiry may only delete ConfigMaps named checkpoint-*"
+      reason: Forbidden
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-checkpoint-expiry-scope
+spec:
+  policyName: swirl-cloud-checkpoint-expiry-scope
+  validationActions:
+    - Deny

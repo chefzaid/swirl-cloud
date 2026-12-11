@@ -142,6 +142,22 @@ class Checkpoint(unittest.TestCase):
             self.assertEqual(gzip.decompress(path.read_bytes()), b"CREATE ROLE admin;\n")
             self.assertEqual(len(dump["sha256"]), 64)
 
+    def test_admission_policy_scopes_checkpoint_expiry_deletes_to_checkpoint_objects(self):
+        import yaml
+        docs = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/checkpoint-expiry.yaml").read_text()) if d]
+        vap = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
+        binding = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding")
+        self.assertEqual(vap["metadata"]["name"], "swirl-cloud-checkpoint-expiry-scope")
+        self.assertEqual(binding["spec"]["policyName"], vap["metadata"]["name"])
+        self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
+        self.assertIn(
+            "system:serviceaccount:infra:checkpoint-expiry",
+            vap["spec"]["matchConditions"][0]["expression"],
+        )
+        exprs = [v["expression"] for v in vap["spec"]["validations"]]
+        self.assertTrue(any("swirl-cloud.io/checkpoint" in e for e in exprs))
+        self.assertTrue(any("startsWith('checkpoint-')" in e for e in exprs))
+
 
 if __name__ == "__main__":
     unittest.main()
