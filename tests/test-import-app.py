@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Tests for scripts/import-app.py and end-to-end compilation via scripts/compile-app-contract.py (TODO §56)."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+IMPORTER = ROOT / "scripts/import-app.py"
+COMPILER = ROOT / "scripts/compile-app-contract.py"
+
+
+class AppImporterTests(unittest.TestCase):
+    def _import_and_compile(self, src_dir, out_dir, compiled_dir):
+        proc = subprocess.run(
+            [sys.executable, str(IMPORTER), str(src_dir), "--output", str(out_dir), "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+
+        # Every imported swirl-app.yaml must compile cleanly with zero secrets leaked!
+        comp = subprocess.run(
+            [sys.executable, str(COMPILER), str(out_dir / "swirl-app.yaml"), "--output", str(compiled_dir), "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(comp.returncode, 0, comp.stderr)
+        contract_text = (out_dir / "swirl-app.yaml").read_text(encoding="utf-8")
+        return report, yaml.safe_load(contract_text), contract_text
+
+    def test_imports_heroku_strips_secrets_and_flags_proprietary_addons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "heroku-app"
+            src.mkdir()
+            (src / "Procfile").write_text("web: gunicorn app:app\n", encoding="utf-8")
+            (src / "app.json").write_text(json.dumps({
+                "name": "Billing API",
+                "addons": ["heroku-postgresql:standard-0", "heroku-redis:mini", "papertrail:choklad"],
+                "env": {
+                    "APP_ENV": {"value": "prod"},
+                    "STRIPE_SECRET_KEY": {"value": "sk_live_should_never_enter_git"},
+                    "PORT": {"value": "8080"},
+                },
+            }), encoding="utf-8")
+
+            report, contract, raw = self._import_and_compile(src, Path(tmp) / "out", Path(tmp) / "compiled")
+            self.assertEqual(report["sourcePlatform"], "heroku")
+            self.assertEqual(contract["name"], "billing-api")
+            self.assertEqual(report["mappedDataServices"], ["postgres", "valkey"])
+            self.assertEqual(report["unmappedItems"], ["papertrail:choklad"])
+            self.assertIn("STRIPE_SECRET_KEY", report["vaultSecretsToMigrate"])
+            self.assertNotIn("sk_live_should_never_enter_git", raw)
+            self.assertIn("postgres", report["dataMigrationCommands"])
+
+    def test_imports_clever_cloud_render_and_docker_compose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Clever Cloud
+            c_src = Path(tmp) / "clever"
+            (c_src / "clevercloud").mkdir(parents=True)
+            (c_src / "clevercloud/application.json").write_text(json.dumps({
+                "name": "eu-shop",
+                "type": "node",
+                "addons": [{"provider": "postgresql-addon"}, {"provider": "cellar-addon"}],
+            }), encoding="utf-8")
+            (c_src / "clevercloud/env.json").write_text(json.dumps({
+                "NODE_ENV": "production",
+                "JWT_SECRET": "topsecret",
+            }), encoding="utf-8")
+            rep_c, _, raw_c = self._import_and_compile(c_src, Path(tmp) / "c-out", Path(tmp) / "c-comp")
+            self.assertEqual(rep_c["sourcePlatform"], "clever")
+            self.assertEqual(rep_c["mappedDataServices"], ["bucket", "postgres"])
+            self.assertNotIn("topsecret", raw_c)
+
+            # 2. Render Blueprint
+            r_src = Path(tmp) / "render"
+            r_src.mkdir()
+            (r_src / "render.yaml").write_text(yaml.safe_dump({
+                "services": [
+                    {
+                        "type": "web",
+                        "name": "docs-api",
+                        "healthCheckPath": "/health",
+                        "envVars": [{"key": "LOG_LEVEL", "value": "info"}, {"key": "API_TOKEN", "value": "tok"}],
+                    },
+                    {"type": "redis", "name": "cache"},
+                ],
+                "databases": [{"name": "main-pg"}],
+            }), encoding="utf-8")
+            rep_r, cont_r, raw_r = self._import_and_compile(r_src, Path(tmp) / "r-out", Path(tmp) / "r-comp")
+            self.assertEqual(rep_r["sourcePlatform"], "render")
+            self.assertEqual(cont_r["healthPath"], "/health")
+            self.assertEqual(rep_r["mappedDataServices"], ["postgres", "valkey"])
+            self.assertNotIn("tok", raw_r)
+
+            # 3. Docker Compose
+            d_src = Path(tmp) / "compose"
+            d_src.mkdir()
+            (d_src / "docker-compose.yml").write_text(yaml.safe_dump({
+                "services": {
+                    "webapp": {
+                        "image": "registry.example.internal/org/webapp:2.1.0",
+                        "ports": ["8080:8080"],
+                        "environment": ["APP_THEME=light", "DB_PASSWORD=secretpass"],
+                    },
+                    "db": {"image": "postgres:16"},
+                    "cache": {"image": "valkey/valkey:8"},
+                }
+            }), encoding="utf-8")
+            rep_d, cont_d, raw_d = self._import_and_compile(d_src, Path(tmp) / "d-out", Path(tmp) / "d-comp")
+            self.assertEqual(rep_d["sourcePlatform"], "compose")
+            self.assertEqual(cont_d["name"], "webapp")
+            self.assertEqual(rep_d["mappedDataServices"], ["postgres", "valkey"])
+            self.assertNotIn("secretpass", raw_d)
+
+
+if __name__ == "__main__":
+    unittest.main()

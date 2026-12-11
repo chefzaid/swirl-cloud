@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Import applications from Heroku/Scalingo, Clever Cloud, Render, or Docker Compose into swirl-app.yaml (TODO §56).
+
+Produces:
+  1. <output>/swirl-app.yaml      — compact single-file contract consumable by scripts/compile-app-contract.py
+  2. <output>/migration-report.md — mapped services, unmapped proprietary add-ons, Vault secrets, and data copy commands
+  3. <output>/migration-report.json
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+SECRET_KEY_TOKENS = ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY", "API_KEY", "DATABASE_URL", "REDIS_URL")
+
+ADDON_MAP = {
+    "heroku-postgresql": "postgres",
+    "postgresql": "postgres",
+    "postgresql-addon": "postgres",
+    "postgres": "postgres",
+    "pg": "postgres",
+    "heroku-redis": "valkey",
+    "redis": "valkey",
+    "redis-addon": "valkey",
+    "valkey": "valkey",
+    "kafka": "kafka",
+    "heroku-kafka": "kafka",
+    "cellar": "bucket",
+    "cellar-addon": "bucket",
+    "s3": "bucket",
+    "fs-bucket": "bucket",
+    "clickhouse": "clickhouse",
+}
+
+DATA_COPY_COMMANDS = {
+    "postgres": "pg_dump --format=custom \"$SOURCE_DATABASE_URL\" | pg_restore --no-owner --dbname \"$TARGET_DATABASE_URL\"",
+    "valkey": "valkey-cli --rdb dump.rdb && valkey-cli -u \"$TARGET_VALKEY_URL\" --pipe < dump.rdb",
+    "bucket": "rclone sync source-s3:$SOURCE_BUCKET swirl-s3:$TARGET_BUCKET --checksum",
+    "kafka": "kafka-mirror-maker --consumer.config source.properties --producer.config target.properties",
+    "clickhouse": "clickhouse-client --query \"BACKUP DATABASE app TO S3('$TARGET_S3_URI')\"",
+}
+
+
+class ImportErrorBase(ValueError):
+    """Raised when a source project cannot be detected or parsed."""
+
+
+def _slugify(name):
+    slug = re.sub(r"[^a-z0-9-]+", "-", str(name or "imported-app").strip().lower()).strip("-")
+    if not slug or not slug[0].isalnum():
+        slug = f"app-{slug}"
+    return slug[:40].rstrip("-")
+
+
+def _normalize_addon(raw_addon):
+    key = str(raw_addon or "").split(":", 1)[0].strip().lower()
+    for pattern, mapped in ADDON_MAP.items():
+        if key == pattern or pattern in key:
+            return mapped
+    return None
+
+
+def _split_env(raw_env):
+    safe_env = {}
+    secret_keys = []
+    for k, v in (raw_env or {}).items():
+        ks = re.sub(r"[^A-Z0-9_]", "_", str(k).upper())
+        if not ks or not ks[0].isalpha():
+            continue
+        if any(tok in ks for tok in SECRET_KEY_TOKENS):
+            secret_keys.append(ks)
+        else:
+            val = v.get("value", "") if isinstance(v, dict) else ("" if v is None else str(v))
+            if val != "":
+                safe_env[ks] = val
+    return safe_env, sorted(set(secret_keys))
+
+
+def _load_yaml_or_json(path):
+    text = Path(path).read_text(encoding="utf-8")
+    if Path(path).suffix.lower() == ".json" or yaml is None:
+        return json.loads(text)
+    return yaml.safe_load(text)
+
+
+def detect_source(src_dir):
+    root = Path(src_dir)
+    if (root / "app.json").exists() or (root / "scalingo.json").exists() or (root / "Procfile").exists():
+        return "heroku"
+    if (root / "clevercloud/application.json").exists() or (root / ".clever.json").exists():
+        return "clever"
+    if (root / "render.yaml").exists():
+        return "render"
+    if (root / "docker-compose.yml").exists() or (root / "compose.yaml").exists():
+        return "compose"
+    raise ImportErrorBase(f"Could not detect Heroku/Scalingo, Clever Cloud, Render, or Docker Compose files in {root}")
+
+
+def parse_heroku(src_dir):
+    root = Path(src_dir)
+    manifest = {}
+    for fname in ("app.json", "scalingo.json"):
+        if (root / fname).exists():
+            manifest = json.loads((root / fname).read_text(encoding="utf-8"))
+            break
+    name = _slugify(manifest.get("name") or root.name)
+    proc_web = None
+    if (root / "Procfile").exists():
+        for line in (root / "Procfile").read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("web:"):
+                proc_web = line.split(":", 1)[1].strip()
+    mapped_data, unmapped = [], []
+    for item in manifest.get("addons") or []:
+        plan = item.get("plan") if isinstance(item, dict) else str(item)
+        target = _normalize_addon(plan)
+        if target:
+            if target not in mapped_data:
+                mapped_data.append(target)
+        else:
+            unmapped.append(str(plan))
+    safe_env, secret_keys = _split_env(manifest.get("env") or {})
+    port = int(safe_env.pop("PORT", "8080"))
+    if port < 1024:
+        port = 8080
+    return {
+        "source": "heroku",
+        "name": name,
+        "image": manifest.get("image") or f"registry.internal/imported/{name}:1.0.0",
+        "port": port,
+        "healthPath": "/healthz",
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Procfile web command: {proc_web}"] if proc_web else [],
+    }
+
+
+def parse_clever(src_dir):
+    root = Path(src_dir)
+    cfg = {}
+    for rel in ("clevercloud/application.json", ".clever.json"):
+        if (root / rel).exists():
+            cfg = json.loads((root / rel).read_text(encoding="utf-8"))
+            break
+    app_entry = (cfg.get("apps") or [cfg])[0] if isinstance(cfg.get("apps"), list) and cfg.get("apps") else cfg
+    name = _slugify(app_entry.get("name") or app_entry.get("alias") or root.name)
+    raw_env = {}
+    if (root / "clevercloud/env.json").exists():
+        raw_env = json.loads((root / "clevercloud/env.json").read_text(encoding="utf-8"))
+    elif isinstance(app_entry.get("env"), dict):
+        raw_env = app_entry["env"]
+
+    mapped_data, unmapped = [], []
+    for addon in app_entry.get("addons") or cfg.get("addons") or []:
+        kind = addon.get("provider") or addon.get("type") if isinstance(addon, dict) else str(addon)
+        target = _normalize_addon(kind)
+        if target:
+            if target not in mapped_data:
+                mapped_data.append(target)
+        else:
+            unmapped.append(str(kind))
+
+    safe_env, secret_keys = _split_env(raw_env)
+    port = int(safe_env.pop("PORT", safe_env.pop("CC_PORT", "8080")))
+    if port < 1024:
+        port = 8080
+    return {
+        "source": "clever",
+        "name": name,
+        "image": f"registry.internal/imported/{name}:1.0.0",
+        "port": port,
+        "healthPath": "/healthz",
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Clever runtime type: {app_entry.get('type', 'unknown')}"],
+    }
+
+
+def parse_render(src_dir):
+    root = Path(src_dir)
+    data = _load_yaml_or_json(root / "render.yaml") or {}
+    services = data.get("services") or []
+    web = next((s for s in services if s.get("type") == "web"), services[0] if services else {})
+    name = _slugify(web.get("name") or root.name)
+    raw_env = {}
+    for item in web.get("envVars") or []:
+        if isinstance(item, dict) and item.get("key"):
+            raw_env[item["key"]] = item.get("value", "")
+    mapped_data, unmapped = [], []
+    for db in data.get("databases") or []:
+        if "postgres" not in mapped_data:
+            mapped_data.append("postgres")
+    for svc in services:
+        stype = str(svc.get("type") or "")
+        if stype in ("redis", "keyvalue"):
+            if "valkey" not in mapped_data:
+                mapped_data.append("valkey")
+        elif stype not in ("web", "worker", "cron", ""):
+            unmapped.append(f"render-service:{stype}")
+    safe_env, secret_keys = _split_env(raw_env)
+    port = int(safe_env.pop("PORT", "8080"))
+    if port < 1024:
+        port = 8080
+    return {
+        "source": "render",
+        "name": name,
+        "image": (web.get("image") or {}).get("url") if isinstance(web.get("image"), dict) else f"registry.internal/imported/{name}:1.0.0",
+        "port": port,
+        "healthPath": web.get("healthCheckPath") or "/healthz",
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Render blueprint services inspected: {len(services)}"],
+    }
+
+
+def parse_compose(src_dir):
+    root = Path(src_dir)
+    cfile = root / "docker-compose.yml" if (root / "docker-compose.yml").exists() else root / "compose.yaml"
+    data = _load_yaml_or_json(cfile) or {}
+    services = data.get("services") or {}
+    mapped_data, unmapped = [], []
+    app_name, app_svc = None, None
+    for sname, scfg in services.items():
+        img = str((scfg or {}).get("image") or "")
+        addon_hit = _normalize_addon(img) or _normalize_addon(sname)
+        if addon_hit:
+            if addon_hit not in mapped_data:
+                mapped_data.append(addon_hit)
+        elif app_svc is None:
+            app_name, app_svc = _slugify(sname), scfg or {}
+        else:
+            unmapped.append(f"extra-compose-service:{sname}")
+
+    if app_svc is None:
+        raise ImportErrorBase("Compose file has no application service")
+    env_block = app_svc.get("environment") or {}
+    if isinstance(env_block, list):
+        env_dict = {}
+        for item in env_block:
+            if "=" in str(item):
+                k, v = str(item).split("=", 1)
+                env_dict[k] = v
+    else:
+        env_dict = dict(env_block)
+    safe_env, secret_keys = _split_env(env_dict)
+    port = 8080
+    for p in app_svc.get("ports") or []:
+        parts = str(p).split(":")
+        cand = int(re.sub(r"/.*$", "", parts[-1]))
+        if 1024 <= cand <= 65535:
+            port = cand
+            break
+    raw_image = str(app_svc.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
+    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
+        raw_image = raw_image.split(":")[0] + ":1.0.0"
+    return {
+        "source": "compose",
+        "name": app_name,
+        "image": raw_image,
+        "port": port,
+        "healthPath": "/healthz",
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Primary service selected from {cfile.name}: {app_name}"],
+    }
+
+
+def import_application(src_dir, output_dir, *, source="auto"):
+    chosen = detect_source(src_dir) if source == "auto" else source
+    parsers = {
+        "heroku": parse_heroku,
+        "clever": parse_clever,
+        "render": parse_render,
+        "compose": parse_compose,
+    }
+    if chosen not in parsers:
+        raise ImportErrorBase(f"Unsupported source platform {chosen!r}")
+    parsed = parsers[chosen](src_dir)
+    parsed["data"] = sorted(set(parsed["data"]))
+    parsed["unmapped"] = sorted(set(parsed["unmapped"]))
+
+    contract = {
+        "schemaVersion": 1,
+        "name": parsed["name"],
+        "image": parsed["image"],
+        "port": parsed["port"],
+        "healthPath": parsed["healthPath"],
+        "environments": ["int", "uat", "prod"],
+        "replicas": {"int": 1, "uat": 2, "prod": 2},
+        "data": parsed["data"],
+        "env": parsed["env"],
+    }
+
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    contract_path = out / "swirl-app.yaml"
+    if yaml is not None:
+        contract_path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    else:
+        contract_path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+
+    data_commands = {svc: DATA_COPY_COMMANDS[svc] for svc in parsed["data"] if svc in DATA_COPY_COMMANDS}
+    report = {
+        "sourcePlatform": parsed["source"],
+        "applicationName": parsed["name"],
+        "contractPath": str(contract_path),
+        "mappedDataServices": parsed["data"],
+        "unmappedItems": parsed["unmapped"],
+        "vaultSecretsToMigrate": parsed["secretKeys"],
+        "dataMigrationCommands": data_commands,
+        "notes": parsed["notes"],
+    }
+    (out / "migration-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    md_lines = [
+        f"# Swirl Cloud Migration Report — `{parsed['name']}` (from {parsed['source']})",
+        "",
+        "## Mapped Data Services",
+        *([f"- `{s}`" for s in parsed["data"]] or ["- None"]),
+        "",
+        "## Unmapped / Proprietary Items Requiring Review",
+        *([f"- `{u}`" for u in parsed["unmapped"]] or ["- None"]),
+        "",
+        "## Secrets Excluded From Git (Seed Into Vault)",
+        *([f"- `{k}` -> `vault kv put secret/apps/{parsed['name']}/int/app {k}=...`" for k in parsed["secretKeys"]] or ["- None"]),
+        "",
+        "## Data Cut-Over Commands",
+        *([f"- **{svc}:** `{cmd}`" for svc, cmd in data_commands.items()] or ["- None"]),
+        "",
+    ]
+    (out / "migration-report.md").write_text("\n".join(md_lines), encoding="utf-8")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source_dir", help="Directory containing Heroku, Clever Cloud, Render, or Compose files")
+    parser.add_argument("--output", required=True, help="Output directory for swirl-app.yaml and migration report")
+    parser.add_argument("--source", choices=("auto", "heroku", "clever", "render", "compose"), default="auto")
+    parser.add_argument("--json", action="store_true", help="Emit JSON summary")
+    args = parser.parse_args()
+
+    try:
+        report = import_application(args.source_dir, args.output, source=args.source)
+    except ImportErrorBase as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(f"Imported {report['applicationName']} ({report['sourcePlatform']}) -> {report['contractPath']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
