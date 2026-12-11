@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Kubernetes Gateway API (HTTPRoute/TCPRoute/UDPRoute) & exposure-level compiler (TODO §49).
+
+Replaces legacy Ingress annotations with standard Kubernetes Gateway API resources
+(`gateway.networking.k8s.io/v1` + `v1alpha2` for TCP/UDP), enforces the three
+onboarding exposure tiers (`public`, `staff-only`, `private`), ensures `private`
+services bind only to the internal VPN Gateway with zero public DNS records, and
+validates declared non-HTTP TCP/UDP ports with explicit source CIDR allowlists.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+EXPOSURE_TIERS = frozenset({"public", "staff-only", "private"})
+RESERVED_HTTP_PORTS = frozenset({80, 443})
+
+
+class GatewayApiError(ValueError):
+    pass
+
+
+def _slug(val: str, label: str) -> str:
+    if not isinstance(val, str) or not SLUG_RE.match(val):
+        raise GatewayApiError(f"Invalid {label}: {val!r}")
+    return val
+
+
+def compile_http_exposure(
+    *,
+    name: str,
+    namespace: str,
+    hostname: str,
+    service_name: str,
+    service_port: int = 8080,
+    exposure: str = "public",
+    access_group: str = "",
+    path_prefix: str = "/",
+    public_gateway: str = "swirl-public-gateway",
+    private_gateway: str = "swirl-vpn-gateway",
+    gateway_namespace: str = "infra",
+) -> dict:
+    """Compile an HTTPRoute + exposure/DNS plan for public, staff-only, or private apps."""
+    name = _slug(name, "name")
+    namespace = _slug(namespace, "namespace")
+    service_name = _slug(service_name, "service_name")
+    if exposure not in EXPOSURE_TIERS:
+        raise GatewayApiError(f"Unsupported exposure {exposure!r}; expected {sorted(EXPOSURE_TIERS)}")
+    if not isinstance(hostname, str) or not HOST_RE.match(hostname.lower()):
+        raise GatewayApiError(f"Invalid hostname {hostname!r}")
+    if not (1 <= int(service_port) <= 65535):
+        raise GatewayApiError(f"Invalid service_port {service_port}")
+    if exposure == "staff-only" and not access_group.strip():
+        raise GatewayApiError("exposure='staff-only' requires a non-empty Keycloak access_group")
+
+    host = hostname.lower()
+    if exposure == "private":
+        parent_gw = private_gateway
+        section_name = "vpn-https"
+        create_public_dns = False
+    else:
+        parent_gw = public_gateway
+        section_name = "websecure"
+        create_public_dns = True
+
+    filters = [
+        {
+            "type": "ResponseHeaderModifier",
+            "responseHeaderModifier": {
+                "set": [
+                    {"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"},
+                    {"name": "X-Content-Type-Options", "value": "nosniff"},
+                    {"name": "X-Frame-Options", "value": "DENY"},
+                ]
+            },
+        }
+    ]
+    if exposure == "staff-only":
+        filters.append(
+            {
+                "type": "ExtensionRef",
+                "extensionRef": {
+                    "group": "traefik.io",
+                    "kind": "Middleware",
+                    "name": f"oauth2-proxy-{_slug(access_group.strip(), 'access_group')}",
+                },
+            }
+        )
+
+    route = {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "HTTPRoute",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "swirl-cloud.io/exposure": exposure,
+                "app.kubernetes.io/managed-by": "swirl-cloud",
+            },
+            "annotations": {
+                "swirl-cloud.io/public-dns": "true" if create_public_dns else "false",
+                **({"swirl-cloud.io/access-group": access_group.strip()} if access_group.strip() else {}),
+            },
+        },
+        "spec": {
+            "parentRefs": [
+                {
+                    "name": parent_gw,
+                    "namespace": gateway_namespace,
+                    "sectionName": section_name,
+                }
+            ],
+            "hostnames": [host],
+            "rules": [
+                {
+                    "matches": [{"path": {"type": "PathPrefix", "value": path_prefix}}],
+                    "filters": filters,
+                    "backendRefs": [{"name": service_name, "port": int(service_port)}],
+                }
+            ],
+        },
+    }
+
+    return {
+        "exposure": exposure,
+        "hostname": host,
+        "create_public_dns": create_public_dns,
+        "parent_gateway": parent_gw,
+        "manifest": route,
+    }
+
+
+def compile_l4_route(
+    *,
+    name: str,
+    namespace: str,
+    protocol: str,
+    external_port: int,
+    service_name: str,
+    service_port: int,
+    allowed_source_cidrs: list[str] | None = None,
+    gateway_name: str = "swirl-l4-gateway",
+    gateway_namespace: str = "infra",
+) -> dict:
+    """Compile a Gateway API TCPRoute or UDPRoute plus firewall metadata for declared L4 services."""
+    name = _slug(name, "name")
+    namespace = _slug(namespace, "namespace")
+    service_name = _slug(service_name, "service_name")
+    proto = str(protocol).upper()
+    if proto not in ("TCP", "UDP"):
+        raise GatewayApiError(f"Unsupported L4 protocol {protocol!r}; expected TCP or UDP")
+    ext_p = int(external_port)
+    svc_p = int(service_port)
+    if not (1 <= ext_p <= 65535) or not (1 <= svc_p <= 65535):
+        raise GatewayApiError("Ports must be in 1..65535")
+    if ext_p in RESERVED_HTTP_PORTS:
+        raise GatewayApiError(f"Port {ext_p} is reserved for HTTP/HTTPS web gateways")
+
+    parsed_cidrs = []
+    for raw in allowed_source_cidrs or []:
+        try:
+            parsed_cidrs.append(str(ipaddress.ip_network(raw, strict=True)))
+        except ValueError as exc:
+            raise GatewayApiError(f"Invalid allowed_source_cidr {raw!r}: {exc}") from exc
+
+    kind = "TCPRoute" if proto == "TCP" else "UDPRoute"
+    section = f"{proto.lower()}-{ext_p}"
+    route = {
+        "apiVersion": "gateway.networking.k8s.io/v1alpha2",
+        "kind": kind,
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "swirl-cloud.io/l4-protocol": proto.lower(),
+                "app.kubernetes.io/managed-by": "swirl-cloud",
+            },
+            "annotations": {
+                "swirl-cloud.io/external-port": str(ext_p),
+                "swirl-cloud.io/allowed-source-cidrs": ",".join(parsed_cidrs) if parsed_cidrs else "0.0.0.0/0",
+            },
+        },
+        "spec": {
+            "parentRefs": [
+                {
+                    "name": gateway_name,
+                    "namespace": gateway_namespace,
+                    "sectionName": section,
+                }
+            ],
+            "rules": [
+                {
+                    "backendRefs": [{"name": service_name, "port": svc_p}],
+                }
+            ],
+        },
+    }
+    return {
+        "protocol": proto,
+        "external_port": ext_p,
+        "dns_proxy_bypass": True,
+        "allowed_source_cidrs": parsed_cidrs or ["0.0.0.0/0"],
+        "manifest": route,
+    }
