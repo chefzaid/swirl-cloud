@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Tests for the read-only Operations MCP server (scripts/ops-mcp.py)."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("ops_mcp", ROOT / "scripts/ops-mcp.py")
+OPS_MCP = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(OPS_MCP)
+
+
+class StubBackends:
+    def prom_query(self, query: str) -> dict:
+        return {
+            "status": "success",
+            "data": {
+                "resultType": "vector",
+                "result": [{"metric": {"pod": "payments-0", "query": query}, "value": [1700000000, "5"]}],
+            },
+        }
+
+    def argocd_app_status(self, app_name: str) -> dict:
+        return {
+            "app_name": app_name,
+            "sync_status": "OutOfSync",
+            "health_status": "Degraded",
+            "health_message": "CrashLoopBackOff on payments-0",
+            "conditions": [{"type": "SyncError", "message": "manifest mismatch"}],
+        }
+
+    def gitlab_issues(self, project: str, kind: str = "issues", state: str = "opened", limit: int = 20) -> list:
+        return [{"project": project, "kind": kind, "state": state, "iid": 42, "title": "Fix OOM"}]
+
+    def odoo_leads(self, stage: str | None = None, limit: int = 20) -> list:
+        return [{"id": 7, "name": "EU Sovereign Pilot", "stage": stage or "Qualified"}]
+
+
+class OpsMcpTest(unittest.TestCase):
+    def test_operations_group_can_triage_degraded_app_and_audit_logs_username(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_path = Path(tmp) / "ops-audit.jsonl"
+            srv = OPS_MCP.OpsMcpServer(
+                username="alice.ops",
+                groups=["operations"],
+                backends=StubBackends(),
+                audit_log_path=audit_path,
+            )
+
+            listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            names = [t["name"] for t in listed["result"]["tools"]]
+            self.assertEqual(names, ["prom_query", "argocd_app_status", "gitlab_issues"])
+            self.assertNotIn("odoo_leads", names)
+
+            argo = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "argocd_app_status", "arguments": {"app_name": "payments"}},
+                }
+            )
+            argo_payload = json.loads(argo["result"]["content"][0]["text"])
+            self.assertEqual(argo_payload["health_status"], "Degraded")
+
+            prom = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "prom_query",
+                        "arguments": {"query": 'kube_pod_container_status_restarts_total{pod="payments-0"}'},
+                    },
+                }
+            )
+            prom_payload = json.loads(prom["result"]["content"][0]["text"])
+            self.assertEqual(prom_payload["status"], "success")
+
+            denied_sales = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "odoo_leads", "arguments": {"stage": "Qualified"}},
+                }
+            )
+            self.assertEqual(denied_sales["error"]["code"], -32003)
+
+            lines = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(all(row["username"] == "alice.ops" for row in lines))
+            self.assertEqual([row["allowed"] for row in lines], [True, True, False])
+            self.assertEqual(lines[2]["reason"], "group_denied")
+
+    def test_sales_user_cannot_see_or_call_operations_tools(self):
+        srv = OPS_MCP.OpsMcpServer(
+            username="bob.sales",
+            groups=["sales"],
+            backends=StubBackends(),
+        )
+        listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertEqual([t["name"] for t in listed["result"]["tools"]], ["odoo_leads"])
+
+        denied_prom = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "prom_query", "arguments": {"query": "up"}},
+            }
+        )
+        self.assertEqual(denied_prom["error"]["code"], -32003)
+
+        allowed_leads = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "odoo_leads", "arguments": {"limit": 5}},
+            }
+        )
+        leads = json.loads(allowed_leads["result"]["content"][0]["text"])
+        self.assertEqual(leads[0]["name"], "EU Sovereign Pilot")
+
+    def test_rejects_unknown_or_invalid_inputs_and_missing_username(self):
+        with self.assertRaises(OPS_MCP.OpsAuthorizationError):
+            OPS_MCP.OpsMcpServer(username="   ", groups=["operations"], backends=StubBackends())
+
+        srv = OPS_MCP.OpsMcpServer(
+            username="ops.admin",
+            groups=["platform-admins"],
+            backends=StubBackends(),
+        )
+        resp = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "argocd_app_status", "arguments": {"app_name": "../secret"}},
+            }
+        )
+        self.assertEqual(resp["error"]["code"], -32000)
+
+        unknown = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "delete_cluster", "arguments": {}},
+            }
+        )
+        self.assertEqual(unknown["error"]["code"], -32000)
+
+
+if __name__ == "__main__":
+    unittest.main()
