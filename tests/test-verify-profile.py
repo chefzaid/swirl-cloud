@@ -116,6 +116,41 @@ class Checks(unittest.TestCase):
             self.assertEqual(("FAIL", "Read-only demo, Swirl"), tuple(profile.vaultwarden("x@example.com")[0][k] for k in ("result", "observed")))
 
 
+    def grafana(self, answers):
+        from contextlib import contextmanager
+        paths = []
+
+        @contextmanager
+        def forward(service, port):
+            yield f"http://127.0.0.1:1/{service}:{port}"
+
+        @contextmanager
+        def session(base, password):
+            self.assertEqual(("http://127.0.0.1:1/grafana:3000", "s3cret"), (base, password))
+
+            def get(path):
+                paths.append(path)
+                return answers.get(path, (404, None))
+            yield get
+        with mock.patch.object(profile, "secret_value", return_value="s3cret"):
+            return profile.grafana("readonly-test", "readonly-test@example.com", forward=forward, session=session), paths
+
+    def test_grafana_finds_the_account_by_its_email_and_reads_its_roles(self):
+        lookup = "/api/users/lookup?loginOrEmail=readonly-test%40example.com"
+        rows, paths = self.grafana({lookup: (200, {"id": 7, "isGrafanaAdmin": False}),
+                                    "/api/users/7/orgs": (200, [{"role": "Viewer"}])})
+        self.assertEqual(["/api/users/lookup?loginOrEmail=readonly-test", lookup, "/api/users/7/orgs"], paths)
+        self.assertEqual({"PASS"}, set(results(rows).values()))
+        rows, _ = self.grafana({lookup: (200, {"id": 7, "isGrafanaAdmin": True}), "/api/users/7/orgs": (200, [{"role": "Admin"}])})
+        self.assertEqual({"FAIL"}, set(results(rows).values()))
+
+    def test_grafana_before_a_first_sign_in_and_when_it_refuses(self):
+        rows, _ = self.grafana({})
+        self.assertEqual("not signed in yet", rows[0]["observed"])
+        with self.assertRaisesRegex(RuntimeError, "answered 401"):
+            self.grafana({"/api/users/lookup?loginOrEmail=readonly-test": (401, None)})
+
+
 class Report(unittest.TestCase):
     def test_an_unreachable_service_fails_without_stopping_the_others(self):
         def broken():

@@ -48,14 +48,20 @@ class GrafanaAccounts(unittest.TestCase):
     ORG = [{"userId": 1, "role": "Admin"}, {"userId": 2, "role": "Admin"}, {"userId": 3, "role": "Viewer"},
            {"userId": 4, "role": "Editor"}]
 
-    def collect(self):
+    def collect(self, status=200):
         calls = []
 
-        def get(base, path, password):
-            calls.append((base, path, password))
-            return self.USERS if path.startswith("/api/users/search") else self.ORG
-
         from contextlib import contextmanager
+
+        @contextmanager
+        def session(base, password):
+            calls.append(("session", base, password))
+
+            def get(path):
+                calls.append(("get", path))
+                return status, self.USERS if path.startswith("/api/users/search") else self.ORG
+            yield get
+            calls.append(("signed out",))
 
         @contextmanager
         def forward(target, port):
@@ -64,13 +70,14 @@ class GrafanaAccounts(unittest.TestCase):
         secret = {"data": {"GF_SECURITY_ADMIN_PASSWORD": "czNjcmV0"}}
         now = review.datetime(2026, 11, 29, tzinfo=review.timezone.utc)
         with mock.patch.object(review, "kubectl_json", return_value=secret):
-            return review.grafana(now, get=get, forward=forward), calls
+            return review.grafana(now, session=session, forward=forward), calls
 
     def test_roles_activity_and_local_accounts(self):
         identities, calls = self.collect()
         by_login = {i["identity"]: i for i in identities}
-        self.assertEqual(("forward", "svc/grafana", 3000), calls[0])
-        self.assertEqual({"s3cret"}, {c[2] for c in calls[1:]}, "the admin password from its Secret")
+        self.assertEqual([("forward", "svc/grafana", 3000), ("session", "http://127.0.0.1:41234", "s3cret")], calls[:2],
+                         "a sign-in session of admin with the password from its Secret")
+        self.assertEqual(("signed out",), calls[-1])
         self.assertEqual("Admin, server administrator, local account", by_login["admin"]["access"])
         self.assertTrue(by_login["zaid"]["admin"])
         self.assertEqual("Viewer", by_login["old-viewer"]["access"])
@@ -81,6 +88,10 @@ class GrafanaAccounts(unittest.TestCase):
         self.assertFalse([f for f in found if "Grafana organization: admin " in f], "the break-glass admin is listed apart")
         self.assertTrue([f for f in found if "old-viewer has no recorded activity" in f])
 
+    def test_a_refused_read_is_an_error_not_an_empty_list(self):
+        with self.assertRaisesRegex(RuntimeError, "Grafana answered 403 to /api/users/search"):
+            self.collect(status=403)
+
     def test_port_forward_reports_a_failed_start(self):
         process = mock.Mock()
         process.stdout.readline.return_value = "error: services \"grafana\" not found\n"
@@ -90,6 +101,57 @@ class GrafanaAccounts(unittest.TestCase):
                 with review.port_forward("svc/grafana", 3000):
                     pass
         process.terminate.assert_called_once()
+
+
+class GrafanaSession(unittest.TestCase):
+    """Grafana refuses basic authentication: admin signs in through the login
+    form, the session cookie carries the reads, and signing out revokes it."""
+
+    class Opener:
+        def __init__(self, login_status=200):
+            self.requests, self.login_status = [], login_status
+
+        def open(self, request, timeout):
+            import email.message
+            import io
+            import urllib.error
+            self.requests.append(request)
+            headers = email.message.Message()
+            path = request.full_url.split("41234", 1)[1]
+            if path == "/login":
+                if self.login_status != 200:
+                    raise urllib.error.HTTPError(request.full_url, self.login_status, "Unauthorized", headers, io.BytesIO(b""))
+                headers["Set-Cookie"] = "grafana_session=abc; Path=/; HttpOnly"
+                headers["Set-Cookie"] = "grafana_session_expiry=1; Path=/"
+                body = b'{"message":"Logged in"}'
+            elif path == "/logout":
+                headers["Location"] = "https://keycloak.example.com/logout"
+                raise urllib.error.HTTPError(request.full_url, 302, "Found", headers, io.BytesIO(b""))
+            elif path == "/api/missing":
+                raise urllib.error.HTTPError(request.full_url, 404, "Not Found", headers, io.BytesIO(b""))
+            else:
+                body = b'{"users": []}'
+            response = mock.MagicMock(status=200, headers=headers)
+            response.read.return_value = body
+            response.__enter__.return_value = response
+            return response
+
+    def test_signs_in_reads_with_the_cookie_and_signs_out(self):
+        import json
+        opener = self.Opener()
+        with review.grafana_session.session("http://127.0.0.1:41234", "p'a\"ss", opener=opener) as get:
+            self.assertEqual((200, {"users": []}), get("/api/users/search"))
+            self.assertEqual((404, None), get("/api/missing"))
+        login, read, _, logout = opener.requests
+        self.assertEqual(("POST", {"user": "admin", "password": "p'a\"ss"}), (login.get_method(), json.loads(login.data)))
+        self.assertIsNone(login.get_header("Authorization"), "no basic authentication")
+        self.assertEqual("grafana_session=abc", read.get_header("Cookie"))
+        self.assertEqual(("/logout", "grafana_session=abc"), (logout.selector, logout.get_header("Cookie")))
+
+    def test_a_refused_sign_in_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "refused the admin sign-in \\(HTTP 401\\)"):
+            with review.grafana_session.session("http://127.0.0.1:41234", "wrong", opener=self.Opener(401)):
+                pass
 
 
 if __name__ == "__main__":

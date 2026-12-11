@@ -27,14 +27,19 @@ Exit 1 when any check fails; a service it cannot reach is reported and fails too
 """
 import argparse
 import base64
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
+import grafana_session  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUP = "platform-readers"
@@ -137,11 +142,11 @@ def argocd():
     return rows
 
 
-def through_forward(service, port, path, headers):
-    """GET path on a Service through a short kubectl port-forward."""
+@contextmanager
+def forwarded(service, port):
+    """A local URL to a Service for the block, through a short kubectl port-forward."""
     import selectors
     import time
-    import urllib.request
     process = subprocess.Popen(["kubectl", "port-forward", "--address=127.0.0.1", "-n", "infra", f"service/{service}", f":{port}"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -155,27 +160,40 @@ def through_forward(service, port, path, headers):
                     local = match and int(match[1])
         if not local:
             raise RuntimeError(f"cannot reach service/{service}")
-        request = urllib.request.Request(f"http://127.0.0.1:{local}{path}", headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return response.status, json.loads(response.read() or b"null")
-        except urllib.error.HTTPError as error:
-            return error.code, None
+        yield f"http://127.0.0.1:{local}"
     finally:
         process.terminate()
         process.wait(timeout=5)
 
 
-def basic(username, password):
-    return {"Authorization": "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()}
+def through_forward(service, port, path, headers):
+    """GET path on a Service through a short kubectl port-forward."""
+    with forwarded(service, port) as base:
+        request = urllib.request.Request(base + path, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, json.loads(response.read() or b"null")
+        except urllib.error.HTTPError as error:
+            return error.code, None
 
 
-def grafana(user):
+def grafana(user, email, forward=forwarded, session=grafana_session.session):
+    """The account's roles from Grafana's admin API, in a sign-in session of the
+    break-glass admin (Grafana refuses basic authentication)."""
     password = secret_value("grafana-admin-secret", "GF_SECURITY_ADMIN_PASSWORD")
-    status, found = through_forward("grafana", 3000, f"/api/users/lookup?loginOrEmail={user}", basic("admin", password))
-    if status == 404:
-        return [row("Grafana", f"{user}'s role (after a first sign-in)", "Viewer", "not signed in yet")]
-    status, orgs = through_forward("grafana", 3000, f"/api/users/{found['id']}/orgs", basic("admin", password))
+    with forward("grafana", 3000) as base, session(base, password) as get:
+        # Grafana names a Keycloak account by its email unless it has a login of its own.
+        for name in (user, email):
+            status, found = get(f"/api/users/lookup?loginOrEmail={urllib.parse.quote(name)}")
+            if status != 404:
+                break
+        if status == 404:
+            return [row("Grafana", f"{user}'s role (after a first sign-in)", "Viewer", "not signed in yet")]
+        if status != 200:
+            raise RuntimeError(f"Grafana answered {status} to the account lookup")
+        status, orgs = get(f"/api/users/{found['id']}/orgs")
+        if status != 200:
+            raise RuntimeError(f"Grafana answered {status} to the account's organizations")
     roles = sorted({org["role"] for org in orgs or []})
     return [row("Grafana", "organization role", "Viewer", ", ".join(roles) or "none"),
             row("Grafana", "server administrator", "no", "yes" if found.get("isGrafanaAdmin") else "no")]
@@ -304,7 +322,7 @@ def platform_settings():
 def verify(user, checks=None):
     realm, domain, group_path = platform_settings() if checks is None else ("realm", "example.com", "group")
     checks = checks or [("Keycloak", lambda: keycloak(user, realm)), ("Kubernetes", lambda: kubernetes(user)), ("Argo CD", argocd),
-                        ("Grafana", lambda: grafana(user)), ("Elasticsearch", lambda: elasticsearch(user)), (KAFKA_UI, kafka_ui),
+                        ("Grafana", lambda: grafana(user, f"{user}@{domain}")), ("Elasticsearch", lambda: elasticsearch(user)), (KAFKA_UI, kafka_ui),
                         ("GitLab", lambda: gitlab(user, group_path)), ("SonarQube", sonarqube), ("Vault", vault),
                         ("Vaultwarden", lambda: vaultwarden(f"{user}@{domain}"))]
     rows = []

@@ -19,8 +19,9 @@ realm for the group's owner (config/access-owners.yaml), with each member's
 time-limited grant (approver, end) or permanent membership.
 Keycloak and GitLab are queried with their own in-pod administrator tools.
 The one Kubernetes Secret read is grafana-admin-secret: Grafana's image has no
-shell, so its admin API is called through a short kubectl port-forward with
-that login, which is never printed or stored.
+shell, so its admin API is called through a short kubectl port-forward in a
+sign-in session of that login (Grafana refuses basic authentication), signed
+out at the end; the password is never printed or stored.
 """
 import argparse
 import base64
@@ -35,10 +36,10 @@ import re
 import select
 import subprocess
 import sys
-import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
+import grafana_session  # noqa: E402
 
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 INACTIVE_DAYS = 90
@@ -259,11 +260,11 @@ def port_forward(target, port, namespace="infra", timeout=30):
         process.wait(timeout=10)
 
 
-def grafana_get(base, path, password):
-    request = urllib.request.Request(base + path, headers={
-        "Authorization": "Basic " + base64.b64encode(f"admin:{password}".encode()).decode(), "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+def grafana_read(get, path):
+    status, body = get(path)
+    if status != 200:
+        raise RuntimeError(f"Grafana answered {status} to {path.split('?')[0]}")
+    return body
 
 
 def grafana_seen(user):
@@ -279,13 +280,13 @@ def grafana_seen(user):
     return seen, seen_on
 
 
-def grafana(now, get=grafana_get, forward=port_forward):
+def grafana(now, session=grafana_session.session, forward=port_forward):
     """Grafana's accounts with their organization role and server-administrator flag, from its admin API."""
     secret = kubectl_json("-n", "infra", "get", "secret", "grafana-admin-secret")
     password = base64.b64decode(secret["data"]["GF_SECURITY_ADMIN_PASSWORD"]).decode()
-    with forward("svc/grafana", 3000) as base:
-        users = get(base, "/api/users/search?perpage=1000&page=1", password)["users"]
-        roles = {u["userId"]: u["role"] for u in get(base, "/api/org/users", password)}
+    with forward("svc/grafana", 3000) as base, session(base, password) as get:
+        users = grafana_read(get, "/api/users/search?perpage=1000&page=1")["users"]
+        roles = {u["userId"]: u["role"] for u in grafana_read(get, "/api/org/users")}
     identities = []
     for user in users:
         seen, seen_on = grafana_seen(user)

@@ -220,7 +220,11 @@ that grants policies to any account of the realm, and local Grafana accounts
 outside single sign-on (other than the break-glass `admin`). Keycloak and GitLab
 are read with their in-pod admin tools. The only Kubernetes Secret read is
 `grafana-admin-secret`: Grafana's image has no shell, so its admin API is called
-through a short `kubectl port-forward` with that login, never printed or stored.
+through a short `kubectl port-forward` in a sign-in session of that login
+(Grafana refuses basic authentication, and a service account cannot be the
+server administrator that lists every account), signed out at the end; the
+password is never printed or stored. The session counts as a visit, so the
+break-glass `admin`'s last visit includes the review's own.
 
 Owners mark each identity **Keep** or **Revoke**, the revocations are applied,
 and the signed sheet is the `access-review` control's evidence. Run it at least
