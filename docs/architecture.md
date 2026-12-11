@@ -223,6 +223,8 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0041: Ubuntu 26.04 on x86_64 Only, Until Another System Passes the Installation Test](./adr/0041-supported-systems.md)
 - [ADR 0042: Trusted Certificates Without Cloudflare, Through cert-manager and ACME](./adr/0042-edge-without-cloudflare.md)
 - [ADR 0043: Cloud Control Plane — Ubicloud-Style Durable Engine Over Cozystack Data Plane](./adr/0043-cloud-control-plane-cozystack-ubicloud.md)
+- [ADR 0044: Immutable Node OS Evaluation — Talos Linux Alongside Ubuntu LTS](./adr/0044-immutable-node-os-talos-vs-ubuntu.md)
+- [ADR 0045: Block Storage Tiers — Longhorn Default Plus LINSTOR/DRBD for High-IOPS VMs and DBaaS](./adr/0045-high-performance-storage-linstor-vs-longhorn.md)
 
 ## Superseded ADRs
 
