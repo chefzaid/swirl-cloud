@@ -547,3 +547,62 @@ spec:
   - name: registry
     port: 5050
     targetPort: registry
+
+---
+# Outbound traffic: DNS, the platform mail relay and HTTPS outside, nothing else
+# (TODO §6, default-deny egress in infra, staged per service; chosen from about 90
+# minutes of the pod's sockets, the settings above and those GitLab stores in its
+# database, 2026-12-11). Its PostgreSQL, Redis, Registry, Workhorse and Gitaly run
+# in the pod and answer on loopback or Unix sockets; Argo CD, the runners and
+# Prometheus call it, not the reverse; no GitLab agent, cluster, mirror, system hook
+# or integration is configured, and Service Ping and the version check are off (the
+# bootstrap above). The gitlab-audit-log sidecar shares the pod's network.
+# tests/test-infra-egress.py keeps it in step with the pod's settings (OUTSIDE names
+# its outside hosts).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gitlab-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: gitlab
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The platform mail relay (Secret platform-mail, loaded above), outside the
+    # cluster at the address and port each installation chooses: any address on the
+    # submission ports the installer defaults to, 465 (implicit TLS) and 587
+    # (STARTTLS). A relay on another port needs it here (tests/test-infra-egress.py, MAIL).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 465, protocol: TCP}
+        - {port: 587, protocol: TCP}
+    # Any address on HTTPS's port only (a policy cannot name a host): Keycloak's
+    # public sign-in address (the OIDC issuer: discovery, keys, code exchange), the
+    # webhooks scripts/configure-repository-sync.sh installs (GitHub's API, which
+    # starts the two-way repository sync), Docker Hub for the Dependency Proxy
+    # (registry-1.docker.io, auth.docker.io and its blob CDN,
+    # production.cloudflare.docker.com) and gitlab.com, where GitLab reads the
+    # runners' latest releases. Plain HTTP, SSH and every cluster service that does
+    # not listen on 443 stay closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

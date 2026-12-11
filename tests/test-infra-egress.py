@@ -28,7 +28,7 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
            "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
            "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
-           "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch"}
+           "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -74,6 +74,12 @@ OUTSIDE = {
     "grafana": {"keycloak.example.com"},
     # Prometheus's registry probe, and every public Ingress host (availability probes).
     "blackbox-exporter": {"registry.example.com"},
+    # The OIDC issuer (its Omnibus configuration), and from what it stores: the
+    # webhooks to GitHub's API that start the repository sync
+    # (scripts/configure-repository-sync.sh), Docker Hub for the Dependency Proxy
+    # and gitlab.com, where it reads the runners' latest releases.
+    "gitlab": {"keycloak.example.com", "api.github.com", "registry-1.docker.io", "auth.docker.io",
+               "production.cloudflare.docker.com", "gitlab.com"},
 }
 EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
 # The platform mail relay (Vault infra/smtp, Secret platform-mail) is outside the
@@ -177,8 +183,9 @@ URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'\],;)`]+")
 
 def addresses(container):
     """Addresses a container is told to call: *_URL, *_ADDR, *_URI, *_HOSTS,
-    *SERVERS and *_AUTHORITY settings, an OAuth token URL and DBGate's predefined
-    connections (links in alerts, OAuth redirects and NOT_CALLS excluded) and
+    *SERVERS and *_AUTHORITY settings, an OAuth token URL, DBGate's predefined
+    connections and the URLs GitLab's Omnibus configuration calls (links in alerts,
+    OAuth redirects and NOT_CALLS excluded) and
     --option=URL or --option=host:port arguments."""
     env = {variable["name"]: variable["value"] for variable in container.get("env", []) if "value" in variable}
     for variable in container.get("env", []):
@@ -193,6 +200,13 @@ def addresses(container):
         connection = variable["name"].removeprefix("SERVER_")
         if variable["name"].startswith("SERVER_") and "value" in variable and "ENGINE_" + connection in env:
             yield variable["value"] + ":" + env.get("PORT_" + connection, "")
+        # GitLab's Omnibus configuration: the URLs it calls (its OIDC issuer), not the
+        # addresses it serves (external_url, registry_external_url) or sends browsers
+        # back to (redirect_uri).
+        if variable["name"] == "GITLAB_OMNIBUS_CONFIG" and "value" in variable:
+            for line in variable["value"].splitlines():
+                if not re.match(r"\s*(?:external_url|registry_external_url|redirect_uri:)", line):
+                    yield from URL.findall(line)
         # Kafka's controller quorum: id@host:port, comma-separated.
         if variable["name"].endswith("_VOTERS") and "value" in variable:
             yield from (voter.partition("@")[2] for voter in variable["value"].split(",") if "@" in voter)
