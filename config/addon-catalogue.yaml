@@ -1,0 +1,242 @@
+# Swirl Cloud Add-on Contract & Sovereign Catalogue (TODO §56, ADR 0043).
+# Every data or helper service offered to projects must satisfy every section of
+# the add-on contract: sizes, lifecycle, Vault/ExternalSecret credentials, backup
+# & restore, observability, guardrails, network rules, upgrade, exit export, and
+# licence register provenance. Source-available licences (SSPL-1.0, Elastic-2.0,
+# BUSL-1.1, LicenseRef-RSALv2) are automatically refused for hostedMultiTenant: true.
+schemaVersion: 1
+
+addons:
+  - name: postgres
+    displayName: Managed PostgreSQL (CloudNativePG)
+    status: active
+    licence: PostgreSQL
+    operatorLicence: Apache-2.0
+    hostedMultiTenant: true
+    licenceRegisterRef: docker.io/library/postgres
+    catalogCategory: postgres
+    sizes: [pg-hobby-1, pg-standard-2, pg-standard-4]
+    lifecycle:
+      provisioner: cloud_control_plane + cozystack_driver (CloudNativePG Cluster + PgBouncer Pooler)
+      deletePolicy: soft-delete with 7-day retention before PVC/backup purge
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/database
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: Barman S3 WAL archiving + base backups (PITR to timestamp)
+      restoreDrillCommand: scripts/cloud-control-plane restore_postgres_pitr
+    observability:
+      metricsSource: CloudNativePG Prometheus exporter (swirl_cloud_sli:datastore_up)
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: PostgreSQL & Datastore Health
+    guardRails:
+      - Connection cap (30 per app env role; PgBouncer transaction pooling)
+      - Idle-in-transaction timeout 10m; optional statement/lock timeouts
+      - Extension allowlist (pg_stat_statements, pgcrypto, uuid-ossp, pg_trgm, hstore, citext, pgvector, postgis)
+    network:
+      ports: [5432]
+      policy: Default-deny NetworkPolicy admitting only owning namespace pods
+    upgrade:
+      strategy: CloudNativePG rolling minor upgrade + major version clone-and-cutover
+    exitExport:
+      method: pg_dump --format=custom + WAL/Barman S3 archive export (Data Act)
+
+  - name: redis
+    displayName: Shared Application Redis (internal single-company only)
+    status: active
+    licence: LicenseRef-RSALv2
+    hostedMultiTenant: false
+    licenceRegisterRef: docker.io/library/redis
+    catalogCategory: null
+    sizes: [shared-prefix]
+    lifecycle:
+      provisioner: scripts/configure-application-data.py (per-environment ACL prefix)
+      deletePolicy: ACL user revocation and key prefix flush on offboarding
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/redis
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: RDB/AOF volume backup through encrypted Longhorn backup gateway
+      restoreDrillCommand: Longhorn volume restore + Redis startup check
+    observability:
+      metricsSource: redis_exporter (Prometheus)
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Platform Datastores
+    guardRails:
+      - Strict ACL restricted to owning key prefix; no administrative commands
+      - Never offered to third parties (replaced by Valkey for hosted multi-tenant)
+    network:
+      ports: [6379]
+      policy: Default-deny NetworkPolicy admitting only application namespaces
+    upgrade:
+      strategy: Pinned digest update via GitOps; migrate to Valkey (BSD-3-Clause)
+    exitExport:
+      method: RDB snapshot dump / SCAN key export per tenant prefix
+
+  - name: valkey
+    displayName: Managed Valkey Cache & Key-Value Store
+    status: active
+    licence: BSD-3-Clause
+    hostedMultiTenant: true
+    licenceRegisterRef: planned
+    catalogCategory: valkey
+    sizes: [vk-standard-1, vk-ha-2]
+    lifecycle:
+      provisioner: cloud_control_plane + cozystack_driver (Valkey StatefulSet + AOF PVC)
+      deletePolicy: soft-delete with 7-day retention before PVC purge
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/valkey
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: AOF + RDB snapshots on replicated block volume (CSI VolumeSnapshot)
+      restoreDrillCommand: VolumeSnapshot clone + Valkey PING verification
+    observability:
+      metricsSource: Prometheus scrape annotations on Valkey exporter
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Managed Caches
+    guardRails:
+      - Dedicated per-project instance with strict maxmemory and memory limits
+      - PSS restricted non-root container with read-only root filesystem
+    network:
+      ports: [6379]
+      policy: Default-deny NetworkPolicy scoped to tenant namespace
+    upgrade:
+      strategy: StatefulSet rolling update with pinned image digest
+    exitExport:
+      method: RDB/AOF export compatible with Redis/Valkey wire protocol
+
+  - name: kafka
+    displayName: Shared & Dedicated Apache Kafka Streaming
+    status: active
+    licence: Apache-2.0
+    hostedMultiTenant: true
+    licenceRegisterRef: docker.io/confluentinc/cp-kafka
+    catalogCategory: null
+    sizes: [shared-quota, dedicated-cluster]
+    lifecycle:
+      provisioner: scripts/configure-application-data.py (SASL SCRAM user + topic ACLs)
+      deletePolicy: ACL & SCRAM credential removal and topic purge on offboarding
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/kafka
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: Topic configuration export + MirrorMaker 2 replication to secondary cluster
+      restoreDrillCommand: Topic recreation + consumer offset verification
+    observability:
+      metricsSource: kafka-exporter (Prometheus)
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Kafka Broker & Consumer Lag
+    guardRails:
+      - Per-broker throttle (4/8 MiB/s in int/uat, 16/32 MiB/s in prod)
+      - Partition creation rate cap (5/s int/uat, 10/s prod)
+      - Strict topic & consumer-group prefix ACLs; no anonymous listener
+    network:
+      ports: [9092]
+      policy: Default-deny NetworkPolicy admitting only owning application namespaces
+    upgrade:
+      strategy: Rolling broker upgrade; transition from cp-kafka to ASF apache/kafka
+    exitExport:
+      method: MirrorMaker 2 / kafka-console-consumer topic dump (Data Act)
+
+  - name: clickhouse
+    displayName: Managed ClickHouse Analytics
+    status: active
+    licence: Apache-2.0
+    hostedMultiTenant: true
+    licenceRegisterRef: planned
+    catalogCategory: clickhouse
+    sizes: [ch-starter-2]
+    lifecycle:
+      provisioner: cloud_control_plane + cozystack_driver (ClickHouseInstallation CR)
+      deletePolicy: soft-delete with 7-day retention before PVC purge
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/clickhouse
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: Native ClickHouse BACKUP TO S3 + CSI VolumeSnapshot
+      restoreDrillCommand: RESTORE FROM S3 into isolated namespace + row count check
+    observability:
+      metricsSource: ClickHouse native Prometheus endpoint (/metrics)
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Managed ClickHouse Analytics
+    guardRails:
+      - Per-project CPU/RAM quota and disk PVC cap from config/cloud-sizes.yaml
+      - Isolated tenant namespace with default-deny NetworkPolicy
+    network:
+      ports: [8123, 9000]
+      policy: Default-deny NetworkPolicy scoped to tenant namespace
+    upgrade:
+      strategy: Operator rolling upgrade across replicas with pinned LTS digest
+    exitExport:
+      method: Native BACKUP TO S3 / Parquet export (Data Act)
+
+  - name: bucket
+    displayName: Sovereign S3 Object Storage (COSI / Garage / SeaweedFS)
+    status: active
+    licence: AGPL-3.0-only
+    hostedMultiTenant: true
+    licenceRegisterRef: planned
+    catalogCategory: bucket
+    sizes: [bkt-standard-100, bkt-standard-1000]
+    lifecycle:
+      provisioner: cloud_control_plane + cozystack_driver (COSI BucketClaim + BucketAccess)
+      deletePolicy: soft-delete with retention lock before object purge
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/bucket
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: Bucket versioning + cross-site S3 replication / encrypted restic sync
+      restoreDrillCommand: rclone sync verification against SHA-256 manifest
+    observability:
+      metricsSource: Garage/SeaweedFS Prometheus metrics (bucket usage & error rate)
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Object Storage Quotas & Health
+    guardRails:
+      - Hard bucket capacity quota in GiB enforced by control plane
+      - Dedicated per-bucket S3 access key; no cross-project bucket listing
+    network:
+      ports: [9000]
+      policy: TLS-only S3 endpoint gated by tenant NetworkPolicy
+    upgrade:
+      strategy: Zero-downtime rolling upgrade across storage nodes (ADR 0048)
+    exitExport:
+      method: Standard S3 API / rclone copy with zero egress fee (Data Act)
+
+  - name: grist
+    displayName: Grist Sovereign Collaborative Tables
+    status: planned
+    licence: Apache-2.0
+    hostedMultiTenant: true
+    licenceRegisterRef: planned
+    catalogCategory: null
+    sizes: [team-small, team-medium]
+    lifecycle:
+      provisioner: Helm/GitOps tenant deployment with Keycloak OIDC SSO
+      deletePolicy: soft-delete with 30-day document export window
+    credentials:
+      vaultPathTemplate: apps/<app>/<env>/grist
+      externalSecretKind: ExternalSecret
+      rotationSupported: true
+    backupRestore:
+      method: Document SQLite snapshots + PostgreSQL metadata backup
+      restoreDrillCommand: Document import check on restored sandbox instance
+    observability:
+      metricsSource: Prometheus HTTP & pod health probes
+      alertsFile: k8s/files/prometheus/rules.yaml
+      dashboard: Collaborative Workspaces
+    guardRails:
+      - Sandboxed Python formula engine (gVisor/nsjail) with no host filesystem access
+      - Per-workspace document count and storage quotas
+    network:
+      ports: [8484]
+      policy: Default-deny NetworkPolicy; ingress strictly through OIDC-authenticated gateway
+    upgrade:
+      strategy: Pinned image digest rollout with pre-upgrade PVC snapshot
+    exitExport:
+      method: Native .grist SQLite, CSV and XLSX full workspace export (Data Act)
