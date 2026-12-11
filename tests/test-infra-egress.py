@@ -2,8 +2,9 @@
 """Outbound traffic from infra (TODO §6, default-deny egress staged per service):
 each workload limited so far may reach cluster DNS, the infra Services its *_URL
 settings name, on the port each listens on, and, only if it mounts a service account
-token, the Kubernetes API's port; nothing else. A URL added to the job without its
-rule fails here before the job fails in production."""
+token, the Kubernetes API's port; nothing else, unless OUTSIDE names the hosts it
+calls outside the cluster, which it then reaches on port 443 only. A URL added to
+the job without its rule fails here before the job fails in production."""
 import json
 from pathlib import Path
 import re
@@ -20,7 +21,8 @@ BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepo
 LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
            "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
            "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
-           "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway"}
+           "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
+           "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -31,6 +33,46 @@ DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.nam
 PEERS = {"kafka": {((("app", "kafka"),), 9092)}}
 # The API server's addresses are the control planes', different on every installation.
 API = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 6443, "protocol": "TCP"}]}
+# Hosts outside the cluster each workload calls, on example.com's installation. A
+# NetworkPolicy cannot name a host, and the public sign-in address is the public
+# edge's (Cloudflare's networks, which change, or the node's own address without
+# Cloudflare), so these workloads reach any address on HTTPS's port only (EDGE):
+# every other port and every cluster service that does not listen on 443 stay closed.
+OUTSIDE = {
+    # Signs in as a person would, at Keycloak's public address, which its script
+    # builds from PUBLIC_DOMAIN (k8s/files/signin-probe.mjs).
+    "signin-probe": {"keycloak.example.com"},
+    # The OIDC issuer: discovery, signing keys, code exchange and session refresh.
+    "oauth2-proxy": {"keycloak.example.com"},
+    # The OIDC issuer; Kafbat also asks GitHub's API for its latest release.
+    "kafka-ui": {"keycloak.example.com", "api.github.com"},
+    # The OIDC discovery URL scripts/configure-vault.sh writes into Vault's own storage.
+    "vault": {"keycloak.example.com"},
+    # The OAuth settings the bootstrap job writes into Portainer's database, and the
+    # upstream sites in its binary: its latest release, application templates, its
+    # message of the day and its default Helm repository.
+    "portainer": {"keycloak.example.com", "api.github.com", "raw.githubusercontent.com",
+                  "portainer-io-assets.sfo2.digitaloceanspaces.com", "charts.bitnami.com"},
+}
+EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
+
+
+def vault_calls():
+    """Vault's release, whose pods this chart does not render: whether it calls the
+    API (it registers itself there and reviews clients' tokens), the ports its Raft
+    peers call (join on the API port, replicate on the cluster port) and the hosts
+    outside the cluster it calls, read from its values and configuration script."""
+    values = [(ROOT / name).read_text() for name in ("config/vault-values.yaml", "config/vault-ha-values.yaml")]
+    token = all('service_registration "kubernetes"' in text for text in values)
+    ports = {int(port) for port in re.findall(r'leader_api_addr = "http://[^"]+:(\d+)"', values[1])}
+    ports |= {int(port) for port in re.findall(r'cluster_address = "\[::\]:(\d+)"', values[1])}
+    script = (ROOT / "scripts/configure-vault.sh").read_text()
+    outside = {host + ".example.com" for host in re.findall(r'discovery_url="https://([a-z0-9.-]+)\.\$PLATFORM_DOMAIN/', script)}
+    return token, ports, outside
+
+
+# Calls of the released workloads that are limited, by RELEASED name.
+RELEASED_CALLS = {"vault": vault_calls}
 
 
 def render(profile):
@@ -42,7 +84,8 @@ def render(profile):
     with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         json.dump(values, handle)
         handle.flush()
-        output = subprocess.check_output(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--set", BASE,
+        # The release's namespace, as Argo CD deploys it: subcharts' resources (Redis HA) land there.
+        output = subprocess.check_output(["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra", "--set", BASE,
                                           "--values", handle.name])
     return [doc for doc in yaml.safe_load_all(output) if doc]
 
@@ -64,17 +107,21 @@ URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'\],;)`]+")
 
 
 def addresses(container):
-    """Addresses a container is told to call: *_URL, *_ADDR, *_URI and *_HOSTS settings
-    (links in alerts excluded) and --option=URL or --option=host:port arguments."""
+    """Addresses a container is told to call: *_URL, *_ADDR, *_URI, *_HOSTS and
+    *SERVERS settings (links in alerts and OAuth redirects excluded) and
+    --option=URL or --option=host:port arguments."""
     for variable in container.get("env", []):
-        if variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS")) and "RUNBOOK" not in variable["name"] \
-                and "value" in variable:
+        # Links in alerts and OAuth redirect addresses are where people's browsers go.
+        if variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS", "SERVERS")) and "value" in variable \
+                and not any(word in variable["name"] for word in ("RUNBOOK", "REDIRECT")):
             yield from URL.findall(variable["value"]) or [variable["value"]]
         # Kafka's controller quorum: id@host:port, comma-separated.
         if variable["name"].endswith("_VOTERS") and "value" in variable:
             yield from (voter.partition("@")[2] for voter in variable["value"].split(",") if "@" in voter)
     for argument in container.get("args", []) + container.get("command", []):
-        value = argument.partition("=")[2]
+        option, _, value = argument.partition("=")
+        if option == "--redirect-url":
+            continue
         if re.match(r"^[a-z][a-z0-9+.-]*://", value) or re.fullmatch(r"[a-z0-9.-]+:\d+", value):
             yield value
 
@@ -92,13 +139,16 @@ def mounted_addresses(template, docs):
                 yield from re.findall(r'"([a-z0-9.-]+:\d+)"', text)
 
 
-def destinations(template, docs=(), zone="internal.example.com"):
-    """The infra Service names a pod is told to call."""
+def destinations(template, docs=(), zone="internal.example.com", outside=None):
+    """The infra Service names a pod is told to call; hosts outside the cluster its
+    settings name go to the outside set given, or fail."""
     names = set()
 
     def add(address, strict):
         host = urlparse(address if "://" in address else "tcp://" + address).hostname or ""
-        if host in ("localhost", "127.0.0.1") or not re.fullmatch(r"[a-z0-9.-]+", host):
+        # Loopback, listen addresses (--http-address=0.0.0.0:4180) and OAuth2 Proxy's
+        # static answers (--upstream=static://202) are no calls.
+        if address.startswith("static://") or host in ("localhost", "127.0.0.1", "0.0.0.0") or not re.fullmatch(r"[a-z0-9.-]+", host):
             return
         for suffix in ("." + zone, ".infra.svc.cluster.local", ".infra.svc"):
             if host.endswith(suffix):
@@ -107,7 +157,9 @@ def destinations(template, docs=(), zone="internal.example.com"):
         else:
             if "." in host:
                 if strict:
-                    raise AssertionError(f"{address} is outside the cluster")
+                    if outside is None:
+                        raise AssertionError(f"{address} is outside the cluster")
+                    outside.add(host)
                 return
         # A StatefulSet pod behind its headless Service: pod-0.service.
         names.add(host.rsplit(".", 1)[-1])
@@ -139,25 +191,40 @@ class InfraEgress(unittest.TestCase):
 
     def test_limited_workloads_reach_dns_and_the_services_they_call_only(self):
         for profile, docs in self.docs.items():
-            limited = {p["spec"]["podSelector"]["matchLabels"]["app"]: p for p in infra(docs, "NetworkPolicy")
-                       if p["spec"].get("policyTypes") == ["Egress"]}
+            released = {tuple(sorted(selector.items())): name for name, (selector, _) in RELEASED.items()}
+            limited = {}
+            for p in infra(docs, "NetworkPolicy"):
+                if p["spec"].get("policyTypes") == ["Egress"]:
+                    labels = p["spec"]["podSelector"]["matchLabels"]
+                    limited[labels.get("app") or released[tuple(sorted(labels.items()))]] = p
             self.assertEqual(LIMITED, set(limited), profile)
             services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
             for app, policy in limited.items():
-                template = next(pod_template(d) for d in workloads(docs)
-                                if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                 rules = policy["spec"]["egress"]
                 self.assertEqual(DNS, rules[0], f"{profile}: {app} must reach cluster DNS first")
-                token = template["spec"].get("automountServiceAccountToken") is True
-                self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it mounts a token")
+                outside = set()
+                needed = set(PEERS.get(app, set()))
+                if app in RELEASED:
+                    token, ports, outside = RELEASED_CALLS[app]()
+                    needed |= {(released_labels, port) for released_labels, name in released.items() if name == app
+                               for port in ports}
+                    called = set()
+                else:
+                    template = next(pod_template(d) for d in workloads(docs)
+                                    if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
+                    token = template["spec"].get("automountServiceAccountToken") is True
+                    called = destinations(template, docs, outside=outside)
+                self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it calls it")
+                # Outside hosts its settings name are listed, and only listed workloads reach the edge.
+                self.assertLessEqual(outside, OUTSIDE.get(app, set()), f"{profile}: {app} calls these outside the cluster")
+                self.assertEqual(app in OUTSIDE, EDGE in rules, f"{profile}: {app} reaches port 443 outside if and only if OUTSIDE names its hosts")
                 allowed = set()
-                for rule in (r for r in rules[1:] if r != API):
+                for rule in (r for r in rules[1:] if r not in (API, EDGE)):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))
                     allowed |= {(labels, port["port"]) for port in rule["ports"]}
-                needed = set(PEERS.get(app, set()))
-                for name in destinations(template, docs):
+                for name in called:
                     if name in RELEASED:
                         selector, port = RELEASED[name]
                         needed.add((tuple(sorted(selector.items())), port))

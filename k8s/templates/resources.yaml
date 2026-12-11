@@ -120,6 +120,11 @@
 {{- end -}}
 {{- end -}}
 {{- $content = replace "__HA_VALUES_OBJECT__" (toJson $ha) $content -}}
+{{- if $root.Values.highAvailabilityEnabled -}}
+{{- /* With Redis HA the redis Service selects HAProxy (datastores/redis.yaml below),
+     so an egress rule to Redis, written "matchLabels: {app: redis}", does too. */ -}}
+{{- $content = replace "matchLabels: {app: redis}" "matchLabels: {app: redis-ha-haproxy, release: swirl-cloud, component: haproxy}" $content -}}
+{{- end -}}
 {{- /* "checksum.swirl-cloud.io/<ConfigMap>: pending" on a pod template becomes a hash of
      that ConfigMap's data in this manifest, so a process that reads it only at start
      restarts when it changes (tests/test-config-checksums.py). */ -}}

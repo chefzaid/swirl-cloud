@@ -219,3 +219,52 @@ spec:
     - name: metrics
       port: 9464
       targetPort: metrics
+
+---
+# Outbound traffic: DNS, Vault's API and Keycloak's public sign-in address,
+# nothing else (TODO §6, default-deny egress in infra, staged per service; chosen
+# from an hour of the pod's sockets, 2026-12-11). The probe signs in as a person
+# would, at https://keycloak.__PUBLIC_DOMAIN__ through the public edge, and calls
+# Vault's API on its cluster address. tests/test-infra-egress.py keeps it in step
+# with the pod's settings (OUTSIDE names its outside host).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: signin-probe-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: signin-probe
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault
+              app.kubernetes.io/name: vault
+              component: server
+      ports:
+        - {port: 8200, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host, and
+    # keycloak.__PUBLIC_DOMAIN__ is the public edge's address (Cloudflare's networks,
+    # which change, or the node's own without Cloudflare). Every other port, and
+    # every cluster service that does not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

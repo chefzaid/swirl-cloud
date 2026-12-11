@@ -156,3 +156,56 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+
+---
+# Outbound traffic: DNS, the Kubernetes API (the cluster Portainer manages) and
+# HTTPS outside the cluster: Keycloak's public sign-in address (the OAuth
+# settings the bootstrap job writes into Portainer's database) and the upstream
+# sites Portainer reads: api.github.com (its latest release), raw.githubusercontent.com
+# (application templates), portainer-io-assets.sfo2.digitaloceanspaces.com (its
+# message of the day) and charts.bitnami.com (its default Helm repository);
+# nothing else (TODO §6, default-deny egress in infra, staged per service; chosen
+# from an hour of the pod's sockets and the URLs in its binary, 2026-12-11).
+# tests/test-infra-egress.py keeps it in step with the pod's settings and token
+# (OUTSIDE names its outside hosts).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portainer-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: portainer
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host,
+    # keycloak.__PUBLIC_DOMAIN__ is the public edge's address (Cloudflare's
+    # networks, which change, or the node's own without Cloudflare) and the
+    # upstream sites' addresses are their CDNs'. Every other port, and every
+    # cluster service that does not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

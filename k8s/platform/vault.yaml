@@ -698,3 +698,63 @@ spec:
         key: infra/elasticsearch
         property: kibana_keycloak_proxy_password
 
+---
+# Outbound traffic of Vault's servers (the Helm release, config/vault-values.yaml):
+# DNS, the other Vault servers (Raft joins on the API port and replicates on the
+# cluster port; a single server has none), the Kubernetes API (its service
+# registration, and the token reviews of Kubernetes sign-in) and Keycloak's public
+# sign-in address, the OIDC discovery URL scripts/configure-vault.sh sets;
+# nothing else (TODO §6, default-deny egress in infra, staged per service; chosen
+# from an hour of the pod's sockets, 2026-12-11). tests/test-infra-egress.py keeps
+# it in step with the release's values.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: vault
+      app.kubernetes.io/name: vault
+      component: server
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault
+              app.kubernetes.io/name: vault
+              component: server
+      ports:
+        - {port: 8200, protocol: TCP}
+        - {port: 8201, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host, and
+    # keycloak.__PUBLIC_DOMAIN__ is the public edge's address (Cloudflare's networks,
+    # which change, or the node's own without Cloudflare). Every other port, and
+    # every cluster service that does not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}
