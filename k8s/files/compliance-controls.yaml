@@ -200,10 +200,18 @@ controls:
       dora: [Art. 9]
       cis: [Kubernetes 5.2]
     checks:
+      # The checks of Trivy's Baseline report, each finding left out while an entry of
+      # files/configuration-exceptions.yaml accepts it. KSV-0002 and KSV-0104 are left
+      # out: they fail a pod that sets no AppArmor or seccomp profile, which the
+      # Baseline allows (its report lists them in lower case and so never counts them).
       - id: pss-baseline
-        description: Trivy finds no Pod Security Standards Baseline failures.
+        description: Trivy finds no Pod Security Standards Baseline failure that is not an accepted, dated exception.
         present: trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline"}
-        failing: trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline",status="Fail"} > 0
+        failing: |-
+          max by (exported_namespace, resource_kind, resource_name, config_audit_id) (
+            trivy_configaudits_info{config_audit_success="false",config_audit_id=~"AVD-KSV-(0008|0017|0022|0023|0024|0025|0026|0027|0103)"}
+          )
+          unless on (exported_namespace, resource_kind, resource_name, config_audit_id) swirl_cloud:trivy_config_audit_accepted
 
   - id: kubernetes-benchmark
     title: Kubernetes configuration benchmark
@@ -214,12 +222,34 @@ controls:
       dora: [Art. 9]
       cis: [Kubernetes benchmark]
     checks:
+      # The workload and Role checks of Trivy's CIS report, a cluster role with a
+      # Critical finding (Trivy's CIS role checks are all Critical; it publishes no
+      # per-check series for cluster roles) and any failed node check, which
+      # kube-state-metrics reads from Trivy's node reports. Findings that an entry of
+      # files/configuration-exceptions.yaml accepts are left out.
       - id: cis-kubernetes
-        description: Trivy finds no failing CIS Kubernetes Benchmark checks.
+        description: Trivy finds no failing CIS Kubernetes Benchmark check that is not an accepted, dated exception.
         present: trivy_cluster_compliance{title=~"CIS Kubernetes.*"}
-        failing: trivy_cluster_compliance{title=~"CIS Kubernetes.*",status="Fail"} > 0
+        failing: |-
+          (
+            max by (exported_namespace, resource_kind, resource_name, config_audit_id) (
+              trivy_configaudits_info{config_audit_success="false",config_audit_id=~"AVD-KSV-(0001|0003|0004|0005|0008|0009|0010|0012|0017|0020|0021|0022|0023|0024|0025|0030|0036|0038|0103|0104|0110|0111)"}
+            )
+            unless on (exported_namespace, resource_kind, resource_name, config_audit_id) swirl_cloud:trivy_config_audit_accepted
+          )
+          or (
+            max by (exported_namespace, resource_kind, resource_name, rbac_assessment_id) (
+              trivy_rbacassessments_info{rbac_assessment_success="false",rbac_assessment_id=~"AVD-KSV-(0041|0043|0044|0045|0046)"}
+            )
+            unless on (exported_namespace, resource_kind, resource_name, rbac_assessment_id) swirl_cloud:trivy_rbac_assessment_accepted
+          )
+          or (
+            max by (name) (trivy_clusterrole_clusterrbacassessments{severity="Critical"} > 0)
+            unless on (name) swirl_cloud:trivy_clusterrole_accepted
+          )
+          or swirl_cloud_trivy_node_infra_failures > 0
     manual:
-      - Accepted benchmark exceptions with owner, rationale and review date.
+      - Accepted benchmark exceptions with owner, rationale and review date (k8s/files/configuration-exceptions.yaml, docs/security.md, Configuration findings).
 
   - id: host-hardening
     title: Host hardening audit

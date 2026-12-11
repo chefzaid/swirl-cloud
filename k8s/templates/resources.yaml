@@ -21,7 +21,7 @@
 {{- range $file, $_ := $root.Files.Glob $source -}}
 {{- $files = printf "%s%s" $files ($root.Files.Get $file) -}}
 {{- end -}}
-{{- $extra := eq $annotation "swirl-cloud.io/prometheus-config" | ternary (printf "%s%s" ($root.Files.Get "files/compliance-controls.yaml") ($root.Files.Get "files/vulnerability-exceptions.yaml")) "" -}}
+{{- $extra := eq $annotation "swirl-cloud.io/prometheus-config" | ternary (printf "%s%s%s" ($root.Files.Get "files/compliance-controls.yaml") ($root.Files.Get "files/vulnerability-exceptions.yaml") ($root.Files.Get "files/configuration-exceptions.yaml")) "" -}}
 {{- /* A sizing profile rewrites the source after this checksum is taken (the log
      retention in logging-agent.yaml), so its entry counts too. */ -}}
 {{- $sized := get ((include "swirl-cloud.sizing" $root | fromYaml).manifests | default dict) $source -}}
@@ -47,6 +47,7 @@
 {{- if eq $path "platform/monitoring.yaml" -}}
 {{- $content = replace "      # swirl-cloud:compliance-evidence-rules" (include "swirl-cloud.compliance-rule-groups" $root | indent 6) $content -}}
 {{- $content = replace "      # swirl-cloud:vulnerability-exception-rules" (include "swirl-cloud.vulnerability-exception-rule-groups" $root | indent 6) $content -}}
+{{- $content = replace "      # swirl-cloud:configuration-exception-rules" (include "swirl-cloud.configuration-exception-rule-groups" $root | indent 6) $content -}}
 {{- end -}}
 {{- if and (eq $path "platform/homepage.yaml") (eq ($root.Values.portalLanguage | default "en") "fr") -}}
 {{- /* scripts/render-identity.py applies the same text for the installer. */ -}}

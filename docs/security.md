@@ -503,7 +503,7 @@ does not hand over the cluster:
 | Controller | Rights | Left out |
 |---|---|---|
 | Prometheus | Reads nodes, pods, services, endpoints, ingresses; `nodes/metrics` | `nodes/proxy`: it scrapes each kubelet's `/metrics` and `/metrics/cadvisor` on port 10250 directly, checking the certificate against the cluster CA. `nodes/proxy` would also open the kubelet's exec, attach and run endpoints on every node. |
-| kube-state-metrics | Lists the objects it exports (`--resources`) | Secrets and ConfigMaps, which nothing reads. |
+| kube-state-metrics | Lists the objects it exports (`--resources`) and Trivy's node reports | Secrets and ConfigMaps, which nothing reads. |
 | Reloader | Reads Secrets and ConfigMaps and restarts workloads in `apps` only (RoleBinding, `--namespaces=apps`) | Every other namespace. |
 | Longhorn UI | Forwards Longhorn's whole API (delete or detach any volume) with no sign-in; answers only Traefik in `infra`, which serves it behind single sign-on (NetworkPolicy `longhorn-ui-traefik-only`) | Every other pod. |
 | Alertmanager | Its API (which can silence any alert, with no sign-in) answers only the platform's own pods in `infra` (NetworkPolicy `alertmanager-platform-only`); administrators use `kubectl exec` or a port-forward | Every application and CI namespace. |
@@ -760,6 +760,34 @@ Triage of 2026-10-05. None is a usable credential; each is accepted until
 | GitLab CE 19.4.1 | GitLab tokens in `config/gitleaks*.toml` and `diffblue_cover.rb` | Secret-detection rule examples and a masked form placeholder marked `gitleaks:allow`. |
 | GitLab CE 19.4.1 | JWTs and private keys in `aws-sdk-core`, `chef`, `chef-zero` and `fog-aws` gems | Test fixtures and documentation examples in bundled gem sources. |
 | PostgreSQL 18.6 (Debian) | `/etc/ssl/private/ssl-cert-snakeoil.key` | Debian's self-signed placeholder certificate; the platform's PostgreSQL does not enable TLS with it. |
+
+## Configuration findings
+
+Trivy Operator audits every workload and role against the Pod Security Standards
+Baseline and the CIS Kubernetes Benchmark (ClusterComplianceReports
+`k8s-pss-baseline-0.1` and `k8s-cis-1.23`). The compliance checks `pss-baseline`
+and `cis-kubernetes` fail on any finding of those reports that is not an accepted
+exception in
+[`k8s/files/configuration-exceptions.yaml`](../k8s/files/configuration-exceptions.yaml):
+one component, its namespace and kind, the exact checks (`KSV-NNNN`), an owner, a
+reason and a review date at most 183 days after the last review. A cluster role is
+accepted as a whole, because Trivy publishes no per-check series for cluster roles,
+and only cluster roles with a Critical finding count (Trivy's benchmark role checks
+are all Critical). Failed node checks come from Trivy's node reports through
+kube-state-metrics (`swirl_cloud_trivy_node_infra_failures`). Until the end of its
+review day (UTC) an entry's findings do not count; Trivy still reports them.
+
+Only what a component needs by design is accepted: Longhorn's data plane, the host
+agents ([ADR 0025](adr/0025-host-agent-namespace-and-infra-pod-security.md)), K3s's
+ServiceLB and CoreDNS, the GitLab Omnibus and Postfix images that start as root,
+and the default, K3s, Longhorn and platform-controller cluster roles. A finding a
+platform manifest could avoid is fixed instead. Trivy's own checks are stricter than
+the standards in places: its capability check accepts no added capability, where the
+Baseline allows `NET_BIND_SERVICE`, `CHOWN` and the rest of the default set, and
+`pss-baseline` leaves out its AppArmor and seccomp checks (`KSV-0002`, `KSV-0104`),
+which fail a pod that sets no profile, as the Baseline allows. Trivy scans a
+Deployment's ReplicaSets, old revisions included, so a fixed finding stays until
+the old ReplicaSet is deleted or ages out of the revision history.
 
 ## Administrator sign-in
 

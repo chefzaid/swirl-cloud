@@ -156,6 +156,14 @@ rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["list", "watch"]
+  # Trivy's node reports (--custom-resource-state-config below); its custom
+  # resource discovery watches the definitions.
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: ["clusterinfraassessmentreports"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["list", "watch"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -226,6 +234,28 @@ spec:
             # persistentvolumeclaims: claims left out of the volume backup
             # (configure-k3s-backups.sh), which LonghornVolumeBackupStale skips.
             - --metric-labels-allowlist=namespaces=[swirl-cloud.io/application-workloads,swirl-cloud.io/application-environment],pods=[app],persistentvolumeclaims=[swirl-cloud.io/volume-backup]
+            # Failed node checks per node and severity from Trivy's node reports,
+            # swirl_cloud_trivy_node_infra_failures, for the cis-kubernetes check
+            # (Trivy publishes no series of its own for them).
+            - |-
+              --custom-resource-state-config=kind: CustomResourceStateMetrics
+              spec:
+                resources:
+                  - groupVersionKind:
+                      group: aquasecurity.github.io
+                      version: v1alpha1
+                      kind: ClusterInfraAssessmentReport
+                    metricNamePrefix: swirl_cloud_trivy
+                    labelsFromPath:
+                      node: [metadata, labels, trivy-operator.resource.name]
+                    metrics:
+                      - name: node_infra_failures
+                        help: Failed Trivy node checks per severity (criticalCount, highCount, mediumCount, lowCount).
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [report, summary]
+                            labelFromKey: severity
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

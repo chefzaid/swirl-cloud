@@ -79,6 +79,22 @@ class KubeStateMetrics(unittest.TestCase):
             with self.subTest(resource=resource):
                 self.assertLessEqual({"list", "watch"}, self.rights.get((group, resource), set()))
 
+    def test_every_custom_resource_may_be_listed(self):
+        """The node reports the cis-kubernetes check reads (swirl_cloud_trivy_node_infra_failures)."""
+        container = named("Deployment", "kube-state-metrics")["spec"]["template"]["spec"]["containers"][0]
+        configs = [yaml.safe_load(a.split("=", 1)[1]) for a in container["args"]
+                   if a.startswith("--custom-resource-state-config=")]
+        self.assertEqual(1, len(configs))
+        metrics = set()
+        for resource in configs[0]["spec"]["resources"]:
+            gvk = resource["groupVersionKind"]
+            with self.subTest(kind=gvk["kind"]):
+                self.assertLessEqual({"list", "watch"}, self.rights.get((gvk["group"], gvk["kind"].lower() + "s"), set()))
+            metrics |= {f"{resource['metricNamePrefix']}_{metric['name']}" for metric in resource["metrics"]}
+        catalog = (ROOT / "k8s/files/compliance-controls.yaml").read_text()
+        self.assertIn("swirl_cloud_trivy_node_infra_failures", metrics)
+        self.assertIn("swirl_cloud_trivy_node_infra_failures", catalog)
+
     def test_what_the_rules_and_dashboards_read_is_still_exported(self):
         used = set()
         for path in [ROOT / "k8s/files/prometheus/rules.yaml", *sorted((ROOT / "k8s/files/dashboards").glob("*.json"))]:

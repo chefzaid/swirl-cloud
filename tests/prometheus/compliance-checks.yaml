@@ -203,13 +203,19 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="namespaces-default-deny",control="network-segmentation"}'
             value: 0
-  # workload-isolation / pss-baseline: A pod breaking the Baseline standard is deployed at 11m.
+  # workload-isolation / pss-baseline: a privileged pod is deployed in infra at 11m.
+  # Longhorn's privileged manager is an accepted exception (configuration-exceptions.yaml)
+  # throughout; a finding outside the Baseline's checks (KSV-0104) never counts.
   - interval: 1m
     input_series:
-      - series: 'trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline",status="Pass"}'
-        values: '20x20'
       - series: 'trivy_cluster_compliance{title="Kubernetes Pod Security Standards - Baseline",status="Fail"}'
-        values: '0x10 1x10'
+        values: '1x20'
+      - series: 'trivy_configaudits_info{exported_namespace="longhorn-system",resource_kind="DaemonSet",resource_name="longhorn-manager",config_audit_id="AVD-KSV-0017",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_configaudits_info{exported_namespace="infra",resource_kind="ReplicaSet",resource_name="shop-5d8f9c7b4",config_audit_id="AVD-KSV-0104",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_configaudits_info{exported_namespace="infra",resource_kind="ReplicaSet",resource_name="debug-7c9d5b6f8",config_audit_id="AVD-KSV-0017",config_audit_success="false"}'
+        values: '_x10 1x10'
     promql_expr_test:
       - expr: swirl_cloud_compliance_check_status{check="pss-baseline"}
         eval_time: 5m
@@ -221,13 +227,110 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="pss-baseline",control="workload-isolation"}'
             value: 0
-  # kubernetes-benchmark / cis-kubernetes: A cluster setting the benchmark checks is undone at 11m.
+  # kubernetes-benchmark / cis-kubernetes: accepted findings (K3s's ServiceLB, the
+  # built-in cluster-admin and system:node roles, Longhorn's Role) and a cluster role
+  # with only a Medium finding pass; each test then turns one benchmark setting off.
+  # cis-kubernetes: a root container is deployed in infra at 11m.
   - interval: 1m
     input_series:
-      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Pass"}'
-        values: '100x20'
       - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
-        values: '0x10 3x10'
+        values: '3x20'
+      - series: 'trivy_configaudits_info{exported_namespace="kube-system",resource_kind="DaemonSet",resource_name="svclb-traefik-dbed2997",config_audit_id="AVD-KSV-0024",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-cluster-admin",resource_kind="ClusterRole",resource_name="cluster-admin",severity="Critical"}'
+        values: '2x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-54cdc9b678",resource_kind="ClusterRole",severity="Critical"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-shop-reader",resource_kind="ClusterRole",resource_name="shop-reader",severity="Medium"}'
+        values: '1x20'
+      - series: 'trivy_rbacassessments_info{exported_namespace="longhorn-system",resource_kind="Role",resource_name="longhorn",rbac_assessment_id="AVD-KSV-0045",rbac_assessment_success="false"}'
+        values: '1x20'
+      - series: 'trivy_configaudits_info{exported_namespace="infra",resource_kind="ReplicaSet",resource_name="shop-5d8f9c7b4",config_audit_id="AVD-KSV-0012",config_audit_success="false"}'
+        values: '_x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 0
+  # cis-kubernetes: a cluster role with a Critical finding (every Secret) is created at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
+        values: '3x20'
+      - series: 'trivy_configaudits_info{exported_namespace="kube-system",resource_kind="DaemonSet",resource_name="svclb-traefik-dbed2997",config_audit_id="AVD-KSV-0024",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-cluster-admin",resource_kind="ClusterRole",resource_name="cluster-admin",severity="Critical"}'
+        values: '2x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-54cdc9b678",resource_kind="ClusterRole",severity="Critical"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-shop-reader",resource_kind="ClusterRole",resource_name="shop-reader",severity="Medium"}'
+        values: '1x20'
+      - series: 'trivy_rbacassessments_info{exported_namespace="longhorn-system",resource_kind="Role",resource_name="longhorn",rbac_assessment_id="AVD-KSV-0045",rbac_assessment_success="false"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-shop-admin",resource_kind="ClusterRole",resource_name="shop-admin",severity="Critical"}'
+        values: '_x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 0
+  # cis-kubernetes: a Role with wildcard verbs is created in apps at 11m.
+  - interval: 1m
+    input_series:
+      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
+        values: '3x20'
+      - series: 'trivy_configaudits_info{exported_namespace="kube-system",resource_kind="DaemonSet",resource_name="svclb-traefik-dbed2997",config_audit_id="AVD-KSV-0024",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-cluster-admin",resource_kind="ClusterRole",resource_name="cluster-admin",severity="Critical"}'
+        values: '2x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-54cdc9b678",resource_kind="ClusterRole",severity="Critical"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-shop-reader",resource_kind="ClusterRole",resource_name="shop-reader",severity="Medium"}'
+        values: '1x20'
+      - series: 'trivy_rbacassessments_info{exported_namespace="longhorn-system",resource_kind="Role",resource_name="longhorn",rbac_assessment_id="AVD-KSV-0045",rbac_assessment_success="false"}'
+        values: '1x20'
+      - series: 'trivy_rbacassessments_info{exported_namespace="apps",resource_kind="Role",resource_name="shop",rbac_assessment_id="AVD-KSV-0045",rbac_assessment_success="false"}'
+        values: '_x10 1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 2
+      - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'swirl_cloud_compliance_check_status{check="cis-kubernetes",control="kubernetes-benchmark"}'
+            value: 0
+  # cis-kubernetes: a node check fails from 11m.
+  - interval: 1m
+    input_series:
+      - series: 'trivy_cluster_compliance{title="CIS Kubernetes Benchmarks v1.23",status="Fail"}'
+        values: '3x20'
+      - series: 'trivy_configaudits_info{exported_namespace="kube-system",resource_kind="DaemonSet",resource_name="svclb-traefik-dbed2997",config_audit_id="AVD-KSV-0024",config_audit_success="false"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-cluster-admin",resource_kind="ClusterRole",resource_name="cluster-admin",severity="Critical"}'
+        values: '2x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-54cdc9b678",resource_kind="ClusterRole",severity="Critical"}'
+        values: '1x20'
+      - series: 'trivy_clusterrole_clusterrbacassessments{name="clusterrole-shop-reader",resource_kind="ClusterRole",resource_name="shop-reader",severity="Medium"}'
+        values: '1x20'
+      - series: 'trivy_rbacassessments_info{exported_namespace="longhorn-system",resource_kind="Role",resource_name="longhorn",rbac_assessment_id="AVD-KSV-0045",rbac_assessment_success="false"}'
+        values: '1x20'
+      - series: 'swirl_cloud_trivy_node_infra_failures{node="cp-1",severity="criticalCount"}'
+        values: '0x10 1x10'
     promql_expr_test:
       - expr: swirl_cloud_compliance_check_status{check="cis-kubernetes"}
         eval_time: 5m

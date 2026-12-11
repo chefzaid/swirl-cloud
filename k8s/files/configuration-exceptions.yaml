@@ -1,0 +1,195 @@
+# Accepted Trivy configuration findings, the "accepted benchmark exceptions" of the
+# kubernetes-benchmark control (k8s/files/compliance-controls.yaml). Until the end of
+# its review day (UTC) an entry's findings do not count in the pss-baseline and
+# cis-kubernetes checks; Trivy still reports them (ClusterComplianceReports, the Trivy
+# Security dashboard). Each entry is one component that needs what the checks forbid:
+#   namespace, kind  the resource's namespace and kind; a Deployment's entry matches
+#                    its ReplicaSets, which Trivy scans (old revisions included)
+#   names            the resources, each an anchored regular expression for names a
+#                    controller generates (engine images, instance managers)
+#   checks           the exact Trivy checks accepted, KSV-NNNN; a ClusterRole entry
+#                    covers the whole role, since Trivy publishes no per-check series
+#                    for cluster roles, and only roles with a Critical finding count
+#   reason           why the component needs it, checked against the running spec
+# A review is due at most 183 days after the last one. Fix rather than accept what
+# the platform's own manifests could avoid (docs/security.md#configuration-findings).
+exceptions:
+  - id: longhorn-manager
+    namespace: longhorn-system
+    kind: DaemonSet
+    names: [longhorn-manager]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0017, KSV-0023, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn's node agent is privileged by design (ADR 0003); it mounts the host's /dev, /proc and Longhorn data path to attach and format volumes, and the upstream chart sets no seccomp profile for it.
+  - id: longhorn-engine-image
+    namespace: longhorn-system
+    kind: DaemonSet
+    names: ["engine-image-ei-[0-9a-f]+"]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0017, KSV-0023, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn generates this DaemonSet to copy its engine binary into a host path on every node; it runs privileged as upstream ships it.
+  - id: longhorn-instance-manager
+    namespace: longhorn-system
+    kind: Pod
+    names: ["instance-manager-[0-9a-f]+"]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0017, KSV-0023, KSV-0030, KSV-0036, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn's instance manager runs the volume engines and replicas, which need privileged access to block devices and the host data path; Longhorn creates the pod itself, with a service account token for its API calls.
+  - id: longhorn-csi-plugin
+    namespace: longhorn-system
+    kind: DaemonSet
+    names: [longhorn-csi-plugin]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0005, KSV-0012, KSV-0017, KSV-0022, KSV-0023, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: The CSI node driver mounts volumes into pods through the kubelet's directories (privileged, SYS_ADMIN, bidirectional host mounts); its two socket clients are hardened by admission (k8s/base/system-workload-hardening.yaml).
+  - id: longhorn-csi-controllers
+    namespace: longhorn-system
+    kind: Deployment
+    names: [csi-attacher, csi-provisioner, csi-resizer, csi-snapshotter]
+    checks: [KSV-0012, KSV-0023]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: The CSI sidecars reach Longhorn's driver through its root-owned socket in a host directory; admission already removes their capabilities and privilege escalation (k8s/base/system-workload-hardening.yaml).
+  - id: longhorn-recurring-jobs
+    namespace: longhorn-system
+    kind: CronJob
+    names: [swirl-cloud-daily-backup, swirl-cloud-daily-trim]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0023, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn generates these CronJobs from the platform's RecurringJobs (k8s/platform/longhorn-maintenance.yaml, configure-k3s-backups.sh) with its manager image, host mounts and security settings; their spec cannot be set.
+  - id: longhorn-roles
+    namespace: longhorn-system
+    kind: Role
+    names: [longhorn]
+    checks: [KSV-0045]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn's chart grants its manager every verb on its own namespace's objects, which it creates and deletes (instance managers, engine images, recurring jobs).
+  - id: host-node-exporter
+    namespace: host-agents
+    kind: DaemonSet
+    names: [node-exporter]
+    checks: [KSV-0009, KSV-0010, KSV-0023]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Node metrics need the host's network and process namespaces and a read-only view of its root filesystem; it runs as nobody without capabilities, in the privileged host-agents namespace (ADR 0025).
+  - id: host-readers
+    namespace: host-agents
+    kind: DaemonSet
+    names: [fluent-bit, filebeat-lynis, host-package-scan, k3s-certificates]
+    checks: [KSV-0012, KSV-0023]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Each reads root-owned host files read-only (container and journal logs, Lynis reports, the package database, K3s certificates) and writes only its own state or textfile directory, as root without capabilities, in the privileged host-agents namespace (ADR 0025).
+  - id: k3s-servicelb
+    namespace: kube-system
+    kind: DaemonSet
+    names: ["svclb-traefik-[0-9a-f]+"]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0022, KSV-0024, KSV-0026, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: K3s's ServiceLB forwards the node's ports 80 and 443 to Traefik with host ports, NET_ADMIN and IP forwarding; K3s generates it and the single-node ingress depends on it (docs/security.md, exposure boundaries).
+  - id: k3s-coredns
+    namespace: kube-system
+    kind: Deployment
+    names: [coredns]
+    checks: [KSV-0022]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: CoreDNS runs as nobody with every capability dropped except NET_BIND_SERVICE, for port 53 (k8s/base/system-workload-hardening.yaml); the Baseline standard allows that capability, Trivy's check allows none.
+  - id: gitlab-omnibus
+    namespace: infra
+    kind: Deployment
+    names: [gitlab]
+    checks: [KSV-0003, KSV-0004, KSV-0012]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: The GitLab Omnibus image starts as root and its runit supervisor switches each service to its own user, which needs the default capabilities; privilege escalation is off and the pod passes the Baseline standard that infra enforces.
+  - id: mail-relay-postfix
+    namespace: infra
+    kind: Deployment
+    names: [mail-relay]
+    checks: [KSV-0012, KSV-0022]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Postfix's master starts as root and drops to the postfix user; it keeps only the capabilities that needs (all within the Baseline standard's default set) and privilege escalation is off.
+  - id: kubernetes-builtin-roles
+    kind: ClusterRole
+    names:
+      - cluster-admin
+      - admin
+      - edit
+      - "system:aggregate-to-admin"
+      - "system:aggregate-to-edit"
+      - "system:node"
+      - "system:kube-controller-manager"
+      - "system:controller:generic-garbage-collector"
+      - "system:controller:horizontal-pod-autoscaler"
+      - "system:controller:legacy-service-account-token-cleaner"
+      - "system:controller:namespace-controller"
+      - "system:controller:resourcequota-controller"
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: The API server creates and reconciles these default roles. cluster-admin is bound to K3s's system:masters, the platform-admins group, Longhorn's support-bundle account and Portainer (accepted in docs/security.md#platform-controller-rights); admin and edit only through namespaced bindings.
+  - id: k3s-roles
+    kind: ClusterRole
+    names: [k3s-cloud-controller-manager, local-path-provisioner-role]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: K3s installs and restores these roles for its embedded cloud controller and local-path provisioner.
+  - id: longhorn-cluster-roles
+    kind: ClusterRole
+    names: [longhorn-role, longhorn-csi-secret-role]
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Longhorn manages its custom resources, volumes and backup credentials in every namespace that has a volume; the roles come from its chart (ADR 0003).
+  - id: platform-controller-roles
+    kind: ClusterRole
+    names:
+      - argocd-application-controller
+      - argocd-server
+      - argocd-notifications-controller
+      - external-secrets-controller
+      - external-secrets-cert-controller
+      - swirl-cloud-reloader
+      - traefik-infra
+      - trivy-operator
+    owner: platform
+    reviewed: "2026-12-11"
+    review_by: "2027-06-11"
+    reason: Each needs what it is flagged for in every namespace it serves. Argo CD applies and prunes any manifest; External Secrets writes the Secrets it syncs from Vault and its certificate controller rotates its webhook certificate; Argo CD notifications read their Secret; Traefik reads TLS Secrets for routes in any namespace; Trivy reads workloads' image pull secrets and writes its scan Secrets; Reloader's role is bound in apps only (RoleBinding).
+
+# Trivy names a cluster role's report after a hash of the role's name when the name
+# is not a valid label value ("(string)<name>", FNV-1a, Kubernetes' safe encoding);
+# scripts/lib/manifest_checks.py recomputes each one.
+reports:
+  "system:aggregate-to-admin": clusterrole-569d87574c
+  "system:aggregate-to-edit": clusterrole-7b884bc5d8
+  "system:node": clusterrole-54cdc9b678
+  "system:kube-controller-manager": clusterrole-b754c4cc6
+  "system:controller:generic-garbage-collector": clusterrole-57d745d4cc
+  "system:controller:horizontal-pod-autoscaler": clusterrole-69c4fbc9c4
+  "system:controller:legacy-service-account-token-cleaner": clusterrole-864fd65956
+  "system:controller:namespace-controller": clusterrole-79d4fc89cd
+  "system:controller:resourcequota-controller": clusterrole-86ccd5dd47

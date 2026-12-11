@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 from manifest_checks import (  # noqa: E402
     alert_policy, argocd_probe_policy, documents, embedded_syntax, events_collector, identity, images, index,
     ingress_policy, lifecycle_policies, portal_translation, prometheus_config, require, resource_wiring, run,
-    runner_priority, soc_forwarding, vulnerability_exceptions, workload_policy, workload_priority,
+    runner_priority, soc_forwarding, vulnerability_exceptions, configuration_exceptions, workload_policy, workload_priority,
     cronjob_schedule, apply_size)
 from access_checks import access_groups  # noqa: E402
 
@@ -140,6 +140,7 @@ def source_inputs():
     require(hosts == set(contract["DEFAULT_CLOUDFLARE_HOST_LABELS"].split(",")), "Ingress and public DNS inventories differ")
     ingress_policy(contract)
     vulnerability_exceptions()
+    configuration_exceptions()
     portal_translation()
     argocd_probe_policy(contract)
     for path in (ROOT / ".github/workflows").glob("*.y*ml"):

@@ -377,6 +377,59 @@ def vulnerability_exceptions():
         seen.add(key)
 
 
+CONFIGURATION_KINDS = {"DaemonSet", "Deployment", "StatefulSet", "CronJob", "Pod", "Role", "ClusterRole"}
+
+
+def trivy_report_name(kind, name):
+    """The name Trivy Operator gives a resource's report when the resource's name is not
+    a valid label value: FNV-1a of "(string)<name>", in Kubernetes' safe encoding."""
+    digest = 0x811C9DC5
+    for byte in f"(string){name}".encode():
+        digest = ((digest ^ byte) * 0x01000193) & 0xFFFFFFFF
+    alphabet = "bcdfghjklmnpqrstvwxz2456789"
+    return f"{kind.lower()}-" + "".join(alphabet[ord(c) % len(alphabet)] for c in str(digest))
+
+
+def configuration_exceptions():
+    """Each accepted Trivy configuration finding names its component, the exact checks
+    (all of a cluster role), an owner, a reason and a review at most 183 days after the
+    last. A cluster role Trivy reports under a hashed name carries that name."""
+    path = ROOT / "k8s/files/configuration-exceptions.yaml"
+    data = yaml.safe_load(path.read_text())
+    reports = data.get("reports") or {}
+    for name, report in reports.items():
+        require(report == trivy_report_name("ClusterRole", name), f"{path.name}: {name} is reported as {trivy_report_name('ClusterRole', name)}")
+    ids, used = set(), set()
+    for number, entry in enumerate(data.get("exceptions") or [], 1):
+        label = f"{path.relative_to(ROOT)} entry {number}"
+        cluster = entry.get("kind") == "ClusterRole"
+        fields = {"id", "kind", "names", "owner", "reviewed", "review_by", "reason"} | (set() if cluster else {"namespace", "checks"})
+        require(set(entry) == fields, f"{label}: fields must be {', '.join(sorted(fields))}")
+        require(entry["kind"] in CONFIGURATION_KINDS, f"{label}: kind must be one of {', '.join(sorted(CONFIGURATION_KINDS))}")
+        require(re.fullmatch(r"[a-z0-9-]+", str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
+        ids.add(entry["id"])
+        require(entry["names"] and all(isinstance(n, str) and n for n in entry["names"]), f"{label}: names are required")
+        for name in entry["names"]:
+            require('"' not in name and "|" not in name and "\\" not in name, f"{label}: {name}: one name per item, no quotes")
+            re.compile(name)
+        if cluster:
+            for name in entry["names"]:
+                if not re.fullmatch(r"[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?", name):
+                    require(name in reports, f"{label}: {name} needs its report name under reports")
+                    used.add(name)
+        else:
+            require(re.fullmatch(r"[a-z0-9-]+", str(entry["namespace"])), f"{label}: one namespace")
+            require(entry["checks"] and all(re.fullmatch(r"KSV-\d{4}", str(c)) for c in entry["checks"]),
+                    f"{label}: checks are Trivy IDs, KSV-NNNN")
+            require(len(set(entry["checks"])) == len(entry["checks"]), f"{label}: duplicate checks")
+        require(str(entry["owner"]).strip() and len(str(entry["reason"]).strip()) >= 40, f"{label}: owner and a reason are required")
+        require(all(isinstance(entry[key], str) for key in ("reviewed", "review_by")), f"{label}: quote the dates")
+        reviewed, review_by = (datetime.date.fromisoformat(entry[key]) for key in ("reviewed", "review_by"))
+        require(0 <= (review_by - reviewed).days <= 183, f"{label}: review_by within 183 days of reviewed")
+    require(used == set(reports), f"{path.name}: unused report names {', '.join(sorted(set(reports) - used))}")
+    return data.get("exceptions") or []
+
+
 # The per-check compliance tests (tests/prometheus/compliance-checks*.yaml) drive the
 # catalog's checks, whose rules no profile changes, through days of evaluation: they
 # run in the smallest and the fullest profile only, every other rule test in all.
@@ -395,6 +448,9 @@ def prometheus_config(runtime, stage, label=None):
     recorded = [rule for group in yaml.safe_load(config[PROMETHEUS_RULES])["groups"] for rule in group["rules"]
                 if rule.get("record") == "swirl_cloud:vulnerability_exception"]
     require(len(recorded) == len(exceptions), "rendered rules miss vulnerability exceptions")
+    accepted = [rule for group in yaml.safe_load(config[PROMETHEUS_RULES])["groups"] for rule in group["rules"]
+                if re.fullmatch(r"swirl_cloud:trivy_\w+_accepted", rule.get("record", ""))]
+    require(len(accepted) == len(configuration_exceptions()), "rendered rules miss configuration exceptions")
     for path in sorted((ROOT / "tests/prometheus").glob("*.yaml")):
         if path.name.startswith("compliance-checks") and label is not None and label not in COMPLIANCE_CHECK_PROFILES:
             continue

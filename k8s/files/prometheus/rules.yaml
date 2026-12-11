@@ -1030,11 +1030,13 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#alertnotificationsfailing
           summary: Alert notifications are not being delivered
           description: 'Every {{ $labels.integration }} notification from Alertmanager failed in the last hour; alerts may reach only the other receiver.'
-  # Helm replaces the next two lines with per-check rules generated from
-  # k8s/files/compliance-controls.yaml (status 2 passing, 1 no evidence, 0 failing)
-  # and with k8s/files/vulnerability-exceptions.yaml as swirl_cloud:vulnerability_exception.
+  # Helm replaces the next three lines with per-check rules generated from
+  # k8s/files/compliance-controls.yaml (status 2 passing, 1 no evidence, 0 failing),
+  # with k8s/files/vulnerability-exceptions.yaml as swirl_cloud:vulnerability_exception
+  # and with k8s/files/configuration-exceptions.yaml as swirl_cloud:trivy_*_accepted.
   # swirl-cloud:compliance-evidence-rules
   # swirl-cloud:vulnerability-exception-rules
+  # swirl-cloud:configuration-exception-rules
   - name: swirl-cloud.compliance
     rules:
       - record: swirl_cloud_compliance_control_status
