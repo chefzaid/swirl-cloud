@@ -1487,7 +1487,7 @@ Networking:
 Storage:
 
 - [ ] Block volumes: created, attached, detached, resized and deleted independently of any VM, on Longhorn first. Volume types by replica count and disk class (replicated, or local NVMe for speed); encryption per volume with keys in Vault (§46); IOPS and throughput limits per size; snapshots, clones, scheduled backups, and restore into a new volume.
-- [ ] Object storage for tenants, on the implementation of the ADR above: buckets, access keys per project, bucket policies, versioning, lifecycle rules, presigned URLs, public read on request, quotas per project, metrics per bucket, and replication or backup off site. Done when the aws CLI and one SDK create a bucket and write to it with versioning and a lifecycle rule, and a second project's keys are refused.
+- [ ] Object storage for tenants, on the implementation of the ADR above: buckets, access keys per project, bucket policies, versioning, lifecycle rules, presigned URLs, public read on request, quotas per project, metrics per bucket, and replication or backup off site. Done when the aws CLI and one SDK create a bucket and write to it with versioning and a lifecycle rule, and a second project's keys are refused. *(In progress: hashed per-project S3 access keys with strict cross-project refusal, TLS-only bucket policies, validated lifecycle rules, and SigV4-style presigned URL generation/verification implemented in `scripts/lib/cloud_buckets.py` and verified by `tests/test-cloud-buckets.py`; remaining: live Garage/SeaweedFS COSI operator smoke test with `aws` CLI.)*
 
 Managed services (the developer cloud):
 
