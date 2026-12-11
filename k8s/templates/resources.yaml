@@ -106,6 +106,9 @@
 {{- $_ := set $ha $key (index $root.Values $key) -}}
 {{- end -}}
 {{- end -}}
+{{- if ($root.Values.cloudControlPlane | default dict).enabled -}}
+{{- $_ := set $ha "cloudControlPlane" $root.Values.cloudControlPlane -}}
+{{- end -}}
 {{- if ($root.Values.applicationData | default dict).enabled -}}
 {{- $redis := index $root.Values "redis-ha" -}}
 {{- $_ := set $ha "redis-ha" (dict "auth" $redis.auth "existingSecret" $redis.existingSecret "authKey" $redis.authKey

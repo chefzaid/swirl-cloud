@@ -13,6 +13,7 @@ GitOps continuous delivery: Livraison continue GitOps
 Code quality and security analysis: Analyse de la qualité et de la sécurité du code
 Email sent by int and uat, caught instead of delivered: E-mails envoyés par int et uat, interceptés au lieu d'être distribués
 Private cloud service catalog: Catalogue des services du cloud privé
+Spawn VMs, VPCs, volumes, PostgreSQL, Kubernetes, and S3 buckets: Déployer des VM, VPC, volumes, PostgreSQL, Kubernetes et buckets S3
 Kubernetes workload management: Gestion des charges de travail Kubernetes
 Distributed persistent storage: Stockage persistant distribué
 Internal HTTP ingress controller: Contrôleur d'entrée HTTP interne

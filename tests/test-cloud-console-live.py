@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts/lib"))
@@ -38,7 +39,7 @@ class CloudConsoleLiveTests(unittest.TestCase):
             plane = cp.CloudControlPlane(summary["db_path"], driver=cozystack_driver.InMemoryCozystackDriver())
             srv = api.ThreadingHTTPServer(
                 ("127.0.0.1", 0),
-                api.make_handler(plane, {}, console_dir=summary["console_dir"]),
+                api.make_handler(plane, {}, console_dir=summary["console_dir"], trust_forward_auth=True),
             )
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -63,6 +64,42 @@ class CloudConsoleLiveTests(unittest.TestCase):
                         urlopen(f"{base}{bad}", timeout=5)
                     self.assertEqual(ctx.exception.code, 404)
                     ctx.exception.close()
+
+                # ForwardAuth SSO session from Homepage OAuth2 Proxy -> /v1/me + spawn VPC & inspect YAML
+                sso_headers = {
+                    "X-Auth-Request-User": "alice.ops",
+                    "X-Auth-Request-Groups": "access-portal,access-cloud-console",
+                }
+                with urlopen(Request(f"{base}/v1/me", headers=sso_headers), timeout=5) as resp:
+                    me = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(me["actor"], "alice.ops")
+                    self.assertEqual(me["role"], "developer")
+                    self.assertEqual(me["auth_mode"], "forward-auth")
+
+                create_req = Request(
+                    f"{base}/v1/projects/acme/core/resources",
+                    data=json.dumps({
+                        "kind": "network", "name": "vpc-prod", "size": "standard",
+                        "region": "eu-west-1", "spec": {"cidr": "10.90.0.0/24"}, "reconcile": True,
+                    }).encode("utf-8"),
+                    headers={**sso_headers, "Content-Type": "application/json", "Idempotency-Key": "k-net-1"},
+                    method="POST",
+                )
+                with urlopen(create_req, timeout=5) as resp:
+                    created = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(created["resource"]["actual_state"], "running")
+                    res_id = created["resource"]["id"]
+
+                with urlopen(Request(f"{base}/v1/projects/acme/core/resources/{res_id}/manifests", headers=sso_headers), timeout=5) as resp:
+                    man = json.loads(resp.read().decode("utf-8"))
+                    self.assertIn("Subnet", man["yaml"])
+
+                # Unauthorized group is rejected
+                bad_headers = {"X-Auth-Request-User": "bob.sales", "X-Auth-Request-Groups": "sales"}
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"{base}/v1/me", headers=bad_headers), timeout=5)
+                self.assertEqual(ctx.exception.code, 401)
+                ctx.exception.close()
             finally:
                 srv.shutdown()
                 srv.server_close()

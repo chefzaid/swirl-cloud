@@ -137,7 +137,7 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
         for flag in (
             "--bill-quote", "--continuity-pack", "--tenant", "--import-app",
             "--import-vmware", "--tofu", "--upgrade", "--pilot-report", "--cloud-console",
-            "--cozystack-parity", "--cloud-reference", "--telemetry",
+            "--sync-cloud-bundle", "--cozystack-parity", "--cloud-reference", "--telemetry",
         ):
             res = run_install(flag, "--help")
             self.assertEqual(res.returncode, 0, f"{flag} --help failed: {res.stderr}")

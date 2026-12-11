@@ -216,6 +216,31 @@ paired with a Cozystack-first Kubernetes manifest driver
     and anti-SSRF HTTPS URL validation across the cloud compiler and webhook
     modules.
 
+## Enabling in-cluster and on Homepage
+
+To expose the **Cloud Console** tile on Homepage (`https://cloud.<domain>/console/`)
+and the `/v1` API behind Keycloak SSO (`access-cloud-console` / `platform-admins`,
+zero extra DNS records or Cloudflare Access entries required):
+
+```bash
+# 1. Publish the stdlib-only runtime ConfigMap into infra
+./install.sh --sync-cloud-bundle --apply
+
+# 2. Enable cloudControlPlane in the installation Helm values (memory driver for
+#    dry-run/sandbox, or driver: kubectl once KubeVirt/Kube-OVN/Kamaji are installed)
+#    cloudControlPlane:
+#      enabled: true
+#      driver: memory   # switch to "kubectl" on KVM/Cozystack clusters
+```
+
+Once reconciled by Argo CD, the **Cloud Console** tile under **Cluster
+Management** on Homepage (`k8s/platform/homepage.yaml`, localized in English or
+French via `k8s/files/homepage-fr.yaml`) routes directly to the live console,
+`portal-gate.mjs` enforces `access-cloud-console` / `platform-admins` visibility
+via `k8s/files/portal-access.json`, and signed-in users can spawn VMs, private
+VPCs, volumes, Managed PostgreSQL, Kamaji Kubernetes clusters, S3 buckets, and
+CI runners directly from the browser with pre-order fixed EUR/month pricing.
+
 ## Quick start (5-minute local sandbox)
 
 ```bash

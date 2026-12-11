@@ -3,14 +3,27 @@
   {{- if not (kindIs "bool" $cp.enabled) }}{{ fail "cloudControlPlane.enabled must be a boolean" }}{{ end -}}
 {{- end -}}
 {{- if $cp.enabled }}
+{{- $identity := include "swirl-cloud.identity" . | fromJson -}}
+{{- $publicDomain := required "publicDomain is required" .Values.publicDomain -}}
+{{- $internalZone := required "internalDnsZone is required" .Values.internalDnsZone -}}
+{{- $tlsSecret := get $identity "__TLS_SECRET_NAME__" -}}
+{{- $portalLang := get $identity "__PORTAL_LANGUAGE__" -}}
+{{- $orgSlug := get $identity "__ORGANIZATION_SLUG__" -}}
+{{- $orgName := (get $identity "__ORGANIZATION_NAME_JSON__") | fromJson -}}
+{{- $brandName := printf "%s Cloud" $orgName -}}
 {{- $storageSize := $cp.storageSize | default "5Gi" | toString -}}
 {{- $rateLimit := $cp.rateLimit | default 120 -}}
+{{- $driver := $cp.driver | default "memory" | toString -}}
+{{- if not (has $driver (list "memory" "kubectl")) }}{{ fail "cloudControlPlane.driver must be memory or kubectl" }}{{ end -}}
+{{- $defaultOrg := $cp.defaultOrg | default $orgSlug | toString -}}
+{{- $defaultProject := $cp.defaultProject | default "core" | toString -}}
+{{- $pyImage := "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67" -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: cloud-control-plane
   namespace: infra
-automountServiceAccountToken: false
+automountServiceAccountToken: {{ eq $driver "kubectl" }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -51,7 +64,7 @@ spec:
         prometheus.io/port: "8090"
     spec:
       serviceAccountName: cloud-control-plane
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ eq $driver "kubectl" }}
       priorityClassName: platform-critical
       securityContext:
         runAsNonRoot: true
@@ -60,16 +73,64 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-      containers:
-        - name: cloud-api
-          image: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+      initContainers:
+        - name: render-console
+          image: {{ $pyImage }}
           command:
             - python3
-            - /app/scripts/cloud-api.py
+            - /app/render-cloud-console.py
+            - --output
+            - /var/lib/swirl-cloud-console
+            - --api-base
+            - /v1
+            - --brand-name
+            - {{ $brandName | quote }}
+            - --default-org
+            - {{ $defaultOrg | quote }}
+            - --default-project
+            - {{ $defaultProject | quote }}
+            - --lang
+            - {{ $portalLang | quote }}
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: code
+              mountPath: /app
+              readOnly: true
+            - name: console
+              mountPath: /var/lib/swirl-cloud-console
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: cloud-api
+          image: {{ $pyImage }}
+          command:
+            - python3
+            - /app/cloud-api.py
             - --db
             - /var/lib/swirl-cloud-cp/cloud.db
             - --catalog
-            - /app/config/cloud-sizes.json
+            - /app/cloud-sizes.json
+            - --price-history
+            - /app/price-history.json
+            - --console-dir
+            - /var/lib/swirl-cloud-console
+            - --trust-forward-auth
+            - --driver
+            - {{ $driver | quote }}
             - --bind
             - 0.0.0.0
             - --port
@@ -116,6 +177,9 @@ spec:
             - name: code
               mountPath: /app
               readOnly: true
+            - name: console
+              mountPath: /var/lib/swirl-cloud-console
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -125,6 +189,9 @@ spec:
         - name: code
           configMap:
             name: cloud-control-plane-bundle
+        - name: console
+          emptyDir:
+            sizeLimit: 16Mi
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
@@ -145,6 +212,61 @@ spec:
       port: 8090
       targetPort: 8090
 ---
+# Access-group ForwardAuth middleware (ADR 0031): only members of
+# access-cloud-console or platform-admins reach /console and /v1 on the portal host.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: platform-access-cloud-console
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  forwardAuth:
+    address: {{ printf "http://oauth2-proxy.%s:4180/?allowed_groups=access-cloud-console,platform-admins" $internalZone | quote }}
+    trustForwardHeader: true
+    preserveLocationHeader: true
+    forwardBody: false
+    addAuthCookiesToResponse: [_oauth2_proxy]
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email, X-Auth-Request-Groups]
+---
+# Served on the portal host (cloud.<domain>/console and /v1) so zero extra DNS
+# records or Cloudflare Access entries are required. The Homepage tile is
+# declared statically in platform/homepage.yaml and gated by portal-access.json.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+  annotations:
+    swirl-cloud.io/page-probe-backend: "cloud-control-plane:8090"
+    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-cloud-console@kubernetescrd,infra-platform-body-limit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [{{ printf "cloud.%s" $publicDomain | quote }}]
+      secretName: {{ $tlsSecret | quote }}
+  rules:
+    - host: {{ printf "cloud.%s" $publicDomain | quote }}
+      http:
+        paths:
+          - path: /console
+            pathType: Prefix
+            backend:
+              service:
+                name: cloud-control-plane
+                port:
+                  number: 8090
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: cloud-control-plane
+                port:
+                  number: 8090
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -164,6 +286,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: page-probe
       ports:
         - protocol: TCP
           port: 8090
@@ -189,4 +314,11 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
 {{- end }}

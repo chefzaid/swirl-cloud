@@ -56,6 +56,7 @@
 #   ./install.sh --upgrade VERSION --current-version CUR [--plan-only]  N-1 -> N platform upgrade preflight & plan
 #   ./install.sh --pilot-report --input FILE [--lang en|fr] [--sign-key KEY]  signed design-partner pilot scorecard
 #   ./install.sh --cloud-console --output DIR [--brand-name NAME]  render zero-CDN static Swirl Cloud web console
+#   ./install.sh --sync-cloud-bundle [--output FILE | --apply]  package/sync cloud-control-plane-bundle ConfigMap
 #   ./install.sh --cozystack-parity [--json]  verify Cozystack adopt-first CRD & hardening parity
 #   ./install.sh --cloud-reference [--output FILE]  generate help-center API, size & runtime reference
 #   ./install.sh --telemetry show|on|off|rotate  manage opt-in zero-PII install telemetry (off by default)
@@ -309,6 +310,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/render-cloud-console.py" "$@"
+        ;;
+    --sync-cloud-bundle)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/sync-cloud-control-plane-bundle.py" "$@"
         ;;
     --cozystack-parity)
         shift

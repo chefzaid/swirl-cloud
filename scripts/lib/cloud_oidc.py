@@ -17,9 +17,15 @@ import time
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
+    _HAS_CRYPTOGRAPHY = True
+except ImportError:  # pragma: no cover - stdlib-only container runtime
+    InvalidSignature = Exception
+    hashes = ec = padding = rsa = utils = None
+    _HAS_CRYPTOGRAPHY = False
 
 ALLOWED_ALGS = frozenset({"RS256", "ES256"})
 
@@ -173,6 +179,8 @@ class OidcJwtVerifier:
 
     def verify_jwt(self, token: str) -> dict:
         """Verify JWT signature and standard OIDC claims, returning the decoded payload."""
+        if not _HAS_CRYPTOGRAPHY:
+            raise OidcError("cryptography package is required for OIDC JWKS verification")
         if not isinstance(token, str):
             raise OidcError("JWT must be a string")
         parts = token.split(".")

@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
 import cloud_billing  # noqa: E402
@@ -65,6 +66,7 @@ def openapi_spec():
         },
         "paths": {
             "/v1/health": {"get": {"summary": "Health check"}},
+            "/v1/me": {"get": {"summary": "Current authenticated caller identity and role"}},
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
@@ -103,6 +105,12 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/resources": {
                 "get": {"summary": "List project cloud resources"},
                 "post": {"summary": "Create a cloud resource (supports Idempotency-Key)"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/manifests": {
+                "get": {"summary": "Render declarative Cozystack/Kubernetes YAML for a resource"},
+            },
+            "/v1/projects/{org}/{project}/reconcile": {
+                "post": {"summary": "Run pending durable provisioning jobs for the control plane"},
             },
             "/v1/projects/{org}/{project}/resources/{id}": {
                 "get": {"summary": "Get a cloud resource"},
@@ -170,11 +178,12 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, trust_forward_auth=False, price_history_path=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
-    and optional Keycloak OIDC RS256/ES256 bearer JWTs verified against JWKS.
+    optional Keycloak OIDC RS256/ES256 bearer JWTs verified against JWKS, and
+    optional Traefik OAuth2-Proxy ForwardAuth headers when trust_forward_auth=True.
     Optionally serves the zero-CDN static Web Console at /console/ with strict CSP.
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
@@ -218,10 +227,30 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         def _auth(self, parts):
             header = self.headers.get("Authorization", "")
             if not header.startswith("Bearer "):
+                if trust_forward_auth:
+                    user = (self.headers.get("X-Auth-Request-User") or self.headers.get("X-Auth-Request-Email") or "").strip()
+                    raw_groups = self.headers.get("X-Auth-Request-Groups") or ""
+                    groups = {g.strip().lstrip("/") for g in raw_groups.split(",") if g.strip()}
+                    if user and "platform-admins" in groups:
+                        return {
+                            "actor": user,
+                            "role": "admin",
+                            "org_id": None,
+                            "project_id": None,
+                            "auth_mode": "forward-auth",
+                        }
+                    if user and "access-cloud-console" in groups:
+                        return {
+                            "actor": user,
+                            "role": "developer",
+                            "org_id": None,
+                            "project_id": None,
+                            "auth_mode": "forward-auth",
+                        }
                 return None
             token = header[len("Bearer "):].strip()
             if token in tokens:
-                return tokens[token]
+                return {**tokens[token], "auth_mode": "token"}
             if oidc_verifier is not None and token.count(".") == 2:
                 try:
                     claims = oidc_verifier.verify_jwt(token)
@@ -234,13 +263,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 else:
                     org_id, project_id = "platform", "platform"
                 principal = cp.principal_from_oidc_claims(claims, org_id, project_id)
+                principal["auth_mode"] = "oidc"
                 raw_groups = {g.lstrip("/") for g in (claims.get("groups") or [])}
                 realm_roles = set((claims.get("realm_access") or {}).get("roles") or [])
                 if "platform-admins" in (raw_groups | realm_roles):
                     principal["org_id"] = None
                     principal["project_id"] = None
                 return principal
-            return plane.authenticate_api_key(token)
+            key_principal = plane.authenticate_api_key(token)
+            if key_principal is not None:
+                key_principal["auth_mode"] = "api-key"
+            return key_principal
 
         def _send_console_asset(self, filename):
             if console_root is None or filename not in console_files:
@@ -285,7 +318,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if parsed.path == "/v1/regions" and method == "GET":
                 return self._send(200, {"regions": cloud_regions.EU_REGIONS})
             if parsed.path == "/v1/price-promise" and method == "GET":
-                return self._send(200, cloud_billing.load_and_validate_price_history(catalog_path=plane.catalog_path))
+                hist = price_history_path
+                if hist is None:
+                    sibling = Path(plane.catalog_path).with_name("price-history.json")
+                    hist = sibling if sibling.is_file() else cloud_billing.DEFAULT_PRICE_HISTORY_PATH
+                return self._send(200, cloud_billing.load_and_validate_price_history(
+                    history_path=hist, catalog_path=plane.catalog_path,
+                ))
 
             try:
                 principal = self._auth(parts)
@@ -302,6 +341,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             tag_scope = principal.get("tag_scope")
 
             try:
+                if parsed.path == "/v1/me" and method == "GET":
+                    return self._send(200, {
+                        "actor": actor,
+                        "role": role,
+                        "org_id": principal.get("org_id"),
+                        "project_id": principal.get("project_id"),
+                        "auth_mode": principal.get("auth_mode", "token"),
+                    })
                 if len(parts) >= 2 and parts[0] == "v1" and parts[1] == "hosts":
                     if len(parts) == 2 and method == "GET":
                         query = parse_qs(parsed.query)
@@ -443,7 +490,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tag_scope=tag_scope,
                                 allowed_actions=allowed_actions,
                             )
+                            if body.get("reconcile"):
+                                plane.reconcile_all()
+                                resource = plane.get_resource(resource["id"], actor=actor, role=role)
                             return self._send(202, {"resource": resource, "operation": job})
+                    if section == "reconcile" and len(parts) == 5 and method == "POST":
+                        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
+                        ran = plane.reconcile_all()
+                        return self._send(200, {"reconciled": ran})
+                    if section == "resources" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        if res["org_id"] != org_id or res["project_id"] != project_id:
+                            raise cp.NotFoundError("Resource not in project")
+                        docs = plane.render_resource_manifests(res_id)
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": yaml_text})
                     if section == "resources" and len(parts) == 6:
                         res_id = parts[5]
                         if method == "GET":
@@ -650,6 +712,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, help="SQLite database path for durable state")
     parser.add_argument("--catalog", default=str(cloud_sizes.DEFAULT_CATALOG_PATH), help="Path to cloud-sizes.yaml or .json")
+    parser.add_argument("--price-history", help="Optional path to price-history.yaml or .json")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
@@ -660,6 +723,11 @@ def main():
     parser.add_argument("--oidc-jwks-url", help="Keycloak JWKS endpoint URL")
     parser.add_argument("--oidc-jwks-file", help="Local JWKS JSON file (for air-gapped or test deployments)")
     parser.add_argument("--console-dir", help="Optional directory with static Web Console assets served at /console/")
+    parser.add_argument(
+        "--trust-forward-auth",
+        action="store_true",
+        help="Trust Traefik OAuth2-Proxy X-Auth-Request-* identity headers (enable ONLY behind in-cluster Traefik NetworkPolicy)",
+    )
     args = parser.parse_args()
 
     tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
@@ -676,7 +744,15 @@ def main():
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     server = ThreadingHTTPServer(
         (args.bind, args.port),
-        make_handler(plane, tokens, rate_limiter=limiter, oidc_verifier=oidc_verifier, console_dir=args.console_dir),
+        make_handler(
+            plane,
+            tokens,
+            rate_limiter=limiter,
+            oidc_verifier=oidc_verifier,
+            console_dir=args.console_dir,
+            trust_forward_auth=args.trust_forward_auth,
+            price_history_path=args.price_history,
+        ),
     )
     try:
         server.serve_forever()

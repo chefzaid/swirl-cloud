@@ -10,4 +10,5 @@ owners:
   access-grafana: ""
   access-kubernetes-read: ""
   access-mailpit: ""
+  access-cloud-console: ""
   platform-readers: ""

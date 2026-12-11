@@ -311,3 +311,13 @@ trivy-operator:
 applicationData:
   enabled: false
   kafkaBrokers: []
+
+# Opt-in Swirl Cloud Control Plane (/v1 API + zero-CDN Web Console on cloud.<domain>/console/).
+# Run `./install.sh --sync-cloud-bundle --apply` before enabling so ConfigMap
+# `cloud-control-plane-bundle` is present in `infra`.
+cloudControlPlane:
+  enabled: false
+  storageSize: 5Gi
+  rateLimit: 120
+  driver: memory
+  defaultProject: core

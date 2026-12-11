@@ -83,6 +83,9 @@ that pair first: each step then leaves every pod at least as open as before.
 {{- if .Values.highAvailabilityEnabled }}
 {{- $narrow = concat $narrow (list "redis-ha" "redis-ha-haproxy") }}
 {{- end }}
+{{- if (.Values.cloudControlPlane | default dict).enabled }}
+{{- $narrow = append $narrow "cloud-control-plane" }}
+{{- end }}
 {{- /* HA PostgreSQL (CloudNativePG) serves the same clients once the postgres
      Service points at its primary; its operator calls each instance's status
      API from cnpg-system. */}}

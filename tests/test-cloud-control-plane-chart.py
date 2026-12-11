@@ -43,19 +43,50 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         docs = [d for d in yaml.safe_load_all(res.stdout) if d]
         kinds = {d["kind"] for d in docs}
-        self.assertEqual(kinds, {"ServiceAccount", "PersistentVolumeClaim", "Deployment", "Service", "NetworkPolicy"})
+        self.assertEqual(
+            kinds,
+            {"ServiceAccount", "PersistentVolumeClaim", "Deployment", "Service", "Middleware", "Ingress", "NetworkPolicy"},
+        )
 
         dep = next(d for d in docs if d["kind"] == "Deployment")
         pod_spec = dep["spec"]["template"]["spec"]
         self.assertFalse(pod_spec["automountServiceAccountToken"])
         self.assertEqual(pod_spec["securityContext"]["runAsNonRoot"], True)
         self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        init_c = pod_spec["initContainers"][0]
+        self.assertEqual(init_c["name"], "render-console")
+        self.assertIn("@sha256:", init_c["image"])
+        self.assertTrue(init_c["securityContext"]["readOnlyRootFilesystem"])
+        self.assertIn("/app/render-cloud-console.py", init_c["command"])
         container = pod_spec["containers"][0]
         self.assertIn("@sha256:", container["image"])
+        self.assertIn("--console-dir", container["command"])
+        self.assertIn("--trust-forward-auth", container["command"])
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertEqual(container["securityContext"]["capabilities"]["drop"], ["ALL"])
         self.assertEqual(dep["spec"]["template"]["metadata"]["annotations"]["prometheus.io/path"], "/v1/metrics")
+
+        mw = next(d for d in docs if d["kind"] == "Middleware")
+        self.assertEqual(mw["metadata"]["name"], "platform-access-cloud-console")
+        self.assertIn("access-cloud-console,platform-admins", mw["spec"]["forwardAuth"]["address"])
+
+        ing = next(d for d in docs if d["kind"] == "Ingress")
+        ann = ing["metadata"]["annotations"]
+        self.assertEqual(ann["swirl-cloud.io/page-probe-backend"], "cloud-control-plane:8090")
+        self.assertIn("infra-platform-access-cloud-console@kubernetescrd", ann["traefik.ingress.kubernetes.io/router.middlewares"])
+        self.assertNotIn("gethomepage.dev/enabled", ann)
+        paths = [p["path"] for p in ing["spec"]["rules"][0]["http"]["paths"]]
+        self.assertEqual(paths, ["/console", "/v1"])
+
+        # Homepage static tile, French translation, and portal-gate access group stay in lockstep
+        homepage_yaml = (ROOT / "k8s/platform/homepage.yaml").read_text()
+        self.assertIn("Cloud Console:", homepage_yaml)
+        self.assertIn("https://cloud.__PUBLIC_DOMAIN__/console/", homepage_yaml)
+        homepage_fr = yaml.safe_load((ROOT / "k8s/files/homepage-fr.yaml").read_text())
+        self.assertIn("Spawn VMs, VPCs, volumes, PostgreSQL, Kubernetes, and S3 buckets", homepage_fr)
+        portal_access = json.loads((ROOT / "k8s/files/portal-access.json").read_text())
+        self.assertEqual(portal_access["groups"]["Cloud Console"], "access-cloud-console")
 
         pvc = next(d for d in docs if d["kind"] == "PersistentVolumeClaim")
         self.assertEqual(pvc["spec"]["resources"]["requests"]["storage"], "10Gi")
@@ -63,6 +94,14 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         nps = {d["metadata"]["name"]: d for d in docs if d["kind"] == "NetworkPolicy"}
         self.assertIn("cloud-control-plane-ingress", nps)
         self.assertIn("cloud-control-plane-egress", nps)
+
+        # French portalLanguage localizes the rendered console initContainer
+        fr_res = self.render({"cloudControlPlane": {"enabled": True, "driver": "kubectl"}, "portalLanguage": "fr"})
+        self.assertEqual(fr_res.returncode, 0, fr_res.stderr)
+        fr_docs = [d for d in yaml.safe_load_all(fr_res.stdout) if d]
+        fr_dep = next(d for d in fr_docs if d["kind"] == "Deployment")
+        self.assertTrue(fr_dep["spec"]["template"]["spec"]["automountServiceAccountToken"])
+        self.assertIn("fr", fr_dep["spec"]["template"]["spec"]["initContainers"][0]["command"])
 
     def test_json_catalogue_loads_without_pyyaml(self):
         with tempfile.TemporaryDirectory() as tmp:

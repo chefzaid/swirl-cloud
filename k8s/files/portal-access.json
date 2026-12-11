@@ -28,6 +28,7 @@
       "platform-readers"
     ],
     "Mailpit": "access-mailpit",
+    "Cloud Console": "access-cloud-console",
     "Kafka UI": "platform-readers",
     "Trivy": "platform-readers",
     "Kubernetes API": [

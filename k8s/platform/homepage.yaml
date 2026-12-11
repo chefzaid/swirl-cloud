@@ -227,6 +227,12 @@ data:
             description: Private cloud service catalog
             namespace: infra
             podSelector: app=homepage
+        - Cloud Console:
+            icon: /icons/swirl.svg
+            href: https://cloud.__PUBLIC_DOMAIN__/console/
+            description: Spawn VMs, VPCs, volumes, PostgreSQL, Kubernetes, and S3 buckets
+            namespace: infra
+            podSelector: app=cloud-control-plane
         - Portainer:
             icon: portainer.png
             href: https://portainer.__PUBLIC_DOMAIN__
