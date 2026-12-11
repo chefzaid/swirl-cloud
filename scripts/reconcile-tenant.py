@@ -103,6 +103,7 @@ def validate_tenant(spec):
         "quota": norm_quota,
         "gitGroupUrl": str(spec.get("gitGroupUrl") or f"https://gitlab.internal/tenants/{slug}/*"),
         "byokTransitKey": bool(spec.get("byokTransitKey", False)),
+        "untrustedWorkloads": bool(spec.get("untrustedWorkloads", False)),
     }
 
 
@@ -123,6 +124,8 @@ def render_tenant_manifests(cfg):
             "pod-security.kubernetes.io/audit": "restricted",
             "pod-security.kubernetes.io/warn": "restricted",
         }
+        if cfg.get("untrustedWorkloads"):
+            labels["swirl.cloud/untrusted-workload"] = "true"
 
         docs.append({
             "apiVersion": "v1",

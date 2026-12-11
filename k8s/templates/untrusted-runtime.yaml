@@ -1,0 +1,59 @@
+{{- $cfg := .Values.untrustedRuntime | default dict -}}
+{{- if ($cfg.enabled | default false) -}}
+{{- $className := $cfg.className | default "kata-microvm" -}}
+{{- $handler := $cfg.handler | default "kata-qemu" -}}
+{{- $cpuOverhead := $cfg.cpuOverhead | default "250m" -}}
+{{- $memOverhead := $cfg.memoryOverhead | default "160Mi" -}}
+{{- $nodeLabelKey := $cfg.nodeLabelKey | default "swirl.cloud/kata-ready" -}}
+{{- $nodeLabelVal := $cfg.nodeLabelValue | default "true" -}}
+# Opt-in microVM RuntimeClass (Kata Containers) + admission enforcement for untrusted
+# workloads (demo accounts, outside-PR previews, CI jobs, AI agent tasks — TODO §57).
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: {{ $className | quote }}
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+    swirl.cloud/isolation-layer: microvm
+handler: {{ $handler | quote }}
+overhead:
+  podFixed:
+    cpu: {{ $cpuOverhead | quote }}
+    memory: {{ $memOverhead | quote }}
+scheduling:
+  nodeSelector:
+    {{ $nodeLabelKey }}: {{ $nodeLabelVal | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-require-microvm-runtime
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == '{{ $className }}'"
+      message: "Pods in untrusted-workload namespaces must run inside microVM RuntimeClass '{{ $className }}'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-require-microvm-runtime
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  policyName: swirl-cloud-require-microvm-runtime
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        swirl.cloud/untrusted-workload: "true"
+{{- end -}}
