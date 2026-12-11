@@ -22,6 +22,19 @@ values:
 node:
   # The platform alone runs about 100 pods, so CI jobs found the node full at 110.
   kubeletMaxPods: 200
+# Applied by k8s/templates/postgres-ha.yaml when postgresHa.enabled=true and sizingProfile=large.
+# Mirrors single-node datastores/postgres.yaml sizing so HA cutover never under-provisions.
+postgresHa:
+  storageSize: 20Gi
+  parameters:
+    shared_buffers: "2GB"
+    effective_cache_size: "6GB"
+    work_mem: "16MB"
+    maintenance_work_mem: "256MB"
+    max_connections: "200"
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {cpu: "4", memory: 8Gi}
 manifests:
   platform/gitlab.yaml:
     Deployment/gitlab:

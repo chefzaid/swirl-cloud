@@ -127,9 +127,32 @@ the failed target before retrying.
 > migration. If cutover stopped partway, inspect the journal, Service selector,
 > Cluster policy and old Deployment, then finish the cutover manually.
 
-Replicas are not backups: keep encrypted offsite backups and test restores
-(there is no continuous WAL archiving). Run a multi-host failover drill; the SQL
-canary only validates migration semantics:
+Replicas are not backups: keep encrypted offsite backups and test restores.
+When `sizingProfile=large` is active, `k8s/templates/postgres-ha.yaml` scales
+the CloudNativePG instances to match the single-node `large` profile
+(`500m`/`2Gi` requests, `4`/`8Gi` limits, `20Gi` minimum storage,
+`shared_buffers=2GB`, `effective_cache_size=6GB`, `work_mem=16MB`,
+`maintenance_work_mem=256MB`) without shrinking a larger explicit `storageSize`.
+
+## Continuous WAL archiving (PITR)
+
+Enable CloudNativePG Barman S3 WAL archiving and a daily `ScheduledBackup` by
+setting `postgresHa.backup` in the persistent HA values file (with credentials
+sourced from a Kubernetes Secret, never inline):
+
+```yaml
+postgresHa:
+  backup:
+    enabled: true
+    destinationPath: s3://swirl-cloud-backups/postgres-ha
+    endpointURL: https://s3.eu-west-par.io.cloud.ovh.net
+    s3CredentialsSecret: postgres-ha-backup-s3
+    retentionPolicy: 30d
+    schedule: "0 0 3 * * *"
+```
+
+Run a multi-host failover drill; the SQL canary only validates migration
+semantics:
 
 ```bash
 python3 tests/test-postgres-ha.py

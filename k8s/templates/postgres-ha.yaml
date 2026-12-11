@@ -3,6 +3,29 @@
 {{- if $pg.enabled }}
 {{- if not (hasKey $pg "active") }}{{ fail "postgresHa.active must be explicitly false (staging) or true (verified cutover)" }}{{ end }}
 {{- if or (not (kindIs "bool" $pg.enabled)) (not (kindIs "bool" $pg.active)) }}{{ fail "postgresHa.enabled and postgresHa.active must be booleans" }}{{ end }}
+{{- $sizing := (include "swirl-cloud.sizing" . | fromYaml).postgresHa | default dict -}}
+{{- $requestedStorage := required "postgresHa.storageSize is required" $pg.storageSize | toString -}}
+{{- $storageSize := $requestedStorage -}}
+{{- if $sizing.storageSize -}}
+  {{- $profileStorage := $sizing.storageSize | toString -}}
+  {{- if and (hasSuffix "Gi" $requestedStorage) (hasSuffix "Gi" $profileStorage) -}}
+    {{- if lt (int (trimSuffix "Gi" $requestedStorage)) (int (trimSuffix "Gi" $profileStorage)) -}}
+      {{- $storageSize = $profileStorage -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $defaultResources := dict "requests" (dict "cpu" "100m" "memory" "256Mi") "limits" (dict "cpu" "1" "memory" "1Gi") -}}
+{{- $resources := mergeOverwrite (deepCopy $defaultResources) (deepCopy ($sizing.resources | default dict)) (deepCopy ($pg.resources | default dict)) -}}
+{{- $extraParams := mergeOverwrite (deepCopy ($sizing.parameters | default dict)) (deepCopy ($pg.parameters | default dict)) -}}
+{{- $backup := $pg.backup | default dict -}}
+{{- if hasKey $backup "enabled" -}}
+  {{- if not (kindIs "bool" $backup.enabled) }}{{ fail "postgresHa.backup.enabled must be a boolean" }}{{ end -}}
+{{- end -}}
+{{- if $backup.enabled -}}
+  {{- $dest := required "postgresHa.backup.destinationPath is required when backup is enabled" $backup.destinationPath | toString -}}
+  {{- if not (hasPrefix "s3://" $dest) }}{{ fail "postgresHa.backup.destinationPath must start with s3://" }}{{ end -}}
+  {{- $_ := required "postgresHa.backup.s3CredentialsSecret is required when backup is enabled" $backup.s3CredentialsSecret -}}
+{{- end }}
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -28,7 +51,7 @@ spec:
   postgresGID: 26
   storage:
     storageClass: longhorn
-    size: {{ required "postgresHa.storageSize is required" $pg.storageSize | quote }}
+    size: {{ $storageSize | quote }}
   affinity:
     enablePodAntiAffinity: true
     podAntiAffinityType: required
@@ -52,7 +75,7 @@ spec:
       synchronous_commit: "on"
       # As the single server's (k8s/files/sizing/large.yaml): the platform's and
       # applications' pools peaked at 95 of 100 connections (2026-12-03).
-      max_connections: "200"
+      max_connections: {{ get $extraParams "max_connections" | default "200" | toString | quote }}
       # Per-database statement time for the exporter and Grafana, as the single
       # server's preload; CloudNativePG preloads the module and creates the
       # extension itself once a pg_stat_statements setting is present.
@@ -64,6 +87,11 @@ spec:
       log_statement: ddl
       log_min_duration_statement: "5s"
       log_parameter_max_length: "0"
+{{- range $paramKey := keys $extraParams | sortAlpha }}
+{{- if ne $paramKey "max_connections" }}
+      {{ $paramKey }}: {{ index $extraParams $paramKey | toString | quote }}
+{{- end }}
+{{- end }}
     # Operator replication and certificate rules come first. Staging rejects
     # application TCP access; replicas and local exec restores still work.
     pg_hba:
@@ -76,13 +104,28 @@ spec:
     liveness:
       isolationCheck:
         enabled: true
+{{- if $backup.enabled }}
+  backup:
+    retentionPolicy: {{ $backup.retentionPolicy | default "30d" | quote }}
+    barmanObjectStore:
+      destinationPath: {{ $backup.destinationPath | quote }}
+{{- if $backup.endpointURL }}
+      endpointURL: {{ $backup.endpointURL | quote }}
+{{- end }}
+      s3Credentials:
+        accessKeyId:
+          name: {{ $backup.s3CredentialsSecret | quote }}
+          key: {{ $backup.accessKeyIdKey | default "ACCESS_KEY_ID" | quote }}
+        secretAccessKey:
+          name: {{ $backup.s3CredentialsSecret | quote }}
+          key: {{ $backup.secretAccessKeyKey | default "ACCESS_SECRET_KEY" | quote }}
+      wal:
+        compression: gzip
+      data:
+        compression: gzip
+{{- end }}
   resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: "1"
-      memory: 1Gi
+{{ toYaml $resources | indent 4 }}
   securityContext:
     runAsNonRoot: true
     runAsUser: 26
@@ -93,6 +136,21 @@ spec:
       drop: [ALL]
     seccompProfile:
       type: RuntimeDefault
+{{- if $backup.enabled }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-ha-daily
+  namespace: infra
+spec:
+  schedule: {{ $backup.schedule | default "0 0 3 * * *" | quote }}
+  backupOwnerReference: self
+  method: barmanObjectStore
+  immediate: false
+  cluster:
+    name: postgres-ha
+{{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

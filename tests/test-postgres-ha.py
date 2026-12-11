@@ -104,6 +104,102 @@ class SafetyTests(unittest.TestCase):
             HA.Migration(arguments)
 
 
+class TemplateTests(unittest.TestCase):
+    def render(self, overrides):
+        import yaml
+        base = {
+            "publicDomain": "example.com",
+            "internalDnsZone": "internal.example.com",
+            "gitopsRepositoryURL": "https://example.com/swirl-cloud.git",
+            "cloudflareAccessTeamName": "team",
+            "organizationName": "Example",
+            "organizationSlug": "example",
+        }
+        profile = yaml.safe_load((ROOT / "config/postgres-ha-values.yaml").read_text())
+        merged = {**base, **profile}
+        for key, value in overrides.items():
+            if key == "postgresHa":
+                merged["postgresHa"] = {**merged["postgresHa"], **value}
+            else:
+                merged[key] = value
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as values_file:
+            json.dump(merged, values_file)
+            values_file.flush()
+            result = subprocess.run(
+                ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra",
+                 "--values", values_file.name, "--show-only", "templates/postgres-ha.yaml"],
+                capture_output=True, text=True, check=False,
+            )
+        if result.returncode != 0:
+            return result.returncode, result.stderr, []
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        return 0, result.stderr, docs
+
+    def test_standard_keeps_default_ha_resources_and_storage(self):
+        rc, err, docs = self.render({"sizingProfile": "standard"})
+        self.assertEqual(rc, 0, err)
+        cluster = next(d for d in docs if d["kind"] == "Cluster")
+        self.assertEqual(cluster["spec"]["storage"]["size"], "2Gi")
+        self.assertEqual(cluster["spec"]["resources"]["requests"], {"cpu": "100m", "memory": "256Mi"})
+        self.assertEqual(cluster["spec"]["resources"]["limits"], {"cpu": "1", "memory": "1Gi"})
+        self.assertNotIn("backup", cluster["spec"])
+
+    def test_large_scales_ha_postgres_and_never_shrinks_storage(self):
+        rc, err, docs = self.render({"sizingProfile": "large"})
+        self.assertEqual(rc, 0, err)
+        cluster = next(d for d in docs if d["kind"] == "Cluster")
+        self.assertEqual(cluster["spec"]["storage"]["size"], "20Gi")
+        self.assertEqual(cluster["spec"]["resources"]["requests"], {"cpu": "500m", "memory": "2Gi"})
+        self.assertEqual(cluster["spec"]["resources"]["limits"], {"cpu": "4", "memory": "8Gi"})
+        params = cluster["spec"]["postgresql"]["parameters"]
+        self.assertEqual(params["shared_buffers"], "2GB")
+        self.assertEqual(params["effective_cache_size"], "6GB")
+        self.assertEqual(params["work_mem"], "16MB")
+        self.assertEqual(params["maintenance_work_mem"], "256MB")
+        self.assertEqual(params["max_connections"], "200")
+
+        rc2, err2, docs2 = self.render({"sizingProfile": "large", "postgresHa": {"storageSize": "50Gi"}})
+        self.assertEqual(rc2, 0, err2)
+        cluster2 = next(d for d in docs2 if d["kind"] == "Cluster")
+        self.assertEqual(cluster2["spec"]["storage"]["size"], "50Gi")
+
+    def test_barman_s3_pitr_backup_renders_and_validates_inputs(self):
+        rc, err, docs = self.render({
+            "postgresHa": {
+                "backup": {
+                    "enabled": True,
+                    "destinationPath": "s3://swirl-backups/pg-ha",
+                    "endpointURL": "https://s3.eu-west-par.io.cloud.ovh.net",
+                    "s3CredentialsSecret": "pg-ha-s3-creds",
+                    "retentionPolicy": "45d",
+                }
+            }
+        })
+        self.assertEqual(rc, 0, err)
+        cluster = next(d for d in docs if d["kind"] == "Cluster")
+        barman = cluster["spec"]["backup"]["barmanObjectStore"]
+        self.assertEqual(cluster["spec"]["backup"]["retentionPolicy"], "45d")
+        self.assertEqual(barman["destinationPath"], "s3://swirl-backups/pg-ha")
+        self.assertEqual(barman["endpointURL"], "https://s3.eu-west-par.io.cloud.ovh.net")
+        self.assertEqual(barman["s3Credentials"]["accessKeyId"], {"name": "pg-ha-s3-creds", "key": "ACCESS_KEY_ID"})
+        self.assertEqual(barman["wal"]["compression"], "gzip")
+        scheduled = next(d for d in docs if d["kind"] == "ScheduledBackup")
+        self.assertEqual(scheduled["spec"]["cluster"]["name"], "postgres-ha")
+        self.assertEqual(scheduled["spec"]["method"], "barmanObjectStore")
+
+        rc_bad, err_bad, _ = self.render({
+            "postgresHa": {"backup": {"enabled": True, "destinationPath": "https://not-s3", "s3CredentialsSecret": "s"}}
+        })
+        self.assertNotEqual(rc_bad, 0)
+        self.assertIn("s3://", err_bad)
+
+        rc_missing, err_missing, _ = self.render({
+            "postgresHa": {"backup": {"enabled": True, "destinationPath": "s3://bucket/path"}}
+        })
+        self.assertNotEqual(rc_missing, 0)
+        self.assertIn("s3CredentialsSecret", err_missing)
+
+
 def docker_canary():
     import yaml
     image = yaml.safe_load((ROOT / "config/postgres-ha-values.yaml").read_text())["postgresHa"]["image"]
