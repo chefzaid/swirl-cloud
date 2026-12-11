@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Tests for zero-CDN, CSP-strict Swirl Cloud static Web Console generator (TODO §54, §56, §61)."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts/render-cloud-console.py"
+
+
+class CloudConsoleTests(unittest.TestCase):
+    def test_console_bundle_csp_escaping_zero_cdn_and_js_syntax(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "console"
+            r = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT),
+                    "--output", str(out),
+                    "--brand-name", "Nordic <EU> Cloud",
+                    "--primary-color", "#1B4332",
+                    "--json",
+                ],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            meta = json.loads(r.stdout)
+            self.assertEqual(meta["files"], ["index.html", "console.css", "console.js"])
+
+            html_txt = (out / "index.html").read_text(encoding="utf-8")
+            js_txt = (out / "console.js").read_text(encoding="utf-8")
+            css_txt = (out / "console.css").read_text(encoding="utf-8")
+
+            # HTML-escaped brand, strict CSP, zero external CDNs, zero innerHTML
+            self.assertIn("Nordic &lt;EU&gt; Cloud", html_txt)
+            self.assertIn("Content-Security-Policy", html_txt)
+            self.assertNotIn("https://", html_txt)
+            self.assertNotIn("http://cdn", html_txt.lower())
+            self.assertNotIn("innerHTML", js_txt)
+            self.assertIn("events?role=agent", js_txt)
+            self.assertIn("/transparency-log", js_txt)
+            self.assertIn("/price-promise", js_txt)
+            self.assertIn("#1B4332", css_txt)
+
+            # Verify valid JS syntax with node --check if node is installed
+            node = shutil.which("node")
+            if node:
+                chk = subprocess.run([node, "--check", str(out / "console.js")], capture_output=True, text=True)
+                self.assertEqual(chk.returncode, 0, chk.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
