@@ -134,6 +134,10 @@ data:
         icon: mdi-office-building
         style: row
         columns: 4
+      Mailing:
+        icon: mdi-email-outline
+        style: row
+        columns: 4
       DevOps & Delivery:
         icon: mdi-source-branch
         style: row
@@ -179,6 +183,8 @@ data:
             description: ERP and CRM application
             namespace: corp
             podSelector: app=odoo
+
+    - Mailing:
         - Resend:
             icon: /icons/resend.svg
             href: https://resend.com/emails
@@ -187,6 +193,12 @@ data:
             icon: cloudflare.png
             href: https://dash.cloudflare.com/?to=/:account/email-service/routing
             description: Incoming email, forwarded to existing mailboxes
+        - Mailpit:
+            icon: mailpit.png
+            href: https://cloud.__PUBLIC_DOMAIN__/mailpit/
+            description: Email sent by int and uat, caught instead of delivered
+            namespace: infra
+            podSelector: app=mailpit
 
     - DevOps & Delivery:
         - GitLab:
@@ -207,12 +219,6 @@ data:
             description: Code quality and security analysis
             namespace: infra
             podSelector: app=sonarqube
-        - Mailpit:
-            icon: mailpit.png
-            href: https://cloud.__PUBLIC_DOMAIN__/mailpit/
-            description: Email sent by int and uat, caught instead of delivered
-            namespace: infra
-            podSelector: app=mailpit
 
     - Cluster Management:
         - Cloud Dashboard:
@@ -535,7 +541,7 @@ spec:
         app.kubernetes.io/name: homepage
         app.kubernetes.io/part-of: swirl-cloud
       annotations:
-        swirl-cloud/config-revision: "13"
+        swirl-cloud/config-revision: "14"
         # settings.yaml uses subPath; replace pods when the organization title changes.
         swirl-cloud/organization-name: __ORGANIZATION_NAME_JSON__
         # Homepage finds local icons only at start; roll it when an icon is added or changed.

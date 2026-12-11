@@ -20,7 +20,7 @@ This installation sends through [Resend](https://resend.com) and hosts no
 mailbox. Cloudflare Email Routing receives the domain's incoming mail and
 forwards it to existing mailboxes; `chat@` goes to the
 [website chat Email Worker](odoo-website.md) instead. Both have a tile in
-Homepage's Corporate group, for administrators.
+Homepage's Mailing group, for administrators.
 
 Both are to be replaced with Exchange or mailcow once an LDAP need is warranted:
 the mail service is chosen together with the directory
