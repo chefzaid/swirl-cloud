@@ -29,6 +29,7 @@ import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
+import operator_transparency_log  # noqa: E402
 import project_drains  # noqa: E402
 
 ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
@@ -40,6 +41,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_sleep", cloud_sleep.SLEEP_SCHEMA_SQL),
     ("cloud_fleet", cloud_fleet.FLEET_SCHEMA_SQL),
     ("api_gateway_service", api_gateway_service.GATEWAY_SCHEMA_SQL),
+    ("operator_transparency_log", operator_transparency_log.TRANSPARENCY_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -64,6 +66,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "sleep_policies",
     "fleet_installations",
     "api_gateway_consumers",
+    "operator_transparency_log",
 )
 
 TIMESTAMP_COL_RE = re.compile(

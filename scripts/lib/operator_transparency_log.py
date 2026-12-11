@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Tamper-evident customer Operator Transparency Log (TODO §61, §39, §50).
+
+Records every action a Swirl Cloud operator or automation takes on a customer's
+resources or the hosts carrying them, chained per customer with SHA-256 so that
+deleting, inserting, reordering, or altering any entry fails offline verification.
+Supports optional Ed25519 signing via ``ssh-keygen -Y sign``, monthly service-report
+summaries, and RFC 5424 syslog export for forwarding to a customer's SOC.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+LIB_DIR = pathlib.Path(__file__).resolve().parent
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import cloud_control_plane as cp  # noqa: E402
+
+GENESIS_HASH = "0" * 64
+
+CONSENT_REQUIRED_ACTIONS = frozenset({
+    "host.ssh",
+    "volume.inspect",
+    "db.console",
+    "secret.breakglass",
+    "vm.console",
+})
+
+TRANSPARENCY_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS operator_transparency_log (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    timestamp TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    operator_role TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_resource TEXT NOT NULL,
+    host_name TEXT NOT NULL,
+    reason_or_ticket TEXT NOT NULL,
+    consent_approval_id TEXT,
+    emergency INTEGER NOT NULL DEFAULT 0,
+    prev_hash TEXT NOT NULL,
+    entry_hash TEXT NOT NULL,
+    UNIQUE (org_id, seq)
+);
+"""
+
+
+class TransparencyLogError(ValueError):
+    """Raised when an operator action violates transparency policy."""
+
+
+def ensure_transparency_schema(plane: cp.CloudControlPlane) -> None:
+    plane.conn.executescript(TRANSPARENCY_SCHEMA_SQL)
+
+
+def _compute_entry_hash(entry: dict) -> str:
+    canonical_fields = {
+        "org_id": entry["org_id"],
+        "seq": int(entry["seq"]),
+        "timestamp": entry["timestamp"],
+        "operator": entry["operator"],
+        "operator_role": entry["operator_role"],
+        "project_id": entry["project_id"],
+        "action": entry["action"],
+        "target_resource": entry["target_resource"],
+        "host_name": entry["host_name"],
+        "reason_or_ticket": entry["reason_or_ticket"],
+        "consent_approval_id": entry["consent_approval_id"],
+        "emergency": bool(entry["emergency"]),
+        "prev_hash": entry["prev_hash"],
+    }
+    blob = json.dumps(canonical_fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def record_operator_action(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    operator: str,
+    action: str,
+    target_resource: str,
+    reason_or_ticket: str,
+    project_id: str = "platform",
+    operator_role: str = "platform-admin",
+    host_name: str = "control-plane",
+    consent_approval_id: str | None = None,
+    emergency_breakglass: bool = False,
+    now=None,
+) -> dict:
+    """Append a hash-chained operator action to a customer's transparency log."""
+    ensure_transparency_schema(plane)
+    if not org_id or not operator or not action or not target_resource:
+        raise TransparencyLogError("org_id, operator, action, and target_resource are required")
+    if not reason_or_ticket or not reason_or_ticket.strip():
+        raise TransparencyLogError("Every operator action must state a ticket or maintenance reason")
+    if action in CONSENT_REQUIRED_ACTIONS and not consent_approval_id and not emergency_breakglass:
+        raise TransparencyLogError(
+            f"Action {action!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
+        )
+
+    ts = cp.iso(now)
+    eid = cp.new_id("otl")
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        prev = plane.conn.execute(
+            "SELECT seq, entry_hash FROM operator_transparency_log WHERE org_id=? ORDER BY seq DESC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+        seq = 1 if prev is None else int(prev["seq"]) + 1
+        prev_hash = GENESIS_HASH if prev is None else str(prev["entry_hash"])
+        entry = {
+            "id": eid,
+            "org_id": org_id,
+            "seq": seq,
+            "timestamp": ts,
+            "operator": operator,
+            "operator_role": operator_role,
+            "project_id": project_id,
+            "action": action,
+            "target_resource": target_resource,
+            "host_name": host_name,
+            "reason_or_ticket": reason_or_ticket.strip(),
+            "consent_approval_id": consent_approval_id,
+            "emergency": bool(emergency_breakglass),
+            "prev_hash": prev_hash,
+        }
+        entry["entry_hash"] = _compute_entry_hash(entry)
+        plane.conn.execute(
+            """INSERT INTO operator_transparency_log (
+                   id, org_id, seq, timestamp, operator, operator_role, project_id,
+                   action, target_resource, host_name, reason_or_ticket,
+                   consent_approval_id, emergency, prev_hash, entry_hash
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                entry["id"], entry["org_id"], entry["seq"], entry["timestamp"],
+                entry["operator"], entry["operator_role"], entry["project_id"],
+                entry["action"], entry["target_resource"], entry["host_name"],
+                entry["reason_or_ticket"], entry["consent_approval_id"],
+                1 if entry["emergency"] else 0, entry["prev_hash"], entry["entry_hash"],
+            ),
+        )
+        plane.conn.execute("COMMIT")
+        return entry
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def _canonical_export_bytes(doc: dict) -> bytes:
+    payload = {k: v for k, v in doc.items() if k != "signature"}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def export_customer_log(
+    plane: cp.CloudControlPlane,
+    org_id: str,
+    *,
+    sign_key: str | pathlib.Path | None = None,
+    namespace: str = "swirl-cloud-transparency",
+) -> dict:
+    """Export one customer's complete chained transparency log with optional Ed25519 signature."""
+    ensure_transparency_schema(plane)
+    rows = plane.conn.execute(
+        "SELECT * FROM operator_transparency_log WHERE org_id=? ORDER BY seq ASC",
+        (org_id,),
+    ).fetchall()
+    entries = []
+    for r in rows:
+        d = dict(r)
+        d["emergency"] = bool(d["emergency"])
+        entries.append(d)
+
+    head_hash = entries[-1]["entry_hash"] if entries else GENESIS_HASH
+    doc: dict[str, object] = {
+        "schemaVersion": 1,
+        "org_id": org_id,
+        "entry_count": len(entries),
+        "head_hash": head_hash,
+        "entries": entries,
+    }
+    if sign_key is not None:
+        with tempfile.TemporaryDirectory() as td:
+            payload_path = pathlib.Path(td) / "log.json"
+            payload_path.write_bytes(_canonical_export_bytes(doc))
+            res = subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(payload_path)],
+                capture_output=True, text=True, check=False,
+            )
+            if res.returncode != 0:
+                raise TransparencyLogError(f"ssh-keygen signing failed: {res.stderr.strip()}")
+            doc["signature"] = {
+                "algorithm": "ssh-ed25519",
+                "namespace": namespace,
+                "sig": (payload_path.with_suffix(".json.sig")).read_text(encoding="utf-8"),
+            }
+    return doc
+
+
+def verify_transparency_log(
+    export_doc: dict,
+    *,
+    allowed_signers_file: str | pathlib.Path | None = None,
+    signer_identity: str = "swirl-cloud-transparency",
+) -> tuple[bool, list[str]]:
+    """Verify hash-chain continuity, integrity, and optional Ed25519 signature offline."""
+    errors: list[str] = []
+    org_id = export_doc.get("org_id")
+    entries = export_doc.get("entries")
+    if not isinstance(entries, list):
+        return False, ["Missing entries list"]
+    if export_doc.get("entry_count") != len(entries):
+        errors.append(
+            f"entry_count mismatch: header says {export_doc.get('entry_count')}, got {len(entries)}"
+        )
+
+    expected_prev = GENESIS_HASH
+    for idx, entry in enumerate(entries, start=1):
+        if entry.get("org_id") != org_id:
+            errors.append(f"seq {idx}: cross-org contamination ({entry.get('org_id')!r} != {org_id!r})")
+        if int(entry.get("seq", -1)) != idx:
+            errors.append(f"position {idx}: sequence gap/reordering (got seq={entry.get('seq')})")
+        if entry.get("prev_hash") != expected_prev:
+            errors.append(f"seq {idx}: prev_hash chain break")
+        computed = _compute_entry_hash(entry)
+        if entry.get("entry_hash") != computed:
+            errors.append(f"seq {idx}: entry_hash tampering detected")
+        expected_prev = str(entry.get("entry_hash", ""))
+
+    if export_doc.get("head_hash") != expected_prev:
+        errors.append("head_hash does not match final entry_hash (possible tail truncation)")
+
+    if allowed_signers_file is not None:
+        sig_block = export_doc.get("signature")
+        if not isinstance(sig_block, dict) or not sig_block.get("sig"):
+            errors.append("Missing Ed25519 signature block")
+        else:
+            ns = str(sig_block.get("namespace") or "swirl-cloud-transparency")
+            with tempfile.TemporaryDirectory() as td:
+                p = pathlib.Path(td) / "log.json"
+                s = pathlib.Path(td) / "log.json.sig"
+                p.write_bytes(_canonical_export_bytes(export_doc))
+                s.write_text(str(sig_block["sig"]), encoding="utf-8")
+                with p.open("rb") as fh:
+                    res = subprocess.run(
+                        [
+                            "ssh-keygen", "-Y", "verify",
+                            "-f", str(allowed_signers_file),
+                            "-I", signer_identity,
+                            "-n", ns,
+                            "-s", str(s),
+                        ],
+                        stdin=fh, capture_output=True, text=True, check=False,
+                    )
+                if res.returncode != 0:
+                    errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
+
+    return len(errors) == 0, errors
+
+
+def monthly_service_summary(plane: cp.CloudControlPlane, org_id: str, year: int, month: int) -> dict:
+    """Summarize operator actions for a customer's monthly service report."""
+    ensure_transparency_schema(plane)
+    prefix = f"{year:04d}-{month:02d}-"
+    rows = plane.conn.execute(
+        "SELECT * FROM operator_transparency_log WHERE org_id=? AND timestamp LIKE ? ORDER BY seq ASC",
+        (org_id, prefix + "%"),
+    ).fetchall()
+    by_action: dict[str, int] = {}
+    operators: set[str] = set()
+    emergency_count = 0
+    for r in rows:
+        by_action[r["action"]] = by_action.get(r["action"], 0) + 1
+        operators.add(r["operator"])
+        if r["emergency"]:
+            emergency_count += 1
+    return {
+        "org_id": org_id,
+        "period": f"{year:04d}-{month:02d}",
+        "total_actions": len(rows),
+        "emergency_breakglass_actions": emergency_count,
+        "unique_operators": sorted(operators),
+        "actions_by_type": by_action,
+        "head_hash": rows[-1]["entry_hash"] if rows else GENESIS_HASH,
+    }
+
+
+def format_rfc5424_syslog(entry: dict) -> str:
+    """Format a transparency log entry as an RFC 5424 structured syslog line for customer SOCs."""
+    sd = (
+        f'[swirl@32473 org="{entry["org_id"]}" seq="{entry["seq"]}" '
+        f'operator="{entry["operator"]}" action="{entry["action"]}" '
+        f'target="{entry["target_resource"]}" hash="{entry["entry_hash"][:16]}"]'
+    )
+    return (
+        f'<134>1 {entry["timestamp"]} {entry["host_name"]} swirl-transparency - {entry["id"]} '
+        f'{sd} {entry["reason_or_ticket"]}'
+    )
