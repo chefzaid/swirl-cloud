@@ -600,9 +600,9 @@ spec:
     # public sign-in address (the OIDC issuer: discovery, keys, code exchange), the
     # webhooks scripts/configure-repository-sync.sh installs (GitHub's API, which
     # starts the two-way repository sync), Docker Hub for the Dependency Proxy
-    # (registry-1.docker.io, auth.docker.io and its blob CDN,
-    # production.cloudflare.docker.com) and gitlab.com, where GitLab reads the
-    # runners' latest releases. Plain HTTP, SSH and every cluster service that does
+    # (registry-1.docker.io, auth.docker.io and the blob CDN its redirects name,
+    # production.cloudfront.docker.com or production.cloudflare.docker.com) and
+    # gitlab.com, where GitLab reads the runners' latest releases. Plain HTTP, SSH and every cluster service that does
     # not listen on 443 stay closed.
     - to:
         - ipBlock:

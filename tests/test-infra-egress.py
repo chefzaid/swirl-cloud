@@ -79,7 +79,7 @@ OUTSIDE = {
     # (scripts/configure-repository-sync.sh), Docker Hub for the Dependency Proxy
     # and gitlab.com, where it reads the runners' latest releases.
     "gitlab": {"keycloak.example.com", "api.github.com", "registry-1.docker.io", "auth.docker.io",
-               "production.cloudflare.docker.com", "gitlab.com"},
+               "production.cloudfront.docker.com", "production.cloudflare.docker.com", "gitlab.com"},
 }
 EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
 # The platform mail relay (Vault infra/smtp, Secret platform-mail) is outside the
