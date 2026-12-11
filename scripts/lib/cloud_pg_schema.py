@@ -22,6 +22,7 @@ LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
+import api_gateway_service  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
 import cloud_fleet  # noqa: E402
@@ -38,6 +39,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("project_drains", project_drains.DRAIN_SCHEMA_SQL),
     ("cloud_sleep", cloud_sleep.SLEEP_SCHEMA_SQL),
     ("cloud_fleet", cloud_fleet.FLEET_SCHEMA_SQL),
+    ("api_gateway_service", api_gateway_service.GATEWAY_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -61,6 +63,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "project_drains",
     "sleep_policies",
     "fleet_installations",
+    "api_gateway_consumers",
 )
 
 TIMESTAMP_COL_RE = re.compile(
