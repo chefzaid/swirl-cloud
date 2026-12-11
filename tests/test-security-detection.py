@@ -99,6 +99,53 @@ MOCK = textwrap.dedent("""\
           const hits = (fixture.vault || []).filter((line) => terms.every(([path, wanted]) => value(line, path) === wanted));
           return reply(200, { hits: { hits: hits.map((line) => ({ _source: line })) } });
         }
+        if (index === "kubernetes-audit-*") {
+          const events = fixture.audit || [];
+          const val = (obj, path) => path.split(".").reduce((n, k) => n?.[k], obj);
+          const matchClause = (ev, clause) => {
+            if (clause.term) { const [k, v] = Object.entries(clause.term)[0]; return val(ev, k) === v; }
+            if (clause.terms) { const [k, vs] = Object.entries(clause.terms)[0]; return vs.includes(val(ev, k)); }
+            if (clause.wildcard) { const [k, p] = Object.entries(clause.wildcard)[0]; return String(val(ev, k) || "").includes(p.replaceAll("*", "")); }
+            if (clause.range) {
+              const [k, r] = Object.entries(clause.range)[0];
+              const raw = val(ev, k);
+              const v = k === "@timestamp" ? Date.parse(raw) : Number(raw);
+              const parseBound = (b) => typeof b === "number" ? b : (b.startsWith("now-") ? Date.now() - parseInt(b.slice(4), 10) * 86400000 : Date.parse(b));
+              if (r.gte !== undefined && v < parseBound(r.gte)) return false;
+              if (r.lt !== undefined && v >= parseBound(r.lt)) return false;
+              return true;
+            }
+            if (clause.bool) {
+              const f = clause.bool.filter || [];
+              const mn = clause.bool.must_not || [];
+              return f.every((c) => matchClause(ev, c)) && !mn.some((c) => matchClause(ev, c));
+            }
+            return true;
+          };
+          if (body.aggs?.first) {
+            const times = events.map((e) => Date.parse(e["@timestamp"]));
+            return reply(200, { hits: { hits: [], total: { value: 0 } }, aggregations: { first: { value: times.length ? Math.min(...times) : null } } });
+          }
+          const matched = events.filter((ev) => matchClause(ev, body.query));
+          if (!body.aggs) return reply(200, { hits: { hits: [], total: { value: matched.length } }, aggregations: {} });
+          const byUser = new Map();
+          for (const ev of matched) {
+            const u = ev.user?.username;
+            const g = byUser.get(u) || { key: u, doc_count: 0, objects: new Map(), names: new Map() };
+            g.doc_count += 1;
+            const ok = `${ev.objectRef?.resource}|${ev.objectRef?.name}`;
+            g.objects.set(ok, { key: [ev.objectRef?.resource, ev.objectRef?.name], doc_count: (g.objects.get(ok)?.doc_count || 0) + 1 });
+            const ns = ev.objectRef?.namespace || "";
+            g.names.set(ns, { key: ns, doc_count: (g.names.get(ns)?.doc_count || 0) + 1 });
+            byUser.set(u, g);
+          }
+          const buckets = [...byUser.values()].map((g) => ({
+            key: g.key, doc_count: g.doc_count,
+            objects: { buckets: [...g.objects.values()] },
+            names: { buckets: [...g.names.values()] },
+          }));
+          return reply(200, { hits: { hits: [], total: { value: matched.length } }, aggregations: { users: { buckets } } });
+        }
         if (index === "identity-audit-*" && body.size) {
           // Term filters and must_not terms on the fixture's identity events.
           const value = (event, path) => path.split(".").reduce((node, key) => node?.[key], event);
@@ -155,7 +202,7 @@ def sudo(timestamp, user, host="node-1"):
 @unittest.skipUnless(shutil.which("node"), "Node.js is required")
 class SecurityDetectionTest(unittest.TestCase):
     def run_detection(self, journal, state=None, stored=(), identity=(), grants=None, scans=(), pods=None, extra_env=None, vault=(),
-                      edge=()):
+                      edge=(), audit=()):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         documents = yaml.safe_load_all((ROOT / "k8s/platform/security-detection.yaml").read_text())
         script = next(d for d in documents if d and d["kind"] == "ConfigMap")["data"]["detect.mjs"]
@@ -164,7 +211,7 @@ class SecurityDetectionTest(unittest.TestCase):
         (directory / "mock.mjs").write_text(MOCK)
         fixture = {"now": NOW, "journal": journal, "state": state or {}, "stored": list(stored), "identity": list(identity),
                    "scans": list(scans), "pods": pods or {}, "vault": list(vault),
-                   "edge": list(edge)}
+                   "edge": list(edge), "audit": list(audit)}
         if grants is not None:
             fixture["grants"] = grants
         (directory / "fixture.json").write_text(json.dumps(fixture))
@@ -366,6 +413,45 @@ class DetectionAccess(unittest.TestCase):
         self.assertEqual("integer", properties["DownstreamStatus"]["type"])
         for field in ("RequestPath", "RequestHost", "request_Cf-Connecting-Ip"):
             self.assertEqual("keyword", properties[field]["type"], field)
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is required")
+class ArgocdHookAuditExceptions(SecurityDetectionTest):
+    def test_argocd_redis_hook_does_not_alert_but_other_rbac_or_secret_reads_do(self):
+        # Baseline event older than 7 days so secretReadByNewIdentity is active.
+        baseline = {"@timestamp": "2026-10-15T12:00:00.000Z", "user": {"username": "system:apiserver"},
+                    "verb": "get", "objectRef": {"resource": "configmaps", "namespace": "infra", "name": "cm"}}
+        # Expected Argo CD Helm pre-upgrade hook activity in infra.
+        benign = [
+            baseline,
+            {"@timestamp": "2026-10-27T11:55:00.000Z", "user": {"username": "system:admin"}, "verb": "create",
+             "objectRef": {"resource": "roles", "namespace": "infra", "name": "argocd-redis-secret-init"},
+             "responseStatus": {"code": 201}},
+            {"@timestamp": "2026-10-27T11:55:01.000Z", "user": {"username": "system:admin"}, "verb": "delete",
+             "objectRef": {"resource": "rolebindings", "namespace": "infra", "name": "argocd-redis-secret-init"},
+             "responseStatus": {"code": 200}},
+            {"@timestamp": "2026-10-27T11:55:02.000Z", "user": {"username": "system:serviceaccount:infra:argocd-redis-secret-init"},
+             "verb": "get", "objectRef": {"resource": "secrets", "namespace": "infra", "name": "argocd-redis"},
+             "responseStatus": {"code": 200}},
+        ]
+        alerts, _ = self.run_detection([], audit=benign)
+        self.assertFalse(
+            [a for a in alerts if a[0] in ("KubernetesRBACChangedOutsideGitOps", "KubernetesSecretReadByNewIdentity")],
+            alerts,
+        )
+
+        # Any OTHER RBAC write by system:admin OR any OTHER secret read by that SA MUST STILL alert.
+        suspicious = benign + [
+            {"@timestamp": "2026-10-27T11:56:00.000Z", "user": {"username": "system:admin"}, "verb": "create",
+             "objectRef": {"resource": "clusterrolebindings", "namespace": "", "name": "backdoor-admin"},
+             "responseStatus": {"code": 201}},
+            {"@timestamp": "2026-10-27T11:56:05.000Z", "user": {"username": "system:serviceaccount:infra:argocd-redis-secret-init"},
+             "verb": "get", "objectRef": {"resource": "secrets", "namespace": "infra", "name": "vault-bootstrap-token"},
+             "responseStatus": {"code": 200}},
+        ]
+        alerts2, _ = self.run_detection([], audit=suspicious)
+        self.assertIn(("KubernetesRBACChangedOutsideGitOps", "system:admin"), alerts2)
+        self.assertIn(("KubernetesSecretReadByNewIdentity", "system:serviceaccount:infra:argocd-redis-secret-init"), alerts2)
 
 
 class DetectionRunbooks(unittest.TestCase):

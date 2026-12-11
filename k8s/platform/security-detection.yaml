@@ -175,11 +175,22 @@ data:
     }
 
     async function rbacChangedOutsideGitOps() {
+      // Argo CD's Helm pre-upgrade hook recreates its own transient Role and
+      // RoleBinding (before-hook-creation) in infra on every reconcile; ignore
+      // only that exact object so any other system:admin RBAC write still alerts.
       const result = await search("kubernetes-audit-*", { size: 0,
         query: { bool: {
           filter: [{ terms: { "objectRef.resource": ["clusterrolebindings", "rolebindings", "clusterroles", "roles"] } },
                    { terms: { verb: ["create", "update", "patch", "delete"] } }, { range: { "@timestamp": { gte: minutes(15) } } }],
-          must_not: [{ wildcard: { requestURI: "*dryRun*" } }, { range: { "responseStatus.code": { gte: 400 } } }] } },
+          must_not: [
+            { wildcard: { requestURI: "*dryRun*" } },
+            { range: { "responseStatus.code": { gte: 400 } } },
+            { bool: { filter: [
+              { term: { "objectRef.namespace": "infra" } },
+              { term: { "objectRef.name": "argocd-redis-secret-init" } },
+              { terms: { "objectRef.resource": ["roles", "rolebindings"] } },
+            ] } },
+          ] } },
         aggs: { users: { terms: { field: "user.username", size: 50 },
           aggs: { objects: { multi_terms: { terms: [{ field: "objectRef.resource" }, { field: "objectRef.name" }], size: 5 } } } } } });
       return (result.aggregations?.users?.buckets || []).filter((b) => !RBAC_WRITERS.test(b.key)).map((bucket) => ({
@@ -193,9 +204,20 @@ data:
       const history = await search("kubernetes-audit-*", { size: 0, aggs: { first: { min: { field: "@timestamp" } } } });
       const first = history.aggregations?.first?.value;
       if (!first || now - first < LEARNING_DAYS * 86400000) return [];
+      // Argo CD's pre-upgrade hook ServiceAccount only runs on Helm upgrades
+      // (often >7 days apart) and reads only infra/argocd-redis; any other
+      // Secret read by that identity still alerts.
       const recent = await search("kubernetes-audit-*", { size: 0,
-        query: { bool: { filter: [{ term: { "objectRef.resource": "secrets" } }, { terms: { verb: ["get", "list", "watch"] } },
-                                  { range: { "@timestamp": { gte: minutes(15) } } }] } },
+        query: { bool: {
+          filter: [{ term: { "objectRef.resource": "secrets" } }, { terms: { verb: ["get", "list", "watch"] } },
+                   { range: { "@timestamp": { gte: minutes(15) } } }],
+          must_not: [
+            { bool: { filter: [
+              { term: { "user.username": "system:serviceaccount:infra:argocd-redis-secret-init" } },
+              { term: { "objectRef.namespace": "infra" } },
+              { term: { "objectRef.name": "argocd-redis" } },
+            ] } },
+          ] } },
         aggs: { users: { terms: { field: "user.username", size: 200 },
           aggs: { names: { terms: { field: "objectRef.namespace", size: 5 } } } } } });
       const findings = [];
