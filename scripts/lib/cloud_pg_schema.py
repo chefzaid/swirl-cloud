@@ -22,6 +22,7 @@ LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
+import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
@@ -44,6 +45,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("api_gateway_service", api_gateway_service.GATEWAY_SCHEMA_SQL),
     ("operator_transparency_log", operator_transparency_log.TRANSPARENCY_SCHEMA_SQL),
     ("cloud_hyok", cloud_hyok.HYOK_SCHEMA_SQL),
+    ("ai_training_queue", ai_training_queue.TRAINING_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -70,6 +72,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "api_gateway_consumers",
     "operator_transparency_log",
     "hyok_bindings",
+    "ai_training_jobs",
 )
 
 TIMESTAMP_COL_RE = re.compile(
