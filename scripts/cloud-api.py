@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
@@ -86,14 +87,45 @@ def openapi_spec():
                 "get": {"summary": "Get a cloud resource"},
                 "delete": {"summary": "Soft-delete a cloud resource"},
             },
+            "/v1/projects/{org}/{project}/resources/{id}/stop": {
+                "post": {"summary": "Stop a running VM (keeps storage billed, stops compute billing)"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/start": {
+                "post": {"summary": "Start a stopped VM"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/resize": {
+                "post": {"summary": "Resize a cloud resource to another catalogue size"},
+            },
+            "/v1/projects/{org}/{project}/snapshots": {
+                "get": {"summary": "List project VM and volume snapshots"},
+                "post": {"summary": "Create a VM or volume snapshot"},
+            },
+            "/v1/projects/{org}/{project}/snapshots/{id}/restore": {
+                "post": {"summary": "Restore a snapshot into a new cloned resource"},
+            },
+            "/v1/projects/{org}/{project}/peerings": {
+                "post": {"summary": "Request VPC peering or private service endpoint"},
+            },
+            "/v1/projects/{org}/{project}/peerings/{id}/approve": {
+                "post": {"summary": "Approve a pending VPC peering as target project owner"},
+            },
             "/v1/projects/{org}/{project}/manifests/{id}": {
                 "get": {"summary": "Render Cozystack/Kubernetes manifests for a resource"},
             },
             "/v1/projects/{org}/{project}/metering": {
                 "get": {"summary": "Exact relational resource-hour metering report"},
             },
+            "/v1/projects/{org}/{project}/invoice": {
+                "get": {"summary": "Monthly EUR invoice from locked order-time metering intervals"},
+            },
             "/v1/projects/{org}/{project}/events": {
                 "get": {"summary": "Append-only project audit events"},
+            },
+            "/v1/orgs/{org}/suspend": {
+                "post": {"summary": "Suspend an organization (abuse kill-switch, stops workloads & revokes keys)"},
+            },
+            "/v1/orgs/{org}/unsuspend": {
+                "post": {"summary": "Lift an organization suspension"},
             },
         },
     }
@@ -190,6 +222,17 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                         return self._send(200, plane.drain_host(parts[2], actor=actor, role=role))
                     if len(parts) == 4 and parts[3] == "retire" and method == "POST":
                         return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
+                if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs" and method == "POST":
+                    target_org, action = parts[2], parts[3]
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")
+                    body = self._read_json()
+                    if action == "suspend":
+                        return self._send(200, plane.suspend_organization(
+                            target_org, reason=body.get("reason", "policy-action"), actor=actor, role=role
+                        ))
+                    if action == "unsuspend":
+                        return self._send(200, plane.unsuspend_organization(target_org, actor=actor, role=role))
                 if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
                     org_id, project_id, section = parts[2], parts[3], parts[4]
                     if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
@@ -266,6 +309,70 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
+                    if section == "resources" and len(parts) == 7 and method == "POST":
+                        res_id, action = parts[5], parts[6]
+                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        if res["org_id"] != org_id or res["project_id"] != project_id:
+                            raise cp.NotFoundError("Resource not in project")
+                        if action == "stop":
+                            after, job = plane.set_resource_state(
+                                res_id, "stopped", actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "start":
+                            after, job = plane.set_resource_state(
+                                res_id, "running", actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "resize":
+                            body = self._read_json()
+                            after, job = plane.resize_resource(
+                                res_id, body["size"], actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                    if section == "snapshots" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {"items": plane.list_snapshots(org_id, project_id, actor=actor, role=role)})
+                        if method == "POST":
+                            body = self._read_json()
+                            src = plane.get_resource(body["resource_id"], actor=actor, role=role)
+                            if src["org_id"] != org_id or src["project_id"] != project_id:
+                                raise cp.NotFoundError("Resource not in project")
+                            snap = plane.create_snapshot(
+                                body["resource_id"], name=body["name"],
+                                retention_days=int(body.get("retention_days", 14)),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, snap)
+                    if section == "snapshots" and len(parts) == 7 and parts[6] == "restore" and method == "POST":
+                        snap_id = parts[5]
+                        snap_row = plane.conn.execute("SELECT org_id, project_id FROM snapshots WHERE id=?", (snap_id,)).fetchone()
+                        if snap_row is None or snap_row["org_id"] != org_id or snap_row["project_id"] != project_id:
+                            raise cp.NotFoundError("Snapshot not in project")
+                        body = self._read_json()
+                        res, job = plane.restore_snapshot(snap_id, new_name=body["name"], actor=actor, role=role)
+                        return self._send(202, {"resource": res, "operation": job})
+                    if section == "peerings" and len(parts) == 5 and method == "POST":
+                        body = self._read_json()
+                        src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
+                        if src["org_id"] != org_id or src["project_id"] != project_id:
+                            raise cp.NotFoundError("Source network not in project")
+                        peer = plane.request_peering(
+                            body["source_network_id"], body["target_network_id"],
+                            endpoint_resource_id=body.get("endpoint_resource_id"),
+                            endpoint_port=body.get("endpoint_port"),
+                            actor=actor, role=role,
+                        )
+                        return self._send(201, {"peering": peer})
+                    if section == "peerings" and len(parts) == 7 and parts[6] == "approve" and method == "POST":
+                        approved = plane.approve_peering(
+                            parts[5], actor=actor, role=role,
+                            approver_org_id=org_id, approver_project_id=project_id,
+                        )
+                        return self._send(200, approved)
                     if section == "manifests" and len(parts) == 6 and method == "GET":
                         res = plane.get_resource(parts[5], actor=actor, role=role)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
@@ -273,6 +380,22 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                         return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
                     if section == "metering" and len(parts) == 5 and method == "GET":
                         return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role))
+                    if section == "invoice" and len(parts) == 5 and method == "GET":
+                        plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
+                        query = parse_qs(parsed.query)
+                        now_utc = cp.utcnow()
+                        year = int(query.get("year", [str(now_utc.year)])[0])
+                        month = int(query.get("month", [str(now_utc.month)])[0])
+                        country = query.get("country", ["FR"])[0]
+                        eu_vat = query.get("eu_vat_valid", ["false"])[0].lower() == "true"
+                        avail_raw = query.get("availability_pct", [None])[0]
+                        avail = float(avail_raw) if avail_raw is not None else None
+                        inv = cloud_billing.generate_monthly_invoice(
+                            plane, org_id, year, month,
+                            customer_country=country, eu_vat_valid=eu_vat,
+                            measured_availability_pct=avail,
+                        )
+                        return self._send(200, inv)
                     if section == "events" and len(parts) == 5 and method == "GET":
                         query = parse_qs(parsed.query)
                         limit = int(query["limit"][0]) if "limit" in query else 100

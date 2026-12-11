@@ -1,28 +1,87 @@
 #!/usr/bin/env python3
 """Swirl Cloud CLI for Cozystack/Ubicloud-style cloud resources (ADR 0043).
 
+Supports both direct local SQLite mode (--db) and remote /v1 HTTP API client mode
+(--api-url with bearer token supplied via SWIRL_CLOUD_API_KEY environment variable).
+
 Examples:
   scripts/swirl-cli.py --db state.db sizes
-  scripts/swirl-cli.py --db state.db --org acme --project web network create --name main --cidr 10.240.1.0/24
-  scripts/swirl-cli.py --db state.db --org acme --project web vm create --name api-1 --size vm-standard-2 --network net_...
+  scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org acme --project web vm list
+  scripts/swirl-cli.py --db state.db --org acme --project web vm create --name api-1 --size vm-standard-2
   scripts/swirl-cli.py --db state.db reconcile
   scripts/swirl-cli.py --db state.db render vm_...
 """
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cozystack_driver  # noqa: E402
+
+KIND_MAP = {
+    "vm": "vm",
+    "network": "network",
+    "volume": "volume",
+    "firewall": "firewall",
+    "db": "postgres",
+    "k8s": "kubernetes",
+    "bucket": "bucket",
+    "runner": "runner",
+    "lb": "loadbalancer",
+    "ip": "public_ip",
+    "valkey": "valkey",
+    "clickhouse": "clickhouse",
+}
+
+
+class RemoteApiError(RuntimeError):
+    """Raised when the remote /v1 HTTP API returns a non-2xx error."""
+
+
+def _remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
+    url = base_url.rstrip("/") + path
+    if query:
+        qs = urlencode({k: v for k, v in query.items() if v is not None})
+        if qs:
+            url = f"{url}?{qs}"
+    headers = {}
+    token = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data=data, method=method, headers=headers)
+    try:
+        with urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError as err:
+        with err:
+            raw = err.read().decode("utf-8")
+            try:
+                detail = json.loads(raw).get("error", raw)
+            except json.JSONDecodeError:
+                detail = raw
+            raise RemoteApiError(f"HTTP {err.code}: {detail}") from None
+    except URLError as err:
+        raise RemoteApiError(f"Connection error: {err.reason}") from None
 
 
 def parse_tags(items):
@@ -37,7 +96,12 @@ def parse_tags(items):
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", required=True, help="Path to durable control-plane SQLite database")
+    parser.add_argument("--db", help="Path to local durable control-plane SQLite database")
+    parser.add_argument(
+        "--api-url",
+        default=os.environ.get("SWIRL_CLOUD_API_URL"),
+        help="Remote Swirl Cloud /v1 API base URL (reads bearer token from SWIRL_CLOUD_API_KEY)",
+    )
     parser.add_argument("--org", default="default")
     parser.add_argument("--project", default="default")
     parser.add_argument("--actor", default="cli-user")
@@ -60,9 +124,7 @@ def build_parser():
     qset.add_argument("--resources", type=int)
     qset.add_argument("--monthly-ceiling-eur", type=float)
 
-    for cmd, kind in (("vm", "vm"), ("network", "network"), ("volume", "volume"),
-                      ("firewall", "firewall"), ("db", "postgres"), ("k8s", "kubernetes"),
-                      ("bucket", "bucket"), ("runner", "runner")):
+    for cmd, kind in KIND_MAP.items():
         rp = sub.add_parser(cmd, help=f"Manage {kind} resources")
         rsub = rp.add_subparsers(dest="action", required=True)
         rsub.add_parser("list")
@@ -94,7 +156,7 @@ def build_parser():
             st.add_argument("resource_id")
             sr = rsub.add_parser("start")
             sr.add_argument("resource_id")
-        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner"):
+        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer"):
             rz = rsub.add_parser("resize")
             rz.add_argument("resource_id")
             rz.add_argument("--size", required=True)
@@ -102,12 +164,17 @@ def build_parser():
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
 
-    rec_p = sub.add_parser("reconcile", help="Run durable job worker to drain queued jobs")
+    rec_p = sub.add_parser("reconcile", help="Run durable job worker to drain queued jobs (local --db mode)")
     rec_p.add_argument("--worker-id", default="cli-worker")
 
     sub.add_parser("meter", help="Show exact relational resource-hour metering report")
+    inv_p = sub.add_parser("invoice", help="Generate monthly EUR invoice from order-time locked rates")
+    inv_p.add_argument("--year", type=int)
+    inv_p.add_argument("--month", type=int)
+    inv_p.add_argument("--country", default="FR")
+    inv_p.add_argument("--eu-vat-valid", action="store_true")
     sub.add_parser("events", help="Show append-only project audit events")
-    sub.add_parser("drift", help="Compare desired DB state against live driver state")
+    sub.add_parser("drift", help="Compare desired DB state against live driver state (local --db mode)")
     tofu_p = sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL")
     tofu_p.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
 
@@ -153,9 +220,175 @@ def build_parser():
     return parser
 
 
+def _build_resource_spec(args, kind):
+    spec = json.loads(args.spec_json)
+    if kind == "network":
+        spec.setdefault("cidr", args.cidr)
+    elif kind == "vm":
+        spec.setdefault("image", args.image)
+        if args.network_id:
+            spec["networkId"] = args.network_id
+        if args.volume_ids:
+            spec["volumeIds"] = args.volume_ids
+        if args.ssh_public_key:
+            spec["sshPublicKey"] = args.ssh_public_key
+    elif kind == "firewall":
+        spec["targetResourceId"] = args.target_id
+        spec["ingress"] = [{"protocol": args.protocol, "port": args.port, "cidr": args.cidr}]
+    elif kind == "postgres" and args.backup_s3:
+        spec["backupDestinationPath"] = args.backup_s3
+    return spec
+
+
+def _run_remote(args):
+    base = args.api_url
+    proj_prefix = f"/v1/projects/{args.org}/{args.project}"
+
+    if args.command == "sizes":
+        res = _remote_request(base, "GET", "/v1/sizes", query={"category": args.category})
+        print(json.dumps(res["sizes"], indent=2, sort_keys=True))
+        return 0
+    if args.command == "quota":
+        if args.action == "show":
+            print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/quotas"), indent=2, sort_keys=True))
+            return 0
+        updates = {k: v for k, v in {
+            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
+            "bucket_gib": args.bucket_gib, "resources": args.resources,
+            "monthly_ceiling_eur": args.monthly_ceiling_eur,
+        }.items() if v is not None}
+        print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates), indent=2, sort_keys=True))
+        return 0
+    if args.command == "render":
+        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{args.resource_id}")
+        print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
+        return 0
+    if args.command in ("reconcile", "drift"):
+        raise RemoteApiError(f"{args.command!r} requires local --db mode (server runs reconciler independently)")
+    if args.command == "meter":
+        print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/metering"), indent=2, sort_keys=True))
+        return 0
+    if args.command == "invoice":
+        query = {"country": args.country, "eu_vat_valid": "true" if args.eu_vat_valid else "false"}
+        if args.year:
+            query["year"] = str(args.year)
+        if args.month:
+            query["month"] = str(args.month)
+        print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query), indent=2, sort_keys=True))
+        return 0
+    if args.command == "events":
+        res = _remote_request(base, "GET", f"{proj_prefix}/events")
+        print(json.dumps(res["items"], indent=2, sort_keys=True))
+        return 0
+    if args.command == "export-tofu":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
+        print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
+        return 0
+    if args.command == "snapshot":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/snapshots")
+            print(json.dumps(res["items"], indent=2, sort_keys=True))
+            return 0
+        if args.action == "create":
+            res = _remote_request(
+                base, "POST", f"{proj_prefix}/snapshots",
+                payload={"resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days},
+            )
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "restore":
+            res = _remote_request(
+                base, "POST", f"{proj_prefix}/snapshots/{args.snapshot_id}/restore",
+                payload={"name": args.name},
+            )
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+    if args.command == "host":
+        if args.action == "list":
+            res = _remote_request(base, "GET", "/v1/hosts", query={"region": args.region})
+            print(json.dumps(res["items"], indent=2, sort_keys=True))
+            return 0
+        if args.action == "enroll":
+            res = _remote_request(base, "POST", "/v1/hosts", payload={
+                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
+                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
+                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
+            })
+            print(json.dumps(res["host"], indent=2, sort_keys=True))
+            return 0
+        if args.action == "drain":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{args.host_id}/drain"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "retire":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{args.host_id}/retire"), indent=2, sort_keys=True))
+            return 0
+    if args.command == "key":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/keys")
+            print(json.dumps(res["items"], indent=2, sort_keys=True))
+            return 0
+        if args.action == "revoke":
+            print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{args.key_id}"), indent=2, sort_keys=True))
+            return 0
+        scope = parse_tags(args.tag_scope) if args.tag_scope else None
+        res = _remote_request(base, "POST", f"{proj_prefix}/keys", payload={
+            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
+        })
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+
+    kind = KIND_MAP[args.command]
+    if args.action == "list":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})
+        print(json.dumps(res["items"], indent=2, sort_keys=True))
+        return 0
+    if args.action == "delete":
+        res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}")
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action in ("stop", "start"):
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{args.action}")
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "resize":
+        res = _remote_request(
+            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    res = _remote_request(
+        base,
+        "POST",
+        f"{proj_prefix}/resources",
+        payload={
+            "kind": kind,
+            "name": args.name,
+            "size": args.size,
+            "region": args.region,
+            "spec": _build_resource_spec(args, kind),
+            "tags": parse_tags(args.tag),
+        },
+        idempotency_key=args.idempotency_key,
+    )
+    print(json.dumps(res, indent=2, sort_keys=True))
+    return 0
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.api_url:
+        try:
+            return _run_remote(args)
+        except (RemoteApiError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
+    if not args.db:
+        print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
+        return 1
+
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver)
     try:
@@ -186,6 +419,14 @@ def main(argv=None):
         if args.command == "meter":
             print(json.dumps(plane.metering_report(args.org, args.project, actor=args.actor, role=args.role),
                              indent=2, sort_keys=True))
+            return 0
+        if args.command == "invoice":
+            now_utc = cp.utcnow()
+            inv = cloud_billing.generate_monthly_invoice(
+                plane, args.org, args.year or now_utc.year, args.month or now_utc.month,
+                customer_country=args.country, eu_vat_valid=args.eu_vat_valid,
+            )
+            print(json.dumps(inv, indent=2, sort_keys=True))
             return 0
         if args.command == "events":
             print(json.dumps(plane.list_audit_events(args.org, args.project, actor=args.actor, role=args.role),
@@ -242,8 +483,8 @@ def main(argv=None):
                                  indent=2, sort_keys=True))
                 return 0
             if args.action == "revoke":
-                print(json.dumps(plane.revoke_api_key(args.key_id, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
+                print(json.dumps(plane.revoke_api_key(args.key_id, org_id=args.org, project_id=args.project,
+                                                      actor=args.actor, role=args.role), indent=2, sort_keys=True))
                 return 0
             scope = parse_tags(args.tag_scope) if args.tag_scope else None
             print(json.dumps(plane.create_api_key(
@@ -252,9 +493,7 @@ def main(argv=None):
             ), indent=2, sort_keys=True))
             return 0
 
-        kind_map = {"vm": "vm", "network": "network", "volume": "volume", "firewall": "firewall",
-                    "db": "postgres", "k8s": "kubernetes", "bucket": "bucket", "runner": "runner"}
-        kind = kind_map[args.command]
+        kind = KIND_MAP[args.command]
         if args.action == "list":
             print(json.dumps(plane.list_resources(args.org, args.project, kind=kind,
                                                   actor=args.actor, role=args.role), indent=2, sort_keys=True))
@@ -272,26 +511,11 @@ def main(argv=None):
             after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
             print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
             return 0
-        spec = json.loads(args.spec_json)
-        if kind == "network":
-            spec.setdefault("cidr", args.cidr)
-        elif kind == "vm":
-            spec.setdefault("image", args.image)
-            if args.network_id:
-                spec["networkId"] = args.network_id
-            if args.volume_ids:
-                spec["volumeIds"] = args.volume_ids
-            if args.ssh_public_key:
-                spec["sshPublicKey"] = args.ssh_public_key
-        elif kind == "firewall":
-            spec["targetResourceId"] = args.target_id
-            spec["ingress"] = [{"protocol": args.protocol, "port": args.port, "cidr": args.cidr}]
-        elif kind == "postgres" and args.backup_s3:
-            spec["backupDestinationPath"] = args.backup_s3
         created, job = plane.create_resource(
             org_id=args.org, project_id=args.project, kind=kind, name=args.name,
-            size=args.size, region=args.region, spec=spec, tags=parse_tags(args.tag),
-            idempotency_key=args.idempotency_key, actor=args.actor, role=args.role,
+            size=args.size, region=args.region, spec=_build_resource_spec(args, kind),
+            tags=parse_tags(args.tag), idempotency_key=args.idempotency_key,
+            actor=args.actor, role=args.role,
         )
         print(json.dumps({"resource": created, "operation": job}, indent=2, sort_keys=True))
         return 0
