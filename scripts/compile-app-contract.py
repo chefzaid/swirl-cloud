@@ -149,6 +149,29 @@ def validate_contract(contract, *, allow_mutable_tag=False):
             )
         env_vars[ks] = str(v)
 
+    raw_as = contract.get("autoscaling")
+    autoscaling = None
+    if raw_as is not None:
+        if not isinstance(raw_as, dict):
+            raise AppContractError("autoscaling must be a mapping")
+        min_r = int(raw_as.get("minReplicas", 1))
+        max_r = int(raw_as.get("maxReplicas", max(min_r, 3)))
+        if min_r < 1 or max_r < min_r or max_r > 50:
+            raise AppContractError(
+                f"autoscaling requires 1 <= minReplicas ({min_r}) <= maxReplicas ({max_r}) <= 50"
+            )
+        target_cpu = int(raw_as.get("targetCpuUtilization", 70))
+        if target_cpu < 30 or target_cpu > 95:
+            raise AppContractError(f"autoscaling.targetCpuUtilization must be 30..95, got {target_cpu}")
+        autoscaling = {
+            "minReplicas": min_r,
+            "maxReplicas": max_r,
+            "targetCpuUtilization": target_cpu,
+            "maxCpu": str(raw_as.get("maxCpu", resources["limits"]["cpu"])),
+            "maxMemory": str(raw_as.get("maxMemory", resources["limits"]["memory"])),
+            "inPlaceResize": bool(raw_as.get("inPlaceResize", True)),
+        }
+
     return {
         "schemaVersion": 1,
         "name": name,
@@ -163,6 +186,7 @@ def validate_contract(contract, *, allow_mutable_tag=False):
         "mail": bool(contract.get("mail", False)),
         "tracing": bool(contract.get("tracing", False)),
         "resources": resources,
+        "autoscaling": autoscaling,
         "env": env_vars,
         "lineCount": int(contract.get("_line_count", 0)),
     }
@@ -276,6 +300,11 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "periodSeconds": 20,
         },
     }
+    if cfg.get("autoscaling") and cfg["autoscaling"]["inPlaceResize"]:
+        container["resizePolicy"] = [
+            {"resourceName": "cpu", "restartPolicy": "NotRequired"},
+            {"resourceName": "memory", "restartPolicy": "NotRequired"},
+        ]
 
     pod_spec = {
         "serviceAccountName": name,
@@ -293,12 +322,23 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
     if env in ENV_PRIORITIES:
         pod_spec["priorityClassName"] = ENV_PRIORITIES[env]
 
+    dep_annotations = {}
+    if cfg.get("autoscaling"):
+        dep_annotations = {
+            "swirl.cloud/autoscaling-max-cpu": cfg["autoscaling"]["maxCpu"],
+            "swirl.cloud/autoscaling-max-memory": cfg["autoscaling"]["maxMemory"],
+            "swirl.cloud/autoscaling-mode": "InPlaceOrRecreate" if cfg["autoscaling"]["inPlaceResize"] else "Recreate",
+        }
+    dep_meta = {"name": name, "namespace": ns, "labels": labels}
+    if dep_annotations:
+        dep_meta["annotations"] = dep_annotations
+
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "metadata": dep_meta,
         "spec": {
-            "replicas": cfg["replicas"][env],
+            "replicas": max(cfg["replicas"][env], cfg["autoscaling"]["minReplicas"]) if cfg.get("autoscaling") else cfg["replicas"][env],
             "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
             "template": {
                 "metadata": {"labels": labels},
@@ -398,7 +438,33 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         }
 
     docs = [sa, deployment, service, netpol, route] + external_secrets
-    if cfg["replicas"][env] >= 2:
+    as_cfg = cfg.get("autoscaling")
+    if as_cfg:
+        docs.append({
+            "apiVersion": "autoscaling/v2",
+            "kind": "HorizontalPodAutoscaler",
+            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "spec": {
+                "scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": name},
+                "minReplicas": as_cfg["minReplicas"],
+                "maxReplicas": as_cfg["maxReplicas"],
+                "metrics": [
+                    {
+                        "type": "Resource",
+                        "resource": {
+                            "name": "cpu",
+                            "target": {"type": "Utilization", "averageUtilization": as_cfg["targetCpuUtilization"]},
+                        },
+                    }
+                ],
+                "behavior": {
+                    "scaleDown": {"stabilizationWindowSeconds": 300},
+                    "scaleUp": {"stabilizationWindowSeconds": 30},
+                },
+            },
+        })
+    effective_min = max(cfg["replicas"][env], as_cfg["minReplicas"]) if as_cfg else cfg["replicas"][env]
+    if effective_min >= 2:
         docs.append({
             "apiVersion": "policy/v1",
             "kind": "PodDisruptionBudget",
