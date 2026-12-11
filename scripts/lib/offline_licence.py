@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Ed25519-signed offline commercial licence verifier with non-disruption guarantee (TODO §39).
+
+Verifies signed offline licence documents with zero external phone-home. Expiry or
+absence disables ONLY optional commercial add-on flags while strictly guaranteeing
+that core platform services and running customer workloads are never stopped.
+"""
+
+from __future__ import annotations
+
+import base64
+from datetime import date
+import json
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+COMMERCIAL_FEATURES = frozenset(
+    {
+        "partner_whitelabel",
+        "fleet_console",
+        "dedicated_sla_24x7",
+        "enterprise_support_desk",
+    }
+)
+
+
+class OfflineLicenceError(ValueError):
+    pass
+
+
+def _canonical_bytes(payload: dict) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_offline_licence(
+    *,
+    private_key: Ed25519PrivateKey,
+    licence_id: str,
+    customer: str,
+    tier: str,
+    features: list[str],
+    issued_on: str,
+    expires_on: str,
+    max_nodes: int = 10,
+) -> dict:
+    """Create an Ed25519-signed offline licence envelope."""
+    if not licence_id.strip() or not customer.strip():
+        raise OfflineLicenceError("licence_id and customer are required")
+    bad_features = sorted(set(features) - COMMERCIAL_FEATURES)
+    if bad_features:
+        raise OfflineLicenceError(f"Unknown commercial feature(s): {', '.join(bad_features)}")
+    iss_d = date.fromisoformat(issued_on)
+    exp_d = date.fromisoformat(expires_on)
+    if exp_d <= iss_d:
+        raise OfflineLicenceError("expires_on must be strictly after issued_on")
+    if int(max_nodes) < 1:
+        raise OfflineLicenceError("max_nodes must be >= 1")
+
+    payload = {
+        "schemaVersion": 1,
+        "licenceId": licence_id.strip(),
+        "customer": customer.strip(),
+        "tier": tier,
+        "features": sorted(set(features)),
+        "issuedOn": iss_d.isoformat(),
+        "expiresOn": exp_d.isoformat(),
+        "maxNodes": int(max_nodes),
+    }
+    sig = private_key.sign(_canonical_bytes(payload))
+    return {
+        "payload": payload,
+        "signature": base64.b64encode(sig).decode("ascii"),
+        "algorithm": "Ed25519",
+    }
+
+
+def evaluate_offline_licence(
+    envelope: dict | None,
+    *,
+    public_key: Ed25519PublicKey,
+    as_of: str,
+) -> dict:
+    """Verify an offline licence locally; NEVER stops core platform or running workloads."""
+    check_date = date.fromisoformat(as_of)
+
+    def _community_fallback(status: str, reason: str) -> dict:
+        return {
+            "status": status,
+            "reason": reason,
+            "offline_verified": True,
+            "core_platform_enabled": True,
+            "running_workloads_affected": False,
+            "enabled_commercial_features": [],
+            "disabled_commercial_features": sorted(COMMERCIAL_FEATURES),
+        }
+
+    if not envelope:
+        return _community_fallback("unlicensed", "No licence file present; community core active")
+
+    payload = envelope.get("payload")
+    sig_b64 = envelope.get("signature")
+    if not isinstance(payload, dict) or not isinstance(sig_b64, str):
+        return _community_fallback("invalid", "Malformed licence envelope")
+
+    try:
+        sig_bytes = base64.b64decode(sig_b64, validate=True)
+        public_key.verify(sig_bytes, _canonical_bytes(payload))
+    except (ValueError, InvalidSignature):
+        return _community_fallback("invalid_signature", "Ed25519 signature verification failed")
+
+    exp_date = date.fromisoformat(str(payload["expiresOn"]))
+    if check_date > exp_date:
+        return _community_fallback(
+            "expired",
+            f"Commercial licence expired on {exp_date.isoformat()}; running workloads untouched",
+        )
+
+    granted = sorted(set(payload.get("features") or []) & COMMERCIAL_FEATURES)
+    days_remaining = (exp_date - check_date).days
+    return {
+        "status": "active",
+        "reason": "Valid offline Ed25519 licence",
+        "offline_verified": True,
+        "licence_id": payload["licenceId"],
+        "customer": payload["customer"],
+        "tier": payload["tier"],
+        "days_remaining": days_remaining,
+        "core_platform_enabled": True,
+        "running_workloads_affected": False,
+        "enabled_commercial_features": granted,
+        "disabled_commercial_features": sorted(COMMERCIAL_FEATURES - set(granted)),
+    }
