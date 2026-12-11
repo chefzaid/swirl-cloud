@@ -94,6 +94,8 @@ spec:
           mountPath: /var/lib/kafka/data
         - name: runtime-config
           mountPath: /etc/kafka
+        - name: runtime-logs
+          mountPath: /var/log/kafka
         - name: runtime-tmp
           mountPath: /tmp
         startupProbe:
@@ -125,6 +127,9 @@ spec:
       - name: runtime-config
         emptyDir:
           sizeLimit: 64Mi
+      - name: runtime-logs
+        emptyDir:
+          sizeLimit: 128Mi
       - name: runtime-tmp
         emptyDir:
           sizeLimit: 128Mi
@@ -235,6 +240,8 @@ spec:
           readOnly: true
         - name: runtime-config
           mountPath: /etc/kafka
+        - name: runtime-logs
+          mountPath: /var/log/kafka
         - name: runtime-tmp
           mountPath: /tmp
         startupProbe:
@@ -269,6 +276,9 @@ spec:
       - name: runtime-config
         emptyDir:
           sizeLimit: 64Mi
+      - name: runtime-logs
+        emptyDir:
+          sizeLimit: 128Mi
       - name: runtime-tmp
         emptyDir:
           sizeLimit: 128Mi
