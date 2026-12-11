@@ -12,7 +12,7 @@ import deployment_webhooks as dw  # noqa: E402
 
 class DeploymentWebhooksTest(unittest.TestCase):
     def test_signs_deduplicates_repeated_failures_sends_recovery_and_grafana_annotation(self):
-        secret = "whsec_0123456789abcdef0123456789"
+        secret = "swirl_demo_webhook_signing_key_01"
         sub = dw.validate_subscription(
             name="mattermost-int",
             url="https://chat.acme.example.eu/hooks/deploy",

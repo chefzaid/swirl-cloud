@@ -17,25 +17,25 @@ class TeamConfigStoreTest(unittest.TestCase):
         store.set_value(scope="environment", env="uat", key="LOG_LEVEL", value="debug", actor="alice", role="developer")
         store.set_value(scope="application", env="uat", app="api", key="LOG_LEVEL", value="trace", actor="alice", role="developer")
         store.set_value(
-            scope="environment", env="uat", key="STRIPE_API_KEY", value="sk_test_supersecret",
+            scope="environment", env="uat", key="PAYMENT_API_KEY", value="demo_payment_secret_v1",
             is_secret=True, actor="alice", role="developer",
         )
 
         eff = store.list_effective(env="uat", app="api", actor="alice", role="developer")
         self.assertEqual(eff["entries"]["LOG_LEVEL"]["value"], "trace")
         self.assertEqual(eff["entries"]["LOG_LEVEL"]["scope"], "application")
-        self.assertEqual(eff["entries"]["STRIPE_API_KEY"]["value"], "********")
+        self.assertEqual(eff["entries"]["PAYMENT_API_KEY"]["value"], "********")
         first_checksum = eff["reloader_checksum"]
 
         # Secret value NEVER leaks in export or audit log
         exported = store.export_dotenv(env="uat", app="api", actor="alice", role="developer")
-        self.assertNotIn("sk_test_supersecret", exported)
-        self.assertIn("STRIPE_API_KEY=********", exported)
-        self.assertNotIn("sk_test_supersecret", str(store.audit_log))
+        self.assertNotIn("demo_payment_secret_v1", exported)
+        self.assertIn("PAYMENT_API_KEY=********", exported)
+        self.assertNotIn("demo_payment_secret_v1", str(store.audit_log))
 
         # Updating secret rotates reloader checksum
         store.set_value(
-            scope="environment", env="uat", key="STRIPE_API_KEY", value="sk_test_rotated_2",
+            scope="environment", env="uat", key="PAYMENT_API_KEY", value="demo_payment_secret_v2",
             is_secret=True, actor="alice", role="developer",
         )
         eff2 = store.list_effective(env="uat", app="api", actor="alice", role="developer")

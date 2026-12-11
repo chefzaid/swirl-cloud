@@ -47,7 +47,7 @@ class AppImporterTests(unittest.TestCase):
                 "addons": ["heroku-postgresql:standard-0", "heroku-redis:mini", "papertrail:choklad"],
                 "env": {
                     "APP_ENV": {"value": "prod"},
-                    "STRIPE_SECRET_KEY": {"value": "sk_live_should_never_enter_git"},
+                    "PAYMENT_SECRET_KEY": {"value": "demo_live_payment_secret_value"},
                     "PORT": {"value": "8080"},
                 },
             }), encoding="utf-8")
@@ -57,8 +57,8 @@ class AppImporterTests(unittest.TestCase):
             self.assertEqual(contract["name"], "billing-api")
             self.assertEqual(report["mappedDataServices"], ["postgres", "valkey"])
             self.assertEqual(report["unmappedItems"], ["papertrail:choklad"])
-            self.assertIn("STRIPE_SECRET_KEY", report["vaultSecretsToMigrate"])
-            self.assertNotIn("sk_live_should_never_enter_git", raw)
+            self.assertIn("PAYMENT_SECRET_KEY", report["vaultSecretsToMigrate"])
+            self.assertNotIn("demo_live_payment_secret_value", raw)
             self.assertIn("postgres", report["dataMigrationCommands"])
 
     def test_imports_clever_cloud_render_and_docker_compose(self):
