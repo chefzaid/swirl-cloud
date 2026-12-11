@@ -225,6 +225,9 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0043: Cloud Control Plane — Ubicloud-Style Durable Engine Over Cozystack Data Plane](./adr/0043-cloud-control-plane-cozystack-ubicloud.md)
 - [ADR 0044: Immutable Node OS Evaluation — Talos Linux Alongside Ubuntu LTS](./adr/0044-immutable-node-os-talos-vs-ubuntu.md)
 - [ADR 0045: Block Storage Tiers — Longhorn Default Plus LINSTOR/DRBD for High-IOPS VMs and DBaaS](./adr/0045-high-performance-storage-linstor-vs-longhorn.md)
+- [ADR 0046: Tenant Virtualization — KubeVirt on Dedicated Hypervisor Workers](./adr/0046-tenant-virtualization-kubevirt.md)
+- [ADR 0047: Tenant Networking — Kube-OVN Project VPCs and Default-Deny Isolation](./adr/0047-tenant-networking-kube-ovn.md)
+- [ADR 0048: S3 Object Storage for Platform and Tenants — Garage Default, SeaweedFS/Ceph RGW Upgrade Path](./adr/0048-tenant-object-storage-garage-seaweedfs.md)
 
 ## Superseded ADRs
 
