@@ -1210,10 +1210,14 @@ class CloudControlPlane:
             "last_used_at": r["last_used_at"], "revoked_at": r["revoked_at"],
         } for r in rows]
 
-    def revoke_api_key(self, key_id, *, actor="system", role="admin", now=None):
+    def revoke_api_key(self, key_id, *, org_id=None, project_id=None, actor="system", role="admin", now=None):
         row = self.conn.execute("SELECT * FROM api_keys WHERE id=?", (key_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"API key {key_id!r} not found")
+        if (org_id is not None and row["org_id"] != org_id) or (
+            project_id is not None and row["project_id"] != project_id
+        ):
+            raise NotFoundError("API key not in project")
         self._enforce(actor, role, "api_key.revoke", row["org_id"], row["project_id"], resource_id=key_id, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")

@@ -207,7 +207,12 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                             )
                             return self._send(201, created)
                     if section == "keys" and len(parts) == 6 and method == "DELETE":
-                        return self._send(200, plane.revoke_api_key(parts[5], actor=actor, role=role))
+                        return self._send(
+                            200,
+                            plane.revoke_api_key(
+                                parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role
+                            ),
+                        )
                     if section == "quotas" and len(parts) == 5:
                         if method == "GET":
                             plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
