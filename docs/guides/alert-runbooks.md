@@ -950,6 +950,29 @@ example [HostFirewallDisabled](#hostfirewalldisabled) or
 [K3sRecoveryBackupMissing](#k3srecoverybackupmissing)). See
 [compliance evidence](compliance-evidence.md).
 
+### ComplianceCheckFailing
+
+A check has not passed for three hours and failed within the last hour. It
+takes over from the drift alert above, which falls silent once the median has
+caught up, and fires until the check passes again.
+`./install.sh --compliance` shows what the check reads (its `failing` selector in
+`k8s/files/compliance-controls.yaml`). Fix the control, not the check: for
+example reboot after updates ([NodeRebootRequired](#noderebootrequired)), update
+or record an exception for a critical image
+([TrivyNewCriticalVulnerability](#trivynewcriticalvulnerability)), or read AIDE's
+weekly report and exclude a cause only once it is understood
+([host security](../security.md)).
+
+### ComplianceCheckWithoutEvidence
+
+A check has not passed for a day and the metric it reads (its `present`
+selector) has been missing for the last hour, either since installation or after
+its exporter, timer or scan stopped. Find which with `./install.sh --compliance`,
+then make the evidence appear: start the job or timer that writes it (AIDE and
+the restore check run weekly and Lynis monthly, so run them once after
+installation), and check the exporter's target in Prometheus
+([PrometheusTargetDown](#prometheustargetdown)).
+
 ## Related Guides
 
 - [Operations](../operations.md)

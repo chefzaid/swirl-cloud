@@ -1,0 +1,80 @@
+# promtool unit test for the standing compliance alerts: a check that stays failed or
+# without evidence keeps alerting after the drift alert's median has caught up (TODO
+# §65). Run by validate-manifests.py against each rendered profile's rules (it replaces
+# rule_files). The catalog's own checks record "no evidence" here, so every query
+# names the test control.
+rule_files: [rules.yaml]
+evaluation_interval: 10m
+tests:
+  - interval: 10m
+    input_series:
+      # Passes for a day, then fails for good; one evaluation without evidence at 30h.
+      - series: 'swirl_cloud_compliance_check_status{control="test",check="stays-failed"}'
+        values: '2x143 0x35 1 0x130'
+      # Fails from installation until 40h, then passes.
+      - series: 'swirl_cloud_compliance_check_status{control="test",check="recovers"}'
+        values: '0x240 2x70'
+      # Never had evidence since installation.
+      - series: 'swirl_cloud_compliance_check_status{control="test",check="never-evidence"}'
+        values: '1x310'
+      # Passes for a day, then loses its evidence for good.
+      - series: 'swirl_cloud_compliance_check_status{control="test",check="lost-evidence"}'
+        values: '2x143 1x166'
+      - series: 'swirl_cloud_compliance_check_status{control="test",check="passing"}'
+        values: '2x310'
+    promql_expr_test:
+      # The failing check from installation needs three hours recorded.
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 4h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="recovers"}'
+            value: 1
+      # The check never proven alerts after a day, not before.
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 23h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="recovers"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 25h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="recovers"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ComplianceCheckWithoutEvidence",alertstate="firing",severity="warning",owner="security",control="test",check="never-evidence"}'
+            value: 1
+      # stays-failed failed at 24h: not yet three hours at 26h, alerting from 28h, still
+      # alerting through the evaluation without evidence at 30h.
+      - expr: ALERTS{alertstate="firing",alertname="ComplianceCheckFailing",control="test",check="stays-failed"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing",alertname="ComplianceCheckFailing",control="test",check="stays-failed"}
+        eval_time: 28h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="stays-failed"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing",alertname="ComplianceCheckFailing",control="test",check="stays-failed"}
+        eval_time: 30h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="stays-failed"}'
+            value: 1
+      # A day after it failed it still alerts; recovers passes again from 40h10m;
+      # lost-evidence has not passed for a day from 47h50m.
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 47h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="stays-failed"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ComplianceCheckWithoutEvidence",alertstate="firing",severity="warning",owner="security",control="test",check="never-evidence"}'
+            value: 1
+      - expr: ALERTS{alertstate="firing",alertname=~"ComplianceCheckFailing|ComplianceCheckWithoutEvidence",control="test"}
+        eval_time: 49h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ComplianceCheckFailing",alertstate="firing",severity="warning",owner="security",control="test",check="stays-failed"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ComplianceCheckWithoutEvidence",alertstate="firing",severity="warning",owner="security",control="test",check="never-evidence"}'
+            value: 1
+          - labels: 'ALERTS{alertname="ComplianceCheckWithoutEvidence",alertstate="firing",severity="warning",owner="security",control="test",check="lost-evidence"}'
+            value: 1

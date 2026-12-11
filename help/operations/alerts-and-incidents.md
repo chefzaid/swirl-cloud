@@ -64,6 +64,7 @@ Start with `./install.sh --status`: its read-only report ends each problem with 
 | `SignInProbeFailing` | The test account cannot sign in, so people probably cannot either | Read the probe's log: it names the failing step |
 | `SLOAvailabilityBudgetBurnFast` / `Slow` | A public endpoint fails often enough to exhaust its monthly error budget in about 2 / 5 days | Check the endpoint's status code; roll back a causing release; record an incident |
 | `ComplianceControlRegressed` | A compliance control got worse | `./install.sh --compliance` names the check |
+| `ComplianceCheckFailing`, `ComplianceCheckWithoutEvidence` | A compliance check keeps failing, or has had no evidence for a day | `./install.sh --compliance` names the check; fix the control or start the job that proves it |
 
 ## Incident response
 

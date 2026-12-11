@@ -122,7 +122,7 @@ scripts/configure-soc-forwarding.py --host siem.example.com --port 6514 \
 
 ## Compliance evidence
 
-Swirl Cloud evaluates a catalog of controls continuously and maps them to NIS2, ISO/IEC 27001:2022, DORA, GDPR and the CIS benchmarks. Grafana's **Compliance Evidence** dashboard shows each control; `ComplianceControlRegressed` fires when one gets worse. The evidence supports an audit; it does not certify compliance.
+Swirl Cloud evaluates a catalog of controls continuously and maps them to NIS2, ISO/IEC 27001:2022, DORA, GDPR and the CIS benchmarks. Grafana's **Compliance Evidence** dashboard shows each control; `ComplianceControlRegressed` fires when one gets worse, and `ComplianceCheckFailing` or `ComplianceCheckWithoutEvidence` keeps firing while a check stays failed or without evidence. The evidence supports an audit; it does not certify compliance.
 
 ```bash
 ./install.sh --compliance --framework nis2               # status for one framework

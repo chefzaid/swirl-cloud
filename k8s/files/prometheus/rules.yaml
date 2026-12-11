@@ -1091,6 +1091,37 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#compliancecontrolregressed
           summary: A compliance control started failing or lost its evidence
           description: 'Control {{ $labels.control }} is now {{ if eq $value 0.0 }}failing{{ else }}without evidence{{ end }}. Open the Compliance Evidence dashboard or run ./install.sh --compliance.'
+      # Standing state, per check: the drift alert falls silent once the median has
+      # caught up (about three hours), so these keep firing while a check stays
+      # failed or without evidence. Each needs the whole window recorded (the series
+      # existed at its start), and the last hour decides which of the two fires, so a
+      # brief change does not make them flap. A check failing for three hours:
+      - alert: ComplianceCheckFailing
+        expr: |
+          max_over_time(swirl_cloud_compliance_check_status[3h]) < 2
+          and min_over_time(swirl_cloud_compliance_check_status[1h]) == 0
+          and present_over_time(swirl_cloud_compliance_check_status[1h] offset 3h)
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#compliancecheckfailing
+          summary: A compliance check keeps failing
+          description: 'Check {{ $labels.check }} of control {{ $labels.control }} has not passed for three hours and failed within the last hour. Run ./install.sh --compliance to see why.'
+      # A check that has not passed for a day and had no evidence for the last hour,
+      # including one never proven since installation (a day lets daily jobs run once).
+      - alert: ComplianceCheckWithoutEvidence
+        expr: |
+          max_over_time(swirl_cloud_compliance_check_status[1d]) < 2
+          and min_over_time(swirl_cloud_compliance_check_status[1h]) == 1
+          and present_over_time(swirl_cloud_compliance_check_status[1h] offset 1d)
+        labels:
+          severity: warning
+          owner: security
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#compliancecheckwithoutevidence
+          summary: A compliance check has no evidence
+          description: 'Check {{ $labels.check }} of control {{ $labels.control }} has not passed for a day and has had no evidence for the last hour: the metric it reads is missing. Run ./install.sh --compliance to see which.'
   # Service levels (docs/guides/service-levels.md): 99.5 % probe availability.
   # Multi-window burn rates: 14.4x over 1 h and 5 m pages, 6x over 6 h and 30 m warns.
   - name: swirl-cloud.slo

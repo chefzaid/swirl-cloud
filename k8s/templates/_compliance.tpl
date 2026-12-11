@@ -6,7 +6,8 @@ runs (proves: tool in the catalog), else "control".
 swirl_cloud_compliance_attestation_status, for each control without checks: 2 while
 every duty it names (config/control-calendar.yaml) was done within its period
 (swirl_cloud_duty_* from the control planes), else 1, not proven.
-The aggregations and the drift alert are static rules in files/prometheus/rules.yaml.
+The aggregations, the drift alert and the standing per-check alerts are static rules
+in files/prometheus/rules.yaml.
 */ -}}
 {{- define "swirl-cloud.compliance-rule-groups" -}}
 {{- $catalog := .Files.Get "files/compliance-controls.yaml" | fromYaml -}}

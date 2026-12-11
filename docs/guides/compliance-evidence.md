@@ -60,8 +60,12 @@ documents, and the passing checks that prove only that a tool runs.
 
 `ComplianceControlRegressed` fires when a control has been worse than its
 six-hour median for 30 minutes, for example a firewall turned off, a backup that
-stopped or a vulnerability baseline exceeded. Standing failures stay on the
-dashboard without paging again.
+stopped or a vulnerability baseline exceeded. It falls silent once the median has
+caught up, so two alerts per check keep a standing state visible:
+`ComplianceCheckFailing` while a check has not passed for three hours and failed
+within the last hour, and `ComplianceCheckWithoutEvidence` while a check has not
+passed for a day and had no evidence for the last hour, including a check never
+proven since installation. Both resolve when the check passes.
 
 ## Reports and evidence packs
 
