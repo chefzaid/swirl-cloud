@@ -1502,7 +1502,7 @@ Interfaces:
 - [ ] Cloud console in the portal (§35): list, create and manage every resource type; the price shown before an order; quota use; an activity log per project; French and English; behind Keycloak; on the same API as everything else.
 - [ ] Resource commands in the `swirl` CLI (§35): `swirl vm create|list|ssh|delete`, `swirl network`, `swirl volume`, `swirl bucket`, `swirl db create`, `swirl k8s create|kubeconfig`. *Progress 2026-12-11 (source):* `scripts/swirl-cli.py` implements `sizes`, `quota`, `vm`, `network`, `volume`, `firewall`, `db`, `k8s`, `bucket`, `runner`, `render`, `reconcile`, `meter`, `events` and `drift` (`tests/test-cloud-control-plane.py`). Remaining: remote HTTPS client mode with Keycloak device login, `vm ssh` and `k8s kubeconfig`, and static binary packaging.
 - [ ] OpenTofu and Terraform provider written against the OpenAPI specification and published in the OpenTofu registry, with acceptance tests against a test installation. It makes §52's infrastructure through OpenTofu work for resources inside Swirl Cloud.
-- [ ] Help center: a page per resource type with a diagram, the API reference generated from OpenAPI, and the limits of each size.
+- [ ] Help center: a page per resource type with a diagram, the API reference generated from OpenAPI, and the limits of each size. *(In progress: `scripts/render-cloud-reference.py` auto-generates Mermaid architecture diagram, fixed-price size & limit tables across all 10 categories, zero-Dockerfile runtime EOL table, support SLA matrix, and `/v1` OpenAPI 3.1 API reference verified by `tests/test-render-cloud-reference.py`; remaining: publish generated pages into the static help center portal.)*
 
 Servers underneath:
 
