@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Multi-cluster fleet registration & zero-PII partner telemetry aggregator (TODO §39, §59).
+
+Allows MSP partners (or Swirl Cloud operators) to monitor the health, release
+currency, backup/restore drill freshness, and compliance posture of multiple
+customer Swirl Cloud installations without ever collecting customer PII,
+credentials, domains, or application data.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import pathlib
+import re
+import sys
+
+LIB_DIR = pathlib.Path(__file__).resolve().parent
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import cloud_control_plane as cp  # noqa: E402
+
+FLEET_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS fleet_installations (
+    installation_id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    release_version TEXT NOT NULL,
+    sizing_profile TEXT NOT NULL,
+    sector_profile TEXT NOT NULL,
+    sovereignty_mode TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    node_count INTEGER NOT NULL,
+    compliance_pass_ratio REAL NOT NULL,
+    active_alerts INTEGER NOT NULL DEFAULT 0,
+    eol_warnings INTEGER NOT NULL DEFAULT 0,
+    last_backup_at TEXT NOT NULL,
+    last_restore_drill_at TEXT NOT NULL,
+    last_heartbeat_at TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+"""
+
+ALLOWED_HEARTBEAT_KEYS = frozenset({
+    "installation_id",
+    "partner_id",
+    "release_version",
+    "sizing_profile",
+    "sector_profile",
+    "sovereignty_mode",
+    "country_code",
+    "node_count",
+    "compliance_pass_ratio",
+    "active_alerts",
+    "eol_warnings",
+    "last_backup_at",
+    "last_restore_drill_at",
+    "metadata",
+})
+
+FORBIDDEN_PII_KEYS = frozenset({
+    "email", "emails", "user", "users", "username", "customer_name", "company",
+    "secret", "secrets", "token", "password", "ip", "ip_address", "domain", "hostname",
+    "phone", "address", "iban", "vat",
+})
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+INSTALL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
+COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z0-9.]+)?$")
+
+
+class FleetError(ValueError):
+    """Raised when a fleet heartbeat violates schema, zero-PII, or partner isolation rules."""
+
+
+def ensure_fleet_schema(plane: cp.CloudControlPlane) -> None:
+    plane.conn.executescript(FLEET_SCHEMA_SQL)
+
+
+def _scan_for_pii(obj, path: str = "") -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if kl in FORBIDDEN_PII_KEYS:
+                raise FleetError(f"Zero-PII violation: forbidden field {k!r} at {path or 'root'}")
+            _scan_for_pii(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _scan_for_pii(item, f"{path}[{idx}]")
+    elif isinstance(obj, str):
+        if EMAIL_RE.search(obj):
+            raise FleetError(f"Zero-PII violation: email-like value detected at {path or 'root'}")
+
+
+def _parse_iso(ts: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise FleetError(f"Invalid ISO-8601 timestamp {ts!r}: {exc}") from None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _parse_minor_version(ver: str) -> tuple[int, int, int]:
+    m = SEMVER_RE.match(ver.strip())
+    if not m:
+        raise FleetError(f"Invalid release_version {ver!r}; expected semver like v1.4.0")
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def record_heartbeat(
+    plane: cp.CloudControlPlane,
+    payload: dict,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """Validate and upsert a zero-PII installation heartbeat."""
+    ensure_fleet_schema(plane)
+    if not isinstance(payload, dict):
+        raise FleetError("Heartbeat payload must be a JSON object")
+
+    _scan_for_pii(payload)
+    unknown = sorted(set(payload) - ALLOWED_HEARTBEAT_KEYS)
+    if unknown:
+        raise FleetError(f"Unknown heartbeat fields rejected by zero-PII allowlist: {', '.join(unknown)}")
+
+    inst_id = str(payload.get("installation_id", ""))
+    partner_id = str(payload.get("partner_id", ""))
+    if not INSTALL_ID_RE.match(inst_id):
+        raise FleetError(f"Invalid installation_id {inst_id!r}")
+    if not INSTALL_ID_RE.match(partner_id):
+        raise FleetError(f"Invalid partner_id {partner_id!r}")
+
+    release_version = str(payload.get("release_version", ""))
+    _parse_minor_version(release_version)
+
+    sizing_profile = str(payload.get("sizing_profile", "standard"))
+    sector_profile = str(payload.get("sector_profile", "general"))
+    sovereignty_mode = str(payload.get("sovereignty_mode", "default"))
+    if sovereignty_mode not in ("default", "strict"):
+        raise FleetError(f"Invalid sovereignty_mode {sovereignty_mode!r}")
+
+    country_code = str(payload.get("country_code", "")).upper()
+    if not COUNTRY_RE.match(country_code):
+        raise FleetError(f"Invalid ISO-3166 country_code {country_code!r}")
+
+    node_count = int(payload.get("node_count", 1))
+    if node_count < 1:
+        raise FleetError("node_count must be >= 1")
+
+    ratio = float(payload.get("compliance_pass_ratio", 0.0))
+    if not (0.0 <= ratio <= 1.0):
+        raise FleetError("compliance_pass_ratio must be between 0.0 and 1.0")
+
+    active_alerts = int(payload.get("active_alerts", 0))
+    eol_warnings = int(payload.get("eol_warnings", 0))
+    if active_alerts < 0 or eol_warnings < 0:
+        raise FleetError("active_alerts and eol_warnings must be non-negative")
+
+    last_backup_at = str(payload.get("last_backup_at", ""))
+    last_restore_drill_at = str(payload.get("last_restore_drill_at", ""))
+    _parse_iso(last_backup_at)
+    _parse_iso(last_restore_drill_at)
+
+    metadata = payload.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise FleetError("metadata must be an object")
+
+    # Prevent hijacking another partner's installation_id
+    existing = plane.conn.execute(
+        "SELECT partner_id FROM fleet_installations WHERE installation_id=?",
+        (inst_id,),
+    ).fetchone()
+    if existing is not None and existing["partner_id"] != partner_id:
+        raise cp.AuthorizationError(
+            f"Installation {inst_id!r} belongs to another partner and cannot be overwritten"
+        )
+
+    ts = cp.iso(now)
+    plane.conn.execute(
+        """INSERT INTO fleet_installations (
+               installation_id, partner_id, release_version, sizing_profile, sector_profile,
+               sovereignty_mode, country_code, node_count, compliance_pass_ratio,
+               active_alerts, eol_warnings, last_backup_at, last_restore_drill_at,
+               last_heartbeat_at, metadata_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(installation_id) DO UPDATE SET
+               release_version=excluded.release_version,
+               sizing_profile=excluded.sizing_profile,
+               sector_profile=excluded.sector_profile,
+               sovereignty_mode=excluded.sovereignty_mode,
+               country_code=excluded.country_code,
+               node_count=excluded.node_count,
+               compliance_pass_ratio=excluded.compliance_pass_ratio,
+               active_alerts=excluded.active_alerts,
+               eol_warnings=excluded.eol_warnings,
+               last_backup_at=excluded.last_backup_at,
+               last_restore_drill_at=excluded.last_restore_drill_at,
+               last_heartbeat_at=excluded.last_heartbeat_at,
+               metadata_json=excluded.metadata_json""",
+        (
+            inst_id, partner_id, release_version, sizing_profile, sector_profile,
+            sovereignty_mode, country_code, node_count, ratio,
+            active_alerts, eol_warnings, last_backup_at, last_restore_drill_at,
+            ts, json.dumps(metadata, sort_keys=True),
+        ),
+    )
+    plane.conn.commit()
+    return get_installation(plane, inst_id, partner_id=partner_id)
+
+
+def _row_to_dict(row) -> dict:
+    d = dict(row)
+    d["metadata"] = json.loads(d.pop("metadata_json"))
+    return d
+
+
+def get_installation(
+    plane: cp.CloudControlPlane,
+    installation_id: str,
+    *,
+    partner_id: str | None = None,
+) -> dict:
+    ensure_fleet_schema(plane)
+    row = plane.conn.execute(
+        "SELECT * FROM fleet_installations WHERE installation_id=?",
+        (installation_id,),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Installation {installation_id!r} not found")
+    if partner_id is not None and row["partner_id"] != partner_id:
+        raise cp.AuthorizationError(f"Partner {partner_id!r} cannot access installation {installation_id!r}")
+    return _row_to_dict(row)
+
+
+def list_installations(
+    plane: cp.CloudControlPlane,
+    *,
+    partner_id: str,
+) -> list[dict]:
+    """List installations strictly scoped to one partner."""
+    ensure_fleet_schema(plane)
+    rows = plane.conn.execute(
+        "SELECT * FROM fleet_installations WHERE partner_id=? ORDER BY installation_id",
+        (partner_id,),
+    ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def fleet_health_report(
+    plane: cp.CloudControlPlane,
+    *,
+    partner_id: str,
+    current_release: str = "v1.4.0",
+    now: datetime | None = None,
+    stale_hours: int = 24,
+    backup_max_hours: int = 24,
+    restore_drill_max_days: int = 183,
+    min_compliance_ratio: float = 0.95,
+) -> dict:
+    """Evaluate partner fleet posture and flag attention items."""
+    ref_now = now or cp.utcnow()
+    cur_maj, cur_min, _ = _parse_minor_version(current_release)
+    items = list_installations(plane, partner_id=partner_id)
+    attention: list[dict] = []
+    healthy = 0
+
+    for inst in items:
+        issues: list[str] = []
+        hb_age = ref_now - _parse_iso(inst["last_heartbeat_at"])
+        if hb_age > timedelta(hours=stale_hours):
+            issues.append(f"stale_heartbeat ({int(hb_age.total_seconds() // 3600)}h old)")
+
+        bkp_age = ref_now - _parse_iso(inst["last_backup_at"])
+        if bkp_age > timedelta(hours=backup_max_hours):
+            issues.append(f"backup_overdue ({int(bkp_age.total_seconds() // 3600)}h old)")
+
+        drill_age = ref_now - _parse_iso(inst["last_restore_drill_at"])
+        if drill_age > timedelta(days=restore_drill_max_days):
+            issues.append(f"restore_drill_overdue ({drill_age.days}d > {restore_drill_max_days}d)")
+
+        if inst["compliance_pass_ratio"] < min_compliance_ratio:
+            issues.append(f"compliance_below_target ({inst['compliance_pass_ratio']:.2f} < {min_compliance_ratio:.2f})")
+
+        if inst["active_alerts"] > 0:
+            issues.append(f"active_alerts ({inst['active_alerts']})")
+
+        if inst["eol_warnings"] > 0:
+            issues.append(f"eol_warnings ({inst['eol_warnings']})")
+
+        maj, minor, _ = _parse_minor_version(inst["release_version"])
+        if maj < cur_maj or (maj == cur_maj and cur_min - minor >= 2):
+            issues.append(f"version_behind_n_minus_1 ({inst['release_version']} vs {current_release})")
+
+        if issues:
+            attention.append({
+                "installation_id": inst["installation_id"],
+                "release_version": inst["release_version"],
+                "issues": issues,
+            })
+        else:
+            healthy += 1
+
+    return {
+        "partner_id": partner_id,
+        "evaluated_at": cp.iso(ref_now),
+        "current_release": current_release,
+        "total_installations": len(items),
+        "healthy_installations": healthy,
+        "attention_required": len(attention),
+        "total_nodes": sum(i["node_count"] for i in items),
+        "attention": attention,
+    }

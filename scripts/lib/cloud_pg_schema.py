@@ -24,6 +24,7 @@ if str(LIB_DIR) not in sys.path:
 
 import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
+import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
@@ -36,6 +37,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_images", cloud_images.CUSTOM_IMAGE_SCHEMA_SQL),
     ("project_drains", project_drains.DRAIN_SCHEMA_SQL),
     ("cloud_sleep", cloud_sleep.SLEEP_SCHEMA_SQL),
+    ("cloud_fleet", cloud_fleet.FLEET_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -58,6 +60,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "vm_images",
     "project_drains",
     "sleep_policies",
+    "fleet_installations",
 )
 
 TIMESTAMP_COL_RE = re.compile(
