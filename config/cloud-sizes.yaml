@@ -1,0 +1,196 @@
+# Canonical fixed-price cloud size catalogue (ADR 0043, TODO §54 & §55).
+# Prices are fixed monthly EUR list targets on EU bare-metal servers, dated for
+# transparency against recorded server costs (scripts/configure-node-cost.sh).
+# Every API order, quota check, metering record and CLI listing reads this file.
+schemaVersion: 1
+currency: EUR
+priceDate: "2026-12-11"
+priceNote: "Indicative EU bare-metal fixed monthly list prices; platform + support pricing published separately."
+
+catalog:
+  vm:
+    - name: vm-burstable-1
+      family: burstable
+      cpuClass: shared
+      overcommitRatio: 4.0
+      vcpu: 1
+      memoryMiB: 2048
+      rootDiskGiB: 20
+      transferTiB: 2
+      monthlyEur: 9.00
+      description: "Shared vCPU for dev, staging, previews and small services"
+    - name: vm-burstable-2
+      family: burstable
+      cpuClass: shared
+      overcommitRatio: 4.0
+      vcpu: 2
+      memoryMiB: 4096
+      rootDiskGiB: 40
+      transferTiB: 4
+      monthlyEur: 17.00
+      description: "Shared vCPU for small production workloads"
+    - name: vm-standard-2
+      family: standard
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 8192
+      rootDiskGiB: 80
+      transferTiB: 6
+      monthlyEur: 38.00
+      description: "Dedicated vCPU general-purpose VM"
+    - name: vm-standard-4
+      family: standard
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 4
+      memoryMiB: 16384
+      rootDiskGiB: 160
+      transferTiB: 10
+      monthlyEur: 74.00
+      description: "Dedicated vCPU production VM"
+    - name: vm-standard-8
+      family: standard
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 8
+      memoryMiB: 32768
+      rootDiskGiB: 320
+      transferTiB: 16
+      monthlyEur: 145.00
+      description: "Dedicated vCPU high-capacity VM"
+
+  volume:
+    - name: vol-replicated-20
+      family: replicated
+      storageClass: longhorn
+      replicas: 3
+      sizeGiB: 20
+      iopsLimit: 3000
+      monthlyEur: 2.50
+      description: "3-way replicated block volume"
+    - name: vol-replicated-100
+      family: replicated
+      storageClass: longhorn
+      replicas: 3
+      sizeGiB: 100
+      iopsLimit: 6000
+      monthlyEur: 11.00
+      description: "3-way replicated block volume"
+    - name: vol-replicated-500
+      family: replicated
+      storageClass: longhorn
+      replicas: 3
+      sizeGiB: 500
+      iopsLimit: 10000
+      monthlyEur: 50.00
+      description: "3-way replicated large block volume"
+    - name: vol-nvme-100
+      family: nvme
+      storageClass: linstor-nvme
+      replicas: 2
+      sizeGiB: 100
+      iopsLimit: 25000
+      monthlyEur: 16.00
+      description: "High-IOPS kernel-replicated NVMe block volume (LINSTOR/DRBD)"
+
+  postgres:
+    - name: pg-hobby-1
+      family: hobby
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 2048
+      storageGiB: 20
+      instances: 1
+      ha: false
+      pitr: true
+      maxConnections: 100
+      monthlyEur: 16.00
+      description: "Single-instance managed PostgreSQL (CloudNativePG) with PITR WAL archiving"
+    - name: pg-standard-2
+      family: standard
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 8192
+      storageGiB: 64
+      instances: 2
+      ha: true
+      pitr: true
+      maxConnections: 200
+      monthlyEur: 69.00
+      description: "HA managed PostgreSQL (primary + synchronous standby) with PITR"
+    - name: pg-standard-4
+      family: standard
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 4
+      memoryMiB: 16384
+      storageGiB: 160
+      instances: 3
+      ha: true
+      pitr: true
+      maxConnections: 400
+      monthlyEur: 149.00
+      description: "3-node HA managed PostgreSQL with quorum replication and PITR"
+
+  kubernetes:
+    - name: k8s-starter
+      family: hosted-cp
+      controlPlaneMode: kamaji
+      cpuClass: shared
+      overcommitRatio: 2.0
+      workerNodes: 2
+      workerVcpu: 2
+      workerMemoryMiB: 4096
+      workerDiskGiB: 40
+      monthlyEur: 49.00
+      description: "Kamaji hosted control plane + 2 worker nodes"
+    - name: k8s-production
+      family: hosted-cp
+      controlPlaneMode: kamaji
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      workerNodes: 3
+      workerVcpu: 4
+      workerMemoryMiB: 16384
+      workerDiskGiB: 100
+      monthlyEur: 229.00
+      description: "HA Kamaji hosted control plane + 3 dedicated worker nodes"
+
+  bucket:
+    - name: bkt-standard-100
+      family: standard
+      quotaGiB: 100
+      transferTiB: 1
+      versioning: true
+      monthlyEur: 2.00
+      description: "S3-compatible object storage bucket (100 GiB quota)"
+    - name: bkt-standard-1000
+      family: standard
+      quotaGiB: 1000
+      transferTiB: 5
+      versioning: true
+      monthlyEur: 12.00
+      description: "S3-compatible object storage bucket (1 TiB quota)"
+
+  runner:
+    - name: swirl-2x8
+      family: ci-vm
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 2
+      memoryMiB: 8192
+      ephemeralDiskGiB: 40
+      monthlyEur: 15.00
+      description: "Disposable VM CI runner (GitLab / GitHub Actions compatible)"
+    - name: swirl-4x16
+      family: ci-vm
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 4
+      memoryMiB: 16384
+      ephemeralDiskGiB: 80
+      monthlyEur: 39.00
+      description: "Dedicated disposable VM CI runner for heavy builds"
