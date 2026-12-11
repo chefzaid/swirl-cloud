@@ -10,9 +10,13 @@
                                           fail if DIR's PVCs, sized by the profile (default
                                           SIZING_PROFILE, else standard), would shrink live ones
     sizing.py check-capacity --root DIR [--profile NAME] [--apps-enabled true|false]
+                             [--planned-servers N] [--allow-undersized-host]
                                           fail if, with more than one server, the profile's
                                           requests or Longhorn copies no longer fit after
-                                          the largest server fails (lib/capacity.py)
+                                          the largest server fails; with one, if they do not
+                                          fit it with room left, or before K3s runs if the
+                                          rendered ones do not fit this host (lib/capacity.py);
+                                          --allow-undersized-host only warns for one server
     sizing.py record --root DIR           put DIR's profile on the live root Application
 
 The chart applies profiles in templates/_sizing.tpl; apply_replacements() repeats its
@@ -213,22 +217,61 @@ def live_claims():
             for item in claims.get("items", [])}
 
 
-def capacity_check(root, profile, apps_enabled=True):
-    """(lines, problems) of the one-host-failure budget against the live cluster."""
+# A K3s server's unit: present once K3s is installed on this host.
+K3S_UNIT = Path("/etc/systemd/system/k3s.service")
+# Longhorn's default data path, else the directory it will be created in.
+LONGHORN_PATHS = (Path("/var/lib/longhorn"), Path("/var/lib"), Path("/"))
+
+
+def host_memory():
+    """MemTotal in bytes, as the kubelet reads the node's memory capacity."""
+    try:
+        return next(int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                    if line.startswith("MemTotal:"))
+    except (OSError, StopIteration, ValueError):
+        return 0
+
+
+def filesystem_size(paths=LONGHORN_PATHS):
+    """(path, bytes) of the filesystem Longhorn's default disk will be on."""
+    path = next(p for p in paths if p.exists())
+    stat = os.statvfs(path)
+    return path, stat.f_blocks * stat.f_frsize
+
+
+def capacity_check(root, profile, apps_enabled=True, planned_servers=1):
+    """(lines, problems, scope): the one-host-failure budget against the live cluster
+    ("failover"), or one server's own ("server"), or the fresh host's before K3s runs."""
     import capacity
+    workloads = capacity.rendered_workloads(root, load(profile, Path(root))["manifests"], quantity, apps_enabled)
+    templates, elsewhere = capacity.rendered_claim_details(root, apps_enabled)
+    claims = {name: size for name, size in rendered_claims(root, profile).items()
+              if (apps_enabled or not name.startswith("corp/")) and name not in elsewhere}
+    claims.update({name: size for name, size in templates.items() if name not in claims})
     nodes = kubectl_json("get", "nodes")
     if nodes is None:
-        return ["The cluster cannot be read yet; the failover budget is checked on reruns."], []
+        if K3S_UNIT.exists():
+            return ["The cluster cannot be read yet; the capacity is checked on reruns."], [], "server"
+        if planned_servers > 1:
+            return [f"{planned_servers} servers planned: the capacity is checked on a rerun once they have joined."], [], "server"
+        host = capacity.host_allocatable(os.cpu_count() or 0, host_memory(), quantity,
+                                         os.environ.get("KUBE_RESERVED_MEMORY", ""), os.environ.get("SYSTEM_RESERVED_MEMORY", ""))
+        path, size = filesystem_size()
+        lines, problems = capacity.check_fresh_host(workloads, claims, host, size, quantity)
+        return lines + [f"Longhorn's disk measured at {path}."], problems, "server"
     pods = kubectl_json("get", "pods", "-A") or {"items": []}
     replica_sets = {(item["metadata"]["namespace"], item["metadata"]["name"]): reference["name"]
                     for item in (kubectl_json("get", "replicasets", "-A") or {"items": []})["items"]
                     for reference in item["metadata"].get("ownerReferences") or [] if reference.get("kind") == "Deployment"}
     volumes = kubectl_json("-n", "longhorn-system", "get", "volumes.longhorn.io") or {"items": []}
     longhorn_nodes = kubectl_json("-n", "longhorn-system", "get", "nodes.longhorn.io") or {"items": []}
-    workloads = capacity.rendered_workloads(root, load(profile, Path(root))["manifests"], quantity, apps_enabled)
-    claims = {name: size for name, size in rendered_claims(root, profile).items() if apps_enabled or not name.startswith("corp/")}
-    return capacity.check(workloads, nodes["items"], pods["items"], replica_sets, volumes["items"],
-                          longhorn_nodes["items"], claims, quantity)
+    schedulable = sum(1 for node in nodes["items"] if capacity.schedulable(node))
+    if schedulable == 1 and planned_servers > 1:
+        return [f"{planned_servers} servers planned and one schedulable: the capacity is checked on a rerun "
+                "once they have joined."], [], "server"
+    lines, problems = capacity.check(workloads, nodes["items"], pods["items"], replica_sets, volumes["items"],
+                                     longhorn_nodes["items"], claims, quantity)
+    return lines, problems, "failover" if schedulable > 1 else "server"
 
 
 def print_kubelet_max_pods(explicit):
@@ -238,15 +281,25 @@ def print_kubelet_max_pods(explicit):
     print(kubelet_max_pods(profile) or "")
 
 
-def report_capacity(root, explicit, apps_enabled):
+def report_capacity(root, explicit, apps_enabled, planned_servers=1, allow_undersized=False):
     profile = explicit or os.environ.get("SIZING_PROFILE") or STANDARD
-    lines, problems = capacity_check(root, profile, apps_enabled)
+    lines, problems, scope = capacity_check(root, profile, apps_enabled, planned_servers)
     print("\n".join(lines))
+    if scope == "failover":
+        for problem in problems:
+            print(f"After one server fails: {problem}", file=sys.stderr)
+        if problems:
+            raise SizingError(f"Sizing profile {profile} does not fit after one server fails: choose a smaller "
+                              "profile or add capacity (docs/guides/capacity-planning.md#failover-budget).")
+        return
     for problem in problems:
-        print(f"After one server fails: {problem}", file=sys.stderr)
-    if problems:
-        raise SizingError(f"Sizing profile {profile} does not fit after one server fails: choose a smaller "
-                          "profile or add capacity (docs/guides/capacity-planning.md#failover-budget).")
+        print(f"{'[WARN] ' if allow_undersized else ''}On this server: {problem}", file=sys.stderr)
+    if problems and allow_undersized:
+        print(f"[WARN] Sizing profile {profile} does not fit this server; continuing (--allow-undersized-host).", file=sys.stderr)
+    elif problems:
+        raise SizingError(f"Sizing profile {profile} does not fit this server: choose a smaller profile, a larger "
+                          "server or fewer applications, or pass --allow-undersized-host to install anyway "
+                          "(docs/guides/capacity-planning.md#server-budget).")
 
 
 def report_volumes(root, explicit):
@@ -272,6 +325,8 @@ def main():
     check_capacity.add_argument("--root", required=True)
     check_capacity.add_argument("--profile", default="")
     check_capacity.add_argument("--apps-enabled", choices=("true", "false"), default="true")
+    check_capacity.add_argument("--planned-servers", type=int, default=1)
+    check_capacity.add_argument("--allow-undersized-host", action="store_true")
     commands.add_parser("record").add_argument("--root", required=True)
     args = parser.parse_args()
     try:
@@ -285,7 +340,8 @@ def main():
         elif args.command == "record":
             print(record(args.root) or "")
         elif args.command == "check-capacity":
-            report_capacity(args.root, args.profile, args.apps_enabled == "true")
+            report_capacity(args.root, args.profile, args.apps_enabled == "true", args.planned_servers,
+                            args.allow_undersized_host)
         else:
             report_volumes(args.root, args.profile)
     except SizingError as error:

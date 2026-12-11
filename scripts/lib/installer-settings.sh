@@ -226,7 +226,7 @@ configure_platform_mail() {
 }
 
 prepare_rendered_configuration() {
-    local sizing sizing_reason
+    local sizing sizing_reason capacity_args
     [[ -x "$RENDER_CONFIG_SCRIPT" ]] || error "Configuration renderer is not executable: $RENDER_CONFIG_SCRIPT"
     # Sizing (TODO §26): the operator's choice, else the installed profile, else a
     # suggestion from this host. The renderer and the Argo CD release read it.
@@ -257,10 +257,14 @@ prepare_rendered_configuration() {
         --descheduler-enabled "$INSTALL_DESCHEDULER" >/dev/null
     python3 "$SCRIPT_DIR/scripts/lib/sizing.py" check-volumes --root "$RENDERED_CONFIG_DIR" --profile "$SIZING_PROFILE" || \
         error "The sizing profile would shrink volumes; keep the larger profile."
-    # With more than one server, the profile must still fit after the largest fails.
-    python3 "$SCRIPT_DIR/scripts/lib/sizing.py" check-capacity --root "$RENDERED_CONFIG_DIR" --profile "$SIZING_PROFILE" \
-        --apps-enabled "$INSTALL_APPS" || \
-        error "The sizing profile does not fit after one server fails; choose a smaller profile or add capacity."
+    # With more than one server, the profile must still fit after the largest fails;
+    # with one, it must fit that server with room left (before K3s runs, the rendered
+    # platform against this host). --allow-undersized-host turns the latter into a warning.
+    capacity_args=(--root "$RENDERED_CONFIG_DIR" --profile "$SIZING_PROFILE" --apps-enabled "$INSTALL_APPS"
+        --planned-servers "${CLUSTER_NODE_COUNT:-1}")
+    [[ "${ALLOW_UNDERSIZED_HOST:-false}" != true ]] || capacity_args+=(--allow-undersized-host)
+    python3 "$SCRIPT_DIR/scripts/lib/sizing.py" check-capacity "${capacity_args[@]}" || \
+        error "The sizing profile does not fit this cluster's capacity; choose a smaller profile or add capacity."
     # Argo CD renders the platform from the root Application's values: record the
     # profile there before sized manifests are applied, or its self-sync reverts them.
     sizing="$(python3 "$SCRIPT_DIR/scripts/lib/sizing.py" record --root "$RENDERED_CONFIG_DIR")" || \

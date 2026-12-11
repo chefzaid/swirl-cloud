@@ -13,7 +13,14 @@ Requests are what the scheduler counts, so the budget is in requests, not limits
   its copies, plus rendered claims not created yet, against Longhorn's schedulable
   disk space.
 
-A single server has no host to fail over to, so it is not checked.
+A single server has no host to fail over to: the same requests must stay within
+SINGLE_SERVER_LIMIT of its allocatable (after DaemonSets), the rest left for rollouts
+and CI jobs, and its Longhorn copies within its schedulable disk space. Before K3s
+runs (a fresh host), only what is rendered can be counted: the platform's workloads
+against the host's cores and memory less the kubelet's reservations
+(scripts/configure-k3s-kubelet-memory.sh), and its claims against the filesystem
+Longhorn will use less Longhorn's default-disk reserve; the Helm releases the
+installer adds, K3s's own pods, DaemonSets and applications are not.
 """
 from pathlib import Path
 import re
@@ -22,6 +29,18 @@ import yaml
 
 CPU = re.compile(r"^([0-9.]+)(m)?$")
 WORKLOADS = ("Deployment", "StatefulSet")
+GIB = 2 ** 30
+MIB = 2 ** 20
+# One server: requests above this share of its allocatable are refused (the
+# ClusterCapacityRequestsHigh threshold), above the target noted (capacity guide).
+SINGLE_SERVER_LIMIT = 0.9
+SINGLE_SERVER_TARGET = 0.7
+# What scripts/configure-k3s-kubelet-memory.sh keeps from pods besides K3s's scaled
+# share: the system's default reservation and the hard eviction threshold.
+SYSTEM_RESERVED_DEFAULT = "1Gi"
+EVICTION_HARD = 500 * MIB
+# Longhorn's storage-reserved-percentage-for-default-disk, which the platform keeps.
+LONGHORN_DEFAULT_DISK_RESERVE = 0.30
 
 
 def cpu(value):
@@ -167,8 +186,9 @@ def schedulable_space(longhorn_nodes):
     return space
 
 
-def storage_budget(volumes, longhorn_nodes, claims, quantity):
-    """Longhorn copies needed against schedulable disk space after losing the largest storage host."""
+def storage_need(volumes, claims, quantity):
+    """(bytes, default copies): each Longhorn volume's size, or its claim's larger rendered
+    size, times its copies, plus the rendered claims no volume holds yet."""
     def size(value):
         return float(value) if str(value).isdigit() else quantity(value)
     copies_default = max([v["spec"].get("numberOfReplicas", 1) for v in volumes] or [1])
@@ -183,18 +203,125 @@ def storage_budget(volumes, longhorn_nodes, claims, quantity):
         bytes_ = max(size(volume["spec"]["size"]), quantity(claims[claim]) if claim in claims else 0)
         need += bytes_ * volume["spec"].get("numberOfReplicas", 1)
     need += sum(quantity(value) * copies_default for name, value in claims.items() if name not in seen)
+    return need, copies_default
+
+
+def storage_budget(volumes, longhorn_nodes, claims, quantity):
+    """Longhorn copies needed against schedulable disk space after losing the largest storage host."""
+    need, copies_default = storage_need(volumes, claims, quantity)
     space = schedulable_space(longhorn_nodes)
     lost = max(space, key=space.get) if space else None
     return {"need": need, "after_loss": sum(v for name, v in space.items() if name != lost), "lost": lost,
             "hosts": len(space), "copies": copies_default}
 
 
+def on_longhorn(spec):
+    """Whether Longhorn holds a claim: a longhorn* class, or none (the default)."""
+    return (spec.get("storageClassName") or "longhorn").startswith("longhorn")
+
+
+def rendered_claim_details(root, apps_enabled=True):
+    """({namespace/name: storage} of the StatefulSets' volume claim templates on Longhorn,
+    one per replica, {namespace/name} of claims Longhorn does not hold), from DIR."""
+    templates, elsewhere = {}, set()
+    for path in (Path(root) / "k8s").rglob("*.yaml"):
+        if path.relative_to(Path(root) / "k8s").as_posix().startswith("corp/") and not apps_enabled:
+            continue
+        try:
+            documents = list(yaml.safe_load_all(path.read_text()))
+        except yaml.YAMLError:
+            continue
+        for document in documents:
+            if not isinstance(document, dict):
+                continue
+            meta, spec = document.get("metadata") or {}, document.get("spec") or {}
+            namespace = meta.get("namespace", "infra")
+            if document.get("kind") == "PersistentVolumeClaim" and not on_longhorn(spec):
+                elsewhere.add(f"{meta.get('namespace', 'default')}/{meta.get('name')}")
+            if document.get("kind") != "StatefulSet" or not isinstance(spec.get("replicas", 1), int):
+                continue
+            for template in spec.get("volumeClaimTemplates") or []:
+                storage = ((template.get("spec") or {}).get("resources") or {}).get("requests", {}).get("storage")
+                if storage and on_longhorn(template.get("spec") or {}):
+                    for ordinal in range(spec.get("replicas", 1)):
+                        templates[f"{namespace}/{template['metadata']['name']}-{meta.get('name')}-{ordinal}"] = storage
+    return templates, elsewhere
+
+
+def kube_reserved_bytes(total):
+    """K3s's memory reservation, scaled as scripts/configure-k3s-kubelet-memory.sh's
+    kube_reserved_mib does: 25 % of the first 4 GiB, 20 % of the next 4, 10 % of the
+    next 8, 6 % up to 128 GiB and 2 % above, in whole MiB."""
+    left, reserved = int(total // MIB), 0
+    for size, rate in ((4096, 25), (4096, 20), (8192, 10), (114688, 6), (0, 2)):
+        size = left if size == 0 or size > left else size
+        reserved += size * rate // 100
+        left -= size
+    return reserved * MIB
+
+
+def host_allocatable(cpus, memory, quantity, kube_reserved="", system_reserved=""):
+    """{"cpu", "memory"} the kubelet will offer pods on a host of CPUS cores and MEMORY
+    bytes (MemTotal): K3s reserves no CPU; memory loses K3s's share (KUBE_RESERVED_MEMORY
+    or scaled), the system's (SYSTEM_RESERVED_MEMORY or 1Gi) and the hard eviction threshold."""
+    reserved = (quantity(kube_reserved) if kube_reserved else kube_reserved_bytes(memory)) + \
+        quantity(system_reserved or SYSTEM_RESERVED_DEFAULT) + EVICTION_HARD
+    return {"cpu": float(cpus), "memory": max(memory - reserved, 0.0)}
+
+
+def percent(share):
+    return f"{share * 100:.0f} %"
+
+
+def fit(need, offer, where):
+    """(lines, problems) of requests NEED against what one server offers."""
+    share = {key: need[key] / offer[key] if offer[key] else float("inf") for key in need}
+    lines = [f"{where}: requests need {need['cpu']:.1f} CPU and {need['memory'] / GIB:.1f} GiB of the "
+             f"{offer['cpu']:.1f} CPU and {offer['memory'] / GIB:.1f} GiB it offers pods "
+             f"({percent(share['cpu'])} and {percent(share['memory'])})."]
+    problems = []
+    for key, label, unit, suffix in (("cpu", "CPU", 1, " CPU"), ("memory", "Memory", GIB, " GiB")):
+        if share[key] > SINGLE_SERVER_LIMIT:
+            problems.append(f"{label} requests ({need[key] / unit:.1f}{suffix}) exceed {percent(SINGLE_SERVER_LIMIT)} of what "
+                            f"the server offers pods ({offer[key] / unit:.1f}{suffix}); the rest is kept for rollouts and CI jobs")
+        elif share[key] > SINGLE_SERVER_TARGET:
+            lines.append(f"Note: {label} requests are above the {percent(SINGLE_SERVER_TARGET)} target; little is left for "
+                         "rollouts, CI jobs and applications.")
+    return lines, problems
+
+
+def disk_fit(need, space, where, copies):
+    lines = [f"{where}: Longhorn copies need {need / GIB:.0f} GiB ({copies} {'copy' if copies == 1 else 'copies'} per volume)"
+             f" of {space / GIB:.0f} GiB of schedulable disk space."]
+    problems = [] if need <= space else [
+        f"Longhorn copies ({need / GIB:.0f} GiB) exceed the schedulable disk space ({space / GIB:.0f} GiB)"]
+    return lines, problems
+
+
+def check_fresh_host(workloads, claims, host, disk_size, quantity):
+    """(lines, problems) before K3s runs: the rendered workloads against HOST
+    (host_allocatable), and the rendered claims, one copy each as on a single server,
+    against DISK_SIZE less Longhorn's default-disk reserve."""
+    need = {key: sum(replicas * requests[key] for replicas, requests in workloads.values()) for key in ("cpu", "memory")}
+    lines, problems = fit(need, host, "This host, before K3s runs")
+    space = disk_size * (1 - LONGHORN_DEFAULT_DISK_RESERVE)
+    disk_lines, disk_problems = disk_fit(sum(quantity(value) for value in claims.values()), space,
+                                         "This host's filesystem for Longhorn", 1)
+    lines += disk_lines + ["Not counted until K3s runs: the releases the installer adds with Helm (Argo CD, Vault, "
+                           "Traefik, Longhorn, External Secrets, cert-manager, Trivy Operator), K3s's own pods, "
+                           "DaemonSets and applications; a rerun counts them."]
+    return lines, problems + disk_problems
+
+
 def check(workloads, nodes, pods, replica_sets, volumes, longhorn_nodes, claims, quantity):
-    """(report lines, problems). A single schedulable server is not checked."""
+    """(report lines, problems): the failover budget with more than one schedulable
+    server, the server's own budget with one."""
     budget = compute_budget(workloads, nodes, pods, replica_sets, quantity)
-    if len(budget["nodes"]) < 2:
-        return ["One schedulable server: a host failure stops the platform, so no failover budget applies."], []
-    gib = 2 ** 30
+    if not budget["nodes"]:
+        return ["No schedulable server: nothing to check."], []
+    if len(budget["nodes"]) == 1:
+        return check_single(budget, volumes, longhorn_nodes, claims, quantity)
+    gib = GIB
     lines = [f"Without {budget['lost']}: requests need {budget['need']['cpu']:.1f} CPU and {budget['need']['memory'] / gib:.1f} GiB;"
              f" the other servers offer {budget['after_loss']['cpu']:.1f} CPU and {budget['after_loss']['memory'] / gib:.1f} GiB."]
     problems = [f"{label} requests ({budget['need'][key] / unit:.1f}{suffix}) exceed what the servers other than "
@@ -211,4 +338,17 @@ def check(workloads, nodes, pods, replica_sets, volumes, longhorn_nodes, claims,
         if storage["hosts"] - 1 < storage["copies"]:
             lines.append(f"Note: volumes keep {storage['copies']} copies on {storage['hosts']} storage servers; after a loss they"
                          " run degraded until the server returns.")
+    return lines, problems
+
+
+def check_single(budget, volumes, longhorn_nodes, claims, quantity):
+    """One schedulable server: a host failure stops the platform whatever the profile,
+    so the requests must fit the server itself, with room left, and its copies its disk."""
+    (name, offer), = budget["nodes"].items()
+    lines, problems = fit(budget["need"], offer, f"On {name}")
+    if longhorn_nodes:
+        need, copies = storage_need(volumes, claims, quantity)
+        disk_lines, disk_problems = disk_fit(need, sum(schedulable_space(longhorn_nodes).values()), f"On {name}", copies)
+        lines, problems = lines + disk_lines, problems + disk_problems
+    lines.append("One schedulable server: a host failure stops the platform, so no failover budget applies.")
     return lines, problems

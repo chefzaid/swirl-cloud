@@ -39,7 +39,7 @@ on this platform's releases.
 | Architecture | x86_64 | GitLab Omnibus is amd64-only, so another architecture is refused the same way (`SUPPORTED_ARCHITECTURES`). |
 | Kubernetes | K3s at the version pinned in `config/platform.env` | Installed by the platform; existing clusters are not adopted. |
 | Topology | One server, or three or more control planes with the HA profile | HA profiles are not yet drill-tested on three hosts. |
-| First control plane size | At least `MINIMUM_CPUS`, `MINIMUM_MEMORY_GIB` and `MINIMUM_FREE_DISK_GIB` free under `/var/lib` in `config/platform.env` (4 cores, 12 GiB, 40 GiB) | The setup hub and the installer read the same values; below one, a first installation stops, the input file and Ansible included, unless `--allow-undersized-host` (the hub's **Install anyway**). Reruns on an installed server are not checked, so a platform whose volumes filled the disk can still be repaired. The hub warns below `RECOMMENDED_*`. Joining servers are not checked. |
+| First control plane size | At least `MINIMUM_CPUS`, `MINIMUM_MEMORY_GIB` and `MINIMUM_FREE_DISK_GIB` free under `/var/lib` in `config/platform.env` (4 cores, 12 GiB, 40 GiB) | The setup hub and the installer read the same values; below one, a first installation stops, the input file and Ansible included, unless `--allow-undersized-host` (the hub's **Install anyway**). Reruns on an installed server are not checked, so a platform whose volumes filled the disk can still be repaired. The hub warns below `RECOMMENDED_*`. Joining servers are not checked. After rendering, the installer also checks that the chosen sizing profile fits the server, on every run ([server budget](guides/capacity-planning.md#server-budget)). |
 
 Sizes for one server running every platform service plus a few applications,
 measured in October 2026 (platform services request about 5.4 cores and 16 GiB;
@@ -52,7 +52,11 @@ peak CPU use was 3 cores):
 | Reference installation when measured (upgraded to a larger server since) | 8 cores (requests at about 90 %) | 31 GiB | 145 GiB (67 % used) |
 
 At the minimum, CPU requests leave little room for applications or rollouts; follow
-[capacity planning](guides/capacity-planning.md) before adding workloads. Keep
+[capacity planning](guides/capacity-planning.md) before adding workloads. The
+`standard` profile now renders 22.3 GiB of memory requests and 166 GiB of Longhorn
+claims, more than a 24 GiB host offers pods (about 19.4 GiB), so the installer's
+[server budget](guides/capacity-planning.md#server-budget) stops there unless
+`--allow-undersized-host`. Keep
 30 GiB of free disk for backups and upgrades on top of data.
 
 Prepare your public domain, an accessible GitOps repository and the

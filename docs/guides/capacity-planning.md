@@ -99,12 +99,55 @@ right after the volume check). It counts what the scheduler counts, requests:
 The installer stops when CPU, memory or Longhorn space would not fit: choose a
 smaller profile, or add or enlarge servers first. When volumes keep more copies
 than the servers left after a loss, it notes that they would run degraded until
-the server returns. A single server is not checked: losing it stops the platform
-whatever the profile. Run the check on its own against a rendered configuration:
+the server returns. A single server has no failover budget, since losing it stops
+the platform whatever the profile; it gets the [server budget](#server-budget)
+instead. Run the check on its own against a rendered configuration:
 
 ```bash
 python3 scripts/lib/sizing.py check-capacity --root <rendered directory> --profile large
 ```
+
+### Server budget
+
+With one schedulable server, the same check counts the same requests against
+that server's allocatable CPU and memory, less its DaemonSet pods:
+
+- above 90 % of either (the `ClusterCapacityRequestsHigh` threshold), the
+  installer stops; the rest is kept for rollouts, which briefly run old and new
+  pods, and for CI jobs, which are not counted;
+- above the 70 % target, it notes that little is left;
+- Longhorn's copies (as in the failover budget) must fit the server's schedulable
+  disk space, its disks' size less their reserve.
+
+On a fresh host, before K3s runs, only what is rendered can be counted: the
+platform's Deployments and StatefulSets with the profile's requests, against the
+host's cores and its memory less what
+[`configure-k3s-kubelet-memory.sh`](../operations.md#node-memory-and-eviction)
+will reserve (K3s's scaled share or `KUBE_RESERVED_MEMORY`, `SYSTEM_RESERVED_MEMORY`
+or 1 GiB, and the 500 MiB hard eviction threshold); and the rendered claims and
+StatefulSet volume templates on Longhorn, one copy each, against the size of the
+filesystem under `/var/lib/longhorn` (else `/var/lib`) less Longhorn's 30 %
+default-disk reserve. Not counted until K3s runs: the releases the installer adds
+with Helm (Argo CD, Vault, Traefik, Longhorn, External Secrets, cert-manager,
+Trivy Operator), K3s's own pods, DaemonSets and applications; on the reference
+installation they request about 2.8 CPU and 4.3 GiB besides its applications, so
+the fresh-host figure is a lower bound and the next rerun checks the whole. A
+first installation that plans more servers is checked on a rerun once they have
+joined.
+
+`--allow-undersized-host` (the setup hub's **Install anyway**) turns a server
+budget that does not fit into a warning; it never relaxes the failover budget.
+
+Rendered on 2026-12-11, with the company applications:
+
+| Profile | Rendered requests | Longhorn claims | Fresh-host check passes from | With the releases not rendered |
+| --- | --- | --- | --- | --- |
+| `standard` | 3.6 CPU, 22.3 GiB (19.7 GiB without company applications) | 166 GiB | 32 GiB of memory, a 240 GiB filesystem | about 36 GiB of memory |
+| `large` | 5.3 CPU, 37.6 GiB | 455 GiB | 48 GiB of memory, a 650 GiB filesystem | about 54 GiB of memory |
+
+A 24 GiB host offers pods about 19.4 GiB, so `standard` does not fit it; on a
+32 GiB host the fresh-host check passes, but by this estimate the first rerun,
+which counts the releases, would stop.
 
 ### Pods per node
 

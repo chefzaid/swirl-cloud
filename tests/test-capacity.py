@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Guards for the multi-server budget (sizing.py check-capacity, TODO §26): with
+"""Guards for the capacity budget (sizing.py check-capacity, TODO §26): with
 more than one server, a sizing profile is refused when its requests or its Longhorn
-copies no longer fit once the largest server fails; DaemonSets, bare CI pods and
-Jobs are counted as the scheduler sees them, and a single server is not checked."""
+copies no longer fit once the largest server fails; with one, when they do not fit
+the server with room left; before K3s runs, when the rendered platform does not fit
+the host less the kubelet's reservations. DaemonSets, bare CI pods and Jobs are
+counted as the scheduler sees them."""
 import io
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -151,11 +154,35 @@ class Budget(unittest.TestCase):
         budget = capacity.compute_budget(workloads, [node("n1"), node("n2")], pods, {("infra", "keycloak-abc"): "keycloak"}, q)
         self.assertEqual({"cpu": 1.0, "memory": 4 * GIB}, budget["need"])
 
-    def test_a_single_server_is_not_checked(self):
-        lines, problems = capacity.check({("infra", "Deployment", "x"): (1, {"cpu": 99.0, "memory": 999 * GIB})},
-                                         [node("n1"), node("n2", taints=[{"effect": "NoExecute"}])], [], {}, [], [], {}, q)
+    def test_a_single_server_that_fits_passes_and_notes_the_target(self):
+        workloads = {("infra", "Deployment", "x"): (1, {"cpu": 6.0, "memory": 24 * GIB})}
+        nodes = [node("n1", cpu="8", memory="32Gi"), node("n2", taints=[{"effect": "NoExecute"}])]
+        pods = [pod("agent-1", owner=("DaemonSet", "agent"), cpu="0", memory="2Gi")]
+        lines, problems = capacity.check(workloads, nodes, pods, {}, [], [], {}, q)
         self.assertEqual([], problems)
-        self.assertIn("One schedulable server", lines[0])
+        self.assertEqual("On n1: requests need 6.0 CPU and 24.0 GiB of the 8.0 CPU and 30.0 GiB it offers pods (75 % and 80 %).",
+                         lines[0])
+        self.assertIn("Note: CPU requests are above the 70 % target", lines[1])
+        self.assertIn("Note: Memory requests are above the 70 % target", lines[2])
+        self.assertIn("One schedulable server", lines[-1])
+
+    def test_a_single_server_that_does_not_fit_is_refused(self):
+        workloads = {("infra", "Deployment", "x"): (1, {"cpu": 2.0, "memory": 28 * GIB})}
+        pods = [pod("app-1", owner=("StatefulSet", "app"), cpu="6", memory="1Gi")]
+        _, problems = capacity.check(workloads, [node("n1", cpu="8", memory="32Gi")], pods, {}, [], [], {}, q)
+        self.assertEqual(["CPU requests (8.0 CPU) exceed 90 % of what the server offers pods (8.0 CPU); the rest is kept for "
+                          "rollouts and CI jobs",
+                          "Memory requests (29.0 GiB) exceed 90 % of what the server offers pods (32.0 GiB); the rest is kept "
+                          "for rollouts and CI jobs"], problems)
+
+    def test_a_single_server_checks_its_longhorn_space(self):
+        volumes = [volume("pvc-1", 100 * GIB, 1, "infra/data")]
+        hosts = [longhorn_node("n1", 200 * GIB, reserved=60 * GIB)]
+        lines, problems = capacity.check({}, [node("n1")], [], {}, volumes, hosts, {"infra/new": "30Gi"}, q)
+        self.assertEqual([], problems)
+        self.assertEqual("On n1: Longhorn copies need 130 GiB (1 copy per volume) of 140 GiB of schedulable disk space.", lines[1])
+        _, problems = capacity.check({}, [node("n1")], [], {}, volumes, hosts, {"infra/new": "50Gi"}, q)
+        self.assertEqual(["Longhorn copies (150 GiB) exceed the schedulable disk space (140 GiB)"], problems)
 
     def test_a_profile_that_fits_after_a_loss_passes(self):
         workloads = {("infra", "Deployment", "x"): (1, {"cpu": 10.0, "memory": 40 * GIB})}
@@ -205,13 +232,57 @@ class Storage(unittest.TestCase):
         self.assertEqual(0, capacity.storage_budget([gone], [longhorn_node("n1", GIB)], {}, q)["need"])
 
 
+class FreshHost(unittest.TestCase):
+    def test_the_kubelet_reservation_matches_the_node_script(self):
+        script = ROOT / "scripts/configure-k3s-kubelet-memory.sh"
+        for mib in (4096, 8192, 16384, 24576, 32045, 131072, 262144):
+            shell = subprocess.run(["bash", "-c", 'source "$1" && kube_reserved_mib "$2"', "_", str(script), str(mib)],
+                                   capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(int(shell) * 2 ** 20, capacity.kube_reserved_bytes(mib * 2 ** 20), mib)
+
+    def test_allocatable_is_the_host_less_the_kubelet_reservations(self):
+        # The reference node: MemTotal 131623920 KiB, allocatable 120446960 KiB.
+        self.assertEqual({"cpu": 16.0, "memory": 120446960 * 1024}, capacity.host_allocatable(16, 131623920 * 1024, q))
+        self.assertEqual(24 * GIB - 4 * GIB - 2 * GIB - 500 * 2 ** 20,
+                         capacity.host_allocatable(8, 24 * GIB, q, "4Gi", "2Gi")["memory"])
+
+    def test_rendered_requests_and_claims_against_the_host(self):
+        workloads = {("infra", "Deployment", "x"): (2, {"cpu": 1.0, "memory": 6 * GIB})}
+        host = capacity.host_allocatable(8, 24 * GIB, q)
+        lines, problems = capacity.check_fresh_host(workloads, {"infra/a": "60Gi"}, host, 100 * GIB, q)
+        self.assertEqual([], problems)
+        self.assertEqual("This host, before K3s runs: requests need 2.0 CPU and 12.0 GiB of the 8.0 CPU and 19.4 GiB it offers "
+                         "pods (25 % and 62 %).", lines[0])
+        self.assertIn("need 60 GiB (1 copy per volume) of 70 GiB", lines[1])
+        self.assertIn("Not counted until K3s runs: the releases the installer adds with Helm", lines[-1])
+        _, problems = capacity.check_fresh_host({("infra", "Deployment", "x"): (3, {"cpu": 1.0, "memory": 6 * GIB})},
+                                                {"infra/a": "80Gi"}, host, 100 * GIB, q)
+        self.assertEqual(["Memory requests (18.0 GiB) exceed 90 % of what the server offers pods (19.4 GiB); the rest is kept "
+                          "for rollouts and CI jobs",
+                          "Longhorn copies (80 GiB) exceed the schedulable disk space (70 GiB)"], problems)
+
+    def test_the_recommended_server_holds_the_rendered_standard_profile(self):
+        workloads = capacity.rendered_workloads(ROOT, sizing.load("standard")["manifests"], q)
+        claims = sizing.rendered_claims(ROOT, "standard")
+        templates, elsewhere = capacity.rendered_claim_details(ROOT)
+        self.assertIn("infra/vault-audit", elsewhere)
+        self.assertEqual("4Gi", templates["infra/signatures-clamav-1"])
+        claims = {**{n: v for n, v in claims.items() if n not in elsewhere}, **templates}
+        host = capacity.host_allocatable(16, 64 * GIB, q)
+        self.assertEqual([], capacity.check_fresh_host(workloads, claims, host, 500 * 10 ** 9, q)[1])
+
+
 class Command(unittest.TestCase):
-    def run_check(self, answers, argv=()):
+    def run_check(self, answers, argv=(), k3s=True, cpus=16, memory=128 * GIB, disk=1000 * GIB):
         kinds = ("nodes", "pods", "replicasets", "volumes.longhorn.io", "nodes.longhorn.io")
 
         def kubectl_json(*args):
             return answers.get(next((a for a in args if a in kinds), None))
+        unit = ROOT / ("README.md" if k3s else "no-such-unit")
         with mock.patch.object(sizing, "kubectl_json", kubectl_json), mock.patch.dict(sizing.os.environ, {}, clear=True), \
+                mock.patch.object(sizing, "K3S_UNIT", unit), mock.patch.object(sizing.os, "cpu_count", return_value=cpus), \
+                mock.patch.object(sizing, "host_memory", return_value=memory), \
+                mock.patch.object(sizing, "filesystem_size", return_value=(Path("/var/lib"), disk)), \
                 mock.patch.object(sys, "argv", ["sizing.py", "check-capacity", "--root", str(ROOT), *argv]), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             code = sizing.main()
@@ -221,6 +292,31 @@ class Command(unittest.TestCase):
         code, out, _ = self.run_check({})
         self.assertEqual(0, code)
         self.assertIn("checked on reruns", out)
+
+    def test_a_fresh_host_is_checked_against_the_rendered_platform(self):
+        code, out, _ = self.run_check({}, ["--profile", "large"], k3s=False)
+        self.assertEqual(0, code)
+        self.assertIn("This host, before K3s runs: requests need", out)
+        self.assertIn("Longhorn's disk measured at /var/lib.", out)
+        code, _, err = self.run_check({}, ["--profile", "large"], k3s=False, cpus=8, memory=24 * GIB, disk=200 * GIB)
+        self.assertEqual(1, code)
+        self.assertIn("On this server: Memory requests", err)
+        self.assertIn("On this server: Longhorn copies", err)
+        self.assertIn("Sizing profile large does not fit this server", err)
+        code, _, err = self.run_check({}, ["--profile", "large", "--allow-undersized-host"], k3s=False, cpus=8, memory=24 * GIB)
+        self.assertEqual(0, code)
+        self.assertIn("[WARN] Sizing profile large does not fit this server; continuing", err)
+        code, out, _ = self.run_check({}, ["--profile", "large", "--planned-servers", "3"], k3s=False, cpus=8, memory=24 * GIB)
+        self.assertEqual(0, code)
+        self.assertIn("3 servers planned", out)
+
+    def test_a_single_live_server_is_refused_when_full(self):
+        answers = {"nodes": {"items": [node("n1", cpu="8", memory="24Gi")]}}
+        code, _, err = self.run_check(answers, ["--profile", "large"])
+        self.assertEqual(1, code)
+        self.assertIn("On this server: Memory requests", err)
+        answers = {"nodes": {"items": [node("n1", cpu="16", memory="128Gi")]}}
+        self.assertEqual(0, self.run_check(answers, ["--profile", "large"])[0])
 
     def test_the_command_refuses_a_profile_that_does_not_fit(self):
         answers = {"nodes": {"items": [node(f"n{i}", cpu="8", memory="16Gi") for i in range(3)]}}
