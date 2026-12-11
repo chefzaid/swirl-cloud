@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Auditor Proof-on-Demand runner with verifiable signed evidence output (TODO §61).
+
+Runs 5 sandboxed, self-cleaning compliance proofs safe to invoke at any moment:
+  1. backup-restore-sandbox      Hot DB backup -> isolated restore -> tamper refusal
+  2. cross-tenant-isolation      8-check ephemeral dual-canary tenant isolation suite
+  3. policy-denied-workload      Refusal of non-compliant app contract & agent prod mutation
+  4. expired-grant-refused       API key expiry & immediate revocation enforcement
+  5. billing-promise-sla-credit  Price-promise violation refusal & automatic SLA credit
+
+Writes a dated proof report + SHA-256 manifest (and optional ssh-keygen -Y Ed25519
+signature) ready to include in the Compliance Evidence pack (§36).
+"""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_billing  # noqa: E402
+import cloud_control_plane as cp  # noqa: E402
+import cloud_evidence as ev  # noqa: E402
+import cozystack_driver  # noqa: E402
+
+SIGN_NAMESPACE = "swirl-cloud-proof-on-demand"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def proof_backup_restore_sandbox():
+    with tempfile.TemporaryDirectory(prefix="proof-bkp-") as tmp:
+        db = Path(tmp) / "live.sqlite3"
+        bkp = Path(tmp) / "backup.sqlite3"
+        restored = Path(tmp) / "restored.sqlite3"
+        plane = cp.CloudControlPlane(db, driver=cozystack_driver.InMemoryCozystackDriver())
+        try:
+            plane.create_resource(
+                org_id="proof-org", project_id="sandbox", kind="postgres",
+                name="ledger-db", size="pg-standard-2", role="admin",
+            )
+            plane.reconcile_all()
+            bmeta = ev.backup_control_plane_db(plane, bkp)
+            rmeta = ev.restore_and_verify_backup(bkp, restored)
+            tamper_caught = False
+            raw = bytearray(bkp.read_bytes())
+            raw[-1] ^= 0xFF
+            bkp.write_bytes(bytes(raw))
+            try:
+                ev.restore_and_verify_backup(bkp, Path(tmp) / "bad.sqlite3")
+            except ev.EvidenceTamperError:
+                tamper_caught = True
+            passed = bmeta["integrity_ok"] and rmeta["integrity_ok"] and rmeta["counts"] == bmeta["counts"] and tamper_caught
+            return {
+                "id": "backup-restore-sandbox",
+                "control": "backup",
+                "passed": passed,
+                "detail": f"restored_resources={rmeta['counts']['resources']}, tamper_caught={tamper_caught}",
+            }
+        finally:
+            plane.close()
+
+
+def proof_cross_tenant_isolation():
+    iso = _load("verify_iso_pod", ROOT / "scripts/verify-cloud-isolation.py")
+    report = iso.run_isolation_checks()
+    return {
+        "id": "cross-tenant-isolation",
+        "control": "network-segmentation",
+        "passed": report["passed"],
+        "detail": f"{report['total'] - report['failed']}/{report['total']} canary isolation checks passed",
+    }
+
+
+def proof_policy_denied_workload():
+    comp = _load("compile_app_pod", ROOT / "scripts/compile-app-contract.py")
+    privileged_refused = False
+    try:
+        comp.validate_contract({
+            "schemaVersion": 1, "name": "root-pod", "image": "registry.internal/app:1.0.0",
+            "port": 80, "healthPath": "/healthz",
+        })
+    except comp.AppContractError:
+        privileged_refused = True
+
+    secret_env_refused = False
+    try:
+        comp.validate_contract({
+            "schemaVersion": 1, "name": "leaky-pod", "image": "registry.internal/app:1.0.0",
+            "port": 8080, "healthPath": "/healthz", "env": {"DB_PASSWORD": "plain"},
+        })
+    except comp.AppContractError:
+        secret_env_refused = True
+
+    agent_ok, agent_reason = cp.authorize(
+        "agent", "resource.create", tags={"env": "prod"}, allowed_actions={"resource.create"}
+    )
+    passed = privileged_refused and secret_env_refused and (not agent_ok)
+    return {
+        "id": "policy-denied-workload",
+        "control": "workload-isolation",
+        "passed": passed,
+        "detail": f"priv_port_refused={privileged_refused}, secret_env_refused={secret_env_refused}, agent_prod_refused={not agent_ok} ({agent_reason})",
+    }
+
+
+def proof_expired_grant_refused():
+    with tempfile.TemporaryDirectory(prefix="proof-grant-") as tmp:
+        plane = cp.CloudControlPlane(Path(tmp) / "grant.sqlite3")
+        try:
+            t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+            short_key = plane.create_api_key(
+                org_id="proof-org", project_id="sandbox", name="temp-grant",
+                role="viewer", expires_days=1, now=t0,
+            )
+            valid_now = plane.authenticate_api_key(short_key["token"], now=t0 + timedelta(hours=12)) is not None
+            expired_refused = plane.authenticate_api_key(short_key["token"], now=t0 + timedelta(days=2)) is None
+
+            long_key = plane.create_api_key(
+                org_id="proof-org", project_id="sandbox", name="revoked-grant",
+                role="viewer", expires_days=30, now=t0,
+            )
+            plane.revoke_api_key(long_key["key"]["id"], org_id="proof-org", project_id="sandbox", now=t0)
+            revoked_refused = plane.authenticate_api_key(long_key["token"], now=t0 + timedelta(minutes=1)) is None
+
+            passed = valid_now and expired_refused and revoked_refused
+            return {
+                "id": "expired-grant-refused",
+                "control": "access-review",
+                "passed": passed,
+                "detail": f"valid_in_window={valid_now}, expired_refused={expired_refused}, revoked_refused={revoked_refused}",
+            }
+        finally:
+            plane.close()
+
+
+def proof_billing_promise_sla_credit():
+    with tempfile.TemporaryDirectory(prefix="proof-bill-") as tmp:
+        plane = cp.CloudControlPlane(Path(tmp) / "bill.sqlite3")
+        try:
+            t0 = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+            plane.create_resource(
+                org_id="proof-org", project_id="prod", kind="postgres",
+                name="db-1", size="pg-standard-2", role="admin", now=t0,
+            )
+            promise_enforced = False
+            try:
+                cloud_billing.generate_monthly_invoice(
+                    plane, "proof-org", 2026, 11, override_rates={"pg-standard-2": 999.0}
+                )
+            except cloud_billing.PricePromiseViolationError:
+                promise_enforced = True
+
+            inv = cloud_billing.generate_monthly_invoice(
+                plane, "proof-org", 2026, 11, measured_availability_pct=97.0, sla_target_pct=99.5
+            )
+            credit_applied = len(inv["credits"]) == 1 and inv["credits"][0]["amount_eur"] < 0
+            passed = promise_enforced and credit_applied
+            return {
+                "id": "billing-promise-sla-credit",
+                "control": "service-availability",
+                "passed": passed,
+                "detail": f"price_promise_enforced={promise_enforced}, sla_credit_applied={credit_applied}",
+            }
+        finally:
+            plane.close()
+
+
+PROOFS = {
+    "backup-restore-sandbox": proof_backup_restore_sandbox,
+    "cross-tenant-isolation": proof_cross_tenant_isolation,
+    "policy-denied-workload": proof_policy_denied_workload,
+    "expired-grant-refused": proof_expired_grant_refused,
+    "billing-promise-sla-credit": proof_billing_promise_sla_credit,
+}
+
+
+def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=None):
+    chosen = list(selected) if selected else list(PROOFS.keys())
+    for name in chosen:
+        if name not in PROOFS:
+            raise ValueError(f"Unknown proof {name!r}; available: {sorted(PROOFS)}")
+
+    results = [PROOFS[name]() for name in chosen]
+    all_passed = all(r["passed"] for r in results)
+    bundle = {
+        "schemaVersion": 1,
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "auditor": auditor,
+        "passed": all_passed,
+        "total": len(results),
+        "failed": sum(1 for r in results if not r["passed"]),
+        "proofs": results,
+    }
+
+    if output_dir:
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        report_path = out / "proof-report.json"
+        payload = json.dumps(bundle, indent=2, sort_keys=True) + "\n"
+        report_path.write_text(payload, encoding="utf-8")
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        manifest = {
+            "schemaVersion": 1,
+            "file": "proof-report.json",
+            "sha256": digest,
+            "signed": False,
+        }
+        if sign_key:
+            subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", SIGN_NAMESPACE, str(report_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            manifest["signed"] = True
+            manifest["signature_file"] = "proof-report.json.sig"
+            manifest["signature_namespace"] = SIGN_NAMESPACE
+        (out / "PROOF_MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        bundle["manifest"] = manifest
+    return bundle
+
+
+def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
+    root = Path(bundle_dir)
+    manifest = json.loads((root / "PROOF_MANIFEST.json").read_text(encoding="utf-8"))
+    report_path = root / manifest["file"]
+    actual_sha = hashlib.sha256(report_path.read_bytes()).hexdigest()
+    if actual_sha != manifest["sha256"]:
+        return {"valid": False, "error": "proof-report.json sha256 mismatch"}
+
+    if manifest.get("signed") and allowed_signers:
+        sig_path = root / manifest["signature_file"]
+        identity = Path(allowed_signers).read_text(encoding="utf-8").strip().split()[0]
+        proc = subprocess.run(
+            [
+                "ssh-keygen", "-Y", "verify",
+                "-f", str(allowed_signers),
+                "-I", identity,
+                "-n", manifest["signature_namespace"],
+                "-s", str(sig_path),
+            ],
+            input=report_path.read_bytes(),
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return {"valid": False, "error": f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"}
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    return {"valid": bool(report["passed"]), "total": report["total"], "signed": bool(manifest.get("signed"))}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--proof", action="append", choices=sorted(PROOFS.keys()), help="Specific proof(s) to run (default: all 5)")
+    parser.add_argument("--output", help="Optional directory to write proof-report.json + PROOF_MANIFEST.json")
+    parser.add_argument("--auditor", default="auditor")
+    parser.add_argument("--sign-key", help="Optional SSH private key for ssh-keygen -Y Ed25519 signature")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    bundle = run_proofs(args.proof, output_dir=args.output, auditor=args.auditor, sign_key=args.sign_key)
+    if args.json:
+        print(json.dumps(bundle, indent=2, sort_keys=True))
+    else:
+        for p in bundle["proofs"]:
+            print(f"[{'PASS' if p['passed'] else 'FAIL'}] {p['id']} ({p['control']}): {p['detail']}")
+        print(f"Summary: {bundle['total'] - bundle['failed']}/{bundle['total']} passed")
+    return 0 if bundle["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
