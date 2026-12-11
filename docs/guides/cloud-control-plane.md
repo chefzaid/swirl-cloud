@@ -187,6 +187,19 @@ paired with a Cozystack-first Kubernetes manifest driver
     scale-to-zero, Joiner/Mover/Leaver automation, <=8h OpenSSH CA certificates,
     WORM Object-Lock backup verification, and PSS-restricted `code-server` dev
     workspaces.
+- **Developer self-service & delivery primitives:**
+  - `scripts/lib/app_deployment_order.py` (`data` -> `jobs` -> `backends` ->
+    `frontends` DAG & Argo CD sync waves), `scripts/lib/app_jobs_compiler.py`
+    (PSS-restricted `CronJob` + `PreSync`/`PostSync`/`PostDelete` lifecycle hooks),
+    `scripts/lib/app_edge_rules.py` (declarative Traefik IP allowlist, rate-limit,
+    CORS, preview staff-gate, and gRPC middlewares),
+    `scripts/lib/deployment_webhooks.py` (HMAC-SHA256 webhooks & Grafana
+    annotations), `scripts/lib/env_clone.py` (expiring clones with mandatory
+    GDPR SQL anonymization for `prod` sources), `scripts/lib/team_config_store.py`
+    (hierarchical settings with write-only secret masking),
+    `scripts/lib/app_exec_broker.py` (`logs`/`shell`/`port-forward` with `prod`
+    JIT grants), and `scripts/lib/custom_environments.py` (kind-driven custom
+    deployment topologies).
 
 ## Quick start (5-minute local sandbox)
 
