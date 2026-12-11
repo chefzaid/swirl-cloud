@@ -1,0 +1,192 @@
+{{- $cp := .Values.cloudControlPlane | default dict -}}
+{{- if hasKey $cp "enabled" -}}
+  {{- if not (kindIs "bool" $cp.enabled) }}{{ fail "cloudControlPlane.enabled must be a boolean" }}{{ end -}}
+{{- end -}}
+{{- if $cp.enabled }}
+{{- $storageSize := $cp.storageSize | default "5Gi" | toString -}}
+{{- $rateLimit := $cp.rateLimit | default 120 -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cloud-control-plane-data
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: {{ $storageSize | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cloud-control-plane
+  template:
+    metadata:
+      labels:
+        app: cloud-control-plane
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /v1/metrics
+        prometheus.io/port: "8090"
+    spec:
+      serviceAccountName: cloud-control-plane
+      automountServiceAccountToken: false
+      priorityClassName: platform-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloud-api
+          image: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+          command:
+            - python3
+            - /app/scripts/cloud-api.py
+            - --db
+            - /var/lib/swirl-cloud-cp/cloud.db
+            - --catalog
+            - /app/config/cloud-sizes.json
+            - --bind
+            - 0.0.0.0
+            - --port
+            - "8090"
+            - --rate-limit
+            - {{ $rateLimit | toString | quote }}
+          ports:
+            - name: http
+              containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /v1/health
+              port: 8090
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: 8090
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/swirl-cloud-cp
+            - name: code
+              mountPath: /app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cloud-control-plane-data
+        - name: code
+          configMap:
+            name: cloud-control-plane-bundle
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+spec:
+  type: ClusterIP
+  selector:
+    app: cloud-control-plane
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloud-control-plane-ingress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app: cloud-control-plane
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloud-control-plane-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app: cloud-control-plane
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

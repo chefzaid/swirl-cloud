@@ -19,7 +19,10 @@ import json
 import re
 import subprocess
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
 
@@ -32,6 +35,12 @@ def tenant_namespace(org_id, project_id):
 
 def _k8s_name(resource_id):
     return SAFE_DNS.sub("-", resource_id.lower()).strip("-")[:63].rstrip("-")
+
+
+def _dump_doc(doc):
+    if yaml is not None:
+        return yaml.safe_dump(doc, sort_keys=True)
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
 def _labels(resource):
@@ -117,7 +126,7 @@ def render_manifests(resource, size_entry):
             cloud_init["ssh_authorized_keys"] = [ssh_key]
         volumes.append({
             "name": "cloudinitdisk",
-            "cloudInitNoCloud": {"userData": "#cloud-config\n" + yaml.safe_dump(cloud_init, sort_keys=True)},
+            "cloudInitNoCloud": {"userData": "#cloud-config\n" + _dump_doc(cloud_init)},
         })
         disks.append({"name": "cloudinitdisk", "disk": {"bus": "virtio"}})
 
@@ -378,7 +387,7 @@ class KubectlCozystackDriver:
 
     def apply(self, resource, size_entry):
         manifests = render_manifests(resource, size_entry)
-        payload = "\n---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in manifests)
+        payload = "\n---\n".join(_dump_doc(doc) for doc in manifests)
         result = subprocess.run([self.kubectl, "apply", "-f", "-"], input=payload,
                                 capture_output=True, text=True, check=False)
         if result.returncode != 0:

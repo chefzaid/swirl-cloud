@@ -6,10 +6,14 @@ ledger, CLI and tests share one validated source of truth.
 """
 
 from datetime import date
+import json
 from pathlib import Path
 import re
 
-import yaml
+try:
+    import yaml
+except ImportError:  # stdlib-only container runtime reads JSON catalogue
+    yaml = None
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG_PATH = ROOT / "config/cloud-sizes.yaml"
@@ -143,8 +147,12 @@ def validate_catalogue(data):
 
 
 def load_catalogue(path=DEFAULT_CATALOG_PATH):
-    """Load and validate the size catalogue from disk."""
-    data = yaml.safe_load(Path(path).read_text())
+    """Load and validate the size catalogue (YAML or JSON) from disk."""
+    raw = Path(path).read_text(encoding="utf-8")
+    if Path(path).suffix == ".json" or yaml is None:
+        data = json.loads(raw)
+    else:
+        data = yaml.safe_load(raw)
     return validate_catalogue(data)
 
 

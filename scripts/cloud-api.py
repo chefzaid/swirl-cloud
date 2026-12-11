@@ -303,6 +303,7 @@ def make_handler(plane, tokens, *, rate_limiter=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, help="SQLite database path for durable state")
+    parser.add_argument("--catalog", default=str(cloud_sizes.DEFAULT_CATALOG_PATH), help="Path to cloud-sizes.yaml or .json")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
@@ -312,7 +313,7 @@ def main():
 
     tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-    plane = cp.CloudControlPlane(args.db, driver=driver)
+    plane = cp.CloudControlPlane(args.db, driver=driver, catalog_path=args.catalog)
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     server = ThreadingHTTPServer((args.bind, args.port), make_handler(plane, tokens, rate_limiter=limiter))
     try:
