@@ -9,10 +9,9 @@ and `Chain` manifests without hand-written middleware or unsafe forwardAuth URLs
 
 from __future__ import annotations
 
-import ipaddress
 import re
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,50}[a-z0-9])?$")
+import cloud_validation as cv
 
 
 class EdgeRulesError(ValueError):
@@ -20,9 +19,7 @@ class EdgeRulesError(ValueError):
 
 
 def _slug(val: str, label: str) -> str:
-    if not isinstance(val, str) or not SLUG_RE.match(val):
-        raise EdgeRulesError(f"Invalid {label}: {val!r}")
-    return val
+    return cv.validate_slug(val, label, max_length=52, error_cls=EdgeRulesError)
 
 
 def compile_edge_rules(
@@ -61,12 +58,10 @@ def compile_edge_rules(
         middleware_refs.append({"name": "oauth2-proxy-staff", "namespace": "infra"})
 
     if ip_allowlist:
-        parsed_ranges = []
-        for raw in ip_allowlist:
-            try:
-                parsed_ranges.append(str(ipaddress.ip_network(raw, strict=False)))
-            except ValueError as exc:
-                raise EdgeRulesError(f"Invalid ip_allowlist entry {raw!r}: {exc}") from exc
+        parsed_ranges = [
+            str(cv.validate_cidr(raw, label="ip_allowlist entry", strict=False, error_cls=EdgeRulesError))
+            for raw in ip_allowlist
+        ]
         mw_name = f"{app_name}-ip-allowlist"
         manifests.append(
             {

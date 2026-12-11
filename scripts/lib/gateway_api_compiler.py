@@ -10,10 +10,10 @@ validates declared non-HTTP TCP/UDP ports with explicit source CIDR allowlists.
 
 from __future__ import annotations
 
-import ipaddress
 import re
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+import cloud_validation as cv
+
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 EXPOSURE_TIERS = frozenset({"public", "staff-only", "private"})
 RESERVED_HTTP_PORTS = frozenset({80, 443})
@@ -24,9 +24,7 @@ class GatewayApiError(ValueError):
 
 
 def _slug(val: str, label: str) -> str:
-    if not isinstance(val, str) or not SLUG_RE.match(val):
-        raise GatewayApiError(f"Invalid {label}: {val!r}")
-    return val
+    return cv.validate_slug(val, label, error_cls=GatewayApiError)
 
 
 def compile_http_exposure(
@@ -159,12 +157,10 @@ def compile_l4_route(
     if ext_p in RESERVED_HTTP_PORTS:
         raise GatewayApiError(f"Port {ext_p} is reserved for HTTP/HTTPS web gateways")
 
-    parsed_cidrs = []
-    for raw in allowed_source_cidrs or []:
-        try:
-            parsed_cidrs.append(str(ipaddress.ip_network(raw, strict=True)))
-        except ValueError as exc:
-            raise GatewayApiError(f"Invalid allowed_source_cidr {raw!r}: {exc}") from exc
+    parsed_cidrs = [
+        str(cv.validate_cidr(raw, label="allowed_source_cidr", error_cls=GatewayApiError))
+        for raw in (allowed_source_cidrs or [])
+    ]
 
     kind = "TCPRoute" if proto == "TCP" else "UDPRoute"
     section = f"{proto.lower()}-{ext_p}"

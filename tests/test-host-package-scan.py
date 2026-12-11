@@ -7,7 +7,6 @@ the Trivy server's database age is read from its /version answer and kept when
 the server cannot be reached."""
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import tempfile

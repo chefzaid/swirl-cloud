@@ -10,9 +10,9 @@ abuse blocks.
 from __future__ import annotations
 
 import ipaddress
-import re
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+import cloud_validation as cv
+
 ALLOWED_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 SENSITIVE_PORTS = frozenset({22, 3389, 5432, 3306, 6379, 27017, 6443})
 
@@ -22,16 +22,11 @@ class CloudFirewallError(ValueError):
 
 
 def _validate_slug(value: str, label: str) -> str:
-    if not isinstance(value, str) or not SLUG_RE.match(value):
-        raise CloudFirewallError(f"Invalid {label}: {value!r}")
-    return value
+    return cv.validate_slug(value, label, error_cls=CloudFirewallError)
 
 
 def _validate_cidr(raw: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
-    try:
-        return ipaddress.ip_network(raw, strict=True)
-    except ValueError as exc:
-        raise CloudFirewallError(f"Invalid CIDR {raw!r}: {exc}") from exc
+    return cv.validate_cidr(raw, error_cls=CloudFirewallError)
 
 
 def _validate_port_range(rule: dict) -> tuple[int, int]:

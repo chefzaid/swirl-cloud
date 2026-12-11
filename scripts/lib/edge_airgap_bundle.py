@@ -10,7 +10,6 @@ import json
 import pathlib
 import re
 import subprocess
-import tempfile
 
 REQUIRED_FEED_TYPES = frozenset({
     "platform-release",

@@ -5,7 +5,6 @@ message decodes to the text; a refused recipient fails the send."""
 import base64
 import email
 import json
-import os
 from pathlib import Path
 import shutil
 import socketserver

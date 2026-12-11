@@ -14,7 +14,8 @@ import hashlib
 import ipaddress
 import re
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+import cloud_validation as cv
+
 ENDPOINT_RE = re.compile(r"^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/wireguard-gateway:1.0.20250501@sha256:0000000000000000000000000000000000000000000000000000000000005182"
 
@@ -24,9 +25,7 @@ class CloudVpnError(ValueError):
 
 
 def validate_slug(value: str, label: str) -> str:
-    if not isinstance(value, str) or not SLUG_RE.match(value):
-        raise CloudVpnError(f"Invalid {label}: {value!r}")
-    return value
+    return cv.validate_slug(value, label, error_cls=CloudVpnError)
 
 
 def validate_wg_public_key(key: str, label: str = "peer_public_key") -> str:

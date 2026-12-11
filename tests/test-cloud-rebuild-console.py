@@ -61,6 +61,7 @@ class CloudRebuildConsoleTest(unittest.TestCase):
     def test_rebuild_vm_replaces_image_keeps_volumes_and_reconciles_to_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             plane, vm, vol, net, t0 = self._setup_running_vm(tmp)
+            self.addCleanup(plane.close)
             rebuilt, job_info = plane.rebuild_vm(
                 vm["id"],
                 "debian-13",
@@ -88,6 +89,7 @@ class CloudRebuildConsoleTest(unittest.TestCase):
     def test_console_session_single_use_hashed_ticket_rbac_and_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             plane, vm, _, _, t0 = self._setup_running_vm(tmp)
+            self.addCleanup(plane.close)
 
             # Viewer cannot open interactive console
             with self.assertRaises(cp.AuthorizationError):
@@ -146,6 +148,7 @@ class CloudRebuildConsoleTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             plane, vm, _, _, _ = self._setup_running_vm(tmp)
+            plane.close()
             db_path = Path(tmp) / "cp.sqlite"
             cli = ROOT / "scripts/swirl-cli.py"
 

@@ -62,6 +62,7 @@ class CloudConsoleLiveTests(unittest.TestCase):
                     with self.assertRaises(HTTPError) as ctx:
                         urlopen(f"{base}{bad}", timeout=5)
                     self.assertEqual(ctx.exception.code, 404)
+                    ctx.exception.close()
             finally:
                 srv.shutdown()
                 srv.server_close()

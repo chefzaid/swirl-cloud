@@ -8,10 +8,10 @@ hooks (`pre-deploy`, `preview-seed`, `preview-cleanup`) with digest-pinned image
 
 from __future__ import annotations
 
-import re
 from zoneinfo import ZoneInfo
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,50}[a-z0-9])?$")
+import cloud_validation as cv
+
 CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
 HOOK_MAP = {
     "pre-deploy": ("PreSync", "BeforeHookCreation"),
@@ -25,9 +25,7 @@ class AppJobError(ValueError):
 
 
 def _slug(val: str, label: str) -> str:
-    if not isinstance(val, str) or not SLUG_RE.match(val):
-        raise AppJobError(f"Invalid {label}: {val!r}")
-    return val
+    return cv.validate_slug(val, label, max_length=52, error_cls=AppJobError)
 
 
 def _validate_cron(expr: str) -> str:

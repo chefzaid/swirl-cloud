@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Tests for scripts/generate-dora-register.py (ESA DORA Register of Information, TODO §60)."""
 
-import csv
 import importlib.util
 import json
 from pathlib import Path

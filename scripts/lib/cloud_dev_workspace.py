@@ -9,9 +9,8 @@ idle shutdown so new developers are productive on day one without local setup.
 
 from __future__ import annotations
 
-import re
+import cloud_validation as cv
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/code-server:4.96.2@sha256:0000000000000000000000000000000000000000000000000000000000008443"
 
 WORKSPACE_SIZES = {
@@ -26,9 +25,7 @@ class DevWorkspaceError(ValueError):
 
 
 def _slug(value: str, label: str) -> str:
-    if not isinstance(value, str) or not SLUG_RE.match(value):
-        raise DevWorkspaceError(f"Invalid {label}: {value!r}")
-    return value
+    return cv.validate_slug(value, label, max_length=42, error_cls=DevWorkspaceError)
 
 
 def compile_dev_workspace(

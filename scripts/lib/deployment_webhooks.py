@@ -14,6 +14,8 @@ import hashlib
 import hmac
 import json
 
+import cloud_validation as cv
+
 ALLOWED_EVENTS = frozenset(
     {
         "deployment.started",
@@ -24,7 +26,6 @@ ALLOWED_EVENTS = frozenset(
         "preview.removed",
     }
 )
-BLOCKED_HOSTS = (".svc", ".cluster.local", "127.0.0.1", "localhost", "169.254.169.254", "[::1]")
 
 
 class WebhookError(ValueError):
@@ -43,12 +44,7 @@ def validate_subscription(
     """Validate a project-scoped HTTPS webhook subscription against SSRF and weak secrets."""
     if not name or not name.strip():
         raise WebhookError("Subscription name is required")
-    if not isinstance(url, str) or not url.startswith("https://"):
-        raise WebhookError("Webhook URL must use https://")
-    lower = url.lower()
-    for bad in BLOCKED_HOSTS:
-        if bad in lower:
-            raise WebhookError(f"Webhook URL may not target internal host {bad!r}")
+    cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=WebhookError)
     if not isinstance(secret, str) or len(secret) < 16:
         raise WebhookError("Webhook signing secret must be at least 16 characters")
 

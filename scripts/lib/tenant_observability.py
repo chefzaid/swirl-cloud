@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+import cloud_validation as cv
+
 NS_REGEX_MATCH_RE = re.compile(r'namespace\s*=~|namespace\s*!=|namespace\s*!~')
 NS_LITERAL_RE = re.compile(r'namespace\s*=\s*"([^"]+)"')
 
@@ -35,9 +36,8 @@ class TenantObservabilityError(ValueError):
 
 
 def tenant_namespace(org: str, project: str) -> str:
-    for label, val in (("org", org), ("project", project)):
-        if not isinstance(val, str) or not SLUG_RE.match(val):
-            raise TenantObservabilityError(f"Invalid {label}: {val!r}")
+    cv.validate_slug(org, "org", error_cls=TenantObservabilityError)
+    cv.validate_slug(project, "project", error_cls=TenantObservabilityError)
     return f"tenant-{org}-{project}"
 
 
@@ -185,12 +185,7 @@ def render_tenant_alertmanager_config(
 ) -> dict:
     """Render a namespace-scoped AlertmanagerConfig rejecting non-HTTPS and cluster-internal SSRF URLs."""
     ns = tenant_namespace(org, project)
-    if not isinstance(webhook_url, str) or not webhook_url.startswith("https://"):
-        raise TenantObservabilityError("Alertmanager webhook_url must use https://")
-    lower = webhook_url.lower()
-    for blocked in (".svc", ".cluster.local", "127.0.0.1", "localhost", "169.254.169.254"):
-        if blocked in lower:
-            raise TenantObservabilityError(f"Alertmanager webhook_url may not target internal host {blocked!r}")
+    cv.validate_https_url_no_ssrf(webhook_url, label="Alertmanager webhook_url", error_cls=TenantObservabilityError)
 
     return {
         "apiVersion": "monitoring.coreos.com/v1alpha1",

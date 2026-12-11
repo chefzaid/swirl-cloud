@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the BYOC existing-cluster governance overlay generator (TODO §64)."""
 
-import json
 from pathlib import Path
 import subprocess
 import sys

@@ -408,6 +408,13 @@ class CloudControlPlane:
     def close(self):
         self.conn.close()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
     def _size_entry(self, kind, size_name):
         if kind in ("network", "firewall"):
             return {"name": size_name or "standard", "monthlyEur": 0.0}
