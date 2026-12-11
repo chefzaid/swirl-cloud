@@ -141,6 +141,29 @@ paired with a Cozystack-first Kubernetes manifest driver
   marketplace packages, EN/FR/DE white-label MSP branding, `arm64`/`x86_64`
   placement, EU residency locks, sign-in claims, RWX volumes, OCI base rebasing,
   and +50% hardware-shock margin stress testing.
+- **Operations, console, VPN, and EU regulatory tooling:**
+  - `scripts/render-cloud-console.py` (`./install.sh --cloud-console`) generates
+    a zero-CDN, CSP-strict static Web Console served live at `/console/` by
+    `scripts/cloud-api.py` (`--console-dir`) and `scripts/swirl-dev.py`.
+  - `scripts/upgrade-platform.py` (`./install.sh --upgrade`) enforces strict
+    `N-1 -> N` version steps, fail-closed preflight gates, and rollback plans.
+  - `scripts/ops-mcp.py` exposes group-gated, user-audited read-only triage
+    tools (`prom_query`, `argocd_app_status`, `gitlab_issues`, `odoo_leads`)
+    over JSON-RPC 2.0 stdio.
+  - `scripts/lib/cloud_vpn.py` compiles per-project WireGuard site-to-site VPN
+    gateways with Vault-backed `ExternalSecret` keys, CIDR overlap guards, and
+    atomic key-rotation plans.
+  - `scripts/verify-cozystack-parity.py` cross-verifies all 12 rendered
+    Cozystack/Kubernetes resource kinds, 10 priced size categories, add-on
+    contracts, ADRs 0043–0048, and security invariants.
+  - `scripts/lib/dsr_orchestrator.py` (GDPR Art. 15–17),
+    `scripts/lib/cra_reporting.py` and `scripts/lib/cra_conformity.py` (EU CRA
+    Art. 14 & Annex V DoC), `scripts/lib/data_act_exit.py` (EU Data Act
+    Art. 25–30), `scripts/lib/security_awareness.py` (NIS2 Art. 21(2)(g)),
+    `scripts/lib/support_sla.py` (`config/support-plans.yaml`),
+    `scripts/pilot-report.py` (`./install.sh --pilot-report`), and
+    `scripts/lib/install_telemetry.py` (opt-in off-by-default zero-PII
+    install counts, refused in strict/airgap sovereignty modes).
 
 ## Quick start (5-minute local sandbox)
 
@@ -177,4 +200,5 @@ python3 tests/test-tofu-bridge.py
 python3 tests/test-cloud-isolation.py
 python3 tests/test-cloud-policy-matrix.py
 python3 tests/test-install-governance-flags.py
+python3 scripts/verify-cozystack-parity.py --json
 ```
