@@ -1,0 +1,53 @@
+# French Cyber-Insurance Application Questionnaire mapped to k8s/files/compliance-controls.yaml (TODO §61).
+schemaVersion: 1
+formId: cyber-insurance-fr
+title: French Cyber-Insurance Security Questionnaire (SME / ETI)
+questions:
+  - id: INS-01
+    domain: Identity & Access
+    question: Is Multi-Factor Authentication (MFA) enforced for all administrators and remote access?
+    controls: [identity-sso, admin-mfa]
+    impact: high
+    improvementHint: Enforce MFA for every administrator account in Keycloak and record periodic access reviews.
+  - id: INS-02
+    domain: Identity & Access
+    question: Are privileged accounts reviewed periodically and unused access revoked?
+    controls: [access-review]
+    impact: medium
+    improvementHint: Run ./install.sh --access-review and record the completed duty in the control calendar.
+  - id: INS-03
+    domain: Backups & Ransomware Resilience
+    question: Are critical data and databases backed up off-site, encrypted, and verified by regular restore drills?
+    controls: [backup, business-continuity]
+    impact: high
+    improvementHint: Enable encrypted off-site backups and complete the scheduled restore drill duty.
+  - id: INS-04
+    domain: Network Security
+    question: Are hosts protected by default-deny firewalls and workloads segmented to contain lateral movement?
+    controls: [host-firewall, network-segmentation, workload-isolation]
+    impact: high
+    improvementHint: Verify default-deny UFW rules, namespace NetworkPolicies, and PSS restricted profiles.
+  - id: INS-05
+    domain: Detection & Intrusion Prevention
+    question: Are security logs centralized, tamper-evident, monitored for alerts, and paired with intrusion prevention?
+    controls: [audit-logging, security-monitoring, intrusion-prevention]
+    impact: high
+    improvementHint: Enable nightly audit sealing (audit-seal.py) and CrowdSec/Fail2ban host firewall enforcement.
+  - id: INS-06
+    domain: Patching & Vulnerability Management
+    question: Are operating system security patches applied promptly and workloads scanned for vulnerabilities?
+    controls: [patch-management, vulnerability-management, integrity-monitoring]
+    impact: high
+    improvementHint: Keep unattended security updates active (<7d SLA) and Trivy + AIDE checks passing.
+  - id: INS-07
+    domain: Encryption & Secrets
+    question: Are secrets stored in a dedicated vault and all external and internal traffic encrypted in transit?
+    controls: [secrets-management, encryption-in-transit]
+    impact: medium
+    improvementHint: Ensure Vault KMS/unseal and TLS origin certificates are healthy and monitored.
+  - id: INS-08
+    domain: Incident Response & Governance
+    question: Is there a documented incident response procedure, risk policy, and supplier inventory?
+    controls: [incident-management, risk-management, supply-chain]
+    impact: medium
+    improvementHint: Complete the tabletop incident drill and supplier-review duties in config/control-calendar.yaml.

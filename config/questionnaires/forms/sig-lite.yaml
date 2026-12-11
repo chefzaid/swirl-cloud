@@ -1,0 +1,53 @@
+# Shared Assessments SIG Lite Supplier Security Questionnaire mapped to k8s/files/compliance-controls.yaml (TODO §61).
+schemaVersion: 1
+formId: sig-lite
+title: SIG Lite Customer & Bank Supplier Questionnaire
+questions:
+  - id: SIG-A
+    domain: Enterprise Risk Management
+    question: Does the supplier maintain a documented information security and risk management program reviewed periodically?
+    controls: [risk-management, effectiveness-review]
+    impact: high
+    improvementHint: Record risk-review and effectiveness-review duties in the control calendar.
+  - id: SIG-B
+    domain: Identity & Access Management
+    question: Are centralized SSO, MFA for privileged access, and periodic access reviews enforced?
+    controls: [identity-sso, admin-mfa, access-review]
+    impact: high
+    improvementHint: Confirm Keycloak SSO sign-in probe passes and access reviews are current.
+  - id: SIG-C
+    domain: Cryptography & Key Management
+    question: Are credentials managed in a hardened vault and data encrypted in transit with modern TLS?
+    controls: [secrets-management, encryption-in-transit]
+    impact: high
+    improvementHint: Keep Vault health checks and TLS expiry probes passing.
+  - id: SIG-D
+    domain: Infrastructure, Network & Hardening
+    question: Are clusters and hosts hardened against CIS benchmarks with network segmentation and workload isolation?
+    controls: [host-firewall, host-hardening, network-segmentation, workload-isolation, kubernetes-benchmark]
+    impact: high
+    improvementHint: Resolve open CIS/PSS configuration findings or record reviewed exceptions.
+  - id: SIG-E
+    domain: Logging, Monitoring & Intrusion Prevention
+    question: Are tamper-evident audit logs collected, monitored for security events, and protected by intrusion prevention?
+    controls: [audit-logging, security-monitoring, intrusion-prevention, integrity-monitoring]
+    impact: high
+    improvementHint: Keep nightly audit seals, security-detection alerts, and AIDE/CrowdSec checks green.
+  - id: SIG-F
+    domain: Vulnerability & Change Management
+    question: Are changes managed declaratively via GitOps and security patches and vulnerability scans tracked?
+    controls: [change-management, patch-management, vulnerability-management]
+    impact: high
+    improvementHint: Ensure Argo CD GitOps sync and Trivy vulnerability scans report zero overdue criticals.
+  - id: SIG-G
+    domain: Resiliency, Backup & Capacity
+    question: Are encrypted backups tested via restore drills with documented continuity and capacity monitoring?
+    controls: [backup, business-continuity, service-availability, capacity]
+    impact: high
+    improvementHint: Complete the 6-month restore drill and monitor capacity headroom alerts.
+  - id: SIG-H
+    domain: Incident Response, Privacy & Supply Chain
+    question: Are incident handling, GDPR processing records, HR awareness, and subprocessor reviews maintained?
+    controls: [incident-management, records-of-processing, supply-chain, awareness-and-hr]
+    impact: medium
+    improvementHint: Keep processing records, supplier inventory, and annual awareness duties up to date.
