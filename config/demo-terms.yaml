@@ -1,0 +1,33 @@
+# Data-driven demo account terms (TODO §55).
+# Operators can adjust demo durations, quotas and allowed sizes without a code release.
+schemaVersion: 1
+durationDays: 14
+gracePeriodDays: 7
+idleSuspendHours: 24
+allowPublicIpv4: false
+allowDedicatedCpu: false
+allowGpu: false
+allowOutboundMail: false
+demoHostPool: demo
+
+quota:
+  vcpu: 4
+  memory_mib: 6144
+  volume_gib: 60
+  bucket_gib: 100
+  resources: 8
+  monthly_ceiling_eur: 40.0
+
+allowedSizes:
+  vm:
+    - vm-burstable-1
+  volume:
+    - vol-replicated-20
+  postgres:
+    - pg-hobby-1
+  bucket:
+    - bkt-standard-100
+  network:
+    - standard
+  firewall:
+    - standard
