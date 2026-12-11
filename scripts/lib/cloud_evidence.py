@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Tamper-evident audit/metering seal and online backup/restore for the cloud control plane (ADR 0043, TODO §36/§54).
+
+Mirrors scripts/audit-seal.py's daily gzipped-NDJSON + chained MANIFEST.json convention
+so cloud control-plane audit events (including MCP/AI agent actions) and metering intervals
+feed straight into Swirl Cloud's Compliance Evidence pack, alongside consistent online
+SQLite hot backups with SHA-256 verification and restore-drill validation.
+"""
+
+from datetime import date, datetime, timedelta, timezone
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+
+import cloud_control_plane as cp
+
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MANIFEST_NAME = "MANIFEST.json"
+
+
+class EvidenceError(Exception):
+    """Base error for control-plane evidence and backup operations."""
+
+
+class EvidenceTamperError(EvidenceError):
+    """Raised when a sealed evidence chain or backup checksum fails verification."""
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _day_bounds(day_value):
+    if day_value is None:
+        d = datetime.now(timezone.utc).date()
+    elif isinstance(day_value, date) and not isinstance(day_value, datetime):
+        d = day_value
+    else:
+        d = date.fromisoformat(str(day_value))
+    start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    return d.isoformat(), start.strftime("%Y-%m-%dT%H:%M:%SZ"), end.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sorted_day_dirs(output_dir):
+    root = Path(output_dir)
+    if not root.exists():
+        return []
+    return sorted(
+        [p for p in root.iterdir() if p.is_dir() and DAY_RE.match(p.name)],
+        key=lambda p: p.name,
+    )
+
+
+def _write_ndjson_gz(path, rows):
+    count = 0
+    # mtime=0 ensures deterministic gzip output for reproducible checksums.
+    with open(path, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+            for row in rows:
+                line = json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+                gz.write(line.encode("utf-8"))
+                count += 1
+    return count
+
+
+def seal_control_plane_day(plane, output_dir, *, day=None, org_id=None):
+    """Export one UTC day of audit_events and metering_intervals into a chained seal directory."""
+    day_str, start_iso, end_iso = _day_bounds(day)
+    root = Path(output_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    day_dir = root / day_str
+    day_dir.mkdir(parents=True, exist_ok=True)
+
+    prior_dirs = [p for p in _sorted_day_dirs(root) if p.name < day_str and (p / MANIFEST_NAME).exists()]
+    prev_day = prior_dirs[-1].name if prior_dirs else None
+    prev_sha = sha256_file(prior_dirs[-1] / MANIFEST_NAME) if prior_dirs else None
+
+    audit_sql = "SELECT * FROM audit_events WHERE timestamp >= ? AND timestamp < ?"
+    audit_params = [start_iso, end_iso]
+    if org_id:
+        audit_sql += " AND org_id = ?"
+        audit_params.append(org_id)
+    audit_sql += " ORDER BY timestamp ASC, id ASC"
+    audit_rows = [dict(r) for r in plane.conn.execute(audit_sql, audit_params).fetchall()]
+
+    meter_sql = "SELECT * FROM metering_intervals WHERE started_at < ? AND (ended_at IS NULL OR ended_at >= ?)"
+    meter_params = [end_iso, start_iso]
+    if org_id:
+        meter_sql += " AND org_id = ?"
+        meter_params.append(org_id)
+    meter_sql += " ORDER BY started_at ASC, id ASC"
+    meter_rows = [dict(r) for r in plane.conn.execute(meter_sql, meter_params).fetchall()]
+
+    audit_file = day_dir / "audit_events.ndjson.gz"
+    meter_file = day_dir / "metering_intervals.ndjson.gz"
+    audit_count = _write_ndjson_gz(audit_file, audit_rows)
+    meter_count = _write_ndjson_gz(meter_file, meter_rows)
+
+    manifest = {
+        "schemaVersion": 1,
+        "source": "swirl-cloud-control-plane",
+        "day": day_str,
+        "org_id": org_id,
+        "previous_day": prev_day,
+        "previous_manifest_sha256": prev_sha,
+        "files": {
+            "audit_events.ndjson.gz": {
+                "sha256": sha256_file(audit_file),
+                "count": audit_count,
+            },
+            "metering_intervals.ndjson.gz": {
+                "sha256": sha256_file(meter_file),
+                "count": meter_count,
+            },
+        },
+    }
+    manifest_path = day_dir / MANIFEST_NAME
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {
+        "day": day_str,
+        "manifest_path": str(manifest_path),
+        "manifest_sha256": sha256_file(manifest_path),
+        "manifest": manifest,
+    }
+
+
+def verify_evidence_chain(output_dir):
+    """Verify every daily seal's file hashes, line counts, and previous_manifest_sha256 links."""
+    day_dirs = _sorted_day_dirs(output_dir)
+    if not day_dirs:
+        return {"valid": False, "days_checked": 0, "errors": ["No sealed day directories found"]}
+
+    errors = []
+    expected_prev_day = None
+    expected_prev_sha = None
+
+    for day_dir in day_dirs:
+        manifest_path = day_dir / MANIFEST_NAME
+        if not manifest_path.exists():
+            errors.append(f"{day_dir.name}: missing {MANIFEST_NAME}")
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"{day_dir.name}: malformed {MANIFEST_NAME}: {exc}")
+            continue
+
+        if manifest.get("day") != day_dir.name:
+            errors.append(f"{day_dir.name}: manifest day {manifest.get('day')!r} does not match directory")
+        if manifest.get("previous_day") != expected_prev_day:
+            errors.append(
+                f"{day_dir.name}: previous_day={manifest.get('previous_day')!r}, expected {expected_prev_day!r}"
+            )
+        if manifest.get("previous_manifest_sha256") != expected_prev_sha:
+            errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
+
+        for fname, meta in (manifest.get("files") or {}).items():
+            fpath = day_dir / fname
+            if not fpath.exists():
+                errors.append(f"{day_dir.name}: missing sealed file {fname}")
+                continue
+            actual_sha = sha256_file(fpath)
+            if actual_sha != meta.get("sha256"):
+                errors.append(f"{day_dir.name}: {fname} sha256 mismatch")
+                continue
+            with gzip.open(fpath, "rt", encoding="utf-8") as handle:
+                lines = [ln for ln in handle if ln.strip()]
+            if len(lines) != int(meta.get("count", -1)):
+                errors.append(f"{day_dir.name}: {fname} record count {len(lines)} != {meta.get('count')}")
+
+        expected_prev_day = day_dir.name
+        expected_prev_sha = sha256_file(manifest_path)
+
+    return {
+        "valid": len(errors) == 0,
+        "days_checked": len(day_dirs),
+        "latest_day": day_dirs[-1].name,
+        "latest_manifest_sha256": expected_prev_sha,
+        "errors": errors,
+    }
+
+
+def backup_control_plane_db(plane, backup_path):
+    """Create a consistent online SQLite hot backup with SHA-256 sidecar and integrity check."""
+    dest = Path(backup_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    dst_conn = sqlite3.connect(str(tmp))
+    try:
+        plane.conn.backup(dst_conn)
+        integrity = dst_conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise EvidenceError(f"Backup failed PRAGMA integrity_check: {integrity}")
+        counts = {}
+        for table in ("resources", "metering_intervals", "api_keys", "audit_events", "hosts", "snapshots"):
+            counts[table] = dst_conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    finally:
+        dst_conn.close()
+    tmp.replace(dest)
+    digest = sha256_file(dest)
+    sidecar = Path(f"{dest}.sha256")
+    sidecar.write_text(f"{digest}  {dest.name}\n", encoding="utf-8")
+    return {
+        "path": str(dest),
+        "sidecar": str(sidecar),
+        "sha256": digest,
+        "size_bytes": dest.stat().st_size,
+        "integrity_ok": True,
+        "counts": counts,
+    }
+
+
+def restore_and_verify_backup(backup_path, restore_path):
+    """Verify backup SHA-256 sidecar, restore to restore_path, and validate integrity + schema."""
+    src = Path(backup_path)
+    sidecar = Path(f"{src}.sha256")
+    if not src.exists() or not sidecar.exists():
+        raise EvidenceError("Backup file or .sha256 sidecar is missing")
+    expected_sha = sidecar.read_text(encoding="utf-8").strip().split()[0]
+    actual_sha = sha256_file(src)
+    if actual_sha != expected_sha:
+        raise EvidenceTamperError(f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}")
+
+    dst = Path(restore_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+    restored = cp.CloudControlPlane(dst)
+    try:
+        integrity = restored.conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise EvidenceError(f"Restored DB failed PRAGMA integrity_check: {integrity}")
+        counts = {}
+        for table in ("resources", "metering_intervals", "api_keys", "audit_events", "hosts", "snapshots"):
+            counts[table] = restored.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    finally:
+        restored.close()
+
+    return {
+        "restored_path": str(dst),
+        "sha256": actual_sha,
+        "integrity_ok": True,
+        "counts": counts,
+    }
