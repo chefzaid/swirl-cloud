@@ -37,14 +37,10 @@ MAX_HOURS = 24
 MAX_DAYS = 366
 ADMIN_GROUP = "platform-admins"
 ACCESS_GROUP = re.compile(r"access-[a-z0-9][a-z0-9-]{0,60}")
-KEYCLOAK = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-admin-access.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+KEYCLOAK = kcadm_script(r'''
 user_id="$($kc get users -r "$1" --config "$cfg" -q username="$2" -q exact=true --fields id --format csv --noquotes)"
 [ -n "$user_id" ] || { echo "no-user"; exit 0; }
 group_id=""
@@ -62,7 +58,7 @@ case "$3" in
   disable) $kc update "users/$user_id" -r "$1" --config "$cfg" -s enabled=false >/dev/null
            $kc create "users/$user_id/logout" -r "$1" --config "$cfg" -b '{}' >/dev/null 2>&1 || true; echo disabled ;;
 esac
-'''
+''')
 
 
 def run(*command, stdin=None):

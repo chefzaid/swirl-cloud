@@ -150,7 +150,13 @@ class Relay(unittest.TestCase):
                     if d and d["kind"] == "NetworkPolicy"}
         policy = policies["mail-relay"]
         self.assertEqual(["Ingress"], policy["policyTypes"])
-        self.assertEqual([{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "apps"}}}], policy["ingress"][0]["from"])
+        self.assertEqual([
+            {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "apps"}}},
+            {"namespaceSelector": {"matchLabels": {
+                "swirl-cloud.io/application-workloads": "true",
+                "swirl-cloud.io/application-environment": "prod",
+            }}},
+        ], policy["ingress"][0]["from"])
         self.assertEqual([{"protocol": "TCP", "port": 587}], policy["ingress"][0]["ports"])
         # It forwards outside the cluster only (its egress, tests/test-infra-egress.py).
         policy = policies["mail-relay-egress"]

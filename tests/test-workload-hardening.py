@@ -55,8 +55,6 @@ WRITABLE_ROOT = {
     ("k8s/platform/gitlab.yaml", "gitlab", "gitlab"): "GitLab Omnibus reconfigures itself at every start",
     ("k8s/platform/keycloak.yaml", "keycloak", "keycloak"): "Keycloak's start builds its server under /opt/keycloak",
     ("k8s/platform/mail-relay.yaml", "mail-relay", "postfix"): "the image writes Postfix's configuration at start",
-    ("k8s/datastores/kafka.yaml", "kafka-controller", "kafka-controller"): "Confluent's image templates its configuration",
-    ("k8s/datastores/kafka.yaml", "kafka", "kafka"): "Confluent's image templates its configuration",
 }
 
 

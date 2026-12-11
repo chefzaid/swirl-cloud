@@ -14,35 +14,32 @@ counts as a second factor too. Run it again after adding administrators.
 """
 import argparse
 import json
+from pathlib import Path
 import subprocess
 import sys
 
-SCRIPT = r'''
-set -eu
-k=/opt/keycloak/bin/kcadm.sh
-c="/tmp/swirl-cloud-admin-mfa.$$.cfg"
-trap 'rm -f "$c"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $k config credentials --config "$c" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
-group=$($k get groups -r "$1" --config "$c" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+SCRIPT = kcadm_script(r'''
+group=$($kc get groups -r "$1" --config "$cfg" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)
 [ -n "$group" ] || exit 0
-for user in $($k get "groups/$group/members" -r "$1" --config "$c" -q max=1000 --fields id --format csv --noquotes); do
-  name=$($k get "users/$user" -r "$1" --config "$c" --fields username --format csv --noquotes)
-  actions=$($k get "users/$user" -r "$1" --config "$c" --fields requiredActions --format csv --noquotes)
-  otp=$($k get "users/$user/credentials" -r "$1" --config "$c" --fields type --format csv --noquotes | grep -cxE 'otp|webauthn|webauthn-passwordless' || true)
+for user in $($kc get "groups/$group/members" -r "$1" --config "$cfg" -q max=10000 --fields id --format csv --noquotes); do
+  name=$($kc get "users/$user" -r "$1" --config "$cfg" --fields username --format csv --noquotes)
+  actions=$($kc get "users/$user" -r "$1" --config "$cfg" --fields requiredActions --format csv --noquotes)
+  otp=$($kc get "users/$user/credentials" -r "$1" --config "$cfg" --fields type --format csv --noquotes | grep -cxE 'otp|webauthn|webauthn-passwordless' || true)
   if [ "$2" = require ] && [ "$otp" = 0 ] && ! echo "$actions" | grep -q CONFIGURE_TOTP; then
     # Only set it when no other required action is pending, so none is dropped.
     if echo "$actions" | grep -q '[A-Za-z]'; then
       actions="OTHER_ACTIONS_PENDING"
     else
-      $k update "users/$user" -r "$1" --config "$c" -s 'requiredActions=["CONFIGURE_TOTP"]' >/dev/null
+      $kc update "users/$user" -r "$1" --config "$cfg" -s 'requiredActions=["CONFIGURE_TOTP"]' >/dev/null
       actions=CONFIGURE_TOTP
     fi
   fi
   echo "$name $otp $actions"
 done
-'''
+''')
 
 
 def second_factor_state(otp, pending):

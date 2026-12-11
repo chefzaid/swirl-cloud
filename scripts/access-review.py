@@ -59,14 +59,10 @@ LOCAL_ADMINS = [
 ]
 
 # kcadm prints JSON without a final newline; every marker starts on a new line.
-KEYCLOAK_SCRIPT = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-access-review.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+KEYCLOAK_SCRIPT = kcadm_script(r'''
 for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noquotes); do
   echo; echo "##REALM $realm"
   $kc get "realms/$realm/events/config" --config "$cfg"
@@ -83,7 +79,7 @@ for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noqu
     $kc get events -r "$realm" --config "$cfg" -q user="$id" -q type=LOGIN -q max=1 --fields time
   done
 done
-'''
+''')
 
 GITLAB_SCRIPT = r'''
 require "json"

@@ -53,6 +53,11 @@ redis-ha:
   securityContext:
     seccompProfile:
       type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
   redis:
     config:
       min-replicas-to-write: 1
@@ -89,6 +94,11 @@ redis-ha:
     securityContext:
       seccompProfile:
         type: RuntimeDefault
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
     resources:
       requests: {cpu: 25m, memory: 32Mi}
       limits: {cpu: 500m, memory: 128Mi}

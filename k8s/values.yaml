@@ -295,7 +295,8 @@ trivy-operator:
     value: /etc/trivy-policy-data
   volumes:
   - name: cache-policies
-    emptyDir: {}
+    emptyDir:
+      sizeLimit: 256Mi
   - name: policy-data
     configMap:
       name: trivy-policy-data

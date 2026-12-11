@@ -30,16 +30,10 @@ GENERATED = {"rsa-generated": {"algorithm": ["RS256"], "keySize": ["2048"]},
              "hmac-generated-hs512": {"algorithm": ["HS512"], "secretSize": ["64"]},
              "aes-generated": {"secretSize": ["16"]}}
 DATED = re.compile(r"-(\d{8})$")
-KCADM = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-keys.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
-$kc "$@" --config "$cfg"
-'''
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+KCADM = kcadm_script('$kc "$@" --config "$cfg"\n')
 
 
 def kcadm(*args, stdin=None):

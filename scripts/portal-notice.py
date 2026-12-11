@@ -47,21 +47,17 @@ NAMESPACE, NAME = "infra", "portal-notices"
 WINDOWS = "swirl-cloud-maintenance-windows"
 KEEP_WINDOWS = timedelta(days=400)
 ADMINISTRATORS = "platform-admins"
-MEMBERS = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-notice.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+MEMBERS = kcadm_script(r'''
 for group in "$@"; do
   [ "$group" = "*" ] && { $kc get users -r "$REALM" --config "$cfg" -q enabled=true -q max=10000 --fields email,enabled; continue; }
   id="$($kc get groups -r "$REALM" --config "$cfg" -q search="$group" -q exact=true --fields id,name --format csv --noquotes \
     | awk -F, -v name="$group" '$2 == name {print $1; exit}')"
   [ -n "$id" ] && $kc get "groups/$id/members" -r "$REALM" --config "$cfg" -q max=10000 --fields email,enabled
 done
-'''
+''')
 MAX_TEXT = 300
 MAX_DAYS = 31
 

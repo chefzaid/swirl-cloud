@@ -174,11 +174,16 @@ spec:
       app: mail-relay
   policyTypes: [Ingress]
   ingress:
-    # Production applications only; int and uat use the mail catcher.
+    # Production applications only (shared apps namespace and v2 prod namespaces);
+    # int and uat use the mail catcher.
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: apps
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/application-workloads: "true"
+              swirl-cloud.io/application-environment: prod
       ports:
         - {protocol: TCP, port: 587}
 

@@ -503,9 +503,12 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/keycloak >/de
             redirectUris: [
               "http://localhost:8080/login/oauth2/code/keycloak",
               "http://api-gateway:8080/login/oauth2/code/keycloak",
-              "*"
+              ("https://*." + $platform_domain + "/login/oauth2/code/keycloak")
             ],
-            webOrigins: ["*"],
+            webOrigins: [
+              "http://localhost:8080",
+              ("https://*." + $platform_domain)
+            ],
             standardFlowEnabled: true,
             implicitFlowEnabled: false,
             directAccessGrantsEnabled: true,

@@ -76,7 +76,7 @@ that pair first: each step then leaves every pod at least as open as before.
 {{- end }}
 {{- /* Pods (by app label) whose own policy admits fewer infra clients or ports;
      the gateway's comes from scripts/configure-deployment-environments.py. */}}
-{{- $narrow := list "application-service-gateway" "clamav" "mail-relay" "vault-ui-theme" }}
+{{- $narrow := list "application-service-gateway" "clamav" "homepage" "mail-relay" "page-probe" "vault-ui-theme" }}
 {{- if $applicationData }}
 {{- $narrow = concat $narrow (list "kafka" "kafka-controller") }}
 {{- end }}

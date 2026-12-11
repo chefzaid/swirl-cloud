@@ -748,7 +748,8 @@ spec:
         configMap:
           name: homepage-icons
       - name: homepage-logs
-        emptyDir: {}
+        emptyDir:
+          sizeLimit: 128Mi
 
       - name: tmp
         emptyDir:
@@ -826,3 +827,29 @@ spec:
             cidr: 0.0.0.0/0
       ports:
         - {port: 6443, protocol: TCP}
+
+---
+# Only Traefik (which strips/injects auth headers) and the page probe reach the
+# portal gate, so no other infra pod can forge X-Auth-Request-Groups directly.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: homepage-ingress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  podSelector:
+    matchLabels:
+      app: homepage
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: page-probe
+      ports:
+        - {protocol: TCP, port: 3001}

@@ -159,7 +159,7 @@ spec:
         # Restart when a script or the nginx configuration changes.
         swirl-cloud.io/zammad: pending
     spec:
-      priorityClassName: platform-standard
+      priorityClassName: production
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -188,7 +188,7 @@ spec:
             limits: {cpu: 200m, memory: 128Mi}
           volumeMounts:
             - {name: config, mountPath: /zammad-config, readOnly: true}
-            - {name: tmp, mountPath: /tmp}
+            - {name: tmp, mountPath: /tmp, subPath: tmp}
         - name: migrate
           image: ghcr.io/zammad/zammad:7.2.3-0020@sha256:b1fccf804143727a43507ebec3c9504bcbe02234de4f61e48f4514251e41ef75
           command: ["sh", "/zammad-config/run.sh", "bash", "/zammad-config/migrate.sh"]
@@ -209,8 +209,8 @@ spec:
             limits: {cpu: "2", memory: 2Gi}
           volumeMounts: &mounts
             - {name: config, mountPath: /zammad-config, readOnly: true}
-            - {name: tmp, mountPath: /tmp}
-            - {name: tmp, mountPath: /opt/zammad/tmp}
+            - {name: tmp, mountPath: /tmp, subPath: tmp}
+            - {name: tmp, mountPath: /opt/zammad/tmp, subPath: zammad-tmp}
         - name: settings
           image: ghcr.io/zammad/zammad:7.2.3-0020@sha256:b1fccf804143727a43507ebec3c9504bcbe02234de4f61e48f4514251e41ef75
           command: ["sh", "/zammad-config/run.sh", "bash", "/zammad-config/settings.sh"]
@@ -327,8 +327,8 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
             - {name: config, mountPath: /etc/nginx/sites-enabled/default, subPath: default, readOnly: true}
-            - {name: tmp, mountPath: /tmp}
-            - {name: tmp, mountPath: /var/log/nginx}
+            - {name: tmp, mountPath: /tmp, subPath: tmp}
+            - {name: tmp, mountPath: /var/log/nginx, subPath: nginx-log}
       volumes:
         - name: config
           configMap:
@@ -466,7 +466,7 @@ spec:
       labels:
         app: zammad-redis
     spec:
-      priorityClassName: platform-standard
+      priorityClassName: production
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

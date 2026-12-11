@@ -69,13 +69,17 @@ spec:
           value: "__TLS_ACME_EMAIL__"
           forceString: true
         - name: publicDomain
-          value: __PUBLIC_DOMAIN__
+          value: "__PUBLIC_DOMAIN__"
+          forceString: true
         - name: internalDnsZone
-          value: __INTERNAL_DNS_ZONE__
+          value: "__INTERNAL_DNS_ZONE__"
+          forceString: true
         - name: gitopsRepositoryURL
-          value: __GITOPS_REPOSITORY_URL__
+          value: "__GITOPS_REPOSITORY_URL__"
+          forceString: true
         - name: cloudflareAccessTeamName
-          value: __CLOUDFLARE_ACCESS_TEAM_NAME__
+          value: "__CLOUDFLARE_ACCESS_TEAM_NAME__"
+          forceString: true
         - name: appsEnabled
           value: "__APPS_ENABLED__"
         - name: deschedulerEnabled

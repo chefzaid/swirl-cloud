@@ -57,71 +57,54 @@ printf '[PASS] Third-party licence register covers the SBOM\n'
 python3 scripts/release.py vex > "$WORK/vex.openvex.json"
 printf '[PASS] Vulnerability exceptions name images the release ships\n'
 
-# Safety suites for data-loss, secret-handling and fencing paths; the selection
-# is explained in docs/testing.md.
-bash tests/test-k3s-backups.sh
-bash tests/test-k3s-api-endpoint.sh
-bash tests/test-k3s-kubelet-memory.sh
-bash tests/test-k3s-oidc.sh
-bash tests/test-install-record.sh
-bash tests/test-cluster-plan.sh
-bash tests/test-enrollment-targets.sh
-bash tests/test-render-cluster-config.sh
-bash tests/test-node-firewall.sh
-bash tests/test-node-access-policy.sh
-bash tests/test-admin-credentials.sh
-bash tests/test-cloudflare-origin.sh
-bash tests/test-cloudflare-api.sh
-bash tests/test-cloudflare-access.sh
-bash tests/test-gitlab-admin-token.sh
-bash tests/test-intrusion-config.sh
-bash tests/test-control-plane-enrollment.sh
-bash tests/test-host-sshd.sh
-bash tests/test-k3s-registry-mirror.sh
-bash tests/test-configure-ingress.sh
-bash tests/test-node-cost.sh
-bash tests/test-lynis-schedule.sh
-bash tests/test-evidence-schedule.sh
-bash tests/test-first-steps-refresh.sh
-bash tests/test-platform-files.sh
-bash tests/test-acme-dns.sh
-bash tests/test-wipe-node.sh
-bash tests/test-configure-local-tls.sh
-bash tests/test-system-hardening.sh
-bash tests/test-k3s-ha-prepare.sh
-bash tests/test-cloudflare-edge.sh
-bash tests/test-installer-prompts.sh
-bash tests/test-transport-guide.sh
-bash tests/test-installer-settings.sh
-bash tests/test-platform-release.sh
-bash tests/test-control-plane-network.sh
-bash tests/test-control-plane-access.sh
-bash tests/test-ha-storage-safety.sh
-bash tests/test-rotate-k3s-secrets-key.sh
-bash tests/test-rotate-k3s-token.sh
-bash tests/test-configure-k3s-backups.sh
-bash tests/test-audit-cluster-nodes.sh
-bash tests/test-tailscale-fleet.sh
-bash tests/test-install-k3s-worker.sh
-bash tests/test-restore-database.sh
-bash tests/test-k3s-installer.sh
-bash tests/test-add-k3s-workers.sh
-bash tests/test-kafka-start.sh
-bash tests/test-clamav-signatures.sh
-bash tests/test-node-security-preflight.sh
-bash tests/test-configure-tailscale.sh
-bash tests/test-application-cluster-preflight.sh
-bash tests/test-vault-gitlab-preflight.sh
-bash tests/test-host-metrics.sh
-bash tests/test-postgres-dump.sh
-for suite in test-postgres-ha.py test-kafka-ha.py test-vault-unseal.py test-vault-ha.py test-node-fencing.py \
-             test-application-clusters.py test-application-data.py test-environment-onboarding.py test-install-inputs.py \
-             test-odoo-website.py test-platform-mail.py test-outage-watch.py test-asset-inventory.py test-sonar-admin.py test-sizing.py \
-             test-licence-register.py test-console-i18n.py test-assurance-pack.py \
-             test-hardware-health.py test-security-detection.py test-soc-forwarding.py test-portal-gate.py test-control-calendar.py test-change-log.py test-token-expiry.py test-database-audit.py test-signin-probe.py test-page-probe.py test-host-package-scan.py test-admin-access.py test-checkpoint.py test-keycloak-keys.py test-portal-notice.py test-clamav-exporter.py test-clamav-reports.py test-exposure-check.py test-data-subject.py test-incident-report.py test-acceptance-record.py test-service-report.py test-access-sheets.py test-offboarding-plan.py test-smtp.py test-access-review.py test-ci-security.py test-package-usage.py test-processing-records.py test-policy-report.py test-render-identity.py test-compliance-report.py test-cloudflare-tunnel.py test-longhorn-space.py test-verify-high-availability.py test-install-plan.py test-capacity.py test-onboard-repositories.py test-manifest-checks.py test-tui-i18n.py test-readonly-profile.py test-verify-profile.py test-odoo-sso.py test-wipe-installation.py test-release-support.py test-credential-age-exporter.py test-application-mail.py test-password-blacklist.py test-reloader.py test-database-timeouts.py test-application-alerts.py test-expiry-dates.py test-refresh-test-data.py test-first-steps.py test-field-encryption.py test-admin-mfa.py test-game-day.py test-install-inputs-cli.py test-tui-dialog.py test-sonar-discovery.py test-sonar-project-discovery.py test-workload-hardening.py test-ingress-gates.py test-audit-seal.py test-timestamp.py test-configuration-exceptions.py test-intrusion-enforcement.py test-ci-job-applications.py test-apps-platform-secrets.py test-admission-policies.py test-node-metrics-filter.py test-credential-age.py test-k3s-certificates.py test-platform-reports-snapshot.py test-alert-coverage.py test-cluster-topology.py test-secret-arguments.py test-gitlab-ci-variables.py test-repository-sync.py test-ovh-vrack.py test-onboarding-bootstrap.py test-monitoring-rbac.py test-ingress-hosts.py test-onboarding-claims.py test-postgres-login.py test-application-discovery.py test-infra-ingress.py test-acme-certificates.py test-infra-egress.py test-config-checksums.py test-application-observability.py test-post-quantum-transport.py test-help-center.py test-shipped-names.py test-system-support.py test-restore-volume.py test-oscal.py; do
-    python3 "tests/$suite"
-done
-printf '[PASS] Deployment, recovery and release safety suites\n'
+# Auto-discover and run every deployment, recovery and release safety suite in
+# tests/ (parallelized by VALIDATION_JOBS, reporting in deterministic order).
+python3 - <<'PY'
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+jobs_raw = os.environ.get("VALIDATION_JOBS") or "1"
+if not re.fullmatch(r"[1-9]\d*", jobs_raw, re.ASCII):
+    raise SystemExit(f"VALIDATION_JOBS must be a positive integer, not {jobs_raw!r}")
+jobs = int(jobs_raw)
+
+tests_dir = Path("tests")
+suites = [
+    *[(p, ["bash", str(p)]) for p in sorted(tests_dir.glob("test-*.sh"))],
+    *[(p, [sys.executable, str(p)]) for p in sorted(tests_dir.glob("test-*.py"))],
+]
+if not suites:
+    raise SystemExit("No safety suites found under tests/")
+
+def run_suite(item):
+    path, command = item
+    result = subprocess.run(command, capture_output=True, text=True)
+    return path, result.returncode, result.stdout, result.stderr
+
+if jobs == 1:
+    results = [run_suite(item) for item in suites]
+else:
+    with ThreadPoolExecutor(max_workers=min(jobs, len(suites))) as pool:
+        results = list(pool.map(run_suite, suites))
+
+failed = []
+for path, code, stdout, stderr in results:
+    if code != 0:
+        failed.append((path, code, stdout, stderr))
+if failed:
+    for path, code, stdout, stderr in failed:
+        sys.stderr.write(f"\n[FAIL] {path} (exit {code})\n")
+        if stdout:
+            sys.stderr.write(stdout)
+        if stderr:
+            sys.stderr.write(stderr)
+    raise SystemExit(1)
+print(f"[PASS] Deployment, recovery and release safety suites ({len(suites)} suites)", flush=True)
+PY
 
 if [[ "$LIVE" == true ]]; then
     command -v kubectl >/dev/null || { printf 'kubectl is required for --live.\n' >&2; exit 1; }
@@ -157,7 +140,7 @@ PY
 fi
 
 git diff --check
-if grep -IEq '((cfat|cfut)_[[:alnum:]]{20,}|tskey-(api|auth)-[[:alnum:]_-]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- "${source_files[@]}"; then
+if grep -IEq '((cfat|cfut)_[[:alnum:]]{20,}|tskey-(api|auth)-[[:alnum:]_-]{20,}|gh[pousr]_[[:alnum:]_]{36,}|github_pat_[[:alnum:]_]{40,}|gl(pat|rt|dt)-[[:alnum:]_-]{20,}|hv[sb]\.[[:alnum:]_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----)' -- "${source_files[@]}"; then
     printf 'Recognizable token or private key found in repository sources.\n' >&2
     exit 1
 fi

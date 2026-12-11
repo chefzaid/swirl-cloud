@@ -31,10 +31,11 @@ python3 scripts/verify-high-availability.py  # read-only HA readiness on a live 
 
 Run `./scripts/validate-repository.sh` from the repository root before changing
 installation or deployment behavior. It is offline and needs Bash, Git,
-ShellCheck, Python 3 with PyYAML, Helm, Prometheus's `promtool`, Ansible, Node.js,
-jq, SQLite's `sqlite3` CLI, `flock`, OpenSSL and the time zone database (`tzdata`).
-CI installs them. A
-missing tool fails validation instead of skipping checks.
+ShellCheck, Python 3 (with PyYAML, `jsonschema` and `requests`), Helm,
+Prometheus's `promtool`, Ansible, Node.js, `curl`, `jq`, `libsodium`, `luajit`,
+`nftables`, `openssh-keygen`, SQLite's `sqlite3` CLI, `flock`, OpenSSL and the
+time zone database (`tzdata`). CI installs them all so no safety suite is
+skipped. A missing required CLI tool fails validation instead of skipping checks.
 
 The nine render profiles cover single-node and HA, `infra` and Odoo scope,
 PostgreSQL and Kafka migration phases with fencing, and authenticated shared
@@ -43,12 +44,13 @@ application data (rendered with the French portal). The command checks that the
 runs the [safety suites](#validation-policy).
 
 `VALIDATION_JOBS` sets how many profiles `validate-manifests.py` renders at once
-(default 1). A render takes about one CPU and up to about 650 MB, mostly
+and how many safety suites `validate-repository.sh` runs in parallel (default 1).
+A render takes about one CPU and up to about 650 MB, mostly
 `promtool` running the rule unit tests. On a live platform host keep the default
 and run it throttled (for example `nice -n 10 taskset -c 0,1`), so validation
 does not compete with production. CI's `validate:repository` asks the runner for
-8 CPUs (`KUBERNETES_CPU_LIMIT`) and renders eight profiles at once. In parallel,
-the output and the reported failure are still those of a serial run, in profile order.
+8 CPUs (`KUBERNETES_CPU_LIMIT`) and runs eight workers at once. In parallel,
+the output and the reported failure are still those of a serial run, in order.
 Only the `large` [sizing profile](guides/capacity-planning.md#sizing-profiles)
 lets a job ask for 8 CPUs; on `standard` the runner refuses the job, so set
 `KUBERNETES_CPU_LIMIT=4`, `KUBERNETES_MEMORY_LIMIT=6Gi` and `VALIDATION_JOBS=4`
@@ -68,7 +70,8 @@ existing data; rehearse migrations with protected copies of real backups.
 
 ## Validation policy
 
-The validator runs only these safety suites:
+The validator auto-discovers and runs every `tests/test-*.sh` and `tests/test-*.py`
+safety suite. Key suites and the failures they guard against include:
 
 | Retained suite | Failure it guards against |
 | --- | --- |

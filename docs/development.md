@@ -9,12 +9,15 @@ only Odoo.
 
 | Directory | Responsibility |
 | --- | --- |
-| `.github/workflows/` | GitHub/GitLab source synchronization. |
+| `.github/workflows/` | GitHub/GitLab source synchronization, Renovate dependency updates and external exposure checks. |
 | `ansible/` | Inventory, the install/reconciliation playbooks and their run-record callback plugin. |
+| `ci/` | Reusable GitLab CI templates (such as Trivy security scanning) included by onboarded applications. |
 | `config/` | Version and service inventories in `platform.env`, Helm release values and the public origin CA certificate. |
 | `config/application-cluster/` | Target firewall policy and temporary route/dependency probes used during registration. |
 | `config/host/` | AppArmor, K3s API audit policy, Longhorn multipath settings and systemd backup/unseal units copied onto hosts. |
 | `docs/` | Reader guides mirroring the application repositories; decisions in `docs/adr/`, long procedures in `docs/guides/`. |
+| `help/` | Customer-facing help center published on the company website (`/en/swirl-cloud/docs/`). |
+| `init-server/` | Initial server bootstrap utilities for provisioning a fresh Ubuntu host before installation. |
 | `k8s/` | The GitOps Helm chart and shared values. Argo CD uses `path: k8s`. |
 | `k8s/base/` | Namespaces, cluster identity, DNS and baseline admission/network/host policy. |
 | `k8s/datastores/` | Shared PostgreSQL, MongoDB, Redis and Kafka. |

@@ -59,13 +59,9 @@
 {{- $_ := set $container "env" $env }}
 {{- $_ := set $container.securityContext "readOnlyRootFilesystem" true }}
 {{- $_ := set $container "volumeMounts" (concat $container.volumeMounts (list
-    (dict "name" "ha-startup" "mountPath" "/opt/swirl-cloud" "readOnly" true)
-    (dict "name" "runtime-config" "mountPath" "/etc/kafka")
-    (dict "name" "runtime-tmp" "mountPath" "/tmp"))) }}
+    (dict "name" "ha-startup" "mountPath" "/opt/swirl-cloud" "readOnly" true))) }}
 {{- $_ := set $pod "volumes" (concat ($pod.volumes | default list) (list
-    (dict "name" "ha-startup" "configMap" (dict "name" "kafka-ha-startup" "defaultMode" 365))
-    (dict "name" "runtime-config" "emptyDir" (dict "sizeLimit" "64Mi"))
-    (dict "name" "runtime-tmp" "emptyDir" (dict "sizeLimit" "128Mi")))) }}
+    (dict "name" "ha-startup" "configMap" (dict "name" "kafka-ha-startup" "defaultMode" 365)))) }}
 {{- end }}
 {{ toYaml $resource }}
 ---

@@ -1073,10 +1073,25 @@
       changed_when: "'created' in sonar_discovery_apply.stdout or 'configured' in sonar_discovery_apply.stdout"
       when: platform_services_enabled
 
+    - name: Reconcile Vault OIDC login against Keycloak
+      ansible.builtin.command: "{{ repository_root }}/scripts/configure-vault.sh {{ infra_namespace }}"
+      environment:
+        VAULT_SSO_ONLY: "true"
+        PLATFORM_DOMAIN: "{{ platform_domain }}"
+        KEYCLOAK_REALM: "{{ keycloak_realm }}"
+      no_log: true
+      when: platform_services_enabled
+
     - name: Deploy Odoo and its ingress
       ansible.builtin.command: kubectl apply -f {{ k8s_dir }}/corp/odoo.yaml
       register: odoo_apply
       changed_when: "'created' in odoo_apply.stdout or 'configured' in odoo_apply.stdout"
+      when: odoo_enabled
+
+    - name: Deploy Zammad help desk and its ingress
+      ansible.builtin.command: kubectl apply -f {{ k8s_dir }}/corp/zammad.yaml
+      register: zammad_apply
+      changed_when: "'created' in zammad_apply.stdout or 'configured' in zammad_apply.stdout"
       when: odoo_enabled
 
     - name: Wait for Odoo secrets

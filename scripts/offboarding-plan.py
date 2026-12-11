@@ -118,18 +118,13 @@ def alert_rules(app):
 
 
 def keycloak_clients(app):
-    script = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-plan.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+    from keycloak_admin import kcadm_script
+    script = kcadm_script(r'''
 for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noquotes); do
   $kc get clients -r "$realm" --config "$cfg" --fields clientId --format csv --noquotes | sed "s|^|$realm |"
 done
-'''
+''')
     out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s", stdin=script)
     return [f"{line.split(' ', 1)[0]}: {line.split(' ', 1)[1]}" for line in out.splitlines()
             if " " in line and matches_app_name(line.split(" ", 1)[1], app)]

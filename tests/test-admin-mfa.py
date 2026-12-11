@@ -55,8 +55,8 @@ class AdminMfa(unittest.TestCase):
         (directory / "kcadm.sh").write_text(KCADM)
         (directory / "kcadm.sh").chmod(0o755)
         (directory / "users.json").write_text(json.dumps(USERS))
-        script = mfa.SCRIPT.replace("/opt/keycloak/bin/kcadm.sh", str(directory / "kcadm.sh")).replace('"/tmp/swirl-cloud-admin-mfa', '"' + str(directory) + '/swirl-cloud-admin-mfa')
-        env = {**os.environ, "FIXTURE": str(directory / "users.json"), "UPDATES": str(directory / "updates"),
+        script = mfa.SCRIPT.replace("/opt/keycloak/bin/kcadm.sh", str(directory / "kcadm.sh"))
+        env = {**os.environ, "TMPDIR": str(directory), "FIXTURE": str(directory / "users.json"), "UPDATES": str(directory / "updates"),
                "KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": "x"}
         result = subprocess.run(["sh", "-s", "--", "staff", action], input=script, capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(0, result.returncode, result.stderr)

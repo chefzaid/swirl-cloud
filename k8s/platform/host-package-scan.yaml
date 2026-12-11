@@ -158,8 +158,19 @@ spec:
             - name: script
               mountPath: /opt/host-package-scan
               readOnly: true
-            - name: root
-              mountPath: /host
+            # Only the OS package metadata and installed binary directories: never
+            # mount `/` or expose K3s keys, kubeconfig, etcd/kine, or Vault keys.
+            - name: os-release
+              mountPath: /host/etc/os-release
+              readOnly: true
+            - name: dpkg
+              mountPath: /host/var/lib/dpkg
+              readOnly: true
+            - name: usr-local-bin
+              mountPath: /host/usr/local/bin
+              readOnly: true
+            - name: k3s-bin
+              mountPath: /host/var/lib/rancher/k3s/data/current/bin
               readOnly: true
             - name: textfile
               mountPath: /textfile
@@ -169,9 +180,22 @@ spec:
         - name: script
           configMap:
             name: host-package-scan
-        - name: root
+        - name: os-release
           hostPath:
-            path: /
+            path: /etc/os-release
+            type: File
+        - name: dpkg
+          hostPath:
+            path: /var/lib/dpkg
+            type: Directory
+        - name: usr-local-bin
+          hostPath:
+            path: /usr/local/bin
+            type: DirectoryOrCreate
+        - name: k3s-bin
+          hostPath:
+            path: /var/lib/rancher/k3s/data/current/bin
+            type: DirectoryOrCreate
         - name: textfile
           hostPath:
             path: /var/lib/node_exporter/textfile_collector

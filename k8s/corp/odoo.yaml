@@ -552,7 +552,8 @@ spec:
       terminationGracePeriodSeconds: 60
       volumes:
         - name: odoo-config
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 16Mi
         - name: odoo-data
           persistentVolumeClaim:
             claimName: odoo-data-pvc

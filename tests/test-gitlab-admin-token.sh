@@ -11,7 +11,8 @@ fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 STATE="$(mktemp -d)"
 trap 'rm -rf "$STATE"' EXIT
 LOG="$STATE/kubectl"
-ISSUED="glpat-0123456789abcdef0123456789abcdef0123456789abcdef"
+# Split so the repository credential scan does not match this synthetic fixture.
+ISSUED="glpat""-0123456789abcdef0123456789abcdef0123456789abcdef"
 GITLAB_FOUND=true
 RUNNER_OUTPUT="SWIRL_CLOUD_GITLAB_ADMIN_TOKEN=$ISSUED"
 

@@ -60,6 +60,7 @@ spec:
           exec /etc/confluent/docker/launch
         securityContext:
           allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
           capabilities:
             drop: ["ALL"]
         ports:
@@ -91,6 +92,10 @@ spec:
         volumeMounts:
         - name: controller-data
           mountPath: /var/lib/kafka/data
+        - name: runtime-config
+          mountPath: /etc/kafka
+        - name: runtime-tmp
+          mountPath: /tmp
         startupProbe:
           tcpSocket:
             port: 9093
@@ -116,6 +121,13 @@ spec:
             cpu: 500m
             memory: 1Gi
             ephemeral-storage: 4Gi
+      volumes:
+      - name: runtime-config
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: runtime-tmp
+        emptyDir:
+          sizeLimit: 128Mi
   volumeClaimTemplates:
   - metadata:
       name: controller-data
@@ -180,6 +192,7 @@ spec:
         image: docker.io/confluentinc/cp-kafka:8.4.1@sha256:edda4e9ae47bc58b71559e99144f4e4e78233666373036311a946f141ed7b3a4
         securityContext:
           allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
           capabilities:
             drop: ["ALL"]
         ports:
@@ -220,6 +233,10 @@ spec:
         - name: remote-startup
           mountPath: /opt/swirl-cloud
           readOnly: true
+        - name: runtime-config
+          mountPath: /etc/kafka
+        - name: runtime-tmp
+          mountPath: /tmp
         startupProbe:
           tcpSocket:
             port: 9092
@@ -249,6 +266,12 @@ spec:
       - name: remote-startup
         configMap:
           name: kafka-remote-startup
+      - name: runtime-config
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: runtime-tmp
+        emptyDir:
+          sizeLimit: 128Mi
   volumeClaimTemplates:
   - metadata:
       name: kafka-data

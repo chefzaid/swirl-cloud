@@ -119,6 +119,21 @@ class HostPackageScan(unittest.TestCase):
         self.assertIn("record: swirl_cloud:host_vulnerability_id", rules)
         self.assertIn("alert: HostPackageScanFailing", rules)
 
+    def test_manifest_never_mounts_host_root(self):
+        docs = [d for d in yaml.safe_load_all((ROOT / "k8s/platform/host-package-scan.yaml").read_text()) if d]
+        ds = next(d for d in docs if d["kind"] == "DaemonSet")
+        pod = ds["spec"]["template"]["spec"]
+        host_paths = {v["name"]: v["hostPath"]["path"] for v in pod["volumes"] if "hostPath" in v}
+        self.assertNotIn("/", host_paths.values())
+        self.assertEqual(
+            {k: v for k, v in host_paths.items() if k != "textfile"},
+            {"os-release": "/etc/os-release", "dpkg": "/var/lib/dpkg",
+             "usr-local-bin": "/usr/local/bin", "k3s-bin": "/var/lib/rancher/k3s/data/current/bin"},
+        )
+        mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+        for name in ("os-release", "dpkg", "usr-local-bin", "k3s-bin"):
+            self.assertTrue(mounts[name]["readOnly"], name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -448,21 +448,16 @@ def check_backup(report, max_age_hours):
                    (values.get("LastTriggerUSec") or "never") + ". Check again after the next scheduled run.")
 
 
+from keycloak_admin import kcadm_script  # noqa: E402
+
 # Members of platform-admins in the platform realm, as "username,enabled" lines,
 # read with Keycloak's own admin tool (the realm arrives on standard input).
-ADMINISTRATORS = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-status.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
+ADMINISTRATORS = kcadm_script(r'''
 IFS= read -r realm
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
 group="$($kc get groups -r "$realm" --config "$cfg" -q search=platform-admins -q exact=true --fields id --format csv --noquotes | head -n 1)"
 [ -n "$group" ] || { echo NO_GROUP; exit 0; }
-$kc get "groups/$group/members" -r "$realm" --config "$cfg" --fields username,enabled --format csv --noquotes
-'''
+$kc get "groups/$group/members" -r "$realm" --config "$cfg" -q max=10000 --fields username,enabled --format csv --noquotes
+''')
 
 
 def enabled_administrators():

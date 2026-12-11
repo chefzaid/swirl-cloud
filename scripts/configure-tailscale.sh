@@ -402,17 +402,28 @@ ensure_api_service() {
 }
 
 ensure_tailscale_installed() {
-    local installer
+    local os_id="" codename="" keyring="$TEMP_DIR/tailscale-keyring.gpg" repo_list="$TEMP_DIR/tailscale.list"
     command -v tailscale >/dev/null 2>&1 && return 0
     command -v apt-get >/dev/null 2>&1 || error "Automatic Tailscale installation currently supports Debian/Ubuntu."
-    installer="$TEMP_DIR/install-tailscale.sh"
-    info "Installing Tailscale from its official Linux installer."
+    [[ -r /etc/os-release ]] || error "Cannot detect OS distribution from /etc/os-release."
+    os_id="$(awk -F= '$1 == "ID" { gsub(/"/, "", $2); print $2; exit }' /etc/os-release)"
+    codename="$(awk -F= '$1 == "VERSION_CODENAME" { gsub(/"/, "", $2); print $2; exit }' /etc/os-release)"
+    [[ "$os_id" =~ ^(ubuntu|debian)$ && "$codename" =~ ^[a-z0-9-]+$ ]] || \
+        error "Unsupported distribution for Tailscale APT repository: ${os_id:-unknown} ${codename:-unknown}."
+    info "Installing Tailscale from its signed APT repository ($os_id/$codename)."
     curl --fail --location --silent --show-error \
         --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
-        --connect-timeout 15 --max-time 180 \
-        https://tailscale.com/install.sh -o "$installer"
-    chmod 700 "$installer"
-    "${SUDO[@]}" sh "$installer"
+        --connect-timeout 15 --max-time 60 \
+        "https://pkgs.tailscale.com/stable/$os_id/$codename.noarmor.gpg" -o "$keyring"
+    curl --fail --location --silent --show-error \
+        --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
+        --connect-timeout 15 --max-time 60 \
+        "https://pkgs.tailscale.com/stable/$os_id/$codename.tailscale-keyring.list" -o "$repo_list"
+    "${SUDO[@]}" install -d -o root -g root -m 0755 /usr/share/keyrings /etc/apt/sources.list.d
+    "${SUDO[@]}" install -o root -g root -m 0644 "$keyring" /usr/share/keyrings/tailscale-archive-keyring.gpg
+    "${SUDO[@]}" install -o root -g root -m 0644 "$repo_list" /etc/apt/sources.list.d/tailscale.list
+    "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tailscale
 }
 
 ensure_local_node() {

@@ -1657,7 +1657,8 @@ spec:
           configMap:
             name: grafana-dashboard-provider
         - name: dashboard-files
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 64Mi
         - name: application-discovery
           configMap:
             name: application-observability-discovery

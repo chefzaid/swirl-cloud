@@ -133,3 +133,26 @@ spec:
         - {port: 53, protocol: TCP}
     - to:
         - namespaceSelector: {}
+
+---
+# Only Prometheus scrapes the page probe; other infra pods cannot use it as a
+# cluster-wide HTTP pivot.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: page-probe-ingress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  podSelector:
+    matchLabels:
+      app: page-probe
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {protocol: TCP, port: 9465}

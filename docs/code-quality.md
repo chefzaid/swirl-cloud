@@ -17,14 +17,14 @@ See [testing](testing.md#test-layers) for the full layer map.
 
 ## Static Checks
 
-- `bash -n` and ShellCheck (`shellcheck -x`, configured by [`.shellcheckrc`](../.shellcheckrc)) for every tracked shell script
+- `sh -n` / `bash -n` (matching each script's shebang) and ShellCheck (`shellcheck -x`, configured by [`.shellcheckrc`](../.shellcheckrc)) for every tracked shell script
 - Python compilation for every tracked `.py` file and for Python embedded in ConfigMaps
-- `bash -n` for shell and `node --check` for JavaScript embedded in ConfigMaps
+- `node --check` for standalone `.js`/`.mjs` sources and JavaScript embedded in ConfigMaps, `bash -n` for embedded shell, and Lua compilation when `luajit` is present
 - YAML and JSON parsing for every tracked file
 - Helm lint for every render profile
 - Ansible `--syntax-check` for every playbook
 - relative Markdown links must point to existing files
-- `git diff --check` whitespace and a scan for recognizable Cloudflare, Tailscale and private-key material
+- `git diff --check` whitespace and a scan for recognizable Cloudflare, Tailscale, GitHub, GitLab, Vault, AWS and private-key material
 
 ## Manifest And Deployment Policy
 
@@ -32,10 +32,14 @@ See [testing](testing.md#test-layers) for the full layer map.
 [`manifest_checks.py`](../scripts/lib/manifest_checks.py), enforces:
 
 - every platform image is pinned by an `@sha256` digest
-- every Deployment, StatefulSet, DaemonSet, Job and CronJob declares
+- every Deployment, StatefulSet, DaemonSet, Job and CronJob (both source manifests and rendered chart templates) declares
   `automountServiceAccountToken` and CPU/memory requests and limits for every container
+- every rendered platform manifest fits under Kubernetes' 200 KiB client-side `kubectl apply` annotation budget
 - every rendered workload, the subcharts' included, names a rendered PriorityClass
   ([workload priorities](operations.md#node-memory-and-eviction))
+- every CronJob has a valid schedule, explicit concurrency policy and bounded history limits
+- access groups, SOC forwarding configuration, Kubernetes events collector wiring and French portal translations match their contracts
+- configuration exceptions and vulnerability exceptions (CVE, GHSA, vendor advisory or chart ID) name an owner, reason and bounded review/expiry date, and `scripts/release.py notices` / `vex` verify the third-party licence register and OpenVEX statements against the SBOM
 - every liveness probe has a timeout of 5 seconds or more and restarts only after
   a minute of failures (`periodSeconds` × `failureThreshold` ≥ 60); every readiness
   probe has a timeout of 3 seconds or more, in the manifests and in the Traefik,

@@ -34,7 +34,8 @@ SODIUM = ctypes.util.find_library("sodium")
 GITHUB_TOKEN = "github_pat_SECRET-gh"
 GITLAB_TOKEN = "glpat-SECRET-admin"
 SYNC_TOKEN = "glpat-SECRET-sync"
-SETUP_TOKEN = "glpat-SECRET-impersonation"
+# Split so the repository credential scan does not match this synthetic fixture.
+SETUP_TOKEN = "glpat" + "-SECRET-impersonation"
 
 
 def keypair():

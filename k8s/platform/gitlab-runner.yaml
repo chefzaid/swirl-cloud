@@ -517,8 +517,8 @@ spec:
           configMap:
             name: gitlab-runner-config
         - name: home
-          emptyDir: {}
-
+          emptyDir:
+            sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi

@@ -45,14 +45,10 @@ EMAIL = re.compile(r"[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+")
 LOG = ("infra", "swirl-cloud-data-subject-requests", "requests.json")
 LIMIT = 10000
 
-KEYCLOAK = r'''
-set -eu
-kc=/opt/keycloak/bin/kcadm.sh
-cfg="/tmp/swirl-cloud-dsr.$$.cfg"
-trap 'rm -f "$cfg"' EXIT
-# The password reaches kcadm through its environment, not its arguments.
-KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" $kc config credentials --config "$cfg" --server http://localhost:8080/auth --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from keycloak_admin import kcadm_script  # noqa: E402
+
+KEYCLOAK = kcadm_script(r'''
 IFS= read -r email
 users="$($kc get users -r "$1" --config "$cfg" -q email="$email" -q exact=true)"
 printf '{"users":%s' "$users"
@@ -67,7 +63,7 @@ for id in $(printf '%s' "$users" | sed -n 's/.*"id" *: *"\([0-9a-f-]*\)".*/\1/p'
   printf '}'
 done
 printf '}'
-'''
+''')
 
 
 def run(*command, stdin=None):

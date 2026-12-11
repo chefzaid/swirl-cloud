@@ -80,8 +80,11 @@ class SecretArguments(unittest.TestCase):
         self.assertIn("changeUserPassword(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.NEW_PASSWORD)", evaluation)
 
     def test_kcadm_gets_the_bootstrap_password_from_its_environment(self):
-        source = (ROOT / "scripts/verify-platform.py").read_text()
-        script = re.search(r"^ADMINISTRATORS = r'''(.*?)'''", source, re.S | re.M)[1]
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("verify_platform", ROOT / "scripts/verify-platform.py")
+        verify_platform = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify_platform)
+        script = verify_platform.ADMINISTRATORS
         kcadm = self.bin / "kcadm.sh"
         stub(self.bin, "kcadm.sh", """\
             with open(os.environ["RECORD"], "a") as log:
