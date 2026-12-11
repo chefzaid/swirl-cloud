@@ -46,6 +46,13 @@ validate:repository:
     - apk add --cache-dir "$APK_CACHE_DIR" ansible-core bash coreutils curl findutils git grep helm jq libsodium luajit nftables nodejs openssh-client openssh-keygen openssl prometheus py3-jsonschema py3-requests py3-yaml python3 shellcheck sqlite tzdata util-linux
   script:
     - bash scripts/validate-repository.sh
+    - |
+      # export-recovery-kit.sh refuses root by design, so RecoveryKitTests skips under CI's root user.
+      # Re-run the suite as nobody so recovery-kit encryption, HMAC verification and argv safety are exercised in CI.
+      kit_home="$(mktemp -d)"
+      trap 'rm -rf -- "$kit_home"' EXIT
+      chown nobody:nobody "$kit_home"
+      su -s /bin/sh nobody -c "HOME='$kit_home' python3 -m unittest tests/test-vault-unseal.py"
   rules:
     - if: '$SONAR_SCAN_ONLY == "true"'
       when: never
