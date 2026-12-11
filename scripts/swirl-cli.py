@@ -97,6 +97,17 @@ def build_parser():
     sub.add_parser("meter", help="Show exact relational resource-hour metering report")
     sub.add_parser("events", help="Show append-only project audit events")
     sub.add_parser("drift", help="Compare desired DB state against live driver state")
+
+    key_p = sub.add_parser("key", help="Manage hashed project API keys")
+    key_sub = key_p.add_subparsers(dest="action", required=True)
+    key_sub.add_parser("list")
+    kc = key_sub.add_parser("create")
+    kc.add_argument("--name", required=True)
+    kc.add_argument("--key-role", default="developer", choices=cp.ROLES)
+    kc.add_argument("--expires-days", type=int, default=90)
+    kc.add_argument("--tag-scope", action="append", default=[])
+    kr = key_sub.add_parser("revoke")
+    kr.add_argument("key_id")
     return parser
 
 
@@ -140,6 +151,21 @@ def main(argv=None):
             return 0
         if args.command == "drift":
             print(json.dumps(plane.reconcile_drift(actor=args.actor, role=args.role), indent=2, sort_keys=True))
+            return 0
+        if args.command == "key":
+            if args.action == "list":
+                print(json.dumps(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "revoke":
+                print(json.dumps(plane.revoke_api_key(args.key_id, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            scope = parse_tags(args.tag_scope) if args.tag_scope else None
+            print(json.dumps(plane.create_api_key(
+                org_id=args.org, project_id=args.project, name=args.name, role=args.key_role,
+                tag_scope=scope, expires_days=args.expires_days, actor=args.actor, actor_role=args.role,
+            ), indent=2, sort_keys=True))
             return 0
 
         kind_map = {"vm": "vm", "network": "network", "volume": "volume", "firewall": "firewall",

@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +20,31 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cozystack_driver  # noqa: E402
+
+
+class RateLimiter:
+    """Thread-safe per-actor sliding window rate limiter."""
+
+    def __init__(self, max_requests=120, window_seconds=60.0):
+        self.max_requests = max_requests
+        self.window_seconds = float(window_seconds)
+        self._lock = threading.Lock()
+        self._hits = {}
+
+    def allow(self, actor, now=None):
+        if self.max_requests <= 0:
+            return True, 0
+        ts = time.monotonic() if now is None else float(now)
+        cutoff = ts - self.window_seconds
+        with self._lock:
+            bucket = [t for t in self._hits.get(actor, []) if t > cutoff]
+            if len(bucket) >= self.max_requests:
+                retry_after = max(1, int(bucket[0] + self.window_seconds - ts) + 1)
+                self._hits[actor] = bucket
+                return False, retry_after
+            bucket.append(ts)
+            self._hits[actor] = bucket
+            return True, 0
 
 
 def openapi_spec():
@@ -30,8 +57,16 @@ def openapi_spec():
         },
         "paths": {
             "/v1/health": {"get": {"summary": "Health check"}},
+            "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/projects/{org}/{project}/keys": {
+                "get": {"summary": "List project API key metadata (never hashes or secrets)"},
+                "post": {"summary": "Create a hashed project API key (token returned once)"},
+            },
+            "/v1/projects/{org}/{project}/keys/{id}": {
+                "delete": {"summary": "Revoke a project API key"},
+            },
             "/v1/projects/{org}/{project}/quotas": {
                 "get": {"summary": "Read project quotas and current usage"},
                 "put": {"summary": "Update project quotas and monthly EUR ceiling"},
@@ -57,20 +92,32 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens):
+def make_handler(plane, tokens, *, rate_limiter=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
+    Authenticates static tokens (tests/bootstrap) AND hashed DB API keys (swirl_k_*).
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
+    limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=120, window_seconds=60.0)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
 
-        def _send(self, code, payload):
+        def _send(self, code, payload, *, extra_headers=None):
             body = json.dumps(payload, sort_keys=True).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            for hk, hv in (extra_headers or {}).items():
+                self.send_header(hk, str(hv))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_text(self, code, text, content_type="text/plain; version=0.0.4; charset=utf-8"):
+            body = text.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -87,13 +134,17 @@ def make_handler(plane, tokens):
             if not header.startswith("Bearer "):
                 return None
             token = header[len("Bearer "):].strip()
-            return tokens.get(token)
+            if token in tokens:
+                return tokens[token]
+            return plane.authenticate_api_key(token)
 
         def _dispatch(self, method):
             parsed = urlparse(self.path)
             parts = [p for p in parsed.path.split("/") if p]
             if parsed.path == "/v1/health" and method == "GET":
                 return self._send(200, {"status": "ok"})
+            if parsed.path == "/v1/metrics" and method == "GET":
+                return self._send_text(200, plane.prometheus_metrics())
             if parsed.path == "/v1/openapi.json" and method == "GET":
                 return self._send(200, openapi_spec())
             if parsed.path == "/v1/sizes" and method == "GET":
@@ -105,6 +156,9 @@ def make_handler(plane, tokens):
             if principal is None:
                 return self._send(401, {"error": "Unauthorized"})
             actor = principal["actor"]
+            allowed, retry_after = limiter.allow(actor)
+            if not allowed:
+                return self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_after})
             role = principal["role"]
             allowed_actions = principal.get("allowed_actions")
             tag_scope = principal.get("tag_scope")
@@ -112,6 +166,22 @@ def make_handler(plane, tokens):
             try:
                 if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
                     org_id, project_id, section = parts[2], parts[3], parts[4]
+                    if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
+                        raise cp.AuthorizationError("API key is scoped to another organization/project")
+                    if section == "keys" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {"items": plane.list_api_keys(org_id, project_id, actor=actor, role=role)})
+                        if method == "POST":
+                            body = self._read_json()
+                            created = plane.create_api_key(
+                                org_id=org_id, project_id=project_id, name=body["name"], role=body["role"],
+                                allowed_actions=set(body["allowed_actions"]) if body.get("allowed_actions") is not None else None,
+                                tag_scope=body.get("tag_scope"), expires_days=int(body.get("expires_days", 90)),
+                                actor=actor, actor_role=role,
+                            )
+                            return self._send(201, created)
+                    if section == "keys" and len(parts) == 6 and method == "DELETE":
+                        return self._send(200, plane.revoke_api_key(parts[5], actor=actor, role=role))
                     if section == "quotas" and len(parts) == 5:
                         if method == "GET":
                             plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
@@ -123,9 +193,13 @@ def make_handler(plane, tokens):
                         if method == "GET":
                             query = parse_qs(parsed.query)
                             kind = query.get("kind", [None])[0]
-                            return self._send(200, {"items": plane.list_resources(
-                                org_id, project_id, kind=kind, actor=actor, role=role
-                            )})
+                            limit = int(query["limit"][0]) if "limit" in query else 50
+                            offset = int(query["offset"][0]) if "offset" in query else 0
+                            items = plane.list_resources(
+                                org_id, project_id, kind=kind, limit=limit, offset=offset, actor=actor, role=role
+                            )
+                            total = plane.count_resources(org_id, project_id, kind=kind)
+                            return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
                         if method == "POST":
                             body = self._read_json()
                             idem = self.headers.get("Idempotency-Key") or body.get("idempotency_key")
@@ -169,7 +243,12 @@ def make_handler(plane, tokens):
                     if section == "metering" and len(parts) == 5 and method == "GET":
                         return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role))
                     if section == "events" and len(parts) == 5 and method == "GET":
-                        return self._send(200, {"items": plane.list_audit_events(org_id, project_id, actor=actor, role=role)})
+                        query = parse_qs(parsed.query)
+                        limit = int(query["limit"][0]) if "limit" in query else 100
+                        offset = int(query["offset"][0]) if "offset" in query else 0
+                        return self._send(200, {"items": plane.list_audit_events(
+                            org_id, project_id, limit=limit, offset=offset, actor=actor, role=role
+                        ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})
@@ -201,13 +280,15 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
-    parser.add_argument("--token-file", required=True, help="JSON file mapping bearer tokens to actor/role dicts")
+    parser.add_argument("--rate-limit", type=int, default=120, help="Max requests per actor per minute (0 disables)")
+    parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     args = parser.parse_args()
 
-    tokens = json.loads(Path(args.token_file).read_text())
+    tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver)
-    server = ThreadingHTTPServer((args.bind, args.port), make_handler(plane, tokens))
+    limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
+    server = ThreadingHTTPServer((args.bind, args.port), make_handler(plane, tokens, rate_limiter=limiter))
     try:
         server.serve_forever()
     finally:

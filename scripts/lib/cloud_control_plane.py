@@ -14,6 +14,7 @@ Provides:
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -35,9 +36,9 @@ PREFIXES = {
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
-READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list"}
+READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list"}
 WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update"}
-ADMIN_ACTIONS = {"quota.set", "drift.sweep"}
+ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke"}
 
 DEFAULT_QUOTA = {
     "vcpu": 16,
@@ -166,6 +167,22 @@ CREATE TABLE IF NOT EXISTS metering_intervals (
     ended_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL,
+    allowed_actions_json TEXT,
+    tag_scope_json TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS audit_events (
     id TEXT PRIMARY KEY,
     timestamp TEXT NOT NULL,
@@ -181,6 +198,36 @@ CREATE TABLE IF NOT EXISTS audit_events (
     reason TEXT
 );
 """
+
+
+def hash_api_key(plaintext):
+    return hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
+
+
+def principal_from_oidc_claims(claims, org_id, project_id):
+    """Map verified Keycloak OIDC JWT claims to a control-plane principal.
+
+    Refuses tokens that carry no recognized group or realm role.
+    """
+    actor = claims.get("preferred_username") or claims.get("email") or claims.get("sub")
+    if not actor:
+        raise AuthorizationError("OIDC token missing subject/username claim")
+    raw_groups = set(claims.get("groups") or [])
+    groups = {g.lstrip("/") for g in raw_groups}
+    realm_roles = set((claims.get("realm_access") or {}).get("roles") or [])
+    all_claims = groups | realm_roles
+
+    if "platform-admins" in all_claims or f"org-{org_id}-admin" in all_claims:
+        return {"actor": actor, "role": "admin", "org_id": org_id, "project_id": project_id}
+    if f"project-{project_id}-owner" in all_claims:
+        return {"actor": actor, "role": "owner", "org_id": org_id, "project_id": project_id}
+    if f"project-{project_id}-developer" in all_claims or f"project-{project_id}-dev" in all_claims:
+        return {"actor": actor, "role": "developer", "org_id": org_id, "project_id": project_id}
+    if f"project-{project_id}-billing" in all_claims:
+        return {"actor": actor, "role": "billing", "org_id": org_id, "project_id": project_id}
+    if "platform-readers" in all_claims or f"project-{project_id}-viewer" in all_claims:
+        return {"actor": actor, "role": "viewer", "org_id": org_id, "project_id": project_id}
+    raise AuthorizationError(f"OIDC user {actor!r} has no access group for {org_id}/{project_id}")
 
 
 def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None):
@@ -471,8 +518,106 @@ class CloudControlPlane:
                       resource_id=resource_id, tags=res["tags"], now=now)
         return res
 
+    def create_api_key(self, *, org_id, project_id, name, role, allowed_actions=None,
+                       tag_scope=None, expires_days=90, actor="system", actor_role="admin", now=None):
+        """Create a scoped project API key; stores only its SHA-256 hash and returns plaintext once."""
+        self._enforce(actor, actor_role, "api_key.create", org_id, project_id, now=now)
+        if role not in ROLES:
+            raise ControlPlaneError(f"Unknown key role {role!r}")
+        if not isinstance(expires_days, int) or expires_days < 1 or expires_days > 365:
+            raise ControlPlaneError("expires_days must be between 1 and 365")
+        current = utcnow(now)
+        ts = iso(current)
+        expires = iso(current + timedelta(days=expires_days))
+        key_id = new_id("key")
+        plaintext = f"swirl_k_{secrets.token_hex(24)}"
+        prefix = plaintext[:14]
+        digest = hash_api_key(plaintext)
+        actions_json = json.dumps(sorted(allowed_actions)) if allowed_actions is not None else None
+        scope_json = json.dumps(tag_scope, sort_keys=True) if tag_scope is not None else None
+
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO api_keys
+                   (id, org_id, project_id, name, key_prefix, key_hash, role,
+                    allowed_actions_json, tag_scope_json, created_at, expires_at,
+                    last_used_at, revoked_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
+                (key_id, org_id, project_id, name, prefix, digest, role,
+                 actions_json, scope_json, ts, expires),
+            )
+            meta = {"id": key_id, "org_id": org_id, "project_id": project_id, "name": name,
+                    "key_prefix": prefix, "role": role, "created_at": ts, "expires_at": expires,
+                    "allowed_actions": sorted(allowed_actions) if allowed_actions is not None else None,
+                    "tag_scope": tag_scope}
+            self._record_audit(actor, actor_role, "api_key.create", org_id, project_id, key_id,
+                               None, meta, "allowed", "api key created", now)
+            self.conn.execute("COMMIT")
+            return {"key": meta, "token": plaintext}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def authenticate_api_key(self, plaintext, *, now=None):
+        """Validate a bearer API key by SHA-256 hash, expiry and revocation; updates last_used_at."""
+        if not plaintext or not plaintext.startswith("swirl_k_"):
+            return None
+        digest = hash_api_key(plaintext)
+        row = self.conn.execute("SELECT * FROM api_keys WHERE key_hash=?", (digest,)).fetchone()
+        if row is None or row["revoked_at"] is not None:
+            return None
+        current = utcnow(now)
+        if parse_iso(row["expires_at"]) <= current:
+            return None
+        self.conn.execute("UPDATE api_keys SET last_used_at=? WHERE id=?", (iso(current), row["id"]))
+        return {
+            "actor": f"key:{row['name']}",
+            "role": row["role"],
+            "org_id": row["org_id"],
+            "project_id": row["project_id"],
+            "key_id": row["id"],
+            "allowed_actions": set(json.loads(row["allowed_actions_json"])) if row["allowed_actions_json"] else None,
+            "tag_scope": json.loads(row["tag_scope_json"]) if row["tag_scope_json"] else None,
+        }
+
+    def list_api_keys(self, org_id, project_id, *, actor="system", role="viewer", now=None):
+        self._enforce(actor, role, "api_key.list", org_id, project_id, now=now)
+        rows = self.conn.execute(
+            """SELECT id, org_id, project_id, name, key_prefix, role, allowed_actions_json,
+                      tag_scope_json, created_at, expires_at, last_used_at, revoked_at
+               FROM api_keys WHERE org_id=? AND project_id=? ORDER BY created_at ASC""",
+            (org_id, project_id),
+        ).fetchall()
+        return [{
+            "id": r["id"], "org_id": r["org_id"], "project_id": r["project_id"], "name": r["name"],
+            "key_prefix": r["key_prefix"], "role": r["role"],
+            "allowed_actions": json.loads(r["allowed_actions_json"]) if r["allowed_actions_json"] else None,
+            "tag_scope": json.loads(r["tag_scope_json"]) if r["tag_scope_json"] else None,
+            "created_at": r["created_at"], "expires_at": r["expires_at"],
+            "last_used_at": r["last_used_at"], "revoked_at": r["revoked_at"],
+        } for r in rows]
+
+    def revoke_api_key(self, key_id, *, actor="system", role="admin", now=None):
+        row = self.conn.execute("SELECT * FROM api_keys WHERE id=?", (key_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"API key {key_id!r} not found")
+        self._enforce(actor, role, "api_key.revoke", row["org_id"], row["project_id"], resource_id=key_id, now=now)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("UPDATE api_keys SET revoked_at=? WHERE id=?", (ts, key_id))
+            self._record_audit(actor, role, "api_key.revoke", row["org_id"], row["project_id"], key_id,
+                               {"id": key_id, "revoked_at": row["revoked_at"]},
+                               {"id": key_id, "revoked_at": ts}, "allowed", "api key revoked", now)
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return {"id": key_id, "revoked_at": ts}
+
     def list_resources(self, org_id, project_id, *, kind=None, include_deleted=False,
-                       actor="system", role="viewer", now=None):
+                       limit=None, offset=0, actor="system", role="viewer", now=None):
         self._enforce(actor, role, "resource.list", org_id, project_id, now=now)
         clauses = ["org_id=?", "project_id=?"]
         params = [org_id, project_id]
@@ -481,19 +626,75 @@ class CloudControlPlane:
             params.append(kind)
         if not include_deleted:
             clauses.append("deleted_at IS NULL")
-        rows = self.conn.execute(
-            f"SELECT * FROM resources WHERE {' AND '.join(clauses)} ORDER BY created_at ASC",
-            params,
-        ).fetchall()
+        query = f"SELECT * FROM resources WHERE {' AND '.join(clauses)} ORDER BY created_at ASC, id ASC"
+        if limit is not None:
+            bounded = max(1, min(int(limit), 200))
+            query += " LIMIT ? OFFSET ?"
+            params.extend([bounded, max(0, int(offset))])
+        rows = self.conn.execute(query, params).fetchall()
         return [self._row_to_resource(r) for r in rows]
 
-    def list_audit_events(self, org_id, project_id, *, actor="system", role="viewer", now=None):
+    def count_resources(self, org_id, project_id, *, kind=None, include_deleted=False):
+        clauses = ["org_id=?", "project_id=?"]
+        params = [org_id, project_id]
+        if kind:
+            clauses.append("kind=?")
+            params.append(kind)
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+        return self.conn.execute(f"SELECT count(*) FROM resources WHERE {' AND '.join(clauses)}", params).fetchone()[0]
+
+    def list_audit_events(self, org_id, project_id, *, limit=None, offset=0,
+                          actor="system", role="viewer", now=None):
         self._enforce(actor, role, "audit.read", org_id, project_id, now=now)
-        rows = self.conn.execute(
-            "SELECT * FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp ASC",
-            (org_id, project_id),
-        ).fetchall()
+        query = "SELECT * FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp ASC, id ASC"
+        params = [org_id, project_id]
+        if limit is not None:
+            bounded = max(1, min(int(limit), 200))
+            query += " LIMIT ? OFFSET ?"
+            params.extend([bounded, max(0, int(offset))])
+        rows = self.conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
+
+    def prometheus_metrics(self, *, now=None):
+        """Render Prometheus exposition metrics for resources, jobs, stuck jobs and monthly EUR."""
+        lines = [
+            "# HELP swirl_cloud_cp_resources Current cloud control-plane resources by project, kind and state.",
+            "# TYPE swirl_cloud_cp_resources gauge",
+        ]
+        for r in self.conn.execute(
+            """SELECT org_id, project_id, kind, actual_state, count(*) AS cnt
+               FROM resources WHERE deleted_at IS NULL
+               GROUP BY org_id, project_id, kind, actual_state
+               ORDER BY org_id, project_id, kind, actual_state"""
+        ).fetchall():
+            lines.append(
+                f'swirl_cloud_cp_resources{{org="{r["org_id"]}",project="{r["project_id"]}",'
+                f'kind="{r["kind"]}",state="{r["actual_state"]}"}} {r["cnt"]}'
+            )
+        lines.extend([
+            "# HELP swirl_cloud_cp_monthly_eur Committed fixed monthly EUR by project.",
+            "# TYPE swirl_cloud_cp_monthly_eur gauge",
+        ])
+        for r in self.conn.execute(
+            """SELECT org_id, project_id, round(sum(monthly_eur), 2) AS total
+               FROM resources WHERE deleted_at IS NULL
+               GROUP BY org_id, project_id ORDER BY org_id, project_id"""
+        ).fetchall():
+            lines.append(f'swirl_cloud_cp_monthly_eur{{org="{r["org_id"]}",project="{r["project_id"]}"}} {r["total"]}')
+        lines.extend([
+            "# HELP swirl_cloud_cp_jobs Durable jobs by status.",
+            "# TYPE swirl_cloud_cp_jobs gauge",
+        ])
+        for r in self.conn.execute("SELECT status, count(*) AS cnt FROM durable_jobs GROUP BY status ORDER BY status").fetchall():
+            lines.append(f'swirl_cloud_cp_jobs{{status="{r["status"]}"}} {r["cnt"]}')
+        stuck = len(self.list_stuck_jobs(now=now))
+        lines.extend([
+            "# HELP swirl_cloud_cp_stuck_jobs Failed or lease-expired durable jobs.",
+            "# TYPE swirl_cloud_cp_stuck_jobs gauge",
+            f"swirl_cloud_cp_stuck_jobs {stuck}",
+        ])
+        return "\n".join(lines) + "\n"
 
     def metering_report(self, org_id, project_id, *, as_of=None, actor="system", role="billing"):
         self._enforce(actor, role, "metering.read", org_id, project_id, now=as_of)

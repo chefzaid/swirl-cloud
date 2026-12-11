@@ -286,6 +286,79 @@ class CloudControlPlaneTests(unittest.TestCase):
         )
         self.assertIn("kind: VirtualMachine", rendered)
 
+    def test_hashed_api_keys_oidc_mapping_pagination_rate_limit_and_metrics(self):
+        t0 = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+        issued = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="ci-deploy", role="developer",
+            expires_days=30, actor="alice", actor_role="admin", now=t0,
+        )
+        token = issued["token"]
+        key_id = issued["key"]["id"]
+        self.assertTrue(token.startswith("swirl_k_"))
+        # Plaintext token must never exist anywhere in the SQLite table.
+        raw_rows = self.plane.conn.execute("SELECT key_hash, key_prefix FROM api_keys WHERE id=?", (key_id,)).fetchone()
+        self.assertNotEqual(raw_rows["key_hash"], token)
+        self.assertEqual(raw_rows["key_hash"], cp.hash_api_key(token))
+
+        principal = self.plane.authenticate_api_key(token, now=t0 + timedelta(hours=1))
+        self.assertEqual(principal["role"], "developer")
+        self.assertEqual(principal["project_id"], "web")
+        # Expired key is rejected.
+        self.assertIsNone(self.plane.authenticate_api_key(token, now=t0 + timedelta(days=31)))
+
+        # OIDC claims mapping.
+        self.assertEqual(cp.principal_from_oidc_claims({"preferred_username": "root", "groups": ["/platform-admins"]}, "acme", "web")["role"], "admin")
+        self.assertEqual(cp.principal_from_oidc_claims({"preferred_username": "dev", "groups": ["project-web-dev"]}, "acme", "web")["role"], "developer")
+        self.assertEqual(cp.principal_from_oidc_claims({"preferred_username": "aud", "groups": ["platform-readers"]}, "acme", "web")["role"], "viewer")
+        with self.assertRaises(cp.AuthorizationError):
+            cp.principal_from_oidc_claims({"preferred_username": "stranger", "groups": ["unrelated"]}, "acme", "web")
+
+        # Pagination + cross-project key isolation + HTTP 429 rate limit + /v1/metrics.
+        for i in range(3):
+            self.plane.create_resource(org_id="acme", project_id="web", kind="network", name=f"net-{i}", now=t0)
+        page1 = self.plane.list_resources("acme", "web", limit=2, offset=0)
+        page2 = self.plane.list_resources("acme", "web", limit=2, offset=2)
+        self.assertEqual(len(page1), 2)
+        self.assertEqual(len(page2), 1)
+
+        limiter = CLOUD_API.RateLimiter(max_requests=3, window_seconds=60.0)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), CLOUD_API.make_handler(self.plane, {}, rate_limiter=limiter))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        def call_raw(method, path, bearer=None):
+            hdrs = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+            req = Request(f"http://127.0.0.1:{port}{path}", headers=hdrs, method=method)
+            try:
+                with urlopen(req, timeout=5) as resp:
+                    return resp.status, resp.read().decode()
+            except HTTPError as err:
+                with err:
+                    return err.code, err.read().decode()
+
+        # Key works on acme/web with pagination, is blocked on acme/other, and hits 429 on 4th call.
+        s1, body1 = call_raw("GET", "/v1/projects/acme/web/resources?limit=2&offset=0", token)
+        self.assertEqual(s1, 200)
+        self.assertEqual(json.loads(body1)["total"], 3)
+        s2, _ = call_raw("GET", "/v1/projects/acme/other/resources", token)
+        self.assertEqual(s2, 403)
+        s3, _ = call_raw("GET", "/v1/projects/acme/web/quotas", token)
+        self.assertEqual(s3, 200)
+        s4, _ = call_raw("GET", "/v1/projects/acme/web/quotas", token)
+        self.assertEqual(s4, 429)
+
+        # /v1/metrics returns Prometheus exposition lines.
+        sm, metrics = call_raw("GET", "/v1/metrics")
+        self.assertEqual(sm, 200)
+        self.assertIn("swirl_cloud_cp_resources{", metrics)
+        self.assertIn("swirl_cloud_cp_stuck_jobs 0", metrics)
+
+        # Revoking the key immediately blocks authentication.
+        self.plane.revoke_api_key(key_id, actor="alice", role="admin", now=t0 + timedelta(hours=2))
+        self.assertIsNone(self.plane.authenticate_api_key(token, now=t0 + timedelta(hours=3)))
+
 
 if __name__ == "__main__":
     unittest.main()
