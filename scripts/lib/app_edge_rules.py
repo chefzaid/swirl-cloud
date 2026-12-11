@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Declarative per-application Traefik edge-rules middleware compiler (TODO §52).
+
+Compiles safe contract `edge:` options (IP allowlist, rate limits, max request
+body size, CORS with credential-wildcard guard, staff sign-in gate defaulting ON
+for previews, sticky sessions, and gRPC backend scheme) into Traefik `Middleware`
+and `Chain` manifests without hand-written middleware or unsafe forwardAuth URLs.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,50}[a-z0-9])?$")
+
+
+class EdgeRulesError(ValueError):
+    pass
+
+
+def _slug(val: str, label: str) -> str:
+    if not isinstance(val, str) or not SLUG_RE.match(val):
+        raise EdgeRulesError(f"Invalid {label}: {val!r}")
+    return val
+
+
+def compile_edge_rules(
+    *,
+    app_name: str,
+    namespace: str,
+    env: str = "prod",
+    ip_allowlist: list[str] | None = None,
+    rate_limit: dict | None = None,
+    max_body_bytes: int | None = None,
+    cors: dict | None = None,
+    staff_gate: bool | None = None,
+    allow_public_preview: bool = False,
+    sticky_sessions: bool = False,
+    grpc_backend: bool = False,
+) -> dict:
+    """Compile validated edge rules into Traefik Middleware manifests and route options."""
+    app_name = _slug(app_name, "app_name")
+    namespace = _slug(namespace, "namespace")
+    env_norm = str(env).strip().lower()
+
+    # Previews default to staff-only unless explicitly opted out
+    effective_staff_gate = (
+        (not allow_public_preview) if (env_norm == "preview" and staff_gate is None) else bool(staff_gate)
+    )
+
+    labels = {
+        "app.kubernetes.io/name": app_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud",
+        "swirl-cloud.io/env": env_norm,
+    }
+    manifests: list[dict] = []
+    middleware_refs: list[dict] = []
+
+    if effective_staff_gate:
+        middleware_refs.append({"name": "oauth2-proxy-staff", "namespace": "infra"})
+
+    if ip_allowlist:
+        parsed_ranges = []
+        for raw in ip_allowlist:
+            try:
+                parsed_ranges.append(str(ipaddress.ip_network(raw, strict=False)))
+            except ValueError as exc:
+                raise EdgeRulesError(f"Invalid ip_allowlist entry {raw!r}: {exc}") from exc
+        mw_name = f"{app_name}-ip-allowlist"
+        manifests.append(
+            {
+                "apiVersion": "traefik.io/v1alpha1",
+                "kind": "Middleware",
+                "metadata": {"name": mw_name, "namespace": namespace, "labels": labels},
+                "spec": {"ipAllowList": {"sourceRange": parsed_ranges}},
+            }
+        )
+        middleware_refs.append({"name": mw_name, "namespace": namespace})
+
+    if rate_limit:
+        avg = int(rate_limit.get("average", 0))
+        burst = int(rate_limit.get("burst", max(avg, 1)))
+        period = str(rate_limit.get("period", "1s"))
+        if avg < 1 or burst < 1:
+            raise EdgeRulesError("rate_limit average and burst must be >= 1")
+        if not re.match(r"^[0-9]+(ms|s|m|h)$", period):
+            raise EdgeRulesError(f"Invalid rate_limit period {period!r}")
+        mw_name = f"{app_name}-rate-limit"
+        manifests.append(
+            {
+                "apiVersion": "traefik.io/v1alpha1",
+                "kind": "Middleware",
+                "metadata": {"name": mw_name, "namespace": namespace, "labels": labels},
+                "spec": {"rateLimit": {"average": avg, "burst": burst, "period": period}},
+            }
+        )
+        middleware_refs.append({"name": mw_name, "namespace": namespace})
+
+    if max_body_bytes is not None:
+        limit = int(max_body_bytes)
+        if limit < 1024 or limit > 100 * 1024 * 1024:
+            raise EdgeRulesError("max_body_bytes must be between 1 KiB and 100 MiB")
+        mw_name = f"{app_name}-buffering"
+        manifests.append(
+            {
+                "apiVersion": "traefik.io/v1alpha1",
+                "kind": "Middleware",
+                "metadata": {"name": mw_name, "namespace": namespace, "labels": labels},
+                "spec": {"buffering": {"maxRequestBodyBytes": limit}},
+            }
+        )
+        middleware_refs.append({"name": mw_name, "namespace": namespace})
+
+    if cors:
+        origins = [str(o).strip() for o in (cors.get("allowed_origins") or []) if str(o).strip()]
+        allow_creds = bool(cors.get("allow_credentials", False))
+        if not origins:
+            raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
+        if allow_creds and "*" in origins:
+            raise EdgeRulesError("CORS wildcard '*' cannot be combined with allow_credentials=True")
+        methods = [str(m).upper() for m in (cors.get("allowed_methods") or ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]
+        mw_name = f"{app_name}-cors"
+        manifests.append(
+            {
+                "apiVersion": "traefik.io/v1alpha1",
+                "kind": "Middleware",
+                "metadata": {"name": mw_name, "namespace": namespace, "labels": labels},
+                "spec": {
+                    "headers": {
+                        "accessControlAllowOriginList": origins,
+                        "accessControlAllowMethods": methods,
+                        "accessControlAllowCredentials": allow_creds,
+                        "accessControlMaxAge": 600,
+                        "addVaryHeader": True,
+                    }
+                },
+            }
+        )
+        middleware_refs.append({"name": mw_name, "namespace": namespace})
+
+    service_options = {
+        "scheme": "h2c" if grpc_backend else "http",
+        "sticky": {"cookie": {"httpOnly": True, "secure": True, "sameSite": "lax"}} if sticky_sessions else None,
+    }
+    return {
+        "staff_gate_enabled": effective_staff_gate,
+        "middleware_refs": middleware_refs,
+        "service_options": service_options,
+        "manifests": manifests,
+    }
