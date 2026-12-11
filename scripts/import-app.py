@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tomllib
 
 try:
     import yaml
@@ -98,9 +99,15 @@ def detect_source(src_dir):
         return "clever"
     if (root / "render.yaml").exists():
         return "render"
+    if (root / ".qovery.yml").exists() or (root / "qovery.yaml").exists():
+        return "qovery"
+    if (root / "railway.json").exists() or (root / "railway.toml").exists():
+        return "railway"
     if (root / "docker-compose.yml").exists() or (root / "compose.yaml").exists():
         return "compose"
-    raise ImportErrorBase(f"Could not detect Heroku/Scalingo, Clever Cloud, Render, or Docker Compose files in {root}")
+    raise ImportErrorBase(
+        f"Could not detect Heroku/Scalingo, Clever Cloud, Render, Qovery, Railway, or Docker Compose files in {root}"
+    )
 
 
 def parse_heroku(src_dir):
@@ -279,12 +286,93 @@ def parse_compose(src_dir):
     }
 
 
+def parse_qovery(src_dir):
+    root = Path(src_dir)
+    qfile = root / ".qovery.yml" if (root / ".qovery.yml").exists() else root / "qovery.yaml"
+    data = _load_yaml_or_json(qfile) or {}
+    app = data.get("application") or {}
+    name = _slugify(app.get("name") or root.name)
+    mapped_data, unmapped = [], []
+    for db in data.get("databases") or []:
+        dtype = db.get("type") if isinstance(db, dict) else str(db)
+        hit = _normalize_addon(dtype)
+        if hit:
+            if hit not in mapped_data:
+                mapped_data.append(hit)
+        else:
+            unmapped.append(f"qovery-db:{dtype}")
+    raw_env = {}
+    env_block = app.get("environment_variables") or app.get("env") or {}
+    if isinstance(env_block, list):
+        for item in env_block:
+            if isinstance(item, dict) and item.get("key"):
+                raw_env[item["key"]] = item.get("value", "")
+    elif isinstance(env_block, dict):
+        raw_env = dict(env_block)
+    safe_env, secret_keys = _split_env(raw_env)
+    port = int(app.get("port") or safe_env.pop("PORT", "8080"))
+    if port < 1024:
+        port = 8080
+    return {
+        "source": "qovery",
+        "name": name,
+        "image": str(app.get("image") or f"registry.internal/imported/{name}:1.0.0"),
+        "port": port,
+        "healthPath": str(app.get("healthcheck_path") or "/healthz"),
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Imported from {qfile.name} (project: {app.get('project', 'default')})"],
+    }
+
+
+def parse_railway(src_dir):
+    root = Path(src_dir)
+    if (root / "railway.json").exists():
+        data = json.loads((root / "railway.json").read_text(encoding="utf-8"))
+        src_name = "railway.json"
+    else:
+        data = tomllib.loads((root / "railway.toml").read_text(encoding="utf-8"))
+        src_name = "railway.toml"
+    deploy = data.get("deploy") or {}
+    build = data.get("build") or {}
+    name = _slugify(data.get("name") or root.name)
+    mapped_data, unmapped = [], []
+    for svc in data.get("services") or data.get("plugins") or []:
+        sname = svc.get("type") or svc.get("name") if isinstance(svc, dict) else str(svc)
+        hit = _normalize_addon(sname)
+        if hit:
+            if hit not in mapped_data:
+                mapped_data.append(hit)
+        else:
+            unmapped.append(f"railway-plugin:{sname}")
+    safe_env, secret_keys = _split_env(data.get("variables") or {})
+    port = int(safe_env.pop("PORT", "8080"))
+    if port < 1024:
+        port = 8080
+    return {
+        "source": "railway",
+        "name": name,
+        "image": f"registry.internal/imported/{name}:1.0.0",
+        "port": port,
+        "healthPath": str(deploy.get("healthcheckPath") or "/healthz"),
+        "data": mapped_data,
+        "env": safe_env,
+        "secretKeys": secret_keys,
+        "unmapped": unmapped,
+        "notes": [f"Imported from {src_name} (builder: {build.get('builder', 'NIXPACKS')})"],
+    }
+
+
 def import_application(src_dir, output_dir, *, source="auto"):
     chosen = detect_source(src_dir) if source == "auto" else source
     parsers = {
         "heroku": parse_heroku,
         "clever": parse_clever,
         "render": parse_render,
+        "qovery": parse_qovery,
+        "railway": parse_railway,
         "compose": parse_compose,
     }
     if chosen not in parsers:
@@ -350,7 +438,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source_dir", help="Directory containing Heroku, Clever Cloud, Render, or Compose files")
     parser.add_argument("--output", required=True, help="Output directory for swirl-app.yaml and migration report")
-    parser.add_argument("--source", choices=("auto", "heroku", "clever", "render", "compose"), default="auto")
+    parser.add_argument("--source", choices=("auto", "heroku", "clever", "render", "qovery", "railway", "compose"), default="auto")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = parser.parse_args()
 

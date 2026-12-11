@@ -121,6 +121,46 @@ class AppImporterTests(unittest.TestCase):
             self.assertEqual(rep_d["mappedDataServices"], ["postgres", "valkey"])
             self.assertNotIn("secretpass", raw_d)
 
+            # 4. Qovery (.qovery.yml)
+            q_src = Path(tmp) / "qovery"
+            q_src.mkdir()
+            (q_src / ".qovery.yml").write_text(yaml.safe_dump({
+                "application": {
+                    "name": "qovery-orders",
+                    "project": "commerce",
+                    "port": 3000,
+                    "healthcheck_path": "/ready",
+                    "env": {"APP_ENV": "prod", "JWT_SECRET": "qsecret"},
+                },
+                "databases": [{"type": "POSTGRESQL", "name": "orders-db"}, {"type": "REDIS", "name": "sess"}],
+            }), encoding="utf-8")
+            rep_q, cont_q, raw_q = self._import_and_compile(q_src, Path(tmp) / "q-out", Path(tmp) / "q-comp")
+            self.assertEqual(rep_q["sourcePlatform"], "qovery")
+            self.assertEqual(cont_q["name"], "qovery-orders")
+            self.assertEqual(cont_q["port"], 3000)
+            self.assertEqual(cont_q["healthPath"], "/ready")
+            self.assertEqual(rep_q["mappedDataServices"], ["postgres", "valkey"])
+            self.assertNotIn("qsecret", raw_q)
+
+            # 5. Railway (railway.toml)
+            rw_src = Path(tmp) / "railway-billing"
+            rw_src.mkdir()
+            (rw_src / "railway.toml").write_text(
+                'name = "railway-billing"\n'
+                'plugins = ["postgresql", "redis"]\n'
+                '[build]\nbuilder = "NIXPACKS"\n'
+                '[deploy]\nhealthcheckPath = "/api/health"\n'
+                '[variables]\nPORT = "4000"\nREGION_TAG = "eu"\nAPI_KEY = "rwsecret"\n',
+                encoding="utf-8",
+            )
+            rep_rw, cont_rw, raw_rw = self._import_and_compile(rw_src, Path(tmp) / "rw-out", Path(tmp) / "rw-comp")
+            self.assertEqual(rep_rw["sourcePlatform"], "railway")
+            self.assertEqual(cont_rw["name"], "railway-billing")
+            self.assertEqual(cont_rw["port"], 4000)
+            self.assertEqual(cont_rw["healthPath"], "/api/health")
+            self.assertEqual(rep_rw["mappedDataServices"], ["postgres", "valkey"])
+            self.assertNotIn("rwsecret", raw_rw)
+
 
 if __name__ == "__main__":
     unittest.main()
