@@ -12,6 +12,7 @@ for target in \
   deployment/longhorn-system/csi-resizer \
   deployment/longhorn-system/csi-snapshotter \
   deployment/longhorn-system/longhorn-driver-deployer \
+  deployment/longhorn-system/longhorn-global-manager \
   deployment/longhorn-system/longhorn-ui \
   daemonset/longhorn-system/longhorn-csi-plugin; do
   IFS=/ read -r kind namespace name <<< "$target"

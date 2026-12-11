@@ -244,8 +244,11 @@ metadata:
 spec:
   policyName: swirl-cloud-longhorn-ui-hardening
 ---
-# This controller only calls the Kubernetes/Longhorn APIs; it has no host mounts.
-# Its API credential remains enabled because it creates the CSI controllers.
+# These controllers only call the Kubernetes/Longhorn APIs; they have no host
+# mounts. The driver deployer creates the CSI controllers; the global manager
+# (`longhorn-manager global`, Longhorn 1.13) runs the leader-elected PV and Pod
+# controllers and serves its health check on port 9505. Both keep their API
+# credential.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -262,8 +265,10 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [deployments]
   matchConditions:
-    - name: driver-deployer-only
-      expression: object.metadata.namespace == 'longhorn-system' && object.metadata.name == 'longhorn-driver-deployer'
+    - name: api-only-longhorn-controllers
+      expression: >-
+        object.metadata.namespace == 'longhorn-system' &&
+        object.metadata.name in ['longhorn-driver-deployer', 'longhorn-global-manager']
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
