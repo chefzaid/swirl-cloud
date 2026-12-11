@@ -40,6 +40,7 @@ not separate implementations. Close operational items only with a dated result
 
 ## Bugs to fix
 
+- [ ] **The mail relay keeps no mail log** (found 2026-12-11, live): in `mail-relay` (infra), supervisord's `rsyslog` exits at start with `could not open config file '/tmp/rsyslog.conf': Permission denied` and is left in FATAL state, so Postfix's delivery lines (`status=sent`, `deferred`, `bounced`) are written nowhere and a message cannot be traced after the relay accepts it (seen with Thoughty's first relay message, queue id `2FB938A0F5C`, delivered from the queue but with no line). Check: `kubectl logs -n infra deploy/mail-relay | grep rsyslog`. *(found by: Coding Agent)*
 Defects found while working on another task: misconfiguration, drift, failing
 checks, scanner findings, insecure defaults or broken automation. Each entry names
 the environment and resource, the evidence (command and output, plan excerpt or
