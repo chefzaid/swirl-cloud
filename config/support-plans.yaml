@@ -1,0 +1,51 @@
+schemaVersion: 1
+currency: EUR
+helpDeskTool: Zammad (self-hosted, platform module)
+plans:
+  - id: community-self-run
+    displayName: Community Self-Run
+    monthlyEurPerInstallation: 0.0
+    hours: Best-effort community issues (no contractual SLA)
+    languages: [en, fr]
+    afterHoursCoverage: None (self-operated)
+    includes:
+      - Full open-source platform and updates
+      - Public documentation and help center
+      - Self-service compliance evidence packs
+    responseTimeMinutes:
+      P1: null
+      P2: null
+      P3: null
+      P4: null
+  - id: business-hours
+    displayName: Business Support (8x5 CET/CEST)
+    monthlyEurPerInstallation: 249.0
+    hours: Monday-Friday 08:30-18:30 CET/CEST (excluding EU public holidays)
+    languages: [en, fr, de]
+    afterHoursCoverage: Certified EU partner escalation desk on-call option
+    includes:
+      - Signed release updates and N-1 -> N upgrade assistance
+      - Dedicated Zammad customer portal queue
+      - Quarterly restore-drill & compliance evidence review
+      - Named second-level support for MSP partners
+    responseTimeMinutes:
+      P1: 60
+      P2: 240
+      P3: 480
+      P4: 1440
+  - id: round-the-clock-24x7
+    displayName: Mission-Critical 24/7 Support
+    monthlyEurPerInstallation: 699.0
+    hours: 24/7/365 continuous coverage
+    languages: [en, fr, de]
+    afterHoursCoverage: Certified EU MSP partner 24/7 NOC rotation
+    includes:
+      - Everything in Business Support
+      - 24/7 P1/P2 incident pager and bridge
+      - Automated SLA credit eligibility on missed availability or P1 response targets
+      - Annual audit & DORA/ISO27001/HDS/BSI-C5 evidence walkthrough
+    responseTimeMinutes:
+      P1: 15
+      P2: 60
+      P3: 240
+      P4: 480

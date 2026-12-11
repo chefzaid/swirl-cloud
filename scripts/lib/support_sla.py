@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Support SLA plan catalogue validator & monthly ticket response-time evaluator (TODO §66, §38)."""
+
+from __future__ import annotations
+
+import pathlib
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+DEFAULT_PLANS_PATH = ROOT / "config/support-plans.yaml"
+SEVERITIES = ("P1", "P2", "P3", "P4")
+
+
+class SupportSlaError(ValueError):
+    """Raised when support plan definitions or ticket evaluation inputs are invalid."""
+
+
+def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[str, dict]:
+    p = path or DEFAULT_PLANS_PATH
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise SupportSlaError(f"Invalid support-plans schema in {p}")
+    plans = data.get("plans") or []
+    if not plans:
+        raise SupportSlaError("support-plans.yaml must define at least one plan")
+
+    out: dict[str, dict] = {}
+    for plan in plans:
+        pid = str(plan.get("id", ""))
+        if not pid or pid in out:
+            raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
+        if float(plan.get("monthlyEurPerInstallation", -1)) < 0:
+            raise SupportSlaError(f"Plan {pid!r} has negative monthlyEurPerInstallation")
+        rt = plan.get("responseTimeMinutes") or {}
+        for sev in SEVERITIES:
+            if sev not in rt:
+                raise SupportSlaError(f"Plan {pid!r} missing responseTimeMinutes.{sev}")
+            val = rt[sev]
+            if val is not None and int(val) <= 0:
+                raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be positive or null")
+        # Paid plans must define monotonic SLA response targets (P1 <= P2 <= P3 <= P4)
+        if float(plan["monthlyEurPerInstallation"]) > 0:
+            vals = [rt[s] for s in SEVERITIES]
+            if any(v is None for v in vals):
+                raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
+            if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
+                raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
+        out[pid] = plan
+    return out
+
+
+def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: pathlib.Path | None = None) -> dict:
+    """Evaluate a month of Zammad tickets against the contracted support plan's response SLAs."""
+    plans = load_and_validate_support_plans(path)
+    if plan_id not in plans:
+        raise SupportSlaError(f"Unknown support plan {plan_id!r}")
+    plan = plans[plan_id]
+    targets = plan["responseTimeMinutes"]
+
+    breaches: list[dict] = []
+    by_sev: dict[str, dict] = {s: {"total": 0, "met": 0, "breached": 0} for s in SEVERITIES}
+
+    for tk in tickets:
+        sev = str(tk["severity"]).upper()
+        if sev not in SEVERITIES:
+            raise SupportSlaError(f"Unknown ticket severity {sev!r}")
+        elapsed = float(tk["first_response_minutes"])
+        by_sev[sev]["total"] += 1
+        target = targets[sev]
+        if target is None or elapsed <= float(target):
+            by_sev[sev]["met"] += 1
+        else:
+            by_sev[sev]["breached"] += 1
+            breaches.append({
+                "ticket_id": tk["id"],
+                "severity": sev,
+                "first_response_minutes": elapsed,
+                "target_minutes": target,
+            })
+
+    total = len(tickets)
+    met = total - len(breaches)
+    return {
+        "plan_id": plan_id,
+        "monthly_eur": plan["monthlyEurPerInstallation"],
+        "total_tickets": total,
+        "met_tickets": met,
+        "breached_tickets": len(breaches),
+        "sla_compliance_pct": round((met / total) * 100.0, 2) if total else 100.0,
+        "all_severities_met": len(breaches) == 0,
+        "by_severity": by_sev,
+        "breaches": breaches,
+    }
