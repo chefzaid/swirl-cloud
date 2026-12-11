@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Sign-in as a Claim: Keycloak customer-realm & dedicated-realm OIDC compiler (TODO §56, §47)."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import urlparse
+
+ALLOWED_MODES = frozenset({"customer-realm", "dedicated-realm"})
+ALLOWED_PROVIDERS = frozenset({"google", "github", "microsoft", "franceconnect", "proconnect"})
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+
+
+class AuthClaimError(ValueError):
+    """Raised when an application auth claim violates security or schema policy."""
+
+
+def _validate_redirect_uri(uri: str) -> str:
+    s = str(uri).strip()
+    if not s or s == "*" or "://*" in s or s.startswith("http://*"):
+        raise AuthClaimError(f"Open-redirect wildcard URI refused: {uri!r}")
+    parsed = urlparse(s)
+    if parsed.scheme == "https" and parsed.hostname and "*" not in parsed.hostname:
+        return s
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return s
+    raise AuthClaimError(f"Redirect URI must use https:// with an exact host (or localhost): {uri!r}")
+
+
+def compile_auth_claim(
+    *,
+    org_id: str,
+    app_name: str,
+    namespace: str,
+    keycloak_base_url: str,
+    claim: dict,
+    customer_realm_name: str = "customers",
+) -> dict:
+    """Validate an application sign-in claim and emit Keycloak + Vault/K8s manifests."""
+    if not SLUG_RE.match(org_id) or not SLUG_RE.match(app_name):
+        raise AuthClaimError("org_id and app_name must be lowercase DNS slugs")
+    mode = str(claim.get("mode", "customer-realm"))
+    if mode not in ALLOWED_MODES:
+        raise AuthClaimError(f"Unsupported auth mode {mode!r}; expected {sorted(ALLOWED_MODES)}")
+
+    raw_redirects = claim.get("redirectUris") or []
+    if not isinstance(raw_redirects, list) or not raw_redirects:
+        raise AuthClaimError("auth claim requires at least one explicit redirectUris entry")
+    redirects = [_validate_redirect_uri(u) for u in raw_redirects]
+    web_origins = sorted({
+        f"{urlparse(u).scheme}://{urlparse(u).netloc}" for u in redirects
+    })
+
+    self_reg = bool(claim.get("selfRegistration", False))
+    verify_email = bool(claim.get("verifyEmail", True))
+    if self_reg and not verify_email:
+        raise AuthClaimError("selfRegistration=true requires verifyEmail=true to prevent account abuse")
+
+    public_client = bool(claim.get("publicClient", False))
+    providers = list(claim.get("socialProviders") or [])
+    unknown_p = sorted(set(providers) - ALLOWED_PROVIDERS)
+    if unknown_p:
+        raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
+
+    branding = claim.get("branding") or {}
+    primary_color = str(branding.get("primaryColor", "#0F4C81"))
+    if not HEX_COLOR_RE.match(primary_color):
+        raise AuthClaimError(f"branding.primaryColor must be #RRGGBB hex, got {primary_color!r}")
+    logo_url = str(branding.get("logoUrl", "")).strip()
+    if logo_url:
+        lp = urlparse(logo_url)
+        if lp.scheme and lp.scheme != "https":
+            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path, got {logo_url!r}")
+    display_name = str(branding.get("displayName") or app_name)
+
+    realm_name = customer_realm_name if mode == "customer-realm" else f"app-{org_id}-{app_name}"
+    client_id = f"{org_id}-{app_name}"
+    issuer_url = f"{keycloak_base_url.rstrip('/')}/realms/{realm_name}"
+    vault_path = f"apps/{org_id}/{app_name}/auth"
+
+    keycloak_client = {
+        "clientId": client_id,
+        "name": display_name,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": public_client,
+        "standardFlowEnabled": True,
+        "implicitFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "redirectUris": redirects,
+        "webOrigins": web_origins,
+        "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "swirl.cloud/branding-primary-color": primary_color,
+            "swirl.cloud/branding-logo-url": logo_url,
+        },
+    }
+
+    keycloak_realm = None
+    if mode == "dedicated-realm":
+        keycloak_realm = {
+            "realm": realm_name,
+            "displayName": display_name,
+            "enabled": True,
+            "sslRequired": "external",
+            "registrationAllowed": self_reg,
+            "verifyEmail": verify_email,
+            "resetPasswordAllowed": True,
+            "bruteForceProtected": True,
+            "passwordPolicy": "length(12) and digits(1) and upperCase(1) and notUsername",
+            "attributes": {
+                "swirlPrimaryColor": primary_color,
+                "swirlLogoUrl": logo_url,
+            },
+            "identityProviders": [
+                {"alias": p, "providerId": p, "enabled": True} for p in sorted(providers)
+            ],
+            "clients": [keycloak_client],
+        }
+
+    configmap = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": f"{app_name}-oidc-config",
+            "namespace": namespace,
+            "labels": {"swirl.cloud/app": app_name, "swirl.cloud/auth-mode": mode},
+        },
+        "data": {
+            "OIDC_ISSUER_URL": issuer_url,
+            "OIDC_CLIENT_ID": client_id,
+            "OIDC_SCOPES": "openid profile email",
+            "OIDC_REALM": realm_name,
+        },
+    }
+
+    external_secret = None
+    if not public_client:
+        external_secret = {
+            "apiVersion": "external-secrets.io/v1beta1",
+            "kind": "ExternalSecret",
+            "metadata": {
+                "name": f"{app_name}-oidc-secret",
+                "namespace": namespace,
+                "labels": {"swirl.cloud/app": app_name},
+            },
+            "spec": {
+                "refreshInterval": "1h",
+                "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
+                "target": {"name": f"{app_name}-oidc-secret", "creationPolicy": "Owner"},
+                "data": [
+                    {
+                        "secretKey": "OIDC_CLIENT_SECRET",
+                        "remoteRef": {"key": vault_path, "property": "client_secret"},
+                    }
+                ],
+            },
+        }
+
+    return {
+        "mode": mode,
+        "realm": realm_name,
+        "clientId": client_id,
+        "issuerUrl": issuer_url,
+        "vaultPath": vault_path,
+        "keycloakClient": keycloak_client,
+        "keycloakRealm": keycloak_realm,
+        "configMap": configmap,
+        "externalSecret": external_secret,
+    }
