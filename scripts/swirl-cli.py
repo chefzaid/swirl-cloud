@@ -19,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
+import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cozystack_driver  # noqa: E402
 
@@ -108,6 +109,24 @@ def build_parser():
     kc.add_argument("--tag-scope", action="append", default=[])
     kr = key_sub.add_parser("revoke")
     kr.add_argument("key_id")
+
+    host_p = sub.add_parser("host", help="Manage hypervisor hosts as capacity")
+    host_sub = host_p.add_subparsers(dest="action", required=True)
+    hl = host_sub.add_parser("list")
+    hl.add_argument("--region")
+    he = host_sub.add_parser("enroll")
+    he.add_argument("--name", required=True)
+    he.add_argument("--region", default="eu-west-1")
+    he.add_argument("--zone", default="a")
+    he.add_argument("--arch", default="x86_64", choices=("x86_64", "arm64"))
+    he.add_argument("--vcpu", type=float, required=True)
+    he.add_argument("--memory-mib", type=int, required=True)
+    he.add_argument("--disk-gib", type=int, required=True)
+    he.add_argument("--gpus", type=int, default=0)
+    hd = host_sub.add_parser("drain")
+    hd.add_argument("host_id")
+    hr = host_sub.add_parser("retire")
+    hr.add_argument("host_id")
     return parser
 
 
@@ -152,6 +171,27 @@ def main(argv=None):
         if args.command == "drift":
             print(json.dumps(plane.reconcile_drift(actor=args.actor, role=args.role), indent=2, sort_keys=True))
             return 0
+        if args.command == "host":
+            if args.action == "list":
+                print(json.dumps(plane.list_hosts(region=args.region, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "enroll":
+                print(json.dumps(plane.enroll_host(
+                    name=args.name, region=args.region, zone=args.zone, arch=args.arch,
+                    total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
+                    total_disk_gib=args.disk_gib, total_gpus=args.gpus,
+                    actor=args.actor, role=args.role,
+                ), indent=2, sort_keys=True))
+                return 0
+            if args.action == "drain":
+                print(json.dumps(plane.drain_host(args.host_id, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "retire":
+                print(json.dumps(plane.retire_host(args.host_id, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
         if args.command == "key":
             if args.action == "list":
                 print(json.dumps(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role),
@@ -202,7 +242,7 @@ def main(argv=None):
         )
         print(json.dumps({"resource": created, "operation": job}, indent=2, sort_keys=True))
         return 0
-    except (cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, ValueError) as exc:
+    except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     finally:

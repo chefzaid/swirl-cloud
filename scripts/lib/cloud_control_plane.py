@@ -20,6 +20,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 
+import cloud_placement
 import cloud_sizes
 import cozystack_driver
 
@@ -36,9 +37,9 @@ PREFIXES = {
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
-READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list"}
+READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list"}
 WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update"}
-ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke"}
+ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire"}
 
 DEFAULT_QUOTA = {
     "vcpu": 16,
@@ -113,6 +114,21 @@ CREATE TABLE IF NOT EXISTS project_quotas (
     PRIMARY KEY (org_id, project_id)
 );
 
+CREATE TABLE IF NOT EXISTS hosts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    region TEXT NOT NULL,
+    zone TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    total_vcpu REAL NOT NULL,
+    total_memory_mib INTEGER NOT NULL,
+    total_disk_gib INTEGER NOT NULL,
+    total_gpus INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS resources (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -124,6 +140,7 @@ CREATE TABLE IF NOT EXISTS resources (
     monthly_eur REAL NOT NULL,
     desired_state TEXT NOT NULL,
     actual_state TEXT NOT NULL,
+    host_id TEXT,
     spec_json TEXT NOT NULL,
     conditions_json TEXT NOT NULL,
     tags_json TEXT NOT NULL,
@@ -276,6 +293,9 @@ class CloudControlPlane:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA_SQL)
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
+        if "host_id" not in cols:
+            self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
 
     def close(self):
         self.conn.close()
@@ -322,6 +342,7 @@ class CloudControlPlane:
             "monthly_eur": row["monthly_eur"],
             "desired_state": row["desired_state"],
             "actual_state": row["actual_state"],
+            "host_id": row["host_id"],
             "spec": json.loads(row["spec_json"]),
             "conditions": json.loads(row["conditions_json"]),
             "tags": json.loads(row["tags_json"]),
@@ -383,6 +404,149 @@ class CloudControlPlane:
             raise
         return self.get_quota(org_id, project_id)
 
+    def enroll_host(self, *, name, region="eu-west-1", zone="a", arch="x86_64",
+                    total_vcpu, total_memory_mib, total_disk_gib, total_gpus=0,
+                    actor="system", role="admin", now=None):
+        self._enforce(actor, role, "host.enroll", "platform", "platform", now=now)
+        if arch not in ("x86_64", "arm64"):
+            raise ControlPlaneError(f"Unsupported host architecture {arch!r}")
+        if total_vcpu <= 0 or total_memory_mib <= 0 or total_disk_gib <= 0 or total_gpus < 0:
+            raise ControlPlaneError("Host capacity values must be positive (gpus >= 0)")
+        ts = iso(now)
+        host_id = new_id("host")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO hosts
+                   (id, name, region, zone, arch, total_vcpu, total_memory_mib, total_disk_gib,
+                    total_gpus, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)""",
+                (host_id, name, region, zone, arch, float(total_vcpu), int(total_memory_mib),
+                 int(total_disk_gib), int(total_gpus), ts, ts),
+            )
+            host = dict(self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone())
+            self._record_audit(actor, role, "host.enroll", "platform", "platform", host_id,
+                               None, host, "allowed", "host enrolled", now)
+            self.conn.execute("COMMIT")
+            return host
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def _host_usage_map(self):
+        usage = {}
+        rows = self.conn.execute(
+            "SELECT host_id, kind, size, spec_json FROM resources WHERE host_id IS NOT NULL AND deleted_at IS NULL"
+        ).fetchall()
+        for r in rows:
+            entry = self._size_entry(r["kind"], r["size"])
+            demand = cloud_placement.effective_demand(r["kind"], entry, json.loads(r["spec_json"]))
+            acc = usage.setdefault(r["host_id"], {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0})
+            acc["vcpu"] = round(acc["vcpu"] + demand["vcpu"], 4)
+            acc["memory_mib"] += demand["memory_mib"]
+            acc["disk_gib"] += demand["disk_gib"]
+            acc["gpus"] += demand["gpus"]
+        return usage
+
+    def list_hosts(self, *, region=None, actor="system", role="viewer", now=None):
+        self._enforce(actor, role, "host.list", "platform", "platform", now=now)
+        query = "SELECT * FROM hosts"
+        params = []
+        if region:
+            query += " WHERE region=?"
+            params.append(region)
+        query += " ORDER BY region ASC, zone ASC, name ASC"
+        usage = self._host_usage_map()
+        hosts = []
+        for row in self.conn.execute(query, params).fetchall():
+            h = dict(row)
+            h["used"] = usage.get(h["id"], {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0})
+            hosts.append(h)
+        return hosts
+
+    def drain_host(self, host_id, *, actor="system", role="admin", now=None):
+        """Enter maintenance mode and evacuate active resources onto ready peer hosts in the same region."""
+        self._enforce(actor, role, "host.drain", "platform", "platform", resource_id=host_id, now=now)
+        row = self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Host {host_id!r} not found")
+        if row["status"] == "retired":
+            raise ControlPlaneError(f"Host {host_id!r} is already retired")
+        ts = iso(now)
+
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("UPDATE hosts SET status='maintenance', updated_at=? WHERE id=?", (ts, host_id))
+            all_hosts = [dict(h) for h in self.conn.execute("SELECT * FROM hosts ORDER BY name ASC").fetchall()]
+            usage = self._host_usage_map()
+            to_move = self.conn.execute(
+                "SELECT * FROM resources WHERE host_id=? AND deleted_at IS NULL ORDER BY created_at ASC",
+                (host_id,),
+            ).fetchall()
+            migrations = []
+            for res_row in to_move:
+                res = self._row_to_resource(res_row)
+                size_entry = self._size_entry(res["kind"], res["size"])
+                demand = cloud_placement.effective_demand(res["kind"], size_entry, res["spec"])
+                arch = res["spec"].get("arch", row["arch"])
+                target = cloud_placement.select_host(
+                    all_hosts, usage, region=res["region"], arch=arch, demand=demand,
+                    exclude_host_ids={host_id},
+                )
+                acc = usage.setdefault(target["id"], {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0})
+                acc["vcpu"] = round(acc["vcpu"] + demand["vcpu"], 4)
+                acc["memory_mib"] += demand["memory_mib"]
+                acc["disk_gib"] += demand["disk_gib"]
+                acc["gpus"] += demand["gpus"]
+                migrations.append((res, target["id"]))
+
+            plan = []
+            for res, target_host_id in migrations:
+                self.conn.execute(
+                    "UPDATE resources SET host_id=?, updated_at=? WHERE id=?",
+                    (target_host_id, ts, res["id"]),
+                )
+                job_id = new_id("job")
+                self.conn.execute(
+                    """INSERT INTO durable_jobs
+                       (id, resource_id, operation, step_index, steps_json, status,
+                        lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                        last_error, created_at, updated_at)
+                       VALUES (?, ?, 'migrate', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                    (job_id, res["id"], json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+                )
+                plan.append({"resource_id": res["id"], "from_host": host_id, "to_host": target_host_id, "job_id": job_id})
+            self._record_audit(actor, role, "host.drain", "platform", "platform", host_id,
+                               {"status": row["status"]}, {"status": "maintenance", "migrations": plan},
+                               "allowed", "host drained", now)
+            self.conn.execute("COMMIT")
+            return {"host_id": host_id, "status": "maintenance", "migrations": plan}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def retire_host(self, host_id, *, actor="system", role="admin", now=None):
+        self._enforce(actor, role, "host.retire", "platform", "platform", resource_id=host_id, now=now)
+        row = self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Host {host_id!r} not found")
+        remaining = self.conn.execute(
+            "SELECT count(*) FROM resources WHERE host_id=? AND deleted_at IS NULL", (host_id,)
+        ).fetchone()[0]
+        if remaining > 0:
+            raise ControlPlaneError(f"Host {host_id!r} still hosts {remaining} active resource(s); drain it first")
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute("UPDATE hosts SET status='retired', updated_at=? WHERE id=?", (ts, host_id))
+            self._record_audit(actor, role, "host.retire", "platform", "platform", host_id,
+                               {"status": row["status"]}, {"status": "retired"}, "allowed", "host retired", now)
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return {"host_id": host_id, "status": "retired"}
+
     def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
                         spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, now=None):
@@ -425,16 +589,43 @@ class CloudControlPlane:
                     f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
                 )
 
+            host_id = None
+            demand = cloud_placement.effective_demand(kind, size_entry, spec)
+            region_hosts = [dict(h) for h in self.conn.execute(
+                "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (region,)
+            ).fetchall()]
+            if region_hosts and (demand["vcpu"] > 0 or demand["memory_mib"] > 0 or demand["disk_gib"] > 0):
+                usage = self._host_usage_map()
+                group = tags.get("anti_affinity_group")
+                avoid = set()
+                if group:
+                    peers = self.conn.execute(
+                        "SELECT host_id, tags_json FROM resources WHERE org_id=? AND project_id=? AND host_id IS NOT NULL AND deleted_at IS NULL",
+                        (org_id, project_id),
+                    ).fetchall()
+                    avoid = {p["host_id"] for p in peers if json.loads(p["tags_json"]).get("anti_affinity_group") == group}
+                else:
+                    peers = self.conn.execute(
+                        "SELECT host_id FROM resources WHERE org_id=? AND project_id=? AND kind=? AND host_id IS NOT NULL AND deleted_at IS NULL",
+                        (org_id, project_id, kind),
+                    ).fetchall()
+                    avoid = {p["host_id"] for p in peers}
+                chosen = cloud_placement.select_host(
+                    region_hosts, usage, region=region, arch=spec.get("arch", "x86_64"),
+                    demand=demand, avoid_host_ids=avoid,
+                )
+                host_id = chosen["id"]
+
             res_id = new_id(PREFIXES[kind])
             conditions = [{"type": "Accepted", "status": "True", "timestamp": ts}]
             self.conn.execute(
                 """INSERT INTO resources
                    (id, kind, org_id, project_id, name, region, size, monthly_eur,
-                    desired_state, actual_state, spec_json, conditions_json, tags_json,
+                    desired_state, actual_state, host_id, spec_json, conditions_json, tags_json,
                     idempotency_key, created_at, updated_at, deleted_at, purge_after)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
                 (res_id, kind, org_id, project_id, name, region, size_entry["name"], monthly_eur,
-                 "running", "provisioning", json.dumps(spec, sort_keys=True),
+                 "running", "provisioning", host_id, json.dumps(spec, sort_keys=True),
                  json.dumps(conditions), json.dumps(tags, sort_keys=True),
                  idempotency_key, ts, ts),
             )

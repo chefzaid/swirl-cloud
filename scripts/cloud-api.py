@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
+import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cozystack_driver  # noqa: E402
 
@@ -60,6 +61,12 @@ def openapi_spec():
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/hosts": {
+                "get": {"summary": "List enrolled hypervisor hosts with live capacity"},
+                "post": {"summary": "Enroll a hypervisor host into a region/zone"},
+            },
+            "/v1/hosts/{id}/drain": {"post": {"summary": "Enter maintenance and evacuate active resources"}},
+            "/v1/hosts/{id}/retire": {"post": {"summary": "Retire an empty hypervisor host"}},
             "/v1/projects/{org}/{project}/keys": {
                 "get": {"summary": "List project API key metadata (never hashes or secrets)"},
                 "post": {"summary": "Create a hashed project API key (token returned once)"},
@@ -164,6 +171,25 @@ def make_handler(plane, tokens, *, rate_limiter=None):
             tag_scope = principal.get("tag_scope")
 
             try:
+                if len(parts) >= 2 and parts[0] == "v1" and parts[1] == "hosts":
+                    if len(parts) == 2 and method == "GET":
+                        query = parse_qs(parsed.query)
+                        region = query.get("region", [None])[0]
+                        return self._send(200, {"items": plane.list_hosts(region=region, actor=actor, role=role)})
+                    if len(parts) == 2 and method == "POST":
+                        body = self._read_json()
+                        host = plane.enroll_host(
+                            name=body["name"], region=body.get("region", "eu-west-1"),
+                            zone=body.get("zone", "a"), arch=body.get("arch", "x86_64"),
+                            total_vcpu=body["total_vcpu"], total_memory_mib=body["total_memory_mib"],
+                            total_disk_gib=body["total_disk_gib"], total_gpus=body.get("total_gpus", 0),
+                            actor=actor, role=role,
+                        )
+                        return self._send(201, {"host": host})
+                    if len(parts) == 4 and parts[3] == "drain" and method == "POST":
+                        return self._send(200, plane.drain_host(parts[2], actor=actor, role=role))
+                    if len(parts) == 4 and parts[3] == "retire" and method == "POST":
+                        return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
                 if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
                     org_id, project_id, section = parts[2], parts[3], parts[4]
                     if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
@@ -252,7 +278,7 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                 return self._send(404, {"error": "Not found"})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})
-            except cp.QuotaExceededError as exc:
+            except (cp.QuotaExceededError, cloud_placement.CapacityError) as exc:
                 return self._send(409, {"error": str(exc)})
             except cp.NotFoundError as exc:
                 return self._send(404, {"error": str(exc)})
