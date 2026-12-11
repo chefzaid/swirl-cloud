@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
+import cloud_tofu  # noqa: E402
 import cozystack_driver  # noqa: E402
 
 
@@ -98,6 +99,8 @@ def build_parser():
     sub.add_parser("meter", help="Show exact relational resource-hour metering report")
     sub.add_parser("events", help="Show append-only project audit events")
     sub.add_parser("drift", help="Compare desired DB state against live driver state")
+    tofu_p = sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL")
+    tofu_p.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
 
     key_p = sub.add_parser("key", help="Manage hashed project API keys")
     key_sub = key_p.add_subparsers(dest="action", required=True)
@@ -170,6 +173,10 @@ def main(argv=None):
             return 0
         if args.command == "drift":
             print(json.dumps(plane.reconcile_drift(actor=args.actor, role=args.role), indent=2, sort_keys=True))
+            return 0
+        if args.command == "export-tofu":
+            resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
+            print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
             return 0
         if args.command == "host":
             if args.action == "list":

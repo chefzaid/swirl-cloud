@@ -34,7 +34,20 @@ paired with a Cozystack-first Kubernetes manifest driver.
   refuses `prod` mutations, and records every allowed or denied call in
   `audit_events`.
 
-## Quick start (offline / evaluation)
+## Quick start (5-minute local sandbox)
+
+```bash
+python3 scripts/swirl-dev.py --state-dir /tmp/swirl-dev-sandbox --serve --port 8090
+```
+
+`scripts/swirl-dev.py` enrolls two simulated EU hypervisor hosts, seeds a full
+demo project (VPC, volume, KubeVirt VM, firewall, HA PostgreSQL with PITR,
+Kamaji Kubernetes, S3 bucket, CI runner), writes mode `0600` developer and
+read-only MCP keys, exports ready-to-apply Cozystack YAML and OpenTofu HCL
+(`exports/main.tf`), and optionally serves `/v1/openapi.json` and `/v1/metrics`
+on `127.0.0.1`.
+
+Or drive individual steps with `scripts/swirl-cli.py`:
 
 ```bash
 DB=/tmp/swirl-cloud.db
