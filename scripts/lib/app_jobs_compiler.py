@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Application contract scheduled CronJob & lifecycle-hook Job compiler (TODO §52).
+
+Compiles PSS-restricted Kubernetes `CronJob` (with IANA timezone, active deadline,
+concurrency policy, and missed-run Prometheus alert) and Argo CD lifecycle `Job`
+hooks (`pre-deploy`, `preview-seed`, `preview-cleanup`) with digest-pinned images.
+"""
+
+from __future__ import annotations
+
+import re
+from zoneinfo import ZoneInfo
+
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,50}[a-z0-9])?$")
+CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
+HOOK_MAP = {
+    "pre-deploy": ("PreSync", "BeforeHookCreation"),
+    "preview-seed": ("PostSync", "BeforeHookCreation"),
+    "preview-cleanup": ("PostDelete", "HookSucceeded"),
+}
+
+
+class AppJobError(ValueError):
+    pass
+
+
+def _slug(val: str, label: str) -> str:
+    if not isinstance(val, str) or not SLUG_RE.match(val):
+        raise AppJobError(f"Invalid {label}: {val!r}")
+    return val
+
+
+def _validate_cron(expr: str) -> str:
+    parts = str(expr or "").strip().split()
+    if len(parts) != 5:
+        raise AppJobError(f"Cron schedule must have 5 fields, got {expr!r}")
+    return " ".join(parts)
+
+
+def _hardened_pod_spec(*, name: str, image: str, command: list[str], secret_name: str | None = None,
+                       cpu: str = "500m", memory: str = "512Mi") -> dict:
+    if "@sha256:" not in str(image or ""):
+        raise AppJobError(f"Job image must be pinned by @sha256 digest, got {image!r}")
+    if not command or not all(isinstance(c, str) and c for c in command):
+        raise AppJobError("Job command must be a non-empty list of strings")
+
+    container: dict = {
+        "name": name,
+        "image": image,
+        "command": list(command),
+        "resources": {
+            "requests": {"cpu": cpu, "memory": memory},
+            "limits": {"cpu": cpu, "memory": memory},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+    }
+    if secret_name:
+        container["envFrom"] = [{"secretRef": {"name": secret_name}}]
+
+    return {
+        "restartPolicy": "Never",
+        "automountServiceAccountToken": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 10001,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [container],
+        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
+    }
+
+
+def compile_scheduled_job(
+    *,
+    app_name: str,
+    namespace: str,
+    job_name: str,
+    schedule: str,
+    image: str,
+    command: list[str],
+    timezone_name: str = "Europe/Paris",
+    active_deadline_seconds: int = 1800,
+    concurrency_policy: str = "Forbid",
+    secret_name: str | None = None,
+    max_missed_hours: int = 26,
+) -> list[dict]:
+    """Compile a hardened CronJob and its missed/failed-run PrometheusRule."""
+    app_name = _slug(app_name, "app_name")
+    namespace = _slug(namespace, "namespace")
+    job_name = _slug(job_name, "job_name")
+    cron = _validate_cron(schedule)
+    try:
+        ZoneInfo(timezone_name)
+    except Exception as exc:
+        raise AppJobError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
+    if concurrency_policy not in CONCURRENCY_POLICIES:
+        raise AppJobError(f"Invalid concurrency_policy {concurrency_policy!r}")
+    if not (30 <= int(active_deadline_seconds) <= 86400):
+        raise AppJobError("active_deadline_seconds must be in 30..86400")
+
+    full_name = f"{app_name}-{job_name}"
+    labels = {
+        "app.kubernetes.io/name": app_name,
+        "app.kubernetes.io/component": "scheduled-job",
+        "swirl-cloud.io/job": job_name,
+    }
+    cronjob = {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {"name": full_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "schedule": cron,
+            "timeZone": timezone_name,
+            "concurrencyPolicy": concurrency_policy,
+            "successfulJobsHistoryLimit": 3,
+            "failedJobsHistoryLimit": 3,
+            "jobTemplate": {
+                "spec": {
+                    "activeDeadlineSeconds": int(active_deadline_seconds),
+                    "backoffLimit": 1,
+                    "template": {
+                        "metadata": {"labels": labels},
+                        "spec": _hardened_pod_spec(
+                            name=job_name, image=image, command=command, secret_name=secret_name
+                        ),
+                    },
+                }
+            },
+        },
+    }
+
+    alert_rule = {
+        "apiVersion": "monitoring.coreos.com/v1",
+        "kind": "PrometheusRule",
+        "metadata": {"name": f"{full_name}-alerts", "namespace": namespace, "labels": labels},
+        "spec": {
+            "groups": [
+                {
+                    "name": f"{namespace}.{full_name}",
+                    "rules": [
+                        {
+                            "alert": "AppScheduledJobFailedOrMissed",
+                            "expr": (
+                                f'(kube_job_status_failed{{namespace="{namespace}",job_name=~"{full_name}-.*"}} > 0) '
+                                f'or ((time() - kube_cronjob_status_last_successful_time{{namespace="{namespace}",cronjob="{full_name}"}}) '
+                                f'> {int(max_missed_hours) * 3600})'
+                            ),
+                            "for": "5m",
+                            "labels": {"severity": "warning", "application": app_name},
+                            "annotations": {"summary": f"Scheduled job {full_name} failed or missed schedule"},
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+    return [cronjob, alert_rule]
+
+
+def compile_lifecycle_job(
+    *,
+    app_name: str,
+    namespace: str,
+    job_name: str,
+    lifecycle: str,
+    image: str,
+    command: list[str],
+    active_deadline_seconds: int = 900,
+    secret_name: str | None = None,
+) -> dict:
+    """Compile a hardened Argo CD lifecycle hook Job (pre-deploy, preview-seed, preview-cleanup)."""
+    app_name = _slug(app_name, "app_name")
+    namespace = _slug(namespace, "namespace")
+    job_name = _slug(job_name, "job_name")
+    if lifecycle not in HOOK_MAP:
+        raise AppJobError(f"Unsupported lifecycle {lifecycle!r}; allowed: {sorted(HOOK_MAP)}")
+    if not (30 <= int(active_deadline_seconds) <= 7200):
+        raise AppJobError("Lifecycle job active_deadline_seconds must be in 30..7200")
+
+    hook_phase, delete_policy = HOOK_MAP[lifecycle]
+    full_name = f"{app_name}-{job_name}"
+    labels = {
+        "app.kubernetes.io/name": app_name,
+        "app.kubernetes.io/component": "lifecycle-job",
+        "swirl-cloud.io/lifecycle": lifecycle,
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": full_name,
+            "namespace": namespace,
+            "labels": labels,
+            "annotations": {
+                "argocd.argoproj.io/hook": hook_phase,
+                "argocd.argoproj.io/hook-delete-policy": delete_policy,
+            },
+        },
+        "spec": {
+            "activeDeadlineSeconds": int(active_deadline_seconds),
+            "backoffLimit": 0,
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": _hardened_pod_spec(
+                    name=job_name, image=image, command=command, secret_name=secret_name
+                ),
+            },
+        },
+    }
