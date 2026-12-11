@@ -1511,7 +1511,7 @@ Servers underneath:
 
 Operations:
 
-- [ ] Metrics per resource (VM CPU, memory, disk and network; volume IOPS; bucket size) in Prometheus, shown to each project only (tenant-scoped observability, §50), with default alerts the owner can change.
+- [ ] Metrics per resource (VM CPU, memory, disk and network; volume IOPS; bucket size) in Prometheus, shown to each project only (tenant-scoped observability, §50), with default alerts the owner can change. *(In progress: namespace-pinned `PrometheusRule` and `AlertmanagerConfig` compiler with tunable VM CPU steal/volume/Postgres-lag/bucket thresholds, strict cross-tenant PromQL guard, and anti-SSRF webhook validation implemented in `scripts/lib/tenant_observability.py` and verified by `tests/test-tenant-observability.py`; remaining: live Prometheus/Grafana tenant datasource proxy wiring.)*
 - [ ] Security of the virtualization layer: hypervisor hosts hardened like the others (§4), their CVEs tracked in the vulnerability report (§36) through the server package scan (§46), escape from a VM treated as the main threat in the threat model, and a penetration test of the boundary between tenants before any public sign-up.
 - [ ] Sizing: the control plane, the hypervisor and the network services added to both sizing profiles (§26) and to capacity planning.
 - [ ] End-to-end tests in CI on a test host with nested virtualization: every change to the control plane runs the first milestone.
