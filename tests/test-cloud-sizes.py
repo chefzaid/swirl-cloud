@@ -27,11 +27,17 @@ class CloudSizesTests(unittest.TestCase):
     def test_quota_footprint_accounts_for_replicas_and_worker_nodes(self):
         pg = cloud_sizes.get_size("postgres", "pg-standard-4")
         fp_pg = cloud_sizes.quota_footprint("postgres", pg)
-        self.assertEqual(fp_pg, {"vcpu": 12, "memory_mib": 49152, "volume_gib": 480, "bucket_gib": 0, "resources": 1})
+        self.assertEqual(fp_pg, {
+            "vcpu": 12, "memory_mib": 49152, "volume_gib": 480, "bucket_gib": 0,
+            "public_ips": 0, "loadbalancers": 0, "gpus": 0, "resources": 1,
+        })
 
         k8s = cloud_sizes.get_size("kubernetes", "k8s-production")
         fp_k8s = cloud_sizes.quota_footprint("kubernetes", k8s)
-        self.assertEqual(fp_k8s, {"vcpu": 12, "memory_mib": 49152, "volume_gib": 300, "bucket_gib": 0, "resources": 1})
+        self.assertEqual(fp_k8s, {
+            "vcpu": 12, "memory_mib": 49152, "volume_gib": 300, "bucket_gib": 0,
+            "public_ips": 0, "loadbalancers": 0, "gpus": 0, "resources": 1,
+        })
 
     def test_rejects_price_inversion_duplicate_names_and_bad_overcommit(self):
         base = cloud_sizes.load_catalogue()

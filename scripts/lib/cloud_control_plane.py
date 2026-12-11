@@ -45,11 +45,16 @@ READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "m
 WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request", "snapshot.create", "snapshot.restore", "snapshot.delete", "order.request"}
 ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve", "org.suspend", "org.unsuspend", "org_policy.set", "order.approve"}
 
+QUOTA_KEYS = ("vcpu", "memory_mib", "volume_gib", "bucket_gib", "public_ips", "loadbalancers", "gpus", "resources")
+
 DEFAULT_QUOTA = {
     "vcpu": 16,
     "memory_mib": 32768,
     "volume_gib": 500,
     "bucket_gib": 1000,
+    "public_ips": 5,
+    "loadbalancers": 5,
+    "gpus": 4,
     "resources": 50,
     "monthly_ceiling_eur": 500.0,
 }
@@ -120,6 +125,9 @@ CREATE TABLE IF NOT EXISTS project_quotas (
     memory_mib INTEGER NOT NULL,
     volume_gib INTEGER NOT NULL,
     bucket_gib INTEGER NOT NULL,
+    public_ips INTEGER NOT NULL DEFAULT 5,
+    loadbalancers INTEGER NOT NULL DEFAULT 5,
+    gpus INTEGER NOT NULL DEFAULT 4,
     resources INTEGER NOT NULL,
     monthly_ceiling_eur REAL NOT NULL,
     updated_at TEXT NOT NULL,
@@ -392,6 +400,10 @@ class CloudControlPlane:
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
         if "host_id" not in cols:
             self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
+        qcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(project_quotas)").fetchall()}
+        for col_name, default_val in (("public_ips", 5), ("loadbalancers", 5), ("gpus", 4)):
+            if col_name not in qcols:
+                self.conn.execute(f"ALTER TABLE project_quotas ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT {default_val}")
 
     def close(self):
         self.conn.close()
@@ -401,10 +413,13 @@ class CloudControlPlane:
             return {"name": size_name or "standard", "monthlyEur": 0.0}
         return cloud_sizes.get_size(kind, size_name, path=self.catalog_path)
 
-    def _footprint(self, kind, size_entry):
+    def _footprint(self, kind, size_entry, spec=None):
         if kind in ("network", "firewall"):
-            return {"vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0, "resources": 1}
-        return cloud_sizes.quota_footprint(kind, size_entry)
+            return {k: (1 if k == "resources" else 0) for k in QUOTA_KEYS}
+        fp = cloud_sizes.quota_footprint(kind, size_entry)
+        if spec and int(spec.get("gpus", 0)) > fp["gpus"]:
+            fp = {**fp, "gpus": int(spec["gpus"])}
+        return fp
 
     def _record_audit(self, actor, role, action, org_id, project_id, resource_id, before, after, result, reason, now):
         self.conn.execute(
@@ -508,22 +523,51 @@ class CloudControlPlane:
         ).fetchone()
         limits = dict(DEFAULT_QUOTA) if row is None else {
             "vcpu": row["vcpu"], "memory_mib": row["memory_mib"], "volume_gib": row["volume_gib"],
-            "bucket_gib": row["bucket_gib"], "resources": row["resources"],
-            "monthly_ceiling_eur": row["monthly_ceiling_eur"],
+            "bucket_gib": row["bucket_gib"], "public_ips": row["public_ips"],
+            "loadbalancers": row["loadbalancers"], "gpus": row["gpus"],
+            "resources": row["resources"], "monthly_ceiling_eur": row["monthly_ceiling_eur"],
         }
-        used = {"vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0,
-                "resources": 0, "monthly_eur": 0.0}
+        used = {k: 0 for k in QUOTA_KEYS}
+        used["monthly_eur"] = 0.0
         active = self.conn.execute(
-            "SELECT kind, size, monthly_eur FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
+            "SELECT kind, size, monthly_eur, spec_json FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
             (org_id, project_id),
         ).fetchall()
         for item in active:
             entry = self._size_entry(item["kind"], item["size"])
-            fp = self._footprint(item["kind"], entry)
-            for key in ("vcpu", "memory_mib", "volume_gib", "bucket_gib", "resources"):
+            fp = self._footprint(item["kind"], entry, json.loads(item["spec_json"]))
+            for key in QUOTA_KEYS:
                 used[key] += fp[key]
             used["monthly_eur"] = round(used["monthly_eur"] + item["monthly_eur"], 2)
         return {"limits": limits, "used": used}
+
+    def get_org_quota_rollup(self, org_id):
+        """Aggregate active resource consumption across every project in an organization."""
+        totals = {k: 0 for k in QUOTA_KEYS}
+        totals["monthly_eur"] = 0.0
+        by_project = {}
+        active = self.conn.execute(
+            "SELECT project_id, kind, size, monthly_eur, spec_json FROM resources WHERE org_id=? AND deleted_at IS NULL",
+            (org_id,),
+        ).fetchall()
+        for item in active:
+            pid = item["project_id"]
+            if pid not in by_project:
+                by_project[pid] = {**{k: 0 for k in QUOTA_KEYS}, "monthly_eur": 0.0}
+            entry = self._size_entry(item["kind"], item["size"])
+            fp = self._footprint(item["kind"], entry, json.loads(item["spec_json"]))
+            for key in QUOTA_KEYS:
+                totals[key] += fp[key]
+                by_project[pid][key] += fp[key]
+            totals["monthly_eur"] = round(totals["monthly_eur"] + item["monthly_eur"], 2)
+            by_project[pid]["monthly_eur"] = round(by_project[pid]["monthly_eur"] + item["monthly_eur"], 2)
+        org_pol = self.get_org_order_policy(org_id)
+        return {
+            "org_id": org_id,
+            "monthly_ceiling_eur": org_pol["monthly_ceiling_eur"],
+            "totals": totals,
+            "projects": by_project,
+        }
 
     def set_quota(self, org_id, project_id, limits, *, actor="system", role="admin", now=None):
         self._enforce(actor, role, "quota.set", org_id, project_id, now=now)
@@ -533,17 +577,20 @@ class CloudControlPlane:
         try:
             self.conn.execute(
                 """INSERT INTO project_quotas
-                   (org_id, project_id, vcpu, memory_mib, volume_gib, bucket_gib, resources,
-                    monthly_ceiling_eur, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   (org_id, project_id, vcpu, memory_mib, volume_gib, bucket_gib,
+                    public_ips, loadbalancers, gpus, resources, monthly_ceiling_eur, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(org_id, project_id) DO UPDATE SET
                      vcpu=excluded.vcpu, memory_mib=excluded.memory_mib,
                      volume_gib=excluded.volume_gib, bucket_gib=excluded.bucket_gib,
-                     resources=excluded.resources, monthly_ceiling_eur=excluded.monthly_ceiling_eur,
+                     public_ips=excluded.public_ips, loadbalancers=excluded.loadbalancers,
+                     gpus=excluded.gpus, resources=excluded.resources,
+                     monthly_ceiling_eur=excluded.monthly_ceiling_eur,
                      updated_at=excluded.updated_at""",
                 (org_id, project_id, int(merged["vcpu"]), int(merged["memory_mib"]),
-                 int(merged["volume_gib"]), int(merged["bucket_gib"]), int(merged["resources"]),
-                 float(merged["monthly_ceiling_eur"]), ts),
+                 int(merged["volume_gib"]), int(merged["bucket_gib"]),
+                 int(merged["public_ips"]), int(merged["loadbalancers"]), int(merged["gpus"]),
+                 int(merged["resources"]), float(merged["monthly_ceiling_eur"]), ts),
             )
             self._record_audit(actor, role, "quota.set", org_id, project_id, None,
                                None, merged, "allowed", "quota updated", now)
@@ -940,7 +987,7 @@ class CloudControlPlane:
         self._enforce(actor, role, "resource.create", org_id, project_id,
                       tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         size_entry = self._size_entry(kind, size)
-        footprint = self._footprint(kind, size_entry)
+        footprint = self._footprint(kind, size_entry, spec)
         monthly_eur = float(size_entry["monthlyEur"])
         ts = iso(now)
 
@@ -960,7 +1007,7 @@ class CloudControlPlane:
                     return self._row_to_resource(existing), (dict(job) if job else None)
 
             quota = self.get_quota(org_id, project_id)
-            for key in ("vcpu", "memory_mib", "volume_gib", "bucket_gib", "resources"):
+            for key in QUOTA_KEYS:
                 if quota["used"][key] + footprint[key] > quota["limits"][key]:
                     raise QuotaExceededError(
                         f"Quota exceeded for {key}: used={quota['used'][key]} + requested={footprint[key]} "

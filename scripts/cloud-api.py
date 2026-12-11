@@ -135,6 +135,9 @@ def openapi_spec():
                 "get": {"summary": "Read organization spending ceiling and dual-approval threshold"},
                 "put": {"summary": "Update organization spending ceiling and dual-approval threshold"},
             },
+            "/v1/orgs/{org}/quotas": {
+                "get": {"summary": "Organization-wide resource usage roll-up across all projects"},
+            },
             "/v1/projects/{org}/{project}/approvals": {
                 "get": {"summary": "List high-value order approval requests"},
                 "post": {"summary": "Submit a high-value order for second-person approval"},
@@ -241,6 +244,9 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                     target_org, action = parts[2], parts[3]
                     if principal.get("org_id") and principal["org_id"] != target_org:
                         raise cp.AuthorizationError("API key is scoped to another organization")
+                    if action == "quotas" and method == "GET":
+                        plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
+                        return self._send(200, plane.get_org_quota_rollup(target_org))
                     if action == "policy":
                         if method == "GET":
                             plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)

@@ -195,36 +195,38 @@ def get_size(category, name, path=DEFAULT_CATALOG_PATH):
 
 def quota_footprint(category, size_entry):
     """Return the normalized quota consumption dict for one resource of this size."""
+    base = {
+        "vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0,
+        "public_ips": 0, "loadbalancers": 0, "gpus": int(size_entry.get("gpus", 0)),
+        "resources": 1,
+    }
     if category == "vm":
-        return {"vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
-                "volume_gib": size_entry["rootDiskGiB"], "bucket_gib": 0, "resources": 1}
+        return {**base, "vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
+                "volume_gib": size_entry["rootDiskGiB"]}
     if category == "volume":
-        return {"vcpu": 0, "memory_mib": 0, "volume_gib": size_entry["sizeGiB"],
-                "bucket_gib": 0, "resources": 1}
+        return {**base, "volume_gib": size_entry["sizeGiB"]}
     if category == "postgres":
         instances = size_entry["instances"]
-        return {"vcpu": size_entry["vcpu"] * instances,
+        return {**base, "vcpu": size_entry["vcpu"] * instances,
                 "memory_mib": size_entry["memoryMiB"] * instances,
-                "volume_gib": size_entry["storageGiB"] * instances,
-                "bucket_gib": 0, "resources": 1}
+                "volume_gib": size_entry["storageGiB"] * instances}
     if category == "kubernetes":
         nodes = size_entry["workerNodes"]
-        return {"vcpu": size_entry["workerVcpu"] * nodes,
+        return {**base, "vcpu": size_entry["workerVcpu"] * nodes,
                 "memory_mib": size_entry["workerMemoryMiB"] * nodes,
-                "volume_gib": size_entry["workerDiskGiB"] * nodes,
-                "bucket_gib": 0, "resources": 1}
+                "volume_gib": size_entry["workerDiskGiB"] * nodes}
     if category == "bucket":
-        return {"vcpu": 0, "memory_mib": 0, "volume_gib": 0,
-                "bucket_gib": size_entry["quotaGiB"], "resources": 1}
+        return {**base, "bucket_gib": size_entry["quotaGiB"]}
     if category == "runner":
-        return {"vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
-                "volume_gib": size_entry["ephemeralDiskGiB"], "bucket_gib": 0, "resources": 1}
+        return {**base, "vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
+                "volume_gib": size_entry["ephemeralDiskGiB"]}
     if category in ("valkey", "clickhouse"):
         instances = size_entry["instances"]
-        return {"vcpu": size_entry["vcpu"] * instances,
+        return {**base, "vcpu": size_entry["vcpu"] * instances,
                 "memory_mib": size_entry["memoryMiB"] * instances,
-                "volume_gib": size_entry["storageGiB"] * instances,
-                "bucket_gib": 0, "resources": 1}
-    if category in ("loadbalancer", "public_ip"):
-        return {"vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0, "resources": 1}
+                "volume_gib": size_entry["storageGiB"] * instances}
+    if category == "loadbalancer":
+        return {**base, "loadbalancers": 1}
+    if category == "public_ip":
+        return {**base, "public_ips": 1}
     raise SizeCatalogueError(f"Unsupported category {category!r}")
