@@ -2,37 +2,87 @@
 
 Swirl Cloud provisions owned, metered cloud resources through a durable
 relational control plane ([ADR 0043](../adr/0043-cloud-control-plane-cozystack-ubicloud.md))
-paired with a Cozystack-first Kubernetes manifest driver.
+paired with a Cozystack-first Kubernetes manifest driver
+([ADRs 0044–0048](../adr/0044-immutable-node-os-talos-vs-ubuntu.md)).
 
-## Components
+## Core Control Plane & Driver
 
-- **Size catalogue:** [`config/cloud-sizes.yaml`](../../config/cloud-sizes.yaml)
-  defines fixed monthly EUR sizes for `vm`, `volume`, `postgres`, `kubernetes`,
-  `bucket`, and `runner` (`scripts/lib/cloud_sizes.py`).
-- **Control plane & durable job engine:**
+- **Fixed-price EUR size catalogue:** [`config/cloud-sizes.yaml`](../../config/cloud-sizes.yaml)
+  defines dated monthly EUR sizes across 10 categories (`vm`, `volume`,
+  `postgres`, `kubernetes`, `bucket`, `runner`, `loadbalancer`, `public_ip`,
+  `valkey`, `clickhouse`), validated offline by `scripts/lib/cloud_sizes.py`.
+- **Durable relational control plane:**
   [`scripts/lib/cloud_control_plane.py`](../../scripts/lib/cloud_control_plane.py)
-  stores desired/actual state, typed resource IDs (`vm_`, `net_`, `vol_`, `pg_`,
-  `k8s_`, `bkt_`, `fw_`, `run_`), atomic project quotas and monthly EUR ceilings,
-  idempotency keys, single-policy-point RBAC (`owner`, `admin`, `developer`,
-  `viewer`, `billing`, `agent`), append-only audit events, exact relational
-  resource-hour metering, lease-based crash-resumable jobs, and drift sweeps.
+  stores desired/actual state for 12 typed resource kinds (`vm_`, `net_`,
+  `vol_`, `pg_`, `k8s_`, `bkt_`, `fw_`, `run_`, `lb_`, `ip_`, `vk_`, `ch_`),
+  atomic project & org monthly EUR ceilings, two-person order approvals
+  (forbidding self-approval), release freezes, idempotency keys, single-policy-point
+  RBAC (`owner`, `admin`, `developer`, `viewer`, `billing`, `agent`), append-only
+  audit events, exact relational resource-hour metering, VM stop/start/resize
+  with split metering, VM/volume snapshots & clones, dual-owner VPC peering,
+  abuse port-25 guard & org suspension, lease-based crash-resumable jobs, and
+  drift sweeps.
+- **Hosts as capacity & benchmark gate:**
+  [`scripts/lib/cloud_placement.py`](../../scripts/lib/cloud_placement.py) handles
+  overcommit- and architecture-aware placement, anti-affinity, atomic maintenance
+  drain, and host retirement; [`scripts/benchmark-cloud-host.py`](../../scripts/benchmark-cloud-host.py)
+  measures CPU/IOPS/fsync latency and auto-quarantines degraded hosts out of
+  placement.
 - **Cozystack manifest driver:**
   [`scripts/lib/cozystack_driver.py`](../../scripts/lib/cozystack_driver.py)
   renders declarative manifests for KubeVirt (`VirtualMachine`,
-  `VirtualMachineInstance`), Kube-OVN (`Subnet` + project isolation
-  `NetworkPolicy`), PVCs (`longhorn` / `linstor-nvme`), CloudNativePG (`Cluster`
-  with Barman S3 PITR), Kamaji (`TenantControlPlane` + Cluster API
-  `MachineDeployment`), and COSI (`BucketClaim`).
-- **Versioned HTTP API:** [`scripts/cloud-api.py`](../../scripts/cloud-api.py)
-  serves `/v1/*` and publishes OpenAPI 3.1 at `/v1/openapi.json`.
-- **CLI:** [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) drives the
-  control plane for local evaluation, manifest rendering, reconciliation,
-  metering, audit inspection, and drift checks.
+  `VirtualMachineSnapshot`), Kube-OVN (`Vpc`, `Subnet`, `OvnEip`, scoped
+  peering `NetworkPolicy`), PVCs & CSI `VolumeSnapshot` (`longhorn` /
+  `linstor-nvme`), CloudNativePG (`Cluster` with Barman S3 PITR, PgBouncer
+  `Pooler`, extension allowlist), Kamaji (`TenantControlPlane` + Cluster API
+  `MachineDeployment`), COSI (`BucketClaim`), Valkey, and ClickHouse.
+- **Versioned HTTP API & Remote CLI:**
+  [`scripts/cloud-api.py`](../../scripts/cloud-api.py) serves `/v1/*`
+  (resources, stop/start/resize, snapshots, peerings, quotas, org policies &
+  approvals, release freezes, hashed API keys, metering, invoices, events with
+  `?role=agent`, hosts, `/v1/metrics`, `/v1/openapi.json`) with rate limiting;
+  [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) supports both local
+  `--db` and remote `--api-url` (authenticating via `SWIRL_CLOUD_API_KEY`).
 - **MCP Server (Agentic DevOps):** [`scripts/cloud-mcp.py`](../../scripts/cloud-mcp.py)
-  speaks JSON-RPC 2.0 over stdio for AI coding agents (Claude Code, Cursor,
-  Codex). Authenticates via `SWIRL_CLOUD_API_KEY`, defaults to read-only,
-  refuses `prod` mutations, and records every allowed or denied call in
-  `audit_events`.
+  speaks JSON-RPC 2.0 over stdio, authenticates via `SWIRL_CLOUD_API_KEY`,
+  enforces the exact same `authorize()` decision point as the API/CLI, blocks
+  `prod` mutations, and writes every call to `audit_events`.
+
+## Ecosystem, Governance & Migration Tooling
+
+- **Billing, FOCUS FinOps & Demo Lifecycle:**
+  [`scripts/lib/cloud_billing.py`](../../scripts/lib/cloud_billing.py) generates
+  monthly EUR invoices honoring order-time price promises with EU VAT reverse
+  charge and automatic SLA credits; [`scripts/cloud-bill-quote.py`](../../scripts/cloud-bill-quote.py)
+  maps hyperscaler FOCUS bills to fixed Swirl prices offline and exports FOCUS
+  1.0; [`config/demo-terms.yaml`](../../config/demo-terms.yaml) +
+  [`scripts/lib/cloud_demo.py`](../../scripts/lib/cloud_demo.py) manage demo
+  guardrails, sweeps, and lossless conversion to paying accounts.
+- **Evidence, Isolation & Compliance:**
+  [`scripts/lib/cloud_evidence.py`](../../scripts/lib/cloud_evidence.py) seals
+  daily control-plane audit & metering records into hash-chained `MANIFEST.json`
+  directories and verifies hot SQLite backup/restore;
+  [`scripts/verify-cloud-isolation.py`](../../scripts/verify-cloud-isolation.py)
+  runs 8 ephemeral canary cross-tenant isolation checks;
+  [`scripts/generate-dora-register.py`](../../scripts/generate-dora-register.py)
+  exports validated ESA DORA ITS CSV tables;
+  [`scripts/generate-trust-page.py`](../../scripts/generate-trust-page.py)
+  publishes an opt-in static Trust Page from platform evidence.
+- **Application DX, Add-ons, Multi-Client & Estates:**
+  [`scripts/compile-app-contract.py`](../../scripts/compile-app-contract.py)
+  compiles a `<30`-line `swirl-app.yaml` into hardened PSS-`restricted`
+  manifests, version-2 onboarding, Argo CD Applications, and Ingress/HTTPRoute;
+  [`scripts/import-app.py`](../../scripts/import-app.py) imports Heroku, Clever
+  Cloud, Render, and Docker Compose apps;
+  [`config/addon-catalogue.yaml`](../../config/addon-catalogue.yaml),
+  [`config/ai-models.yaml`](../../config/ai-models.yaml), and
+  [`config/sector-profiles.yaml`](../../config/sector-profiles.yaml) enforce
+  sovereign licence/AI Act/sector rules as data;
+  [`scripts/reconcile-tenant.py`](../../scripts/reconcile-tenant.py) reconciles
+  Tier 1/Tier 2 multi-client tenants;
+  [`scripts/configure-byoc-overlay.py`](../../scripts/configure-byoc-overlay.py)
+  and [`scripts/generate-estate-tofu.py`](../../scripts/generate-estate-tofu.py)
+  target existing Kubernetes, OpenStack, and CloudStack estates.
 
 ## Quick start (5-minute local sandbox)
 
@@ -47,17 +97,13 @@ read-only MCP keys, exports ready-to-apply Cozystack YAML and OpenTofu HCL
 (`exports/main.tf`), and optionally serves `/v1/openapi.json` and `/v1/metrics`
 on `127.0.0.1`.
 
-Or drive individual steps with `scripts/swirl-cli.py`:
+Drive the running API remotely with `scripts/swirl-cli.py`:
 
 ```bash
-DB=/tmp/swirl-cloud.db
-python3 scripts/swirl-cli.py --db "$DB" sizes
-python3 scripts/swirl-cli.py --db "$DB" --org acme --project web network create --name main --cidr 10.240.1.0/24
-python3 scripts/swirl-cli.py --db "$DB" --org acme --project web volume create --name data --size vol-replicated-20
-python3 scripts/swirl-cli.py --db "$DB" --org acme --project web vm create --name api-1 --size vm-standard-2 --network net_... --volume vol_...
-python3 scripts/swirl-cli.py --db "$DB" reconcile
-python3 scripts/swirl-cli.py --db "$DB" render vm_...
-python3 scripts/swirl-cli.py --db "$DB" --org acme --project web meter --role billing
+export SWIRL_CLOUD_API_KEY="$(cat /tmp/swirl-dev-sandbox/keys/developer.key)"
+python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox vm list
+python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox meter
+python3 scripts/swirl-cli.py --api-url http://127.0.0.1:8090 --org demo --project sandbox export-tofu
 ```
 
 ## Verification
@@ -65,4 +111,7 @@ python3 scripts/swirl-cli.py --db "$DB" --org acme --project web meter --role bi
 ```bash
 python3 tests/test-cloud-sizes.py
 python3 tests/test-cloud-control-plane.py
+python3 tests/test-cloud-api-full.py
+python3 tests/test-cloud-isolation.py
+python3 tests/test-cloud-policy-matrix.py
 ```
