@@ -1,0 +1,79 @@
+{{- $gw := .Values.gatewayApi | default dict -}}
+{{- if hasKey $gw "enabled" -}}
+  {{- if not (kindIs "bool" $gw.enabled) }}{{ fail "gatewayApi.enabled must be a boolean" }}{{ end -}}
+{{- end -}}
+{{- if $gw.enabled }}
+{{- $domain := required "publicDomain is required when gatewayApi.enabled=true" .Values.publicDomain -}}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) -}}
+{{- $className := $gw.gatewayClassName | default "traefik" -}}
+{{- $cp := .Values.cloudControlPlane | default dict -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: swirl-cloud-gateway
+  namespace: infra
+  labels:
+    app.kubernetes.io/managed-by: swirl-cloud
+spec:
+  gatewayClassName: {{ $className | quote }}
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: websecure
+      protocol: HTTPS
+      port: 8443
+      hostname: {{ printf "*.%s" $domain | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ $tlsSecret | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              swirl-cloud.io/gateway-routes: allowed
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: swirl-cloud-http-redirect
+  namespace: infra
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      sectionName: web
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- if $cp.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      sectionName: websecure
+  hostnames:
+    - {{ printf "api.%s" $domain | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1
+      backendRefs:
+        - name: cloud-control-plane
+          port: 8090
+{{- end }}
+{{- end }}
