@@ -161,9 +161,32 @@ paired with a Cozystack-first Kubernetes manifest driver
     Art. 14 & Annex V DoC), `scripts/lib/data_act_exit.py` (EU Data Act
     Art. 25–30), `scripts/lib/security_awareness.py` (NIS2 Art. 21(2)(g)),
     `scripts/lib/support_sla.py` (`config/support-plans.yaml`),
-    `scripts/pilot-report.py` (`./install.sh --pilot-report`), and
-    `scripts/lib/install_telemetry.py` (opt-in off-by-default zero-PII
-    install counts, refused in strict/airgap sovereignty modes).
+    `scripts/pilot-report.py` (`./install.sh --pilot-report`),
+    `scripts/lib/auditor_room.py` (zero-CDN read-only ISO 27001/NIS2/DORA
+    Auditor Room & governance registers), and
+    `scripts/lib/install_telemetry.py` (`./install.sh --telemetry show|on|off|rotate`,
+    opt-in off-by-default zero-PII install counts, refused in strict/airgap
+    sovereignty modes).
+- **Compute, storage, networking, and enterprise lifecycle extensions:**
+  - `scripts/lib/cloud_console_session.py` + `cloud_control_plane.rebuild_vm`
+    add verified VM rebuild-from-image and single-use SHA-256 serial/VNC browser
+    console sessions (`swirl-cli.py vm rebuild|console`).
+  - `scripts/lib/cloud_capacity_orders.py` plans EU dedicated-server capacity
+    orders under monthly hardware ceilings with dual approval and empty-host
+    return guards.
+  - `scripts/lib/cloud_buckets.py`, `scripts/lib/cloud_firewall.py`,
+    `scripts/lib/tenant_observability.py`, `scripts/lib/gateway_api_compiler.py`,
+    and `scripts/render-cloud-reference.py` (`./install.sh --cloud-reference`)
+    cover project-isolated S3 policies/lifecycle/SigV4 presigned URLs, stateful
+    security groups, cross-tenant-safe `PrometheusRule`/`AlertmanagerConfig`,
+    Gateway API (`HTTPRoute`/`TCPRoute`/`UDPRoute` + `public`/`staff-only`/`private`
+    exposure), and generated OpenAPI/size/runtime help-center pages.
+  - `scripts/lib/office_hours.py`, `scripts/lib/jml_lifecycle.py`,
+    `scripts/lib/ssh_ca_broker.py`, `scripts/lib/ransomware_backup_policy.py`,
+    and `scripts/lib/cloud_dev_workspace.py` implement office-hours non-prod
+    scale-to-zero, Joiner/Mover/Leaver automation, <=8h OpenSSH CA certificates,
+    WORM Object-Lock backup verification, and PSS-restricted `code-server` dev
+    workspaces.
 
 ## Quick start (5-minute local sandbox)
 
