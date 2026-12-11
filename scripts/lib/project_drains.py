@@ -100,6 +100,21 @@ def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoin
         raise
 
 
+def list_project_drains(plane, org_id, project_id):
+    """List active telemetry drains scoped strictly to one org/project."""
+    ensure_drain_schema(plane)
+    rows = plane.conn.execute(
+        "SELECT * FROM project_drains WHERE org_id=? AND project_id=? ORDER BY name",
+        (org_id, project_id),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["signals"] = json.loads(d.pop("signals_json"))
+        out.append(d)
+    return out
+
+
 def render_project_drain_manifests(drain):
     """Render namespace-isolated drain ConfigMap, Vault ExternalSecret and egress NetworkPolicy."""
     org_id = drain["org_id"]

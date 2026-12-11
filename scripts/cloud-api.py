@@ -17,12 +17,17 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import api_gateway_service  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_fleet  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
+import cloud_regions  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cozystack_driver  # noqa: E402
+import operator_transparency_log as otl  # noqa: E402
+import project_drains  # noqa: E402
 
 
 class RateLimiter:
@@ -63,7 +68,21 @@ def openapi_spec():
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/regions": {"get": {"summary": "List sovereign EU regions and SecNumCloud partner zones"}},
             "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
+            "/v1/fleet/heartbeats": {"post": {"summary": "Record a zero-PII partner installation heartbeat"}},
+            "/v1/fleet/health": {"get": {"summary": "Partner-scoped fleet health & compliance rollup"}},
+            "/v1/orgs/{org}/transparency-log": {
+                "get": {"summary": "Export customer hash-chained Operator Transparency Log"},
+                "post": {"summary": "Record a platform operator action in the transparency log"},
+            },
+            "/v1/projects/{org}/{project}/drains": {
+                "get": {"summary": "List per-project TLS telemetry drains"},
+                "post": {"summary": "Register a TLS telemetry drain on the project egress allowlist"},
+            },
+            "/v1/projects/{org}/{project}/gateways/{api}/consumers": {
+                "post": {"summary": "Issue an isolated per-consumer API gateway key with RPM and monthly quota"},
+            },
             "/v1/hosts": {
                 "get": {"summary": "List enrolled hypervisor hosts with live capacity"},
                 "post": {"summary": "Enroll a hypervisor host into a region/zone"},
@@ -229,6 +248,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
                 query = parse_qs(parsed.query)
                 category = query.get("category", [None])[0]
                 return self._send(200, {"sizes": cloud_sizes.list_sizes(category, path=plane.catalog_path)})
+            if parsed.path == "/v1/regions" and method == "GET":
+                return self._send(200, {"regions": cloud_regions.EU_REGIONS})
             if parsed.path == "/v1/price-promise" and method == "GET":
                 return self._send(200, cloud_billing.load_and_validate_price_history(catalog_path=plane.catalog_path))
 
@@ -266,10 +287,44 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
                         return self._send(200, plane.drain_host(parts[2], actor=actor, role=role))
                     if len(parts) == 4 and parts[3] == "retire" and method == "POST":
                         return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
+                if len(parts) == 3 and parts[0] == "v1" and parts[1] == "fleet":
+                    if parts[2] == "heartbeats" and method == "POST":
+                        plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        return self._send(201, {"installation": cloud_fleet.record_heartbeat(plane, body)})
+                    if parts[2] == "health" and method == "GET":
+                        plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                        query = parse_qs(parsed.query)
+                        partner_id = query.get("partner_id", [""])[0]
+                        if not partner_id:
+                            raise ValueError("partner_id query parameter is required")
+                        return self._send(200, cloud_fleet.fleet_health_report(plane, partner_id=partner_id))
                 if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs":
                     target_org, action = parts[2], parts[3]
                     if principal.get("org_id") and principal["org_id"] != target_org:
                         raise cp.AuthorizationError("API key is scoped to another organization")
+                    if action == "transparency-log":
+                        if method == "GET":
+                            plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+                            return self._send(200, otl.export_customer_log(plane, target_org))
+                        if method == "POST":
+                            if principal.get("org_id"):
+                                raise cp.AuthorizationError("Project-scoped keys cannot write operator transparency entries")
+                            plane._enforce(actor, role, "org.suspend", target_org, "platform", allowed_actions=allowed_actions)
+                            body = self._read_json()
+                            entry = otl.record_operator_action(
+                                plane,
+                                org_id=target_org,
+                                operator=body.get("operator", actor),
+                                action=body["action"],
+                                target_resource=body["target_resource"],
+                                reason_or_ticket=body["reason_or_ticket"],
+                                project_id=body.get("project_id", "platform"),
+                                host_name=body.get("host_name", "control-plane"),
+                                consent_approval_id=body.get("consent_approval_id"),
+                                emergency_breakglass=bool(body.get("emergency_breakglass", False)),
+                            )
+                            return self._send(201, {"entry": entry})
                     if action == "quotas" and method == "GET":
                         plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
                         return self._send(200, plane.get_org_quota_rollup(target_org))
@@ -490,6 +545,39 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
                                 reason=body.get("reason", "scheduled release freeze"),
                                 actor=actor, role=role,
                             ))
+                    if section == "drains" and len(parts) == 5:
+                        if method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            return self._send(200, {"items": project_drains.list_project_drains(plane, org_id, project_id)})
+                        if method == "POST":
+                            body = self._read_json()
+                            created = project_drains.create_project_drain(
+                                plane,
+                                org_id=org_id,
+                                project_id=project_id,
+                                name=body["name"],
+                                drain_type=body["drain_type"],
+                                endpoint_url=body["endpoint_url"],
+                                allowed_egress_hosts=body.get("allowed_egress_hosts") or [],
+                                signals=body.get("signals") or ["logs"],
+                                actor=actor,
+                                role=role,
+                            )
+                            return self._send(201, {"drain": created})
+                    if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
+                        plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        created = api_gateway_service.create_consumer_key(
+                            plane,
+                            org_id=org_id,
+                            project_id=project_id,
+                            api_name=parts[5],
+                            consumer_name=body["consumer_name"],
+                            rate_limit_rpm=int(body.get("rate_limit_rpm", 60)),
+                            monthly_quota=int(body.get("monthly_quota", 100000)),
+                            allowed_paths=body.get("allowed_paths"),
+                        )
+                        return self._send(201, created)
                     if section == "events" and len(parts) == 5 and method == "GET":
                         query = parse_qs(parsed.query)
                         limit = int(query["limit"][0]) if "limit" in query else 100
