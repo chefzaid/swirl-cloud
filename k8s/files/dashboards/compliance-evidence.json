@@ -1,7 +1,7 @@
 {
   "uid": "compliance-evidence",
   "title": "Compliance Evidence",
-  "description": "Continuous evidence for the platform control catalog (k8s/files/compliance-controls.yaml) mapped to NIS2, ISO/IEC 27001:2022, DORA, GDPR and CIS. Export a signed evidence pack with ./install.sh --compliance.",
+  "description": "Continuous evidence for the platform control catalog (k8s/files/compliance-controls.yaml) mapped to NIS2, ISO/IEC 27001:2022, DORA, GDPR, CIS, SOC 2 Trust Services Criteria and HDS. Export a signed evidence pack with ./install.sh --compliance.",
   "tags": [
     "compliance",
     "security",

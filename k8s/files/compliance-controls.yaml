@@ -28,6 +28,8 @@ frameworks:
   dora: DORA
   gdpr: GDPR
   cis: CIS Benchmarks
+  soc2: SOC 2 Trust Services Criteria
+  hds: HDS (Hébergeur de Données de Santé)
 controls:
   - id: identity-sso
     title: Central identity and single sign-on
@@ -37,6 +39,8 @@ controls:
       iso27001: [A.5.15, A.5.16, A.5.17, A.8.5]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(b)]
+      soc2: [CC6.1, CC6.2]
+      hds: [EXI11, EXI12]
     checks:
       - id: keycloak-available
         proves: tool
@@ -61,6 +65,8 @@ controls:
       iso27001: [A.8.2, A.8.5]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(b)]
+      soc2: [CC6.1]
+      hds: [EXI11]
     duties: [admin-mfa-review]
     manual:
       - Which platform-admins members use a second factor (./install.sh --admin-mfa status); it is optional, and ./install.sh --admin-mfa require asks every member to enrol.
@@ -73,6 +79,8 @@ controls:
       nis2: ["21(2)(i)"]
       iso27001: [A.5.18, A.8.2]
       dora: [Art. 9]
+      soc2: [CC6.2, CC6.3]
+      hds: [EXI11, EXI13]
     duties: [access-review]
     manual:
       - Just-in-time administrator grants for the period (./install.sh --admin-access list).
@@ -87,6 +95,8 @@ controls:
       dora: [Art. 10]
       gdpr: [Art. 32(1)(b)]
       cis: [Kubernetes 3.2.1, Kubernetes 3.2.2]
+      soc2: [CC7.2, CC7.3]
+      hds: [EXI15]
     checks:
       # The records themselves, not their shippers: the last sealed day holds API,
       # Vault and identity events, in a chain whose run verified it.
@@ -126,6 +136,8 @@ controls:
       iso27001: [A.8.16]
       dora: [Art. 10]
       gdpr: [Art. 32(1)(b)]
+      soc2: [CC7.2, CC7.3]
+      hds: [EXI15, EXI21]
     checks:
       - id: monitoring-targets
         proves: tool
@@ -148,6 +160,8 @@ controls:
       iso27001: [A.8.16, A.8.20]
       dora: [Art. 10]
       gdpr: [Art. 32(1)(b)]
+      soc2: [CC6.6, CC7.2]
+      hds: [EXI15]
     checks:
       # Bans in force, not only services up: every address banned is in the firewall.
       - id: bans-enforced
@@ -169,6 +183,8 @@ controls:
       dora: [Art. 9]
       gdpr: [Art. 32(1)(b)]
       cis: ["Ubuntu: host-based firewall"]
+      soc2: [CC6.6]
+      hds: [EXI11, EXI14]
     checks:
       - id: firewall-active
         description: UFW is active with a default-deny INPUT policy on every host.
@@ -183,6 +199,8 @@ controls:
       iso27001: [A.8.22]
       dora: [Art. 9]
       cis: [Kubernetes 5.3.2]
+      soc2: [CC6.6, CC6.7]
+      hds: [EXI11, EXI14]
     checks:
       # Any policy at all proved nothing: a default-deny policy (default-deny*,
       # no ingress rules) must stand in each namespace, so only what a rule names gets in.
@@ -199,6 +217,8 @@ controls:
       iso27001: [A.8.9]
       dora: [Art. 9]
       cis: [Kubernetes 5.2]
+      soc2: [CC6.1, CC6.6]
+      hds: [EXI11]
     checks:
       # The checks of Trivy's Baseline report, each finding left out while an entry of
       # files/configuration-exceptions.yaml accepts it. KSV-0002 and KSV-0104 are left
@@ -221,6 +241,8 @@ controls:
       iso27001: [A.8.9]
       dora: [Art. 9]
       cis: [Kubernetes benchmark]
+      soc2: [CC7.1]
+      hds: [EXI19]
     checks:
       # The workload and Role checks of Trivy's CIS report, a cluster role with a
       # Critical finding (Trivy's CIS role checks are all Critical; it publishes no
@@ -259,6 +281,8 @@ controls:
       iso27001: [A.8.9]
       gdpr: [Art. 32(1)(d)]
       cis: ["Ubuntu: benchmark audit"]
+      soc2: [CC6.6, CC7.1]
+      hds: [EXI19]
     checks:
       - id: lynis-current
         proves: tool
@@ -278,6 +302,8 @@ controls:
       iso27001: [A.8.7, A.8.16]
       dora: [Art. 10]
       cis: ["Ubuntu: filesystem integrity checking"]
+      soc2: [CC6.8, CC7.2]
+      hds: [EXI15, EXI19]
     checks:
       # The findings, not only the run: a check passes once a scan ran and found nothing.
       - id: aide-current
@@ -297,6 +323,8 @@ controls:
       iso27001: [A.8.8, A.8.19]
       dora: [Art. 9]
       cis: ["Ubuntu: software updates"]
+      soc2: [CC7.1, CC8.1]
+      hds: [EXI19]
     checks:
       # The patches themselves: a security update apt still offers after a week means
       # unattended upgrades stopped installing them.
@@ -317,6 +345,8 @@ controls:
       iso27001: [A.8.8]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(d)]
+      soc2: [CC7.1]
+      hds: [EXI19]
     checks:
       - id: new-critical-vulnerabilities
         description: No running image gained critical vulnerabilities above its triaged baseline.
@@ -349,6 +379,8 @@ controls:
       dora: [Art. 9]
       gdpr: [Art. 32(1)(a)]
       cis: [Kubernetes 5.4.2]
+      soc2: [CC6.1, C1.1]
+      hds: [EXI14]
     checks:
       - id: vault-unsealed
         proves: tool
@@ -370,6 +402,8 @@ controls:
       iso27001: [A.8.24]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(a)]
+      soc2: [CC6.7]
+      hds: [EXI14]
     checks:
       - id: certificates-valid
         description: No served certificate expires within 14 days.
@@ -386,6 +420,8 @@ controls:
       iso27001: [A.8.13]
       dora: [Art. 12]
       gdpr: [Art. 32(1)(c)]
+      soc2: [A1.2]
+      hds: [EXI16]
     checks:
       - id: platform-archive
         proves: tool
@@ -412,6 +448,8 @@ controls:
       iso27001: [A.5.29, A.5.30]
       dora: [Art. 11, Art. 12]
       gdpr: [Art. 32(1)(c)]
+      soc2: [A1.2, A1.3]
+      hds: [EXI16]
     duties: [restore-drill, game-day]
     manual:
       - Disaster recovery plan with recovery point and recovery time objectives.
@@ -425,6 +463,8 @@ controls:
       iso27001: [A.8.14, A.8.16]
       dora: [Art. 9, Art. 11]
       gdpr: [Art. 32(1)(b)]
+      soc2: [A1.1, A1.2]
+      hds: [EXI16]
     checks:
       - id: endpoint-budget
         description: No public endpoint is burning its availability budget.
@@ -440,6 +480,8 @@ controls:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.9, A.8.32]
       dora: [Art. 9]
+      soc2: [CC8.1]
+      hds: [EXI19]
     checks:
       - id: gitops-in-sync
         description: Every Argo CD application is synced to Git and healthy.
@@ -456,6 +498,8 @@ controls:
       iso27001: [A.8.6]
       dora: [Art. 9]
       gdpr: [Art. 32(1)(b)]
+      soc2: [A1.1]
+      hds: [EXI16]
     checks:
       - id: storage-headroom
         description: No host filesystem or persistent volume is low on or predicted to run out of space.
@@ -470,6 +514,8 @@ controls:
       iso27001: [A.5.1]
       dora: [Art. 6]
       gdpr: [Art. 32(2)]
+      soc2: [CC3.1, CC3.2]
+      hds: [EXI1, EXI4]
     duties: [risk-review]
     manual:
       - Approved information security policy and the current risk assessment with treatment decisions.
@@ -482,6 +528,8 @@ controls:
       iso27001: [A.5.24, A.5.25, A.5.26, A.5.27]
       dora: [Art. 17, Art. 19]
       gdpr: [Art. 33]
+      soc2: [CC7.4, CC7.5]
+      hds: [EXI21]
     duties: [incident-exercise]
     manual:
       - Incident response procedure with roles and the national CSIRT contact (docs/guides/incident-response.md covers the reports and deadlines).
@@ -494,6 +542,8 @@ controls:
       gdpr: [Art. 30]
       iso27001: [A.5.34]
       nis2: ["21(2)(i)"]
+      soc2: [C1.1, P1.1]
+      hds: [EXI26]
     duties: [processing-records-review]
     manual:
       - Completed records of processing (draft with ./install.sh --processing-records) reviewed for the period.
@@ -506,6 +556,8 @@ controls:
       iso27001: [A.5.19, A.5.20, A.5.21, A.5.22]
       dora: [Art. 28]
       gdpr: [Art. 28]
+      soc2: [CC9.2]
+      hds: [EXI24, EXI26]
     duties: [supplier-review]
     manual:
       - Inventory of external services the platform uses, the data each receives and its jurisdiction (docs/guides/external-services.md, plus the applications' own services).
@@ -517,6 +569,8 @@ controls:
     frameworks:
       nis2: ["21(2)(g)", "21(2)(i)"]
       iso27001: [A.6.1, A.6.3, A.6.5]
+      soc2: [CC1.4]
+      hds: [EXI7]
     duties: [security-awareness]
     manual:
       - Training records for the period and the joiner, mover and leaver procedure.
@@ -529,6 +583,8 @@ controls:
       iso27001: [A.5.35, A.5.36]
       dora: [Art. 24, Art. 25]
       gdpr: [Art. 32(1)(d)]
+      soc2: [CC4.1, CC4.2]
+      hds: [EXI29]
     duties: [policy-review]
     manual:
       - This evidence pack for each period, the latest penetration test or internal audit report and its remediation status.

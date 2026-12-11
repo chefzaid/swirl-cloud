@@ -48,7 +48,7 @@ profiles:
     sovereigntyMode: strict
     odooProfile: healthcare-admin
     modules: [keycloak, vault, monitoring, portal, compliance-evidence, encrypted-backups]
-    complianceFrameworks: [iso27001, gdpr, cis]
+    complianceFrameworks: [iso27001, gdpr, cis, hds]
     extraCertifications: [hds]
     addons: [postgres, valkey, bucket]
     retention:
@@ -68,7 +68,7 @@ profiles:
     sovereigntyMode: strict
     odooProfile: regulated-enterprise
     modules: [keycloak, vault, gitlab, argocd, monitoring, portal, compliance-evidence, dora-register]
-    complianceFrameworks: [dora, nis2, iso27001, gdpr, cis]
+    complianceFrameworks: [dora, nis2, iso27001, gdpr, cis, soc2]
     extraCertifications: [soc2]
     addons: [postgres, kafka, bucket]
     retention:
