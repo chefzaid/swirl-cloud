@@ -25,6 +25,9 @@ except ImportError:
     yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
+ALLOWED_PG_EXTENSIONS = frozenset({
+    "pg_stat_statements", "pgcrypto", "uuid-ossp", "pg_trgm", "citext", "hstore", "vector",
+})
 
 
 def tenant_namespace(org_id, project_id):
@@ -197,6 +200,10 @@ def render_manifests(resource, size_entry):
         }]
 
     if kind == "postgres":
+        extensions = list(spec.get("extensions") or [])
+        disallowed = [ext for ext in extensions if ext not in ALLOWED_PG_EXTENSIONS]
+        if disallowed:
+            raise ValueError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
         pg_spec = {
             "instances": size_entry["instances"],
             "enableSuperuserAccess": False,
@@ -225,6 +232,23 @@ def render_manifests(resource, size_entry):
         }
         if size_entry["ha"]:
             pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
+        if spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
+            pg_spec["bootstrap"] = {
+                "recovery": {
+                    "source": "origin-backup",
+                    "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
+                }
+            }
+            pg_spec["externalClusters"] = [{
+                "name": "origin-backup",
+                "barmanObjectStore": {
+                    "destinationPath": spec["sourceBackupPath"],
+                    "s3Credentials": {
+                        "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
+                        "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
+                    },
+                },
+            }]
         if size_entry.get("pitr") and spec.get("backupDestinationPath"):
             pg_spec["backup"] = {
                 "retentionPolicy": spec.get("retentionPolicy", "30d"),
@@ -237,11 +261,104 @@ def render_manifests(resource, size_entry):
                     "wal": {"compression": "gzip"},
                 },
             }
-        return [{
+        pg_annotations = {}
+        if extensions:
+            pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
+        docs = [{
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
-            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "metadata": {"name": name, "namespace": ns, "labels": labels,
+                         **({"annotations": pg_annotations} if pg_annotations else {})},
             "spec": pg_spec,
+        }]
+        if spec.get("pooler", size_entry["ha"]):
+            docs.append({
+                "apiVersion": "postgresql.cnpg.io/v1",
+                "kind": "Pooler",
+                "metadata": {"name": f"{name}-pooler", "namespace": ns, "labels": labels},
+                "spec": {
+                    "cluster": {"name": name},
+                    "instances": 2 if size_entry["ha"] else 1,
+                    "type": "rw",
+                    "pgbouncer": {
+                        "poolMode": "transaction",
+                        "parameters": {
+                            "max_client_conn": str(size_entry["maxConnections"] * 4),
+                            "default_pool_size": "25",
+                        },
+                    },
+                },
+            })
+        return docs
+
+    if kind == "valkey":
+        return [{
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": name, "namespace": ns, "labels": {**labels, "swirl-cloud.io/engine": "valkey"}},
+            "spec": {
+                "serviceName": name,
+                "replicas": size_entry["instances"],
+                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
+                "template": {
+                    "metadata": {"labels": labels},
+                    "spec": {
+                        "automountServiceAccountToken": False,
+                        "securityContext": {"runAsNonRoot": True, "runAsUser": 999, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": "valkey",
+                            "args": ["--maxmemory", f"{int(size_entry['memoryMiB'] * 0.75)}mb", "--maxmemory-policy", "noeviction"],
+                            "resources": {
+                                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                        }],
+                    },
+                },
+                "volumeClaimTemplates": [{
+                    "metadata": {"name": "data"},
+                    "spec": {
+                        "accessModes": ["ReadWriteOnce"],
+                        "storageClassName": spec.get("storageClass", "longhorn"),
+                        "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                    },
+                }],
+            },
+        }]
+
+    if kind == "clickhouse":
+        return [{
+            "apiVersion": "clickhouse.altinity.com/v1",
+            "kind": "ClickHouseInstallation",
+            "metadata": {"name": name, "namespace": ns, "labels": {**labels, "swirl-cloud.io/engine": "clickhouse"}},
+            "spec": {
+                "configuration": {
+                    "clusters": [{
+                        "name": "default",
+                        "layout": {"shardsCount": 1, "replicasCount": size_entry["instances"]},
+                    }]
+                },
+                "defaults": {
+                    "templates": {
+                        "dataVolumeClaimTemplate": f"{name}-data",
+                    }
+                },
+                "templates": {
+                    "volumeClaimTemplates": [{
+                        "name": f"{name}-data",
+                        "spec": {
+                            "accessModes": ["ReadWriteOnce"],
+                            "storageClassName": spec.get("storageClass", "longhorn"),
+                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                        },
+                    }],
+                },
+            },
         }]
 
     if kind == "kubernetes":

@@ -18,7 +18,7 @@ except ImportError:  # stdlib-only container runtime reads JSON catalogue
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG_PATH = ROOT / "config/cloud-sizes.yaml"
 
-CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "loadbalancer", "public_ip")
+CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "loadbalancer", "public_ip", "valkey", "clickhouse")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 CPU_CLASSES = ("shared", "dedicated")
 
@@ -142,6 +142,18 @@ def validate_catalogue(data):
                 ver = entry.get("version")
                 _require(ver in (4, 6), f"{label}: version must be 4 or 6")
                 capacity_key = (ver,)
+            elif category in ("valkey", "clickhouse"):
+                _validate_cpu_fields(entry, label)
+                instances = _positive_int(entry, "instances", label)
+                if category == "valkey":
+                    ha = entry.get("ha")
+                    _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
+                    if ha:
+                        _require(instances >= 3, f"{label}: ha=true requires instances >= 3")
+                capacity_key = (_positive_int(entry, "vcpu", label),
+                                _positive_int(entry, "memoryMiB", label),
+                                _positive_int(entry, "storageGiB", label),
+                                instances)
 
             by_family.setdefault(family, []).append((capacity_key, price, label))
 
@@ -207,6 +219,12 @@ def quota_footprint(category, size_entry):
     if category == "runner":
         return {"vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
                 "volume_gib": size_entry["ephemeralDiskGiB"], "bucket_gib": 0, "resources": 1}
+    if category in ("valkey", "clickhouse"):
+        instances = size_entry["instances"]
+        return {"vcpu": size_entry["vcpu"] * instances,
+                "memory_mib": size_entry["memoryMiB"] * instances,
+                "volume_gib": size_entry["storageGiB"] * instances,
+                "bucket_gib": 0, "resources": 1}
     if category in ("loadbalancer", "public_ip"):
         return {"vcpu": 0, "memory_mib": 0, "volume_gib": 0, "bucket_gib": 0, "resources": 1}
     raise SizeCatalogueError(f"Unsupported category {category!r}")

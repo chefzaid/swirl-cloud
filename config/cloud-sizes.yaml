@@ -209,3 +209,39 @@ catalog:
       version: 4
       monthlyEur: 2.50
       description: "Dedicated floating public IPv4 address with reverse DNS"
+
+  valkey:
+    - name: vk-standard-1
+      family: cache
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 1024
+      storageGiB: 10
+      instances: 1
+      ha: false
+      monthlyEur: 9.00
+      description: "Dedicated Valkey (BSD-3-Clause Redis drop-in) instance"
+    - name: vk-ha-2
+      family: cache
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 20
+      instances: 3
+      ha: true
+      monthlyEur: 36.00
+      description: "3-node HA Valkey sentinel cluster (BSD-3-Clause)"
+
+  clickhouse:
+    - name: ch-starter-2
+      family: analytics
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 8192
+      storageGiB: 100
+      instances: 1
+      monthlyEur: 49.00
+      description: "Dedicated ClickHouse (Apache-2.0) analytics database"

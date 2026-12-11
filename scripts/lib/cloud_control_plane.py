@@ -35,6 +35,8 @@ PREFIXES = {
     "runner": "run",
     "loadbalancer": "lb",
     "public_ip": "ip",
+    "valkey": "vk",
+    "clickhouse": "ch",
 }
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
@@ -63,6 +65,8 @@ PROVISION_STEPS = {
     "runner": ["apply_driver", "verify_driver"],
     "loadbalancer": ["apply_driver", "verify_driver"],
     "public_ip": ["apply_driver", "verify_driver"],
+    "valkey": ["apply_driver", "verify_driver"],
+    "clickhouse": ["apply_driver", "verify_driver"],
 }
 
 HOURS_PER_MONTH = 730.0
@@ -670,6 +674,10 @@ class CloudControlPlane:
             for rule in spec.get("egress") or []:
                 if int(rule.get("port", 0)) == 25 and not (spec.get("allowSmtpPort25") and role in ("owner", "admin")):
                     raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
+        if kind == "postgres":
+            disallowed = [e for e in (spec.get("extensions") or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
+            if disallowed:
+                raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
         self._enforce(actor, role, "resource.create", org_id, project_id,
                       tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         size_entry = self._size_entry(kind, size)
@@ -898,6 +906,43 @@ class CloudControlPlane:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+
+    def restore_postgres_pitr(self, source_pg_id, *, new_name, target_time,
+                              actor="system", role="developer", now=None):
+        """Provision a new Managed PostgreSQL cluster recovered via Barman WAL archiving to target_time."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
+                                (source_pg_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"PostgreSQL cluster {source_pg_id!r} not found")
+        src = self._row_to_resource(row)
+        backup_path = src["spec"].get("backupDestinationPath")
+        if not backup_path:
+            raise ControlPlaneError(f"PostgreSQL cluster {source_pg_id!r} has no PITR backupDestinationPath configured")
+        # Validate ISO-8601 UTC timestamp cleanly before queuing.
+        try:
+            parse_iso(target_time)
+        except ValueError as exc:
+            raise ControlPlaneError(f"target_time must be ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ), got {target_time!r}") from exc
+        restore_spec = {
+            "sourceBackupPath": backup_path,
+            "sourceBackupSecret": src["spec"].get("backupSecret", f"{cozystack_driver._k8s_name(source_pg_id)}-backup-s3"),
+            "pitrTargetTime": target_time,
+            "extensions": list(src["spec"].get("extensions") or []),
+            "backupDestinationPath": f"{backup_path.rstrip('/')}-restored-{new_name}",
+        }
+        return self.create_resource(
+            org_id=src["org_id"],
+            project_id=src["project_id"],
+            kind="postgres",
+            name=new_name,
+            size=src["size"],
+            region=src["region"],
+            spec=restore_spec,
+            tags={"restored_from_pg": source_pg_id, "pitr_target": target_time},
+            actor=actor,
+            role=role,
+            now=now,
+        )
 
     def create_snapshot(self, resource_id, *, name, snapshot_class="longhorn-snapshot",
                         retention_days=14, actor="system", role="developer", now=None):
