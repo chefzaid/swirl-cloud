@@ -328,3 +328,44 @@ metadata:
 data:
   clamav-malware-scanning.json: |
     # swirl-cloud:file dashboards/clamav-malware-scanning.json
+
+---
+# Outbound traffic: DNS and freshclam's signature mirror, database.clamav.net
+# (a CDN), on HTTPS, from the init container's update and the hourly checks;
+# clamd and the exporter call nothing (the exporter asks clamd on loopback);
+# nothing else (TODO §6, default-deny egress in infra, staged per service; chosen
+# from an hour of the pod's sockets and its settings, 2026-12-11).
+# tests/test-infra-egress.py keeps it in step with the pod's settings and
+# freshclam.conf (OUTSIDE names its outside host).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clamav-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: clamav
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host, and the
+    # mirror's addresses are its CDN's. Every other port, and every cluster
+    # service that does not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

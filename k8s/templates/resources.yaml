@@ -125,6 +125,14 @@
      so an egress rule to Redis, written "matchLabels: {app: redis}", does too. */ -}}
 {{- $content = replace "matchLabels: {app: redis}" "matchLabels: {app: redis-ha-haproxy, release: swirl-cloud, component: haproxy}" $content -}}
 {{- end -}}
+{{- $postgresHa := $root.Values.postgresHa | default dict -}}
+{{- if and $postgresHa.enabled $postgresHa.active -}}
+{{- /* Once CloudNativePG serves, the postgres Service selects its primary
+     (datastores/postgres.yaml below); an egress rule to PostgreSQL, written
+     "matchLabels: {app: postgres}", reaches every instance, any of which a
+     switchover makes primary. */ -}}
+{{- $content = replace "matchLabels: {app: postgres}" "matchLabels: {cnpg.io/cluster: postgres-ha}" $content -}}
+{{- end -}}
 {{- /* "checksum.swirl-cloud.io/<ConfigMap>: pending" on a pod template becomes a hash of
      that ConfigMap's data in this manifest, so a process that reads it only at start
      restarts when it changes (tests/test-config-checksums.py). */ -}}

@@ -376,3 +376,64 @@ metadata:
 spec:
   buffering:
     maxRequestBodyBytes: 104857600
+
+---
+# Outbound traffic: DNS, PostgreSQL (its database, and the init container's
+# bootstrap), the platform mail relay (invitations, sign-in notices), and HTTPS
+# outside the cluster: Keycloak's public sign-in address (SSO_AUTHORITY, its
+# OIDC issuer) and the sites saved in vaults, whose icons Vaultwarden fetches;
+# nothing else (TODO §6, default-deny egress in infra, staged per service; chosen
+# from an hour of the pod's sockets and its settings, 2026-12-11).
+# tests/test-infra-egress.py keeps it in step with the pod's settings and the
+# Secrets it loads (OUTSIDE names its outside hosts).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vaultwarden-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: vaultwarden
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    # The platform mail relay (Vault infra/smtp), outside the cluster at the address
+    # and port each installation chooses: any address on the submission ports the
+    # installer defaults to, 465 (implicit TLS) and 587 (STARTTLS). A relay on
+    # another port needs it here (tests/test-infra-egress.py, MAIL).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 465, protocol: TCP}
+        - {port: 587, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host,
+    # keycloak.__PUBLIC_DOMAIN__ is the public edge's address (Cloudflare's
+    # networks, which change, or the node's own without Cloudflare) and icons come
+    # from each site's own; a site that answers plain HTTP only gets no icon.
+    # Every other port, and every cluster service that does not listen on 443,
+    # stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

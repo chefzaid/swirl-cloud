@@ -591,9 +591,10 @@ spec:
                 name: security-detection
 
 ---
-# Outbound traffic: DNS and Elasticsearch, Prometheus, Alertmanager and Keycloak's admin API, nothing else (TODO §6, default-deny egress in
-# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
-# job's *_URL settings.
+# Outbound traffic: DNS and Elasticsearch, Prometheus, Alertmanager and Keycloak's admin API, and the platform mail
+# relay (warnings of timed access that ends, added 2026-12-11), nothing else (TODO
+# §6, default-deny egress in infra, staged per service). tests/test-infra-egress.py
+# keeps it in step with the job's *_URL settings and the Secrets it loads.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -642,3 +643,13 @@ spec:
               app: keycloak
       ports:
         - {port: 8080, protocol: TCP}
+    # The platform mail relay (Vault infra/smtp), outside the cluster at the address
+    # and port each installation chooses: any address on the submission ports the
+    # installer defaults to, 465 (implicit TLS) and 587 (STARTTLS). A relay on
+    # another port needs it here (tests/test-infra-egress.py, MAIL).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 465, protocol: TCP}
+        - {port: 587, protocol: TCP}

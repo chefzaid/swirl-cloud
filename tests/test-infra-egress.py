@@ -2,7 +2,8 @@
 """Outbound traffic from infra (TODO §6, default-deny egress staged per service):
 each workload limited so far may reach cluster DNS, the infra Services its *_URL
 settings name, on the port each listens on, and, only if it mounts a service account
-token, the Kubernetes API's port; nothing else, unless OUTSIDE names the hosts it
+token, the Kubernetes API's port, and, only if it loads the platform mail Secret,
+the mail relay's submission ports; nothing else, unless OUTSIDE names the hosts it
 calls outside the cluster, which it then reaches on port 443 only. A URL added to
 the job without its rule fails here before the job fails in production."""
 import json
@@ -22,7 +23,8 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
            "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
            "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
-           "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer"}
+           "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
+           "homepage", "mailpit", "dbgate", "clamav", "vaultwarden"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -53,8 +55,21 @@ OUTSIDE = {
     # message of the day and its default Helm repository.
     "portainer": {"keycloak.example.com", "api.github.com", "raw.githubusercontent.com",
                   "portainer-io-assets.sfo2.digitaloceanspaces.com", "charts.bitnami.com"},
+    # The OIDC issuer (SSO_AUTHORITY) and the icons of the sites saved in vaults,
+    # which Vaultwarden fetches from each site (any host, HTTPS only here).
+    "vaultwarden": {"keycloak.example.com"},
+    # freshclam's signature mirror (DatabaseMirror in freshclam.conf), a CDN.
+    "clamav": {"database.clamav.net"},
 }
 EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
+# The platform mail relay (Vault infra/smtp, Secret platform-mail) is outside the
+# cluster at an address and port each installation chooses; the policies allow the
+# submission ports the installer defaults to (465 for implicit TLS, 587 for
+# STARTTLS) to any address, and only to workloads that load that Secret.
+MAIL = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 465, "protocol": "TCP"}, {"port": 587, "protocol": "TCP"}]}
+# Settings that name no call the pod makes: links people's browsers follow, and the
+# names a server answers to.
+NOT_CALLS = {"ACCOUNT_URL", "SIGN_OUT_URL", "HOMEPAGE_ALLOWED_HOSTS"}
 
 
 def vault_calls():
@@ -107,14 +122,23 @@ URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'\],;)`]+")
 
 
 def addresses(container):
-    """Addresses a container is told to call: *_URL, *_ADDR, *_URI, *_HOSTS and
-    *SERVERS settings (links in alerts and OAuth redirects excluded) and
+    """Addresses a container is told to call: *_URL, *_ADDR, *_URI, *_HOSTS,
+    *SERVERS and *_AUTHORITY settings, an OAuth token URL and DBGate's predefined
+    connections (links in alerts, OAuth redirects and NOT_CALLS excluded) and
     --option=URL or --option=host:port arguments."""
+    env = {variable["name"]: variable["value"] for variable in container.get("env", []) if "value" in variable}
     for variable in container.get("env", []):
         # Links in alerts and OAuth redirect addresses are where people's browsers go.
-        if variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS", "SERVERS")) and "value" in variable \
+        if (variable["name"].endswith(("_URL", "_ADDR", "_URI", "_HOSTS", "SERVERS", "_AUTHORITY")) or variable["name"] == "OAUTH_TOKEN") \
+                and "value" in variable and variable["name"] not in NOT_CALLS \
                 and not any(word in variable["name"] for word in ("RUNBOOK", "REDIRECT")):
-            yield from URL.findall(variable["value"]) or [variable["value"]]
+            # $(VARIABLE) references (a password in a database URL) are not part of the address.
+            value = re.sub(r"\$\([A-Za-z0-9_]+\)", "x", variable["value"])
+            yield from URL.findall(value) or [value]
+        # DBGate's predefined connections: SERVER_<id> on PORT_<id>, with ENGINE_<id>.
+        connection = variable["name"].removeprefix("SERVER_")
+        if variable["name"].startswith("SERVER_") and "value" in variable and "ENGINE_" + connection in env:
+            yield variable["value"] + ":" + env.get("PORT_" + connection, "")
         # Kafka's controller quorum: id@host:port, comma-separated.
         if variable["name"].endswith("_VOTERS") and "value" in variable:
             yield from (voter.partition("@")[2] for voter in variable["value"].split(",") if "@" in voter)
@@ -127,16 +151,22 @@ def addresses(container):
 
 
 def mounted_addresses(template, docs):
-    """In-cluster URLs in the ConfigMaps a pod mounts: proxy configurations and the
-    scripts' own defaults. Outside links in them (documentation, runbooks) are not
-    calls the pod makes on its own, so only cluster names count here."""
+    """URLs in the ConfigMaps a pod mounts, each with whether it is a call: proxy
+    configurations and the scripts' own defaults. Outside links in them
+    (documentation, runbooks) are not calls the pod makes on its own, so only
+    cluster names count, except settings that only name hosts to call (freshclam's
+    DatabaseMirror)."""
     names = {volume["configMap"]["name"] for volume in template["spec"].get("volumes", []) if "configMap" in volume}
     for doc in infra(docs, "ConfigMap"):
         if doc["metadata"]["name"] in names:
             for text in (doc.get("data") or {}).values():
-                yield from URL.findall(text)
+                for address in URL.findall(text):
+                    yield address, False
                 # host:port settings in quotes (Logstash's bootstrap_servers, for one).
-                yield from re.findall(r'"([a-z0-9.-]+:\d+)"', text)
+                for address in re.findall(r'"([a-z0-9.-]+:\d+)"', text):
+                    yield address, False
+                for host in re.findall(r"^(?:DatabaseMirror|PrivateMirror)\s+(\S+)", text, re.M):
+                    yield host, True
 
 
 def destinations(template, docs=(), zone="internal.example.com", outside=None):
@@ -167,9 +197,19 @@ def destinations(template, docs=(), zone="internal.example.com", outside=None):
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
         for address in addresses(container):
             add(address, strict=True)
-    for address in mounted_addresses(template, docs):
-        add(address, strict=False)
+    for address, strict in mounted_addresses(template, docs):
+        add(address, strict)
     return names
+
+
+def loads_mail_secret(template):
+    """Whether a pod's containers read the platform mail relay's Secret."""
+    for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
+        if any(source.get("secretRef", {}).get("name") == "platform-mail" for source in container.get("envFrom", [])):
+            return True
+        if any(variable.get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "platform-mail" for variable in container.get("env", [])):
+            return True
+    return False
 
 
 def listening(docs, selector, target):
@@ -214,12 +254,14 @@ class InfraEgress(unittest.TestCase):
                                     if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                     token = template["spec"].get("automountServiceAccountToken") is True
                     called = destinations(template, docs, outside=outside)
+                    self.assertEqual(loads_mail_secret(template), MAIL in rules,
+                                     f"{profile}: {app} reaches the mail relay's ports if and only if it loads its Secret")
                 self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it calls it")
                 # Outside hosts its settings name are listed, and only listed workloads reach the edge.
                 self.assertLessEqual(outside, OUTSIDE.get(app, set()), f"{profile}: {app} calls these outside the cluster")
                 self.assertEqual(app in OUTSIDE, EDGE in rules, f"{profile}: {app} reaches port 443 outside if and only if OUTSIDE names its hosts")
                 allowed = set()
-                for rule in (r for r in rules[1:] if r not in (API, EDGE)):
+                for rule in (r for r in rules[1:] if r not in (API, EDGE, MAIL)):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))

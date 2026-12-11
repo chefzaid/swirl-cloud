@@ -787,3 +787,42 @@ spec:
             name: homepage
             port:
               number: 3000
+
+---
+# Outbound traffic: DNS and the Kubernetes API (service status, the cluster and
+# node widgets, the Ingress list), nothing else (TODO §6, default-deny egress in
+# infra, staged per service; chosen from an hour of the pod's sockets and its
+# settings, 2026-12-11). The portal gate beside it calls Homepage on loopback;
+# the page's links are followed by browsers, not by the pod.
+# tests/test-infra-egress.py keeps it in step with the pod's settings and token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: homepage-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: homepage
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}

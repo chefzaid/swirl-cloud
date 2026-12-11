@@ -188,3 +188,60 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+
+---
+# Outbound traffic: DNS, its predefined connections (PostgreSQL, MongoDB, Redis)
+# and Keycloak's token endpoint on its cluster address (the sign-in's code
+# exchange; browsers use the public address), nothing else (TODO §6, default-deny
+# egress in infra, staged per service; chosen from an hour of the pod's sockets
+# and its settings, 2026-12-11). A connection to any other database is refused,
+# and so are DBGate's own outside calls: its cloud and analytics, its changelog
+# and plugin installs from npm. tests/test-infra-egress.py keeps it in step with
+# the pod's settings (OAUTH_TOKEN, SERVER_<id> on PORT_<id>).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dbgate-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: dbgate
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: mongodb}
+      ports:
+        - {port: 27017, protocol: TCP}
+    # With Redis HA, the redis Service selects HAProxy, and so does this rule
+    # (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: redis}
+      ports:
+        - {port: 6379, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: keycloak}
+      ports:
+        - {port: 8080, protocol: TCP}
