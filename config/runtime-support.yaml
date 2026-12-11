@@ -1,0 +1,95 @@
+# Supported Application Runtimes & EOL Policy for Dockerfile-free builds (TODO §56).
+# Builds warn 90 days before eolDate and are refused once past eolDate (matching §32).
+schemaVersion: 1
+warnBeforeEolDays: 90
+
+runtimes:
+  java:
+    buildpack: paketo-buildpacks/java
+    defaultPort: 8080
+    defaultHealthPath: /actuator/health
+    defaultVersion: "25"
+    versions:
+      "17": {eolDate: "2026-09-30"}
+      "21": {eolDate: "2029-09-30"}
+      "25": {eolDate: "2031-09-30"}
+
+  nodejs:
+    buildpack: paketo-buildpacks/nodejs
+    defaultPort: 3000
+    defaultHealthPath: /healthz
+    defaultVersion: "24"
+    versions:
+      "18": {eolDate: "2025-04-30"}
+      "20": {eolDate: "2026-04-30"}
+      "22": {eolDate: "2027-04-30"}
+      "24": {eolDate: "2028-04-30"}
+
+  python:
+    buildpack: paketo-buildpacks/python
+    defaultPort: 8000
+    defaultHealthPath: /healthz
+    defaultVersion: "3.14"
+    versions:
+      "3.9":  {eolDate: "2025-10-31"}
+      "3.10": {eolDate: "2026-10-31"}
+      "3.12": {eolDate: "2028-10-31"}
+      "3.13": {eolDate: "2029-10-31"}
+      "3.14": {eolDate: "2030-10-31"}
+
+  go:
+    buildpack: paketo-buildpacks/go
+    defaultPort: 8080
+    defaultHealthPath: /healthz
+    defaultVersion: "1.24"
+    versions:
+      "1.22": {eolDate: "2025-02-28"}
+      "1.24": {eolDate: "2027-08-31"}
+      "1.25": {eolDate: "2028-02-28"}
+
+  rust:
+    buildpack: paketo-community/rust
+    defaultPort: 8080
+    defaultHealthPath: /healthz
+    defaultVersion: "1.86"
+    versions:
+      "1.86": {eolDate: "2027-12-31"}
+
+  php:
+    buildpack: paketo-buildpacks/php
+    defaultPort: 8080
+    defaultHealthPath: /healthz
+    defaultVersion: "8.4"
+    versions:
+      "8.1": {eolDate: "2025-12-31"}
+      "8.3": {eolDate: "2027-12-31"}
+      "8.4": {eolDate: "2028-12-31"}
+
+  ruby:
+    buildpack: paketo-buildpacks/ruby
+    defaultPort: 3000
+    defaultHealthPath: /up
+    defaultVersion: "3.4"
+    versions:
+      "3.1": {eolDate: "2025-03-31"}
+      "3.3": {eolDate: "2027-03-31"}
+      "3.4": {eolDate: "2028-03-31"}
+
+  dotnet:
+    buildpack: paketo-buildpacks/dotnet-core
+    defaultPort: 8080
+    defaultHealthPath: /healthz
+    defaultVersion: "9.0"
+    versions:
+      "6.0": {eolDate: "2024-11-12"}
+      "8.0": {eolDate: "2026-11-10"}
+      "9.0": {eolDate: "2027-11-12"}
+      "10.0": {eolDate: "2028-11-14"}
+
+  static:
+    buildpack: paketo-buildpacks/nginx
+    defaultPort: 8080
+    defaultHealthPath: /
+    defaultVersion: "nginx-lts"
+    versions:
+      "nginx-lts": {eolDate: "2029-12-31"}
