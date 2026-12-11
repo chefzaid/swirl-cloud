@@ -62,6 +62,7 @@ def openapi_spec():
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
             "/v1/hosts": {
                 "get": {"summary": "List enrolled hypervisor hosts with live capacity"},
                 "post": {"summary": "Enroll a hypervisor host into a region/zone"},
@@ -208,6 +209,8 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                 query = parse_qs(parsed.query)
                 category = query.get("category", [None])[0]
                 return self._send(200, {"sizes": cloud_sizes.list_sizes(category, path=plane.catalog_path)})
+            if parsed.path == "/v1/price-promise" and method == "GET":
+                return self._send(200, cloud_billing.load_and_validate_price_history(catalog_path=plane.catalog_path))
 
             principal = self._auth()
             if principal is None:

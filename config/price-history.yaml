@@ -1,0 +1,60 @@
+# Published Swirl Cloud Price Promise & Price History Ledger (TODO §61, EU Data Act).
+# Read by both the console API (/v1/price-promise) and the public website pricing page.
+# Every active size in config/cloud-sizes.yaml must match its latest entry here.
+schemaVersion: 1
+currency: EUR
+
+promise:
+  fixedTermMonths: 12
+  advanceNoticeDays: 90
+  egressFeeInAllowanceEur: 0.0
+  dataActExitFeeEur: 0.0
+  summary: "Every ordered size keeps its order-time EUR price for 12 months; changes are announced 90 days ahead; zero traffic fee inside allowance and zero switching/exit fee (EU Data Act)."
+
+history:
+  vm-burstable-1:
+    - {effectiveDate: "2026-12-11", monthlyEur: 9.0, note: "Initial launch list price"}
+  vm-burstable-2:
+    - {effectiveDate: "2026-12-11", monthlyEur: 17.0, note: "Initial launch list price"}
+  vm-standard-2:
+    - {effectiveDate: "2026-12-11", monthlyEur: 38.0, note: "Initial launch list price"}
+  vm-standard-4:
+    - {effectiveDate: "2026-12-11", monthlyEur: 74.0, note: "Initial launch list price"}
+  vm-standard-8:
+    - {effectiveDate: "2026-12-11", monthlyEur: 145.0, note: "Initial launch list price"}
+  vol-replicated-20:
+    - {effectiveDate: "2026-12-11", monthlyEur: 2.5, note: "Initial launch list price"}
+  vol-replicated-100:
+    - {effectiveDate: "2026-12-11", monthlyEur: 11.0, note: "Initial launch list price"}
+  vol-replicated-500:
+    - {effectiveDate: "2026-12-11", monthlyEur: 50.0, note: "Initial launch list price"}
+  vol-nvme-100:
+    - {effectiveDate: "2026-12-11", monthlyEur: 16.0, note: "Initial launch list price"}
+  pg-hobby-1:
+    - {effectiveDate: "2026-12-11", monthlyEur: 16.0, note: "Initial launch list price"}
+  pg-standard-2:
+    - {effectiveDate: "2026-12-11", monthlyEur: 69.0, note: "Initial launch list price"}
+  pg-standard-4:
+    - {effectiveDate: "2026-12-11", monthlyEur: 149.0, note: "Initial launch list price"}
+  k8s-starter:
+    - {effectiveDate: "2026-12-11", monthlyEur: 49.0, note: "Initial launch list price"}
+  k8s-production:
+    - {effectiveDate: "2026-12-11", monthlyEur: 229.0, note: "Initial launch list price"}
+  bkt-standard-100:
+    - {effectiveDate: "2026-12-11", monthlyEur: 2.0, note: "Initial launch list price"}
+  bkt-standard-1000:
+    - {effectiveDate: "2026-12-11", monthlyEur: 12.0, note: "Initial launch list price"}
+  swirl-2x8:
+    - {effectiveDate: "2026-12-11", monthlyEur: 15.0, note: "Initial launch list price"}
+  swirl-4x16:
+    - {effectiveDate: "2026-12-11", monthlyEur: 39.0, note: "Initial launch list price"}
+  lb-standard:
+    - {effectiveDate: "2026-12-11", monthlyEur: 8.0, note: "Initial launch list price"}
+  ip-ipv4:
+    - {effectiveDate: "2026-12-11", monthlyEur: 2.5, note: "Initial launch list price"}
+  vk-standard-1:
+    - {effectiveDate: "2026-12-11", monthlyEur: 9.0, note: "Initial launch list price"}
+  vk-ha-2:
+    - {effectiveDate: "2026-12-11", monthlyEur: 36.0, note: "Initial launch list price"}
+  ch-starter-2:
+    - {effectiveDate: "2026-12-11", monthlyEur: 49.0, note: "Initial launch list price"}

@@ -3,12 +3,68 @@
 
 from calendar import monthrange
 from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 import cloud_control_plane as cp
+import cloud_sizes
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PRICE_HISTORY_PATH = ROOT / "config/price-history.yaml"
 
 
 class PricePromiseViolationError(RuntimeError):
     """Raised if an invoice line attempts to bill above the order-time promised monthly rate."""
+
+
+class PriceHistoryError(ValueError):
+    """Raised when config/price-history.yaml drifts from config/cloud-sizes.yaml or promise rules."""
+
+
+def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
+                                    catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
+    """Verify price-promise terms and ensure every cloud-sizes.yaml price matches its latest history entry."""
+    p = Path(history_path)
+    raw = p.read_text(encoding="utf-8")
+    data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise PriceHistoryError(f"Invalid price history schema in {p}")
+    promise = data.get("promise") or {}
+    if float(promise.get("dataActExitFeeEur", -1)) != 0.0:
+        raise PriceHistoryError("dataActExitFeeEur must be 0.0 (EU Data Act)")
+    if float(promise.get("egressFeeInAllowanceEur", -1)) != 0.0:
+        raise PriceHistoryError("egressFeeInAllowanceEur must be 0.0")
+    if int(promise.get("advanceNoticeDays", 0)) < 60:
+        raise PriceHistoryError("advanceNoticeDays must be at least 60 days")
+    if int(promise.get("fixedTermMonths", 0)) < 1:
+        raise PriceHistoryError("fixedTermMonths must be at least 1 month")
+
+    history = data.get("history") or {}
+    catalog = cloud_sizes.load_catalogue(catalog_path)["catalog"]
+    for cat, items in catalog.items():
+        for item in items:
+            name = item["name"]
+            entries = history.get(name)
+            if not entries:
+                raise PriceHistoryError(f"Size {name!r} ({cat}) missing from price-history.yaml")
+            prev_date = ""
+            for e in entries:
+                d = str(e.get("effectiveDate") or "")
+                if d < prev_date or len(d) != 10:
+                    raise PriceHistoryError(f"Non-chronological or invalid effectiveDate {d!r} for {name!r}")
+                prev_date = d
+            latest_eur = float(entries[-1]["monthlyEur"])
+            if abs(latest_eur - float(item["monthlyEur"])) > 1e-6:
+                raise PriceHistoryError(
+                    f"Unannounced price drift for {name!r}: cloud-sizes.yaml={item['monthlyEur']} "
+                    f"!= price-history.yaml latest={latest_eur}"
+                )
+    return data
 
 
 def _month_bounds(year, month):
