@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Tests for white-label MSP Partner Edition branding compiler, SVG XSS guard, and reseller margins."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+
+import partner_branding as pb  # noqa: E402
+
+
+class PartnerBrandingTests(unittest.TestCase):
+    def test_trilingual_white_label_compilation_and_margin(self) -> None:
+        out = pb.compile_partner_branding({
+            "brandName": "AlpenCloud GmbH",
+            "slug": "alpencloud",
+            "domain": "cloud.alpen-msp.de",
+            "supportEmail": "support@alpen-msp.de",
+            "primaryColor": "#0A3D62",
+            "accentColor": "#0B6E4F",
+            "languages": ["en", "fr", "de"],
+            "marginPct": 25.0,
+            "logoSvg": '<svg viewBox="0 0 32 32"><rect width="32" height="32" fill="#0A3D62"/></svg>',
+        })
+        self.assertEqual(out["contrast"]["primary"]["foreground"], "#FFFFFF")
+        self.assertGreaterEqual(out["contrast"]["primary"]["ratio"], 4.5)
+        self.assertIn("messages_de.properties", out["keycloakMessages"])
+        self.assertIn("Anmeldung bei AlpenCloud GmbH", out["keycloakMessages"]["messages_de.properties"])
+        self.assertNotIn("swirl", out["portalCss"].lower())
+        for msg in out["keycloakMessages"].values():
+            self.assertNotIn("swirl", msg.lower())
+
+        m = pb.compute_partner_invoice_margin(1000.0, 25.0)
+        self.assertEqual(m["partner_margin_eur"], 250.0)
+        self.assertEqual(m["customer_retail_eur"], 1250.0)
+
+    def test_svg_xss_vectors_rejected(self) -> None:
+        base = {
+            "brandName": "Test MSP",
+            "slug": "test-msp",
+            "domain": "cloud.test-msp.eu",
+            "supportEmail": "ops@test-msp.eu",
+            "primaryColor": "#0F4C81",
+        }
+        for bad_svg in (
+            '<svg><script>alert(1)</script></svg>',
+            '<svg onload="fetch(1)"></svg>',
+            '<svg><a href="javascript:alert(1)">x</a></svg>',
+            '<svg><foreignObject><div>xss</div></foreignObject></svg>',
+        ):
+            with self.assertRaises(pb.BrandingError):
+                pb.compile_partner_branding({**base, "logoSvg": bad_svg})
+
+
+if __name__ == "__main__":
+    unittest.main()

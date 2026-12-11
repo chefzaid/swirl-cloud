@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""White-label MSP Partner Edition branding compiler, SVG XSS guard, WCAG contrast
+calculator, EN/FR/DE Keycloak theme overrides, and reseller margin calculator (TODO §59, §66).
+"""
+
+from __future__ import annotations
+
+import re
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$")
+HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DANGEROUS_SVG_RE = re.compile(
+    r"(<\s*script\b|<\s*iframe\b|<\s*foreignobject\b|\bon[a-z]+\s*=|javascript\s*:)",
+    flags=re.IGNORECASE,
+)
+SUPPORTED_LANGUAGES = frozenset({"en", "fr", "de"})
+
+
+class BrandingError(ValueError):
+    """Raised when partner white-label branding violates security, format, or accessibility rules."""
+
+
+def _srgb_channel(hex_pair: str) -> float:
+    v = int(hex_pair, 16) / 255.0
+    return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def relative_luminance(hex_color: str) -> float:
+    m = HEX_COLOR_RE.match(hex_color)
+    if not m:
+        raise BrandingError(f"Color must be #RRGGBB hex, got {hex_color!r}")
+    h = m.group(1)
+    r = _srgb_channel(h[0:2])
+    g = _srgb_channel(h[2:4])
+    b = _srgb_channel(h[4:6])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(hex_a: str, hex_b: str) -> float:
+    la = relative_luminance(hex_a)
+    lb = relative_luminance(hex_b)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return round((hi + 0.05) / (lo + 0.05), 2)
+
+
+def pick_wcag_foreground(bg_hex: str) -> tuple[str, float]:
+    """Return a WCAG AA (>=4.5:1) foreground color (#FFFFFF or #111827) for bg_hex."""
+    c_white = contrast_ratio(bg_hex, "#FFFFFF")
+    c_dark = contrast_ratio(bg_hex, "#111827")
+    if c_white >= c_dark and c_white >= 4.5:
+        return "#FFFFFF", c_white
+    if c_dark >= 4.5:
+        return "#111827", c_dark
+    raise BrandingError(
+        f"Color {bg_hex!r} fails WCAG AA 4.5:1 contrast against both white ({c_white}) and dark ({c_dark})"
+    )
+
+
+def validate_svg_logo(svg: str) -> str:
+    text = str(svg or "").strip()
+    if not text:
+        return ""
+    if not (text.startswith("<svg") and text.endswith("</svg>")):
+        raise BrandingError("logoSvg must be a complete <svg>...</svg> element")
+    if DANGEROUS_SVG_RE.search(text):
+        raise BrandingError("logoSvg contains forbidden script, event handler, foreignObject, or javascript: URI")
+    return text
+
+
+def compile_partner_branding(spec: dict) -> dict:
+    """Validate white-label partner specification and render portal CSS + Keycloak i18n properties."""
+    brand_name = str(spec.get("brandName", "")).strip()
+    slug = str(spec.get("slug", "")).strip().lower()
+    domain = str(spec.get("domain", "")).strip().lower()
+    support_email = str(spec.get("supportEmail", "")).strip()
+    primary = str(spec.get("primaryColor", "#0F4C81")).strip()
+    accent = str(spec.get("accentColor", "#1B7A6E")).strip()
+    languages = list(spec.get("languages") or ["en", "fr"])
+    margin_pct = float(spec.get("marginPct", 20.0))
+
+    if not brand_name:
+        raise BrandingError("brandName is required")
+    if not SLUG_RE.match(slug):
+        raise BrandingError(f"Invalid partner slug {slug!r}")
+    if not DOMAIN_RE.match(domain):
+        raise BrandingError(f"Invalid partner domain {domain!r}")
+    if not EMAIL_RE.match(support_email):
+        raise BrandingError(f"Invalid supportEmail {support_email!r}")
+    if not (0.0 <= margin_pct <= 80.0):
+        raise BrandingError(f"marginPct must be in [0, 80], got {margin_pct}")
+    unknown_langs = sorted(set(languages) - SUPPORTED_LANGUAGES)
+    if unknown_langs:
+        raise BrandingError(f"Unsupported languages: {', '.join(unknown_langs)}")
+
+    fg_primary, ratio_primary = pick_wcag_foreground(primary)
+    fg_accent, ratio_accent = pick_wcag_foreground(accent)
+    safe_svg = validate_svg_logo(spec.get("logoSvg", ""))
+
+    portal_css = (
+        ":root {\n"
+        f"  --brand-primary: {primary};\n"
+        f"  --brand-primary-fg: {fg_primary};\n"
+        f"  --brand-accent: {accent};\n"
+        f"  --brand-accent-fg: {fg_accent};\n"
+        "}\n"
+    )
+
+    keycloak_messages: dict[str, str] = {}
+    if "en" in languages:
+        keycloak_messages["messages_en.properties"] = (
+            f"loginTitle=Sign in to {brand_name}\n"
+            f"loginAccountTitle={brand_name} Cloud Portal\n"
+            f"supportContact={support_email}\n"
+        )
+    if "fr" in languages:
+        keycloak_messages["messages_fr.properties"] = (
+            f"loginTitle=Connexion a {brand_name}\n"
+            f"loginAccountTitle=Portail Cloud {brand_name}\n"
+            f"supportContact={support_email}\n"
+        )
+    if "de" in languages:
+        keycloak_messages["messages_de.properties"] = (
+            f"loginTitle=Anmeldung bei {brand_name}\n"
+            f"loginAccountTitle={brand_name} Cloud-Portal\n"
+            f"supportContact={support_email}\n"
+        )
+
+    return {
+        "brandName": brand_name,
+        "slug": slug,
+        "domain": domain,
+        "supportEmail": support_email,
+        "languages": sorted(languages),
+        "marginPct": margin_pct,
+        "contrast": {
+            "primary": {"foreground": fg_primary, "ratio": ratio_primary},
+            "accent": {"foreground": fg_accent, "ratio": ratio_accent},
+        },
+        "logoSvg": safe_svg,
+        "portalCss": portal_css,
+        "keycloakMessages": keycloak_messages,
+    }
+
+
+def compute_partner_invoice_margin(wholesale_eur: float, margin_pct: float) -> dict:
+    """Calculate transparent partner wholesale, margin, and retail customer pricing."""
+    if wholesale_eur < 0 or not (0.0 <= margin_pct <= 80.0):
+        raise BrandingError("Invalid wholesale_eur or margin_pct")
+    margin_eur = round(wholesale_eur * (margin_pct / 100.0), 2)
+    retail_eur = round(wholesale_eur + margin_eur, 2)
+    return {
+        "currency": "EUR",
+        "wholesale_eur": round(wholesale_eur, 2),
+        "margin_pct": margin_pct,
+        "partner_margin_eur": margin_eur,
+        "customer_retail_eur": retail_eur,
+    }
