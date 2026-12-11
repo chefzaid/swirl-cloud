@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Data-driven Sector Starting Points loader and cross-validator (TODO §61)."""
 
+import argparse
 import json
 from pathlib import Path
 import re
+import sys
+
+LIB_DIR = Path(__file__).resolve().parent
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
 
 try:
     import yaml
@@ -132,3 +138,43 @@ def resolve_sector_setup(profile_id, *, path=DEFAULT_SECTOR_PROFILES_PATH,
             "AUDIT_RETENTION_DAYS": str(prof["retention"]["auditLogDays"]),
         },
     }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("list", help="List available European sector starting points")
+    sh = sub.add_parser("show", help="Show resolved controls, duties, and settings for a sector profile")
+    sh.add_argument("profile_id")
+    ex = sub.add_parser("export-env", help="Emit KEY=VALUE installer overrides for a sector profile")
+    ex.add_argument("profile_id")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.action == "list":
+            profiles = load_and_validate_profiles()
+            summary = [
+                {
+                    "id": p["id"],
+                    "displayName": p["displayName"],
+                    "sovereigntyMode": p["sovereigntyMode"],
+                    "complianceFrameworks": p["complianceFrameworks"],
+                }
+                for p in profiles.values()
+            ]
+            print(json.dumps(summary, indent=2, sort_keys=True))
+            return 0
+        resolved = resolve_sector_setup(args.profile_id)
+        if args.action == "show":
+            print(json.dumps(resolved, indent=2, sort_keys=True))
+            return 0
+        for k, v in sorted(resolved["installerEnv"].items()):
+            print(f"{k}={v}")
+        return 0
+    except SectorProfileError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

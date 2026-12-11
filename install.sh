@@ -52,6 +52,7 @@
 #   ./install.sh --import-vmware --output DIR FILE  VMware vSphere/OVF exit & KubeVirt migration planner
 #   ./install.sh --tofu plan|apply FILE  declarative OpenTofu HCL bridge targeting any /v1 endpoint
 #   ./install.sh --pg-schema ddl|export ...  PostgreSQL 16+ control-plane DDL & SQLite migration exporter
+#   ./install.sh --sector-profile list|show|export-env [NAME]  European sector starting-point profiles
 set -Eeuo pipefail
 umask 077
 # K3s's kubectl reads /etc/rancher/k3s/k3s.yaml (root-only) unless KUBECONFIG is
@@ -282,6 +283,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/lib/cloud_pg_schema.py" "$@"
+        ;;
+    --sector-profile)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/lib/sector_profiles.py" "$@"
         ;;
     --checkpoint)
         shift

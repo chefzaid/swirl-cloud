@@ -48,6 +48,7 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
             "--import-vmware",
             "--tofu",
             "--pg-schema",
+            "--sector-profile",
         ):
             self.assertIn(flag, res.stdout, f"Missing {flag} in ./install.sh --help")
 
@@ -137,6 +138,11 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
         ddl = run_install("--pg-schema", "ddl")
         self.assertEqual(ddl.returncode, 0, ddl.stderr)
         self.assertIn("swirl_cloud_schema_migrations", ddl.stdout)
+
+        sp = run_install("--sector-profile", "export-env", "health-hds")
+        self.assertEqual(sp.returncode, 0, sp.stderr)
+        self.assertIn("SWIRL_SECTOR_PROFILE=health-hds", sp.stdout)
+        self.assertIn("SOVEREIGNTY_MODE=strict", sp.stdout)
 
 
 if __name__ == "__main__":
