@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Team-managed hierarchical settings & write-only secrets store (TODO §52).
+
+Resolves configuration across `project < environment < application` scopes (narrowest
+wins), enforces write-only secret masking (never reading secret values back), gates
+`prod` mutations to owners/admins, imports `.env` files, and emits value-free audit
+events plus deterministic config-checksum annotations for Reloader restarts.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import re
+
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+SECRET_NAME_RE = re.compile(r"(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|DSN)", re.I)
+SCOPES = ("project", "environment", "application")
+MASKED_VALUE = "********"
+
+
+class TeamConfigError(ValueError):
+    pass
+
+
+class TeamConfigAuthError(PermissionError):
+    pass
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _validate_key(key: str) -> str:
+    if not isinstance(key, str) or not KEY_RE.match(key):
+        raise TeamConfigError(f"Invalid config key {key!r}; expected UPPER_SNAKE_CASE")
+    return key
+
+
+class TeamConfigStore:
+    """In-memory hierarchical team settings & write-only secrets engine."""
+
+    def __init__(self, project: str):
+        self.project = project
+        # Map: (scope, env_or_empty, app_or_empty, key) -> entry
+        self._entries: dict[tuple[str, str, str, str], dict] = {}
+        self.audit_log: list[dict] = []
+
+    def _check_write_rbac(self, *, role: str, env: str) -> None:
+        if role not in ("owner", "admin", "developer"):
+            raise TeamConfigAuthError(f"Role {role!r} may not modify configuration")
+        if env.lower() == "prod" and role == "developer":
+            raise TeamConfigAuthError("Developers may not modify production settings or secrets")
+
+    def set_value(
+        self,
+        *,
+        scope: str,
+        key: str,
+        value: str,
+        env: str = "",
+        app: str = "",
+        is_secret: bool = False,
+        mount_as_file: bool = False,
+        build_time: bool = False,
+        actor: str = "developer",
+        role: str = "developer",
+    ) -> dict:
+        if scope not in SCOPES:
+            raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
+        if scope in ("environment", "application") and not env:
+            raise TeamConfigError(f"Scope {scope!r} requires env")
+        if scope == "application" and not app:
+            raise TeamConfigError("Scope 'application' requires app")
+        _validate_key(key)
+        self._check_write_rbac(role=role, env=env)
+
+        # Store only digest for secrets so plaintext is never returned on reads
+        stored_secret_sha256 = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if is_secret else None
+        entry = {
+            "scope": scope,
+            "env": env if scope != "project" else "",
+            "app": app if scope == "application" else "",
+            "key": key,
+            "is_secret": bool(is_secret),
+            "value": None if is_secret else str(value),
+            "secret_sha256": stored_secret_sha256,
+            "mount_as_file": bool(mount_as_file),
+            "build_time": bool(build_time),
+            "updated_at": _now_iso(),
+            "updated_by": actor,
+        }
+        self._entries[(scope, entry["env"], entry["app"], key)] = entry
+        self.audit_log.append(
+            {
+                "timestamp": entry["updated_at"],
+                "actor": actor,
+                "role": role,
+                "action": "config.set",
+                "scope": scope,
+                "env": entry["env"],
+                "app": entry["app"],
+                "key": key,
+                "is_secret": bool(is_secret),
+            }
+        )
+        return {k: v for k, v in entry.items() if k != "value"} if is_secret else dict(entry)
+
+    def unset_value(
+        self,
+        *,
+        scope: str,
+        key: str,
+        env: str = "",
+        app: str = "",
+        actor: str = "developer",
+        role: str = "developer",
+    ) -> bool:
+        self._check_write_rbac(role=role, env=env)
+        lookup = (scope, env if scope != "project" else "", app if scope == "application" else "", key)
+        existed = lookup in self._entries
+        if existed:
+            del self._entries[lookup]
+            self.audit_log.append(
+                {
+                    "timestamp": _now_iso(),
+                    "actor": actor,
+                    "role": role,
+                    "action": "config.unset",
+                    "scope": scope,
+                    "env": lookup[1],
+                    "app": lookup[2],
+                    "key": key,
+                }
+            )
+        return existed
+
+    def list_effective(
+        self,
+        *,
+        env: str,
+        app: str,
+        actor: str = "developer",
+        role: str = "developer",
+        include_build_only: bool = False,
+    ) -> dict:
+        """Resolve effective config (`project < environment < application`) with secrets ALWAYS masked."""
+        if env.lower() == "prod" and role not in ("owner", "admin", "developer", "viewer"):
+            raise TeamConfigAuthError(f"Role {role!r} cannot view config")
+
+        resolved: dict[str, dict] = {}
+        layers = [
+            ("project", "", ""),
+            ("environment", env, ""),
+            ("application", env, app),
+        ]
+        for sc, e, a in layers:
+            for (es, ee, ea, key), entry in sorted(self._entries.items()):
+                if (es, ee, ea) != (sc, e, a):
+                    continue
+                if entry["build_time"] and not include_build_only:
+                    continue
+                if entry["is_secret"] and env.lower() == "prod" and role == "developer":
+                    # Developers see key metadata only in prod, never value or hash
+                    resolved[key] = {
+                        "key": key,
+                        "value": MASKED_VALUE,
+                        "is_secret": True,
+                        "scope": sc,
+                        "mount_as_file": entry["mount_as_file"],
+                        "redacted_for_role": True,
+                    }
+                else:
+                    resolved[key] = {
+                        "key": key,
+                        "value": MASKED_VALUE if entry["is_secret"] else entry["value"],
+                        "is_secret": entry["is_secret"],
+                        "scope": sc,
+                        "mount_as_file": entry["mount_as_file"],
+                    }
+
+        # Deterministic checksum changes whenever any value or secret digest changes (triggers Reloader)
+        fingerprint_input = []
+        for key in sorted(resolved):
+            # Look up winning entry digest/value internally without exposing plaintext
+            winner_scope = resolved[key]["scope"]
+            w_env = "" if winner_scope == "project" else env
+            w_app = app if winner_scope == "application" else ""
+            raw_entry = self._entries[(winner_scope, w_env, w_app, key)]
+            fingerprint_input.append((key, raw_entry["secret_sha256"] if raw_entry["is_secret"] else raw_entry["value"]))
+        checksum = hashlib.sha256(json.dumps(fingerprint_input).encode("utf-8")).hexdigest()[:16]
+
+        return {
+            "project": self.project,
+            "env": env,
+            "app": app,
+            "reloader_checksum": checksum,
+            "entries": resolved,
+        }
+
+    def import_dotenv(
+        self,
+        dotenv_text: str,
+        *,
+        scope: str,
+        env: str = "",
+        app: str = "",
+        actor: str = "developer",
+        role: str = "developer",
+    ) -> dict:
+        """Parse and import a .env file, automatically classifying secret-like keys as write-only secrets."""
+        imported = []
+        for raw_line in dotenv_text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                raise TeamConfigError(f"Malformed .env line: {line!r}")
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            is_sec = bool(SECRET_NAME_RE.search(k))
+            self.set_value(
+                scope=scope, key=k, value=v, env=env, app=app,
+                is_secret=is_sec, actor=actor, role=role,
+            )
+            imported.append({"key": k, "is_secret": is_sec})
+        return {"imported_count": len(imported), "items": imported}
+
+    def export_dotenv(self, *, env: str, app: str, actor: str = "developer", role: str = "developer") -> str:
+        """Export resolved configuration in .env format with every secret strictly masked."""
+        eff = self.list_effective(env=env, app=app, actor=actor, role=role)
+        lines = [f"{k}={eff['entries'][k]['value']}" for k in sorted(eff["entries"])]
+        return "\n".join(lines) + ("\n" if lines else "")
