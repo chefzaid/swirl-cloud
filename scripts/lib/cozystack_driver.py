@@ -418,14 +418,15 @@ def render_manifests(resource, size_entry):
         }]
 
     if kind == "runner":
-        return [{
+        runner_labels = {
+            **labels,
+            "swirl-cloud.io/runner-label": size_entry["name"],
+            "swirl-cloud.io/github-runs-on": str(spec.get("githubRunsOnLabel") or size_entry["name"]),
+        }
+        vmi = {
             "apiVersion": "kubevirt.io/v1",
             "kind": "VirtualMachineInstance",
-            "metadata": {
-                "name": name,
-                "namespace": ns,
-                "labels": {**labels, "swirl-cloud.io/runner-label": size_entry["name"]},
-            },
+            "metadata": {"name": name, "namespace": ns, "labels": runner_labels},
             "spec": {
                 "domain": {
                     "cpu": {"cores": size_entry["vcpu"]},
@@ -436,7 +437,24 @@ def render_manifests(resource, size_entry):
                 },
                 "terminationGracePeriodSeconds": 30,
             },
-        }]
+        }
+        docs = [vmi]
+        cache_gib = int(spec.get("cacheVolumeGiB") or 0)
+        if cache_gib > 0:
+            cache_pvc_name = f"{name}-cache"
+            vmi["spec"]["volumes"] = [{"name": "build-cache", "persistentVolumeClaim": {"claimName": cache_pvc_name}}]
+            vmi["spec"]["domain"]["devices"] = {"disks": [{"name": "build-cache", "disk": {"bus": "virtio"}}]}
+            docs.append({
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": {"name": cache_pvc_name, "namespace": ns, "labels": runner_labels},
+                "spec": {
+                    "accessModes": ["ReadWriteOnce"],
+                    "storageClassName": spec.get("cacheStorageClass", "longhorn"),
+                    "resources": {"requests": {"storage": f"{cache_gib}Gi"}},
+                },
+            })
+        return docs
 
     if kind == "loadbalancer":
         visibility = spec.get("visibility", "public")
