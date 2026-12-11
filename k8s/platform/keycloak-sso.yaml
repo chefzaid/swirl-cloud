@@ -822,6 +822,43 @@ spec:
             sizeLimit: 16Mi
 
 ---
+# Outbound traffic of the PostSync reconciler: DNS and Keycloak's Admin API, nothing
+# else (TODO §6, default-deny egress in infra, staged per service; from its script,
+# 2026-12-11). It writes the platform mail settings into the realms but never calls
+# the mail relay itself. Its first call (the token) is retried until it answers.
+# tests/test-infra-egress.py keeps it in step with the script it mounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-sso-reconcile-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak-sso-reconcile
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS, for the keycloak Service's name.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Keycloak's Admin API (http://keycloak:8080/auth).
+    - to:
+        - podSelector:
+            matchLabels: {app: keycloak}
+      ports:
+        - {port: 8080, protocol: TCP}
+
+---
 apiVersion: v1
 kind: Service
 metadata:

@@ -28,7 +28,8 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
            "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
            "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
-           "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab"}
+           "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab",
+           "mail-relay", "vault-ui-theme", "keycloak-sso-reconcile", "sonarqube-sso-admin-bootstrap"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -87,6 +88,10 @@ EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "pro
 # submission ports the installer defaults to (465 for implicit TLS, 587 for
 # STARTTLS) to any address, and only to workloads that load that Secret.
 MAIL = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 465, "protocol": "TCP"}, {"port": 587, "protocol": "TCP"}]}
+# The same ports outside private networks only: the application mail relay, which
+# forwards applications' mail out to the platform relay.
+MAIL_OUTSIDE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]}}],
+                "ports": MAIL["ports"]}
 # Settings that name no call the pod makes: links people's browsers follow, and the
 # names a server answers to.
 NOT_CALLS = {"ACCOUNT_URL", "SIGN_OUT_URL", "HOMEPAGE_ALLOWED_HOSTS", "GF_SERVER_ROOT_URL", "KIBANA_PUBLIC_URL"}
@@ -211,6 +216,8 @@ def addresses(container):
         if variable["name"].endswith("_VOTERS") and "value" in variable:
             yield from (voter.partition("@")[2] for voter in variable["value"].split(",") if "@" in voter)
     for argument in container.get("args", []) + container.get("command", []):
+        # Servers that client tools in a script are told to call (pg_isready, psql).
+        yield from re.findall(r"--host[= ]([a-z0-9.-]+)", argument)
         option, _, value = argument.partition("=")
         if option == "--redirect-url":
             continue
@@ -298,17 +305,24 @@ def loads_mail_secret(template, docs=()):
     return False
 
 
-def mail_configured(docs):
-    """Workloads whose own mail settings a job writes from the platform mail Secret
-    (keycloak-sso-reconcile sets each realm's smtpServer): the infra Services the
-    scripts of such jobs call."""
-    names = set()
+def mail_writers(docs):
+    """Jobs that write the platform mail Secret into a workload's own mail settings
+    (keycloak-sso-reconcile sets each realm's smtpServer); they load the Secret but
+    do not send mail."""
     maps = {doc["metadata"]["name"]: doc.get("data") or {} for doc in infra(docs, "ConfigMap")}
     for job in infra(docs, "Job"):
         template = job["spec"]["template"]
         mounted = {volume["configMap"]["name"] for volume in template["spec"].get("volumes", []) if "configMap" in volume}
         if loads_mail_secret(template) and any("smtpServer" in text for name in mounted for text in maps.get(name, {}).values()):
-            names |= destinations(template, docs)
+            yield template
+
+
+def mail_configured(docs):
+    """Workloads whose own mail settings a job writes from the platform mail Secret:
+    the infra Services the scripts of such jobs call."""
+    names = set()
+    for template in mail_writers(docs):
+        names |= destinations(template, docs)
     return names
 
 
@@ -341,6 +355,8 @@ class InfraEgress(unittest.TestCase):
             services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
             mailing = mail_configured(docs)
             self.assertIn("keycloak", mailing, f"{profile}: keycloak-sso-reconcile writes Keycloak's realm mail settings")
+            writers = {template["metadata"]["labels"]["app"] for template in mail_writers(docs)}
+            self.assertIn("keycloak-sso-reconcile", writers, profile)
             for app, policy in limited.items():
                 rules = policy["spec"]["egress"]
                 self.assertEqual(DNS, rules[0], f"{profile}: {app} must reach cluster DNS first")
@@ -352,14 +368,15 @@ class InfraEgress(unittest.TestCase):
                                for port in ports}
                     called = set()
                 else:
-                    template = next(pod_template(d) for d in workloads(docs)
+                    template = next(pod_template(d) for d in workloads(docs) + infra(docs, "Job")
                                     if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                     token = template["spec"].get("automountServiceAccountToken") is True
                     called = destinations(template, docs, outside=outside) | STORED_CALLS.get(app, set)()
                     if app in PROBED_CALLS:
                         called |= PROBED_CALLS[app](outside)
-                    self.assertEqual(loads_mail_secret(template, docs) or app in mailing, MAIL in rules,
-                                     f"{profile}: {app} reaches the mail relay's ports if and only if it loads its Secret or a job writes it into its settings")
+                    self.assertEqual((loads_mail_secret(template, docs) and app not in writers) or app in mailing,
+                                     MAIL in rules or MAIL_OUTSIDE in rules,
+                                     f"{profile}: {app} reaches the mail relay's ports if and only if it sends with its Secret or a job writes it into its settings")
                 self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it calls it")
                 # Outside hosts its settings name are listed, and only listed workloads reach the edge.
                 self.assertLessEqual(outside, OUTSIDE.get(app, set()), f"{profile}: {app} calls these outside the cluster")
@@ -372,7 +389,7 @@ class InfraEgress(unittest.TestCase):
                                      f"{profile}: {app} needs no rule for single pods")
                     continue
                 allowed = set()
-                for rule in (r for r in rules[1:] if r not in (API, EDGE, MAIL)):
+                for rule in (r for r in rules[1:] if r not in (API, EDGE, MAIL, MAIL_OUTSIDE)):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
                     self.assertEqual({"podSelector"}, set(rule["to"][0]), f"{profile}: {app} may reach infra pods only")
                     labels = tuple(sorted(rule["to"][0]["podSelector"]["matchLabels"].items()))

@@ -198,6 +198,49 @@ spec:
               drop: ["ALL"]
 
 ---
+# Outbound traffic of the PostSync bootstrap: DNS, PostgreSQL (the identity
+# migration) and SonarQube's API, nothing else (TODO §6, default-deny egress in
+# infra, staged per service; from its scripts, 2026-12-11). Both containers retry
+# their first call (pg_isready, the status endpoint) until it answers.
+# tests/test-infra-egress.py keeps it in step with its scripts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sonarqube-sso-admin-bootstrap-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: sonarqube-sso-admin-bootstrap
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    # SonarQube's Web API (http://sonarqube.__INTERNAL_DNS_ZONE__:9000).
+    - to:
+        - podSelector:
+            matchLabels: {app: sonarqube}
+      ports:
+        - {port: 9000, protocol: TCP}
+
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

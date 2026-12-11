@@ -94,7 +94,7 @@ spec:
   podSelector:
     matchLabels:
       app: vault-ui-theme
-  policyTypes: [Ingress, Egress]
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
@@ -103,14 +103,25 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+---
+# Outbound traffic: DNS and Vault's UI on its server pods, nothing else (TODO §6,
+# default-deny egress in infra, staged per service; chosen from an hour of the
+# pod's sockets and its configuration, 2026-12-11). tests/test-infra-egress.py
+# keeps it in step with the proxy configuration it mounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-ui-theme-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: vault-ui-theme
+  policyTypes: [Egress]
   egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: vault
-      ports:
-        - port: 8200
-          protocol: TCP
+    # Cluster DNS; vault.__INTERNAL_DNS_ZONE__ resolves to Vault's Service (coredns-custom).
     - to:
         - namespaceSelector:
             matchLabels:
@@ -119,10 +130,17 @@ spec:
             matchLabels:
               k8s-app: kube-dns
       ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
-          protocol: TCP
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Vault's server pods (the proxy's upstream, http://vault.__INTERNAL_DNS_ZONE__:8200).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault
+              app.kubernetes.io/name: vault
+              component: server
+      ports:
+        - {port: 8200, protocol: TCP}
 ---
 # Only the UI path goes through the theme helper; vault-ingress routes /v1
 # (all authenticated APIs) directly to Vault.

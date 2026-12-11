@@ -146,10 +146,15 @@ class Relay(unittest.TestCase):
         self.assertEqual("mail-relay-users", volume["secretName"])
 
     def test_only_the_production_namespace_reaches_it(self):
-        policy = self.documents["NetworkPolicy"]["spec"]
-        self.assertEqual({"Ingress", "Egress"}, set(policy["policyTypes"]))
+        policies = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all((ROOT / "k8s/platform/mail-relay.yaml").read_text())
+                    if d and d["kind"] == "NetworkPolicy"}
+        policy = policies["mail-relay"]
+        self.assertEqual(["Ingress"], policy["policyTypes"])
         self.assertEqual([{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "apps"}}}], policy["ingress"][0]["from"])
         self.assertEqual([{"protocol": "TCP", "port": 587}], policy["ingress"][0]["ports"])
+        # It forwards outside the cluster only (its egress, tests/test-infra-egress.py).
+        policy = policies["mail-relay-egress"]
+        self.assertEqual(["Egress"], policy["policyTypes"])
         outside = policy["egress"][-1]["to"][0]["ipBlock"]
         self.assertEqual("0.0.0.0/0", outside["cidr"])
         self.assertIn("10.0.0.0/8", outside["except"])
