@@ -170,14 +170,21 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
     and optional Keycloak OIDC RS256/ES256 bearer JWTs verified against JWKS.
+    Optionally serves the zero-CDN static Web Console at /console/ with strict CSP.
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
     limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=120, window_seconds=60.0)
+    console_root = Path(console_dir).resolve() if console_dir else None
+    console_files = {
+        "index.html": "text/html; charset=utf-8",
+        "console.css": "text/css; charset=utf-8",
+        "console.js": "application/javascript; charset=utf-8",
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -235,9 +242,36 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None):
                 return principal
             return plane.authenticate_api_key(token)
 
+        def _send_console_asset(self, filename):
+            if console_root is None or filename not in console_files:
+                return self._send(404, {"error": "Not found"})
+            target = (console_root / filename).resolve()
+            if target.parent != console_root or not target.is_file():
+                return self._send(404, {"error": "Not found"})
+            body = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", console_files[filename])
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _dispatch(self, method):
             parsed = urlparse(self.path)
             parts = [p for p in parsed.path.split("/") if p]
+            if console_root is not None and method == "GET":
+                if parsed.path in ("/console", "/console/"):
+                    return self._send_console_asset("index.html")
+                if parsed.path.startswith("/console/"):
+                    rel = parsed.path[len("/console/"):]
+                    return self._send_console_asset(rel)
             if parsed.path == "/v1/health" and method == "GET":
                 return self._send(200, {"status": "ok"})
             if parsed.path == "/v1/metrics" and method == "GET":
@@ -625,6 +659,7 @@ def main():
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")
     parser.add_argument("--oidc-jwks-url", help="Keycloak JWKS endpoint URL")
     parser.add_argument("--oidc-jwks-file", help="Local JWKS JSON file (for air-gapped or test deployments)")
+    parser.add_argument("--console-dir", help="Optional directory with static Web Console assets served at /console/")
     args = parser.parse_args()
 
     tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
@@ -641,7 +676,7 @@ def main():
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     server = ThreadingHTTPServer(
         (args.bind, args.port),
-        make_handler(plane, tokens, rate_limiter=limiter, oidc_verifier=oidc_verifier),
+        make_handler(plane, tokens, rate_limiter=limiter, oidc_verifier=oidc_verifier, console_dir=args.console_dir),
     )
     try:
         server.serve_forever()

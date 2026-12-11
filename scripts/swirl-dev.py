@@ -129,6 +129,11 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
             cloud_tofu.render_opentofu(org, project, resources),
             encoding="utf-8",
         )
+        console_dir = base / "console"
+        spec_c = importlib.util.spec_from_file_location("render_cloud_console", ROOT / "scripts/render-cloud-console.py")
+        mod_c = importlib.util.module_from_spec(spec_c)
+        spec_c.loader.exec_module(mod_c)
+        mod_c.render_console_bundle(console_dir, api_base="/v1")
 
         quota = plane.get_quota(org, project)
         drift = plane.reconcile_drift(role="admin")
@@ -144,6 +149,7 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
             "keys_file": str(keys_path),
             "manifests_file": str(exports / "cozystack-manifests.yaml"),
             "opentofu_file": str(exports / "main.tf"),
+            "console_dir": str(console_dir),
         }
     finally:
         plane.close()
@@ -165,8 +171,11 @@ def main(argv=None):
 
     api = _load_api_module()
     plane = cp.CloudControlPlane(summary["db_path"])
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), api.make_handler(plane, {}))
-    print(f"Serving Swirl Cloud /v1 API on http://127.0.0.1:{args.port}/v1/openapi.json", file=sys.stderr)
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", args.port),
+        api.make_handler(plane, {}, console_dir=summary["console_dir"]),
+    )
+    print(f"Serving Swirl Cloud /v1 API + Web Console on http://127.0.0.1:{args.port}/console/", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
