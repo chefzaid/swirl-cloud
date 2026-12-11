@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Tests for VMware vSphere / OVF exit & KubeVirt migration planner (TODO §66)."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts/import-vmware.py"
+
+
+class ImportVmwareTests(unittest.TestCase):
+    def test_mixed_10_vm_csv_with_windows_drivers_and_blockers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            inv = t / "vsphere-export.csv"
+            inv.write_text(
+                "name,guest_os,vcpus,memory_mib,disks_gib,firmware,network,has_snapshots,has_rdm\n"
+                "erp-app-01,Ubuntu 24.04 LTS,4,16384,80;200,efi,prod-vlan,false,false\n"
+                "erp-db-01,Debian 12,8,32768,100;500,bios,prod-vlan,true,false\n"
+                "ad-dc-01,Windows Server 2022,2,8192,80,efi,corp-vlan,false,false\n"
+                "sql-win-01,Windows Server 2019,4,16384,100;300,efi,corp-vlan,true,true\n"
+                "web-01,Rocky Linux 9,2,4096,40,bios,dmz-vlan,false,false\n"
+                "web-02,Rocky Linux 9,2,4096,40,bios,dmz-vlan,false,false\n"
+                "rds-01,Windows Server 2022,4,16384,120,efi,corp-vlan,false,false\n"
+                "files-01,Windows Server 2022,2,8192,80;400,efi,corp-vlan,false,false\n"
+                "ci-01,Ubuntu 24.04 LTS,4,8192,80,bios,dev-vlan,false,false\n"
+                "mon-01,Ubuntu 24.04 LTS,2,8192,80,bios,mgmt-vlan,false,false\n",
+                encoding="utf-8",
+            )
+            out = t / "plan"
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), str(inv), "--output", str(out), "--json"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["vm_count"], 10)
+            self.assertEqual(report["linux_vm_count"], 6)
+            self.assertEqual(report["windows_vm_count"], 4)
+            # Fixed migration fee: 6 * 150 + 4 * 250 = 1900.0 EUR
+            self.assertEqual(report["fixed_migration_fee_eur"], 1900.0)
+            self.assertGreater(report["monthly_hosting_eur"], 0.0)
+            # RDM blocker flagged, 2 snapshot warnings flagged
+            self.assertEqual(len(report["blockers"]), 1)
+            self.assertIn("sql-win-01", report["blockers"][0])
+            self.assertEqual(len(report["warnings"]), 2)
+
+            # Inspect Windows KubeVirt manifest for UEFI, TPM 2.0, Hyper-V, and VirtIO ISO
+            win_docs = list(yaml.safe_load_all((out / "manifests/ad-dc-01.yaml").read_text(encoding="utf-8")))
+            vm_doc = next(d for d in win_docs if d["kind"] == "VirtualMachine")
+            dom = vm_doc["spec"]["template"]["spec"]["domain"]
+            self.assertIn("hyperv", dom["features"])
+            self.assertIn("tpm", dom["devices"])
+            self.assertTrue(dom["firmware"]["bootloader"]["efi"]["secureBoot"])
+            self.assertTrue(
+                any(v.get("name") == "virtio-drivers" for v in vm_doc["spec"]["template"]["spec"]["volumes"])
+            )
+
+            # Verify report markdown & multi-disk DataVolumes generated
+            self.assertTrue((out / "migration-report.md").is_file())
+            sql_docs = list(yaml.safe_load_all((out / "manifests/sql-win-01.yaml").read_text(encoding="utf-8")))
+            dvs = [d for d in sql_docs if d["kind"] == "DataVolume"]
+            self.assertEqual(len(dvs), 2)
+
+    def test_ovf_xml_import(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            ovf = t / "legacy-win.ovf"
+            ovf.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<Envelope xmlns="http://schemas.dmtf.org/ovf/envelope/1" '
+                'xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" '
+                'xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData">\n'
+                '  <DiskSection><Disk ovf:diskId="vmdisk1" ovf:capacity="120"/></DiskSection>\n'
+                '  <VirtualSystem ovf:id="accounting-win">\n'
+                '    <OperatingSystemSection ovf:id="103"><Description>Microsoft Windows Server 2022</Description></OperatingSystemSection>\n'
+                '    <VirtualHardwareSection>\n'
+                '      <Item><rasd:ResourceType>3</rasd:ResourceType><rasd:VirtualQuantity>4</rasd:VirtualQuantity></Item>\n'
+                '      <Item><rasd:ResourceType>4</rasd:ResourceType><rasd:VirtualQuantity>16384</rasd:VirtualQuantity></Item>\n'
+                '    </VirtualHardwareSection>\n'
+                '  </VirtualSystem>\n'
+                '</Envelope>\n',
+                encoding="utf-8",
+            )
+            out = t / "ovf-plan"
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), str(ovf), "--output", str(out), "--json"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["vm_count"], 1)
+            self.assertEqual(report["windows_vm_count"], 1)
+            self.assertEqual(report["vms"][0]["target_size"], "vm-standard-4")
+
+
+if __name__ == "__main__":
+    unittest.main()
