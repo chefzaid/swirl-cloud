@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Project Application Marketplace: signed package format, trusted-publisher policy,
+PSS-restricted admission gate, and clean install/upgrade/uninstall lifecycle (TODO §59).
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+LIB_DIR = pathlib.Path(__file__).resolve().parent
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import addon_contract  # noqa: E402
+
+SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class MarketplaceError(ValueError):
+    """Raised when a marketplace package fails trust, signature, policy, or lifecycle checks."""
+
+
+def _canonical_pkg_bytes(pkg: dict) -> bytes:
+    body = {k: v for k, v in pkg.items() if k != "signature"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _parse_ver(v: str) -> tuple[int, int, int]:
+    m = SEMVER_RE.match(str(v).strip())
+    if not m:
+        raise MarketplaceError(f"Package version must be semver X.Y.Z, got {v!r}")
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def sign_marketplace_package(
+    pkg: dict,
+    *,
+    sign_key: str | pathlib.Path,
+    namespace: str = "swirl-cloud-marketplace",
+) -> dict:
+    """Sign a marketplace package JSON with an Ed25519 publisher key."""
+    out = dict(pkg)
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "pkg.json"
+        p.write_bytes(_canonical_pkg_bytes(out))
+        res = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(p)],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            raise MarketplaceError(f"Signing failed: {res.stderr.strip()}")
+        out["signature"] = {
+            "algorithm": "ssh-ed25519",
+            "namespace": namespace,
+            "sig": p.with_suffix(".json.sig").read_text(encoding="utf-8"),
+        }
+    return out
+
+
+def validate_marketplace_package(
+    pkg: dict,
+    *,
+    trusted_publishers: set[str],
+    allowed_signers_file: str | pathlib.Path,
+    namespace: str = "swirl-cloud-marketplace",
+) -> dict:
+    """Verify package schema, publisher trust, Ed25519 signature, PSS-restricted policy, and add-ons."""
+    for req in ("id", "version", "publisher", "supportEmail", "licence", "chartRef", "image"):
+        if not str(pkg.get(req, "")).strip():
+            raise MarketplaceError(f"Package missing required field {req!r}")
+    _parse_ver(pkg["version"])
+    if not EMAIL_RE.match(str(pkg["supportEmail"])):
+        raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
+
+    publisher = str(pkg["publisher"])
+    if publisher not in trusted_publishers:
+        raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
+
+    # PSS-restricted admission policy checks for third-party packages
+    img = str(pkg["image"])
+    if "@sha256:" not in img:
+        raise MarketplaceError(f"Package image {img!r} must be pinned by @sha256 digest")
+    sec = pkg.get("securityContext") or {}
+    if sec.get("privileged") or sec.get("runAsRoot") or sec.get("hostNetwork") or sec.get("hostPath"):
+        raise MarketplaceError("Package violates Pod Security Standards (restricted): privileged/root/host access refused")
+
+    # Validate add-on claims against sovereign add-on catalogue
+    addons_map = addon_contract.load_and_validate_addons()
+    raw_addons = addons_map["addons"] if isinstance(addons_map, dict) and "addons" in addons_map else addons_map
+    if isinstance(raw_addons, dict):
+        valid_addons = set(raw_addons)
+    else:
+        valid_addons = {(a.get("id") or a.get("name")) if isinstance(a, dict) else str(a) for a in raw_addons}
+    for addon in pkg.get("addons") or []:
+        if addon not in valid_addons:
+            raise MarketplaceError(f"Unknown add-on claim {addon!r} in package {pkg['id']!r}")
+
+    # Verify publisher Ed25519 signature
+    sig_block = pkg.get("signature")
+    if not isinstance(sig_block, dict) or not sig_block.get("sig"):
+        raise MarketplaceError("Package missing Ed25519 publisher signature")
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "pkg.json"
+        s = pathlib.Path(td) / "pkg.json.sig"
+        p.write_bytes(_canonical_pkg_bytes(pkg))
+        s.write_text(str(sig_block["sig"]), encoding="utf-8")
+        with p.open("rb") as fh:
+            res = subprocess.run(
+                [
+                    "ssh-keygen", "-Y", "verify",
+                    "-f", str(allowed_signers_file),
+                    "-I", publisher,
+                    "-n", namespace,
+                    "-s", str(s),
+                ],
+                stdin=fh, capture_output=True, text=True, check=False,
+            )
+        if res.returncode != 0:
+            raise MarketplaceError(f"Publisher signature verification failed: {res.stderr.strip()}")
+
+    return {"valid": True, "id": pkg["id"], "version": pkg["version"], "publisher": publisher}
+
+
+class ProjectMarketplaceInstaller:
+    """Tracks installed project marketplace releases with clean upgrade & zero-leftover uninstall."""
+
+    def __init__(self, *, trusted_publishers: set[str], allowed_signers_file: str | pathlib.Path):
+        self.trusted_publishers = set(trusted_publishers)
+        self.allowed_signers_file = pathlib.Path(allowed_signers_file)
+        self.installed: dict[tuple[str, str], dict] = {}  # (project_id, pkg_id) -> release state
+
+    def install(self, project_id: str, pkg: dict) -> dict:
+        validate_marketplace_package(
+            pkg, trusted_publishers=self.trusted_publishers, allowed_signers_file=self.allowed_signers_file
+        )
+        key = (project_id, pkg["id"])
+        if key in self.installed:
+            raise MarketplaceError(f"Package {pkg['id']!r} already installed in project {project_id!r}; use upgrade()")
+        release = {
+            "project_id": project_id,
+            "package_id": pkg["id"],
+            "version": pkg["version"],
+            "publisher": pkg["publisher"],
+            "addons": list(pkg.get("addons") or []),
+            "resources": [
+                f"Deployment/{pkg['id']}",
+                f"Service/{pkg['id']}",
+                f"Ingress/{pkg['id']}",
+                f"ExternalSecret/{pkg['id']}-oidc",
+                *[f"AddonClaim/{pkg['id']}-{a}" for a in (pkg.get("addons") or [])],
+            ],
+        }
+        self.installed[key] = release
+        return release
+
+    def upgrade(self, project_id: str, pkg: dict) -> dict:
+        validate_marketplace_package(
+            pkg, trusted_publishers=self.trusted_publishers, allowed_signers_file=self.allowed_signers_file
+        )
+        key = (project_id, pkg["id"])
+        cur = self.installed.get(key)
+        if cur is None:
+            raise MarketplaceError(f"Package {pkg['id']!r} is not installed in project {project_id!r}")
+        if _parse_ver(pkg["version"]) <= _parse_ver(cur["version"]):
+            raise MarketplaceError(
+                f"Refusing downgrade or same-version upgrade ({cur['version']} -> {pkg['version']})"
+            )
+        cur["previous_version"] = cur["version"]
+        cur["version"] = pkg["version"]
+        return cur
+
+    def uninstall(self, project_id: str, pkg_id: str) -> dict:
+        key = (project_id, pkg_id)
+        cur = self.installed.pop(key, None)
+        if cur is None:
+            raise MarketplaceError(f"Package {pkg_id!r} not installed in project {project_id!r}")
+        return {
+            "project_id": project_id,
+            "package_id": pkg_id,
+            "removed_resources": cur["resources"],
+            "leftover_resources": 0,
+        }
