@@ -1,0 +1,109 @@
+# Sovereign Open-Weight AI Model Catalogue (TODO §58, §41 EU AI Act).
+# Managed as data; projects may deploy only models allowed by the installation/client
+# policy, verified by SHA-256 checksum from the local S3 mirror with zero external egress.
+schemaVersion: 1
+
+models:
+  - id: mistral-small-3.1-24b
+    displayName: Mistral Small 3.1 24B Instruct
+    publisher: Mistral AI
+    jurisdiction: France (EU)
+    licence: Apache-2.0
+    commercialUseAllowed: true
+    parametersBillions: 24.0
+    languages: [fr, en, de, es, it, pt, nl]
+    intendedUse: General enterprise chat, summarization, and structured extraction
+    quantizations:
+      fp16:
+        vramGiB: 48
+        sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+      q8_0:
+        vramGiB: 26
+        sha256: "2222222222222222222222222222222222222222222222222222222222222222"
+      q4_k_m:
+        vramGiB: 16
+        sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+    aiAct:
+      riskTier: gpai-standard
+      gpaiTransparencyReady: true
+      copyrightPolicyDocumented: true
+      trainingDataSummaryRef: model-card/mistral-small-3.1
+
+  - id: qwen2.5-coder-14b
+    displayName: Qwen 2.5 Coder 14B Instruct
+    publisher: Alibaba Cloud (Qwen)
+    jurisdiction: International open-weight
+    licence: Apache-2.0
+    commercialUseAllowed: true
+    parametersBillions: 14.7
+    languages: [en, fr, code]
+    intendedUse: Code generation, refactoring, and automated test authoring
+    quantizations:
+      fp16:
+        vramGiB: 30
+        sha256: "4444444444444444444444444444444444444444444444444444444444444444"
+      q4_k_m:
+        vramGiB: 10
+        sha256: "5555555555555555555555555555555555555555555555555555555555555555"
+    aiAct:
+      riskTier: gpai-standard
+      gpaiTransparencyReady: true
+      copyrightPolicyDocumented: true
+      trainingDataSummaryRef: model-card/qwen2.5-coder-14b
+
+  - id: bge-m3-embeddings
+    displayName: BGE-M3 Multilingual Embeddings
+    publisher: BAAI
+    jurisdiction: International open-weight
+    licence: MIT
+    commercialUseAllowed: true
+    parametersBillions: 0.56
+    languages: [fr, en, de, es, it, multilingual]
+    intendedUse: Semantic document indexing and pgvector RAG retrieval
+    quantizations:
+      fp16:
+        vramGiB: 2
+        sha256: "6666666666666666666666666666666666666666666666666666666666666666"
+    aiAct:
+      riskTier: minimal
+      gpaiTransparencyReady: true
+      copyrightPolicyDocumented: true
+      trainingDataSummaryRef: model-card/bge-m3
+
+  - id: whisper-large-v3-turbo
+    displayName: Whisper Large v3 Turbo Speech-to-Text
+    publisher: OpenAI (open-weight MIT release)
+    jurisdiction: International open-weight
+    licence: MIT
+    commercialUseAllowed: true
+    parametersBillions: 0.81
+    languages: [fr, en, de, es, it, multilingual]
+    intendedUse: On-premise meeting and voice transcription without external API calls
+    quantizations:
+      fp16:
+        vramGiB: 4
+        sha256: "7777777777777777777777777777777777777777777777777777777777777777"
+    aiAct:
+      riskTier: minimal
+      gpaiTransparencyReady: true
+      copyrightPolicyDocumented: true
+      trainingDataSummaryRef: model-card/whisper-large-v3-turbo
+
+  - id: research-eval-7b-nc
+    displayName: Non-Commercial Research Evaluation 7B
+    publisher: Open Research Consortium
+    jurisdiction: EU academic
+    licence: CC-BY-NC-4.0
+    commercialUseAllowed: false
+    parametersBillions: 7.0
+    languages: [en, fr]
+    intendedUse: Academic and non-commercial research benchmarks only
+    quantizations:
+      q4_k_m:
+        vramGiB: 6
+        sha256: "8888888888888888888888888888888888888888888888888888888888888888"
+    aiAct:
+      riskTier: research-exemption
+      gpaiTransparencyReady: true
+      copyrightPolicyDocumented: true
+      trainingDataSummaryRef: model-card/research-eval-7b-nc

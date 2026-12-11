@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Open-weight AI model catalogue validator and air-gapped inference manifest renderer (TODO §58)."""
+
+import json
+from pathlib import Path
+import re
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_AI_MODELS_PATH = ROOT / "config/ai-models.yaml"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+NON_COMMERCIAL_LICENCE_TOKENS = ("-NC", "NONCOMMERCIAL", "NON-COMMERCIAL")
+
+REQUIRED_FIELDS = (
+    "id", "displayName", "publisher", "jurisdiction", "licence",
+    "commercialUseAllowed", "parametersBillions", "languages",
+    "intendedUse", "quantizations", "aiAct",
+)
+
+
+class ModelPolicyError(ValueError):
+    """Raised when a model catalogue entry or deployment request violates policy."""
+
+
+def _load_file(path):
+    p = Path(path)
+    raw = p.read_text(encoding="utf-8")
+    if p.suffix.lower() == ".json" or yaml is None:
+        return json.loads(raw)
+    return yaml.safe_load(raw)
+
+
+def validate_model_entry(entry):
+    if not isinstance(entry, dict):
+        raise ModelPolicyError("Model entry must be a mapping")
+    mid = str(entry.get("id") or "<unnamed>")
+    for key in REQUIRED_FIELDS:
+        if key not in entry:
+            raise ModelPolicyError(f"Model {mid!r} missing required field {key!r}")
+    if not isinstance(entry["commercialUseAllowed"], bool):
+        raise ModelPolicyError(f"Model {mid!r} commercialUseAllowed must be boolean")
+
+    # Guard against accidental mislabelling of NC licences as commercially usable.
+    lic_upper = str(entry["licence"]).upper()
+    if entry["commercialUseAllowed"] and any(tok in lic_upper for tok in NON_COMMERCIAL_LICENCE_TOKENS):
+        raise ModelPolicyError(
+            f"Model {mid!r} has non-commercial licence {entry['licence']!r} but sets commercialUseAllowed=true"
+        )
+
+    quants = entry["quantizations"]
+    if not isinstance(quants, dict) or not quants:
+        raise ModelPolicyError(f"Model {mid!r} must declare at least one quantization")
+    for qname, qcfg in quants.items():
+        if int(qcfg.get("vramGiB", 0)) <= 0:
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must have positive vramGiB")
+        if not SHA256_RE.match(str(qcfg.get("sha256") or "")):
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must declare a 64-hex sha256 digest")
+
+    ai_act = entry["aiAct"]
+    for sub in ("riskTier", "gpaiTransparencyReady", "trainingDataSummaryRef"):
+        if sub not in ai_act:
+            raise ModelPolicyError(f"Model {mid!r} aiAct block missing {sub!r}")
+    return entry
+
+
+def load_and_validate_models(path=DEFAULT_AI_MODELS_PATH):
+    data = _load_file(path)
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise ModelPolicyError(f"Invalid AI model catalogue schema in {path}")
+    models = data.get("models")
+    if not isinstance(models, list) or not models:
+        raise ModelPolicyError("AI model catalogue must contain a non-empty 'models' list")
+    seen = set()
+    out = {}
+    for entry in models:
+        m = validate_model_entry(entry)
+        if m["id"] in seen:
+            raise ModelPolicyError(f"Duplicate model id {m['id']!r}")
+        seen.add(m["id"])
+        out[m["id"]] = m
+    return out
+
+
+def render_airgapped_model_deployment(
+    model_id,
+    *,
+    org_id,
+    project_id,
+    quantization="q4_k_m",
+    commercial_project=True,
+    allowed_models=None,
+    available_vram_gib=None,
+    air_gapped=True,
+    local_mirror_s3_uri=None,
+    path=DEFAULT_AI_MODELS_PATH,
+):
+    """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
+    catalogue = load_and_validate_models(path)
+    if model_id not in catalogue:
+        raise ModelPolicyError(f"Model {model_id!r} is not in the approved catalogue")
+    if allowed_models is not None and model_id not in set(allowed_models):
+        raise ModelPolicyError(f"Model {model_id!r} is not enabled by installation/client allowlist")
+
+    model = catalogue[model_id]
+    if commercial_project and not model["commercialUseAllowed"]:
+        raise ModelPolicyError(
+            f"Refusing model {model_id!r} ({model['licence']}) in a commercial project"
+        )
+    if quantization not in model["quantizations"]:
+        raise ModelPolicyError(
+            f"Quantization {quantization!r} unavailable for {model_id!r}; "
+            f"choose from {sorted(model['quantizations'])}"
+        )
+    qcfg = model["quantizations"][quantization]
+    if available_vram_gib is not None and int(qcfg["vramGiB"]) > int(available_vram_gib):
+        raise ModelPolicyError(
+            f"Model {model_id!r} ({quantization}) requires {qcfg['vramGiB']} GiB VRAM "
+            f"but host offers {available_vram_gib} GiB"
+        )
+
+    mirror_uri = local_mirror_s3_uri or f"s3://platform-models/{model_id}/{quantization}"
+    if air_gapped and not mirror_uri.startswith("s3://"):
+        raise ModelPolicyError("Air-gapped serving requires an internal s3:// mirror URI (no external download)")
+
+    ns = f"tenant-{org_id}-{project_id}"
+    safe_name = f"llm-{model_id}".replace(".", "-")[:52]
+    labels = {
+        "app.kubernetes.io/name": safe_name,
+        "swirl.cloud/model-id": model_id,
+        "swirl.cloud/quantization": quantization,
+        "swirl.cloud/air-gapped": str(air_gapped).lower(),
+    }
+
+    deployment = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": safe_name,
+            "namespace": ns,
+            "labels": labels,
+            "annotations": {
+                "swirl.cloud/model-licence": model["licence"],
+                "swirl.cloud/model-sha256": qcfg["sha256"],
+                "swirl.cloud/ai-act-risk-tier": model["aiAct"]["riskTier"],
+            },
+        },
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": {"app.kubernetes.io/name": safe_name}},
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "automountServiceAccountToken": False,
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 10001,
+                        "runAsGroup": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [
+                        {
+                            "name": "inference",
+                            "image": "registry.internal/swirl-cloud/vllm-openai:0.7.3",
+                            "env": [
+                                {"name": "HF_HUB_OFFLINE", "value": "1"},
+                                {"name": "TRANSFORMERS_OFFLINE", "value": "1"},
+                                {"name": "SWIRL_MODEL_MIRROR_URI", "value": mirror_uri},
+                                {"name": "SWIRL_MODEL_EXPECTED_SHA256", "value": qcfg["sha256"]},
+                            ],
+                            "ports": [{"name": "http", "containerPort": 8000}],
+                            "resources": {
+                                "limits": {"nvidia.com/gpu": 1},
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    }
+
+    netpol = {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": f"{safe_name}-airgap", "namespace": ns, "labels": labels},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": safe_name}},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [
+                {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}}}],
+                 "ports": [{"protocol": "TCP", "port": 8000}]}
+            ],
+            # Strictly internal S3 mirror + DNS only; zero external internet egress.
+            "egress": [
+                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                 "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+                 "ports": [{"protocol": "TCP", "port": 9000}]},
+            ],
+        },
+    }
+    return [deployment, netpol]
