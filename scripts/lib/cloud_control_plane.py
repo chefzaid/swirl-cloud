@@ -41,9 +41,9 @@ PREFIXES = {
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
 MUTATING_ROLES = {"owner", "admin", "developer"}
-READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list", "snapshot.list"}
-WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request", "snapshot.create", "snapshot.restore", "snapshot.delete"}
-ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve", "org.suspend", "org.unsuspend"}
+READ_ACTIONS = {"resource.read", "resource.list", "quota.read", "audit.read", "metering.read", "size.list", "api_key.list", "host.list", "peering.list", "snapshot.list", "order.list"}
+WRITE_ACTIONS = {"resource.create", "resource.delete", "resource.update", "peering.request", "snapshot.create", "snapshot.restore", "snapshot.delete", "order.request"}
+ADMIN_ACTIONS = {"quota.set", "drift.sweep", "api_key.create", "api_key.revoke", "host.enroll", "host.drain", "host.retire", "peering.approve", "org.suspend", "org.unsuspend", "org_policy.set", "order.approve"}
 
 DEFAULT_QUOTA = {
     "vcpu": 16,
@@ -81,7 +81,11 @@ class AuthorizationError(ControlPlaneError):
 
 
 class QuotaExceededError(ControlPlaneError):
-    """Raised when a project quota or monthly EUR ceiling would be exceeded."""
+    """Raised when a project or organization quota or monthly EUR ceiling would be exceeded."""
+
+
+class ApprovalRequiredError(ControlPlaneError):
+    """Raised when an order exceeds the organization's dual-approval threshold."""
 
 
 class NotFoundError(ControlPlaneError):
@@ -213,6 +217,33 @@ CREATE TABLE IF NOT EXISTS org_suspensions (
     reason TEXT NOT NULL,
     suspended_by TEXT NOT NULL,
     suspended_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS org_order_policies (
+    org_id TEXT PRIMARY KEY,
+    monthly_ceiling_eur REAL,
+    dual_approval_threshold_eur REAL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS order_approvals (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    size TEXT NOT NULL,
+    region TEXT NOT NULL,
+    monthly_eur REAL NOT NULL,
+    spec_json TEXT NOT NULL,
+    tags_json TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    approved_by TEXT,
+    status TEXT NOT NULL,
+    resource_id TEXT,
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -657,9 +688,167 @@ class CloudControlPlane:
         if row is not None:
             raise AuthorizationError(f"Organization {org_id!r} is suspended: {row['reason']}")
 
+    def get_org_order_policy(self, org_id):
+        row = self.conn.execute("SELECT * FROM org_order_policies WHERE org_id=?", (org_id,)).fetchone()
+        used_row = self.conn.execute(
+            "SELECT COALESCE(SUM(monthly_eur), 0.0) AS total FROM resources WHERE org_id=? AND deleted_at IS NULL",
+            (org_id,),
+        ).fetchone()
+        return {
+            "org_id": org_id,
+            "monthly_ceiling_eur": row["monthly_ceiling_eur"] if row else None,
+            "dual_approval_threshold_eur": row["dual_approval_threshold_eur"] if row else None,
+            "org_monthly_eur_used": round(float(used_row["total"]), 2),
+            "updated_at": row["updated_at"] if row else None,
+        }
+
+    def set_org_order_policy(self, org_id, *, monthly_ceiling_eur=None, dual_approval_threshold_eur=None,
+                             actor="system", role="admin", now=None):
+        """Set organization-wide monthly spending ceiling and/or two-person approval threshold (TODO §57)."""
+        self._enforce(actor, role, "org_policy.set", org_id, "platform", now=now)
+        if monthly_ceiling_eur is not None and float(monthly_ceiling_eur) < 0:
+            raise ControlPlaneError("monthly_ceiling_eur must be non-negative")
+        if dual_approval_threshold_eur is not None and float(dual_approval_threshold_eur) < 0:
+            raise ControlPlaneError("dual_approval_threshold_eur must be non-negative")
+        before = self.get_org_order_policy(org_id)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO org_order_policies (org_id, monthly_ceiling_eur, dual_approval_threshold_eur, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(org_id) DO UPDATE SET
+                     monthly_ceiling_eur=excluded.monthly_ceiling_eur,
+                     dual_approval_threshold_eur=excluded.dual_approval_threshold_eur,
+                     updated_at=excluded.updated_at""",
+                (org_id,
+                 float(monthly_ceiling_eur) if monthly_ceiling_eur is not None else None,
+                 float(dual_approval_threshold_eur) if dual_approval_threshold_eur is not None else None,
+                 ts),
+            )
+            after = self.get_org_order_policy(org_id)
+            self._record_audit(actor, role, "org_policy.set", org_id, "platform", org_id,
+                               before, after, "allowed", "organization order policy updated", now)
+            self.conn.execute("COMMIT")
+            return after
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def request_order_approval(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
+                               spec=None, tags=None, actor="developer", role="developer", now=None):
+        """Submit a high-value order for second-person approval."""
+        self._check_not_suspended(org_id)
+        self._enforce(actor, role, "order.request", org_id, project_id, now=now)
+        size_entry = self._size_entry(kind, size)
+        monthly_eur = float(size_entry["monthlyEur"])
+        ts = iso(now)
+        appr_id = new_id("appr")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """INSERT INTO order_approvals
+                   (id, org_id, project_id, kind, name, size, region, monthly_eur,
+                    spec_json, tags_json, requested_by, approved_by, status, resource_id, reason, created_at, decided_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL, NULL, ?, NULL)""",
+                (appr_id, org_id, project_id, kind, name, size_entry["name"], region, monthly_eur,
+                 json.dumps(spec or {}, sort_keys=True), json.dumps(tags or {}, sort_keys=True),
+                 actor, ts),
+            )
+            rec = dict(self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (appr_id,)).fetchone())
+            self._record_audit(actor, role, "order.request", org_id, project_id, appr_id,
+                               None, rec, "allowed", "order submitted for dual approval", now)
+            self.conn.execute("COMMIT")
+            return rec
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def list_order_approvals(self, org_id, project_id, *, actor="system", role="viewer", now=None):
+        self._enforce(actor, role, "order.list", org_id, project_id, now=now)
+        rows = self.conn.execute(
+            "SELECT * FROM order_approvals WHERE org_id=? AND project_id=? ORDER BY created_at ASC",
+            (org_id, project_id),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def approve_order(self, approval_id, *, org_id=None, project_id=None,
+                      actor="owner", role="owner", now=None):
+        """Second-person approval of a pending high-value order; refuses self-approval."""
+        row = self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Order approval {approval_id!r} not found")
+        if (org_id is not None and row["org_id"] != org_id) or (
+            project_id is not None and row["project_id"] != project_id
+        ):
+            raise NotFoundError("Order approval not in project")
+        if row["status"] != "pending":
+            raise ControlPlaneError(f"Order approval {approval_id!r} is already {row['status']}")
+        if actor == row["requested_by"]:
+            raise AuthorizationError("Two-person approval rule forbids self-approval of your own order")
+        self._enforce(actor, role, "order.approve", row["org_id"], row["project_id"], resource_id=approval_id, now=now)
+
+        created, job = self.create_resource(
+            org_id=row["org_id"],
+            project_id=row["project_id"],
+            kind=row["kind"],
+            name=row["name"],
+            size=row["size"],
+            region=row["region"],
+            spec=json.loads(row["spec_json"]),
+            tags={**json.loads(row["tags_json"]), "approved_by": actor},
+            actor=actor,
+            role=role,
+            approval_id=approval_id,
+            now=now,
+        )
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE order_approvals SET status='executed', approved_by=?, resource_id=?, decided_at=? WHERE id=?",
+                (actor, created["id"], ts, approval_id),
+            )
+            after = dict(self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone())
+            self._record_audit(actor, role, "order.approve", row["org_id"], row["project_id"], approval_id,
+                               dict(row), after, "allowed", "order approved and provisioned", now)
+            self.conn.execute("COMMIT")
+            return {"approval": after, "resource": created, "operation": job}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def reject_order(self, approval_id, *, reason="rejected", org_id=None, project_id=None,
+                     actor="owner", role="owner", now=None):
+        row = self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Order approval {approval_id!r} not found")
+        if (org_id is not None and row["org_id"] != org_id) or (
+            project_id is not None and row["project_id"] != project_id
+        ):
+            raise NotFoundError("Order approval not in project")
+        if row["status"] != "pending":
+            raise ControlPlaneError(f"Order approval {approval_id!r} is already {row['status']}")
+        self._enforce(actor, role, "order.approve", row["org_id"], row["project_id"], resource_id=approval_id, now=now)
+        ts = iso(now)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE order_approvals SET status='rejected', approved_by=?, reason=?, decided_at=? WHERE id=?",
+                (actor, reason, ts, approval_id),
+            )
+            after = dict(self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone())
+            self._record_audit(actor, role, "order.reject", row["org_id"], row["project_id"], approval_id,
+                               dict(row), after, "allowed", reason, now)
+            self.conn.execute("COMMIT")
+            return after
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
     def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
                         spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
-                        tag_scope=None, allowed_actions=None, now=None):
+                        tag_scope=None, allowed_actions=None, approval_id=None, now=None):
         if kind not in PREFIXES:
             raise ControlPlaneError(f"Unknown resource kind {kind!r}")
         tags = dict(tags or {})
@@ -712,6 +901,25 @@ class CloudControlPlane:
                     f"Monthly spending ceiling exceeded: used={quota['used']['monthly_eur']:.2f} + "
                     f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
                 )
+            org_pol = self.get_org_order_policy(org_id)
+            if org_pol["monthly_ceiling_eur"] is not None:
+                if org_pol["org_monthly_eur_used"] + monthly_eur > org_pol["monthly_ceiling_eur"]:
+                    raise QuotaExceededError(
+                        f"Organization monthly spending ceiling exceeded: org_used={org_pol['org_monthly_eur_used']:.2f} + "
+                        f"requested={monthly_eur:.2f} > org_ceiling={org_pol['monthly_ceiling_eur']:.2f} EUR"
+                    )
+            if org_pol["dual_approval_threshold_eur"] is not None and monthly_eur > org_pol["dual_approval_threshold_eur"]:
+                if not approval_id:
+                    raise ApprovalRequiredError(
+                        f"Order of {monthly_eur:.2f} EUR/mo exceeds dual-approval threshold "
+                        f"({org_pol['dual_approval_threshold_eur']:.2f} EUR/mo); submit via order approvals"
+                    )
+                appr = self.conn.execute(
+                    "SELECT * FROM order_approvals WHERE id=? AND org_id=? AND project_id=? AND status='pending'",
+                    (approval_id, org_id, project_id),
+                ).fetchone()
+                if appr is None:
+                    raise ApprovalRequiredError(f"Invalid or non-pending approval_id {approval_id!r}")
 
             host_id = None
             demand = cloud_placement.effective_demand(kind, size_entry, spec)

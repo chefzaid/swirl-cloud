@@ -127,6 +127,17 @@ def openapi_spec():
             "/v1/orgs/{org}/unsuspend": {
                 "post": {"summary": "Lift an organization suspension"},
             },
+            "/v1/orgs/{org}/policy": {
+                "get": {"summary": "Read organization spending ceiling and dual-approval threshold"},
+                "put": {"summary": "Update organization spending ceiling and dual-approval threshold"},
+            },
+            "/v1/projects/{org}/{project}/approvals": {
+                "get": {"summary": "List high-value order approval requests"},
+                "post": {"summary": "Submit a high-value order for second-person approval"},
+            },
+            "/v1/projects/{org}/{project}/approvals/{id}/approve": {
+                "post": {"summary": "Second-person approval and provisioning of a pending order"},
+            },
         },
     }
 
@@ -222,17 +233,32 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                         return self._send(200, plane.drain_host(parts[2], actor=actor, role=role))
                     if len(parts) == 4 and parts[3] == "retire" and method == "POST":
                         return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
-                if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs" and method == "POST":
+                if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs":
                     target_org, action = parts[2], parts[3]
-                    if principal.get("org_id"):
-                        raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")
-                    body = self._read_json()
-                    if action == "suspend":
-                        return self._send(200, plane.suspend_organization(
-                            target_org, reason=body.get("reason", "policy-action"), actor=actor, role=role
-                        ))
-                    if action == "unsuspend":
-                        return self._send(200, plane.unsuspend_organization(target_org, actor=actor, role=role))
+                    if principal.get("org_id") and principal["org_id"] != target_org:
+                        raise cp.AuthorizationError("API key is scoped to another organization")
+                    if action == "policy":
+                        if method == "GET":
+                            plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
+                            return self._send(200, plane.get_org_order_policy(target_org))
+                        if method == "PUT":
+                            body = self._read_json()
+                            return self._send(200, plane.set_org_order_policy(
+                                target_org,
+                                monthly_ceiling_eur=body.get("monthly_ceiling_eur"),
+                                dual_approval_threshold_eur=body.get("dual_approval_threshold_eur"),
+                                actor=actor, role=role,
+                            ))
+                    if method == "POST":
+                        if principal.get("org_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")
+                        body = self._read_json()
+                        if action == "suspend":
+                            return self._send(200, plane.suspend_organization(
+                                target_org, reason=body.get("reason", "policy-action"), actor=actor, role=role
+                            ))
+                        if action == "unsuspend":
+                            return self._send(200, plane.unsuspend_organization(target_org, actor=actor, role=role))
                 if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
                     org_id, project_id, section = parts[2], parts[3], parts[4]
                     if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
@@ -373,6 +399,23 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                             approver_org_id=org_id, approver_project_id=project_id,
                         )
                         return self._send(200, approved)
+                    if section == "approvals" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {"items": plane.list_order_approvals(org_id, project_id, actor=actor, role=role)})
+                        if method == "POST":
+                            body = self._read_json()
+                            rec = plane.request_order_approval(
+                                org_id=org_id, project_id=project_id,
+                                kind=body["kind"], name=body["name"], size=body.get("size", "standard"),
+                                region=body.get("region", "eu-west-1"), spec=body.get("spec"),
+                                tags=body.get("tags"), actor=actor, role=role,
+                            )
+                            return self._send(201, {"approval": rec})
+                    if section == "approvals" and len(parts) == 7 and parts[6] == "approve" and method == "POST":
+                        approved = plane.approve_order(
+                            parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role
+                        )
+                        return self._send(202, approved)
                     if section == "manifests" and len(parts) == 6 and method == "GET":
                         res = plane.get_resource(parts[5], actor=actor, role=role)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
@@ -406,7 +449,7 @@ def make_handler(plane, tokens, *, rate_limiter=None):
                 return self._send(404, {"error": "Not found"})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})
-            except (cp.QuotaExceededError, cloud_placement.CapacityError) as exc:
+            except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError) as exc:
                 return self._send(409, {"error": str(exc)})
             except cp.NotFoundError as exc:
                 return self._send(404, {"error": str(exc)})
