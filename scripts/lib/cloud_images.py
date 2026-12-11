@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""VM image catalogue, custom org-shared image registry & hardened cloud-init renderer (TODO §54)."""
+
+from datetime import date
+import json
+from pathlib import Path
+import re
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+import cloud_control_plane as cp
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_VM_IMAGES_PATH = ROOT / "config/vm-images.yaml"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+HOSTNAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+SSH_KEY_PREFIXES = ("ssh-ed25519 ", "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ", "ssh-rsa ")
+
+CUSTOM_IMAGE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS vm_images (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    source_uri TEXT NOT NULL,
+    share_with_org INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+class VmImageError(cp.ControlPlaneError):
+    """Raised on invalid VM image metadata, architecture mismatch, or unsafe cloud-init."""
+
+
+def ensure_vm_image_schema(plane):
+    plane.conn.executescript(CUSTOM_IMAGE_SCHEMA_SQL)
+
+
+def load_and_validate_images(path=DEFAULT_VM_IMAGES_PATH):
+    p = Path(path)
+    raw = p.read_text(encoding="utf-8")
+    data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise VmImageError(f"Invalid VM image catalogue schema in {p}")
+    images = {}
+    for entry in data.get("images") or []:
+        iid = str(entry.get("id") or "")
+        if not iid:
+            raise VmImageError("VM image entry missing id")
+        if entry.get("format") not in ("qcow2", "raw"):
+            raise VmImageError(f"Image {iid!r} format must be qcow2 or raw")
+        date.fromisoformat(str(entry["builtAt"]))
+        date.fromisoformat(str(entry["eolDate"]))
+        archs = entry.get("architectures") or {}
+        if not archs:
+            raise VmImageError(f"Image {iid!r} must declare at least one architecture")
+        for arch, meta in archs.items():
+            if arch not in ("x86_64", "arm64"):
+                raise VmImageError(f"Image {iid!r} unsupported architecture {arch!r}")
+            if not SHA256_RE.match(str(meta.get("sha256") or "")):
+                raise VmImageError(f"Image {iid!r} ({arch}) requires a 64-hex sha256 checksum")
+        images[iid] = entry
+    return images
+
+
+def register_custom_image(plane, *, org_id, project_id, name, image_format, arch, sha256,
+                          source_uri, share_with_org=False, actor="developer", role="developer", now=None):
+    """Register a checksum-verified project or org-shared custom VM image (qcow2/raw)."""
+    ensure_vm_image_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id, now=now)
+    if image_format not in ("qcow2", "raw"):
+        raise VmImageError("Custom VM image format must be 'qcow2' or 'raw'")
+    if arch not in ("x86_64", "arm64"):
+        raise VmImageError(f"Unsupported architecture {arch!r}")
+    if not SHA256_RE.match(str(sha256 or "")):
+        raise VmImageError("Custom VM image must provide a verified 64-hex SHA-256 checksum")
+    if not str(source_uri or "").strip():
+        raise VmImageError("source_uri is required")
+
+    img_id = cp.new_id("img")
+    ts = cp.iso(now)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO vm_images
+               (id, org_id, project_id, name, format, arch, sha256, source_uri, share_with_org, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (img_id, org_id, project_id, name, image_format, arch, sha256, source_uri,
+             1 if share_with_org else 0, ts),
+        )
+        rec = dict(plane.conn.execute("SELECT * FROM vm_images WHERE id=?", (img_id,)).fetchone())
+        plane._record_audit(actor, role, "image.register", org_id, project_id, img_id,
+                            None, rec, "allowed", "custom VM image registered", now)
+        plane.conn.execute("COMMIT")
+        return rec
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def resolve_image(plane, *, org_id, project_id, image_id, arch="x86_64",
+                  catalog_path=DEFAULT_VM_IMAGES_PATH):
+    """Resolve an official catalogue image or accessible custom image for (org, project, arch)."""
+    official = load_and_validate_images(catalog_path)
+    if image_id in official:
+        entry = official[image_id]
+        if arch not in entry["architectures"]:
+            raise VmImageError(f"Official image {image_id!r} has no {arch!r} build")
+        return {
+            "id": image_id,
+            "origin": "official",
+            "format": entry["format"],
+            "arch": arch,
+            "sha256": entry["architectures"][arch]["sha256"],
+            "defaultUser": entry["defaultUser"],
+        }
+
+    ensure_vm_image_schema(plane)
+    row = plane.conn.execute("SELECT * FROM vm_images WHERE id=?", (image_id,)).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"VM image {image_id!r} not found")
+    if row["org_id"] != org_id:
+        raise cp.AuthorizationError("Cross-organization VM image access is forbidden")
+    if row["project_id"] != project_id and not row["share_with_org"]:
+        raise cp.AuthorizationError("Custom VM image is private to another project in this organization")
+    if row["arch"] != arch:
+        raise VmImageError(f"Custom image {image_id!r} is {row['arch']!r}, cannot boot on {arch!r} host")
+    return {
+        "id": row["id"],
+        "origin": "custom",
+        "format": row["format"],
+        "arch": row["arch"],
+        "sha256": row["sha256"],
+        "source_uri": row["source_uri"],
+        "defaultUser": "ubuntu",
+    }
+
+
+def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
+                      user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
+    """Render hardened #cloud-config with key-only SSH (no password login by default)."""
+    if not HOSTNAME_RE.match(str(hostname or "")):
+        raise VmImageError(f"Invalid VM hostname {hostname!r}")
+    keys = [str(k).strip() for k in (ssh_public_keys or []) if str(k).strip()]
+    if not keys:
+        raise VmImageError("At least one SSH public key is required (password login is disabled by default)")
+    for k in keys:
+        if not k.startswith(SSH_KEY_PREFIXES):
+            raise VmImageError(f"Unsupported or malformed SSH public key prefix: {k[:24]!r}")
+
+    cmds = list(user_data_commands or [])
+    for cmd in cmds:
+        lower = str(cmd).lower()
+        if "passwordauthentication yes" in lower or "chpasswd" in lower:
+            raise VmImageError("User-data may not enable SSH password authentication by default")
+
+    cloud_cfg = {
+        "hostname": hostname,
+        "manage_etc_hosts": True,
+        "ssh_pwauth": False,
+        "disable_root": True,
+        "users": [
+            {
+                "name": default_user,
+                "sudo": "ALL=(ALL) NOPASSWD:ALL",
+                "lock_passwd": True,
+                "ssh_authorized_keys": keys,
+            }
+        ],
+    }
+    if cmds:
+        cloud_cfg["runcmd"] = cmds
+
+    network_cfg = {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}
+    if ipv4_cidr:
+        eth = {"dhcp4": False, "addresses": [ipv4_cidr]}
+        if gateway:
+            eth["routes"] = [{"to": "default", "via": gateway}]
+        if nameservers:
+            eth["nameservers"] = {"addresses": list(nameservers)}
+        network_cfg["ethernets"]["eth0"] = eth
+
+    body = yaml.safe_dump(cloud_cfg, sort_keys=False) if yaml is not None else json.dumps(cloud_cfg, indent=2)
+    return {"user_data": "#cloud-config\n" + body, "network_config": network_cfg}
