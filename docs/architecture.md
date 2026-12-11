@@ -232,6 +232,7 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0050: Certification Path — ISO/IEC 27001, HDS, SOC 2 Type II, and SecNumCloud](./adr/0050-certification-path-iso27001-hds-soc2-secnumcloud.md)
 - [ADR 0051: API Management Gateway — Traefik Baseline Plus Apache APISIX / Otoroshi Tier](./adr/0051-api-management-gateway.md)
 - [ADR 0052: GPU Batch Queueing — Kubernetes Kueue Default Over Slurm](./adr/0052-gpu-batch-queueing-kueue-vs-slurm.md)
+- [ADR 0053: Zero-Dockerfile Builds and Maintained Image Builder — Paketo CNB + Rootless Buildah](./adr/0053-buildpacks-vs-railpack-zero-dockerfile.md)
 
 ## Superseded ADRs
 
