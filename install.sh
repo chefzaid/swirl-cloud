@@ -49,6 +49,9 @@
 #   ./install.sh --compile-app --output DIR FILE  compile swirl-app.yaml into hardened Kubernetes & Argo CD
 #   ./install.sh --detect-app --output DIR DIR  zero-Dockerfile runtime detector and EOL policy gate
 #   ./install.sh --bill-quote quote|export-focus ...  offline cloud-bill-to-fixed-price quote & FOCUS 1.0 export
+#   ./install.sh --import-vmware --output DIR FILE  VMware vSphere/OVF exit & KubeVirt migration planner
+#   ./install.sh --tofu plan|apply FILE  declarative OpenTofu HCL bridge targeting any /v1 endpoint
+#   ./install.sh --pg-schema ddl|export ...  PostgreSQL 16+ control-plane DDL & SQLite migration exporter
 set -Eeuo pipefail
 umask 077
 # K3s's kubectl reads /etc/rancher/k3s/k3s.yaml (root-only) unless KUBECONFIG is
@@ -264,6 +267,21 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/cloud-bill-quote.py" "$@"
+        ;;
+    --import-vmware)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/import-vmware.py" "$@"
+        ;;
+    --tofu)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/swirl-tofu-bridge.py" "$@"
+        ;;
+    --pg-schema)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/lib/cloud_pg_schema.py" "$@"
         ;;
     --checkpoint)
         shift
