@@ -56,6 +56,8 @@
 #   ./install.sh --upgrade VERSION --current-version CUR [--plan-only]  N-1 -> N platform upgrade preflight & plan
 #   ./install.sh --pilot-report --input FILE [--lang en|fr] [--sign-key KEY]  signed design-partner pilot scorecard
 #   ./install.sh --cloud-console --output DIR [--brand-name NAME]  render zero-CDN static Swirl Cloud web console
+#   ./install.sh --cozystack-parity [--json]  verify Cozystack adopt-first CRD & hardening parity
+#   ./install.sh --cloud-reference [--output FILE]  generate help-center API, size & runtime reference
 set -Eeuo pipefail
 umask 077
 # K3s's kubectl reads /etc/rancher/k3s/k3s.yaml (root-only) unless KUBECONFIG is
@@ -306,6 +308,16 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/render-cloud-console.py" "$@"
+        ;;
+    --cozystack-parity)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/verify-cozystack-parity.py" "$@"
+        ;;
+    --cloud-reference)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/render-cloud-reference.py" "$@"
         ;;
     --checkpoint)
         shift

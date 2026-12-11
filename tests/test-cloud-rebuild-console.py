@@ -140,6 +140,33 @@ class CloudRebuildConsoleTest(unittest.TestCase):
                     plane, exp_issued["ticket"], now=t0 + timedelta(seconds=61)
                 )
 
+    def test_swirl_cli_vm_rebuild_and_console(self):
+        import json
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plane, vm, _, _, _ = self._setup_running_vm(tmp)
+            db_path = Path(tmp) / "cp.sqlite"
+            cli = ROOT / "scripts/swirl-cli.py"
+
+            con = subprocess.run(
+                [sys.executable, str(cli), "--db", str(db_path), "--org", "acme", "--project", "web",
+                 "--actor", "alice", "--role", "developer", "vm", "console", vm["id"], "--protocol", "serial"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(con.returncode, 0, msg=con.stderr + con.stdout)
+            con_data = json.loads(con.stdout)
+            self.assertTrue(con_data["ticket"].startswith("swirl_con_"))
+
+            reb = subprocess.run(
+                [sys.executable, str(cli), "--db", str(db_path), "--org", "acme", "--project", "web",
+                 "--actor", "alice", "--role", "developer", "vm", "rebuild", vm["id"], "--image", "almalinux-9"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(reb.returncode, 0, msg=reb.stderr + reb.stdout)
+            reb_data = json.loads(reb.stdout)
+            self.assertEqual(reb_data["resource"]["spec"]["image"], "almalinux-9")
+
 
 if __name__ == "__main__":
     unittest.main()

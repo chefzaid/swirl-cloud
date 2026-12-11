@@ -138,9 +138,13 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
         for flag in (
             "--bill-quote", "--continuity-pack", "--tenant", "--import-app",
             "--import-vmware", "--tofu", "--upgrade", "--pilot-report", "--cloud-console",
+            "--cozystack-parity", "--cloud-reference",
         ):
             res = run_install(flag, "--help")
             self.assertEqual(res.returncode, 0, f"{flag} --help failed: {res.stderr}")
+        parity = run_install("--cozystack-parity", "--json")
+        self.assertEqual(parity.returncode, 0, parity.stderr)
+        self.assertTrue(json.loads(parity.stdout)["passed"])
         ddl = run_install("--pg-schema", "ddl")
         self.assertEqual(ddl.returncode, 0, ddl.stderr)
         self.assertIn("swirl_cloud_schema_migrations", ddl.stdout)

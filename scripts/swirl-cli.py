@@ -209,6 +209,15 @@ def build_parser():
             rz = rsub.add_parser("resize")
             rz.add_argument("resource_id")
             rz.add_argument("--size", required=True)
+        if kind == "vm":
+            rb = rsub.add_parser("rebuild")
+            rb.add_argument("resource_id")
+            rb.add_argument("--image", required=True)
+            rb.add_argument("--ssh-key")
+            cn = rsub.add_parser("console")
+            cn.add_argument("resource_id")
+            cn.add_argument("--protocol", choices=("serial", "vnc"), default="serial")
+            cn.add_argument("--ttl", type=int, default=600)
 
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
@@ -698,6 +707,25 @@ def main(argv=None):
         if args.action == "resize":
             after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
             print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
+            return 0
+        if args.action == "rebuild":
+            after, job = plane.rebuild_vm(
+                args.resource_id, args.image, ssh_public_key=args.ssh_key, actor=args.actor, role=args.role
+            )
+            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
+            return 0
+        if args.action == "console":
+            import cloud_console_session
+
+            issued = cloud_console_session.open_console_session(
+                plane,
+                args.resource_id,
+                protocol=args.protocol,
+                ttl_seconds=args.ttl,
+                actor=args.actor,
+                role=args.role,
+            )
+            print(json.dumps(issued, indent=2, sort_keys=True))
             return 0
         created, job = plane.create_resource(
             org_id=args.org, project_id=args.project, kind=kind, name=args.name,
