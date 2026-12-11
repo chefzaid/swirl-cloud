@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Opt-in public Trust Page generator built directly from platform evidence (TODO §60).
+
+Off by default (requires enabled=true in config or --enable). Reads Swirl Cloud's
+real compliance control catalog (k8s/files/compliance-controls.yaml) and subprocessor
+inventory (docs/guides/external-services.md) alongside installation posture metadata,
+and renders a zero-tracker, self-contained HTML + JSON Trust Page showing ONLY the
+sections explicitly allowed by the installation administrator.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import html
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTROLS_FILE = ROOT / "k8s/files/compliance-controls.yaml"
+EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
+ALL_SECTIONS = ("hosting", "availability", "drills", "controls", "subprocessors", "assurance_pack")
+
+
+class TrustPageDisabledError(RuntimeError):
+    """Raised when trust page generation is invoked while opt-in enabled=false."""
+
+
+def _load_subprocessors(doc_path=EXTERNAL_SERVICES_DOC):
+    spec = importlib.util.spec_from_file_location("asset_inventory_tp", ROOT / "scripts/asset-inventory.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.external_services(Path(doc_path).read_text(encoding="utf-8"))
+
+
+def _load_controls(controls_path=CONTROLS_FILE):
+    data = yaml.safe_load(Path(controls_path).read_text(encoding="utf-8"))
+    frameworks = data.get("frameworks") or {}
+    controls = []
+    for c in data.get("controls") or []:
+        checks = c.get("checks") or []
+        controls.append({
+            "id": c["id"],
+            "title": c["title"],
+            "frameworks": sorted((c.get("frameworks") or {}).keys()),
+            "automated_checks": len(checks),
+            "outcome_checks": sum(1 for ch in checks if ch.get("proves") != "tool"),
+        })
+    return frameworks, controls
+
+
+def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_doc=EXTERNAL_SERVICES_DOC):
+    """Construct the filtered public trust data model from repository catalogs + admin config."""
+    if not config.get("enabled", False):
+        raise TrustPageDisabledError("Trust page is opt-in and currently disabled (set enabled: true or pass --enable)")
+
+    allowed = set(config.get("sections") or ALL_SECTIONS)
+    unknown = allowed - set(ALL_SECTIONS)
+    if unknown:
+        raise ValueError(f"Unknown trust page sections: {sorted(unknown)}")
+
+    frameworks, controls = _load_controls(controls_path)
+    subprocessors = _load_subprocessors(external_services_doc)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    model = {
+        "schemaVersion": 1,
+        "generatedAt": now_iso,
+        "organizationName": str(config.get("organizationName") or "Example Organization"),
+        "trustDomain": str(config.get("trustDomain") or "trust.example.internal"),
+        "publishedSections": sorted(allowed),
+    }
+    if "hosting" in allowed:
+        model["hosting"] = {
+            "country": str(config.get("hostingCountry") or "France (EU)"),
+            "sovereigntyMode": str(config.get("sovereigntyMode") or "strict"),
+            "dataResidency": str(config.get("dataResidency") or "All primary data and encrypted backups remain inside the EU."),
+        }
+    if "availability" in allowed:
+        model["availability"] = {
+            "twelveMonthPct": config.get("twelveMonthAvailabilityPct"),
+            "targetPct": config.get("slaTargetPct", 99.5),
+        }
+    if "drills" in allowed:
+        model["drills"] = {
+            "lastRestoreDrill": config.get("lastRestoreDrill"),
+            "lastPentest": config.get("lastPentest"),
+            "lastEvidenceSeal": config.get("lastEvidenceSeal"),
+        }
+    if "controls" in allowed:
+        model["controls"] = {
+            "frameworks": frameworks,
+            "totalControls": len(controls),
+            "items": controls,
+        }
+    if "subprocessors" in allowed:
+        model["subprocessors"] = [
+            {
+                "service": s["service"],
+                "provider": s["provider"],
+                "purpose": s["used_for"],
+            }
+            for s in subprocessors
+        ]
+    if "assurance_pack" in allowed:
+        model["assurancePack"] = {
+            "contactEmail": str(config.get("assuranceContactEmail") or "security@example.internal"),
+            "description": "Request the latest signed Assurance Pack (CAIQ, control matrix, audit seal verification).",
+        }
+    return model
+
+
+def render_trust_html(model):
+    """Render a zero-external-dependency, strictly HTML-escaped static Trust Page."""
+    e = html.escape
+    org = e(model["organizationName"])
+    blocks = []
+
+    if "hosting" in model:
+        h = model["hosting"]
+        blocks.append(
+            f"<section id='hosting'><h2>Data Hosting &amp; Sovereignty</h2>"
+            f"<p><strong>Hosting location:</strong> {e(h['country'])}</p>"
+            f"<p><strong>Sovereignty profile:</strong> {e(h['sovereigntyMode'])}</p>"
+            f"<p>{e(h['dataResidency'])}</p></section>"
+        )
+
+    if "availability" in model:
+        a = model["availability"]
+        val = f"{a['twelveMonthPct']:.3f}%" if a["twelveMonthPct"] is not None else "Pending initial 12-month window"
+        blocks.append(
+            f"<section id='availability'><h2>Availability (12 Months)</h2>"
+            f"<p><strong>Measured:</strong> {e(val)} (Target: {e(str(a['targetPct']))}%)</p></section>"
+        )
+
+    if "drills" in model:
+        d = model["drills"]
+        blocks.append(
+            f"<section id='drills'><h2>Independent Testing &amp; Recovery Drills</h2><ul>"
+            f"<li><strong>Last restore drill:</strong> {e(str(d.get('lastRestoreDrill') or 'Scheduled'))}</li>"
+            f"<li><strong>Last penetration test:</strong> {e(str(d.get('lastPentest') or 'Scheduled'))}</li>"
+            f"<li><strong>Last audit seal:</strong> {e(str(d.get('lastEvidenceSeal') or 'Daily automated'))}</li>"
+            f"</ul></section>"
+        )
+
+    if "controls" in model:
+        c = model["controls"]
+        fw_names = ", ".join(e(v) for v in c["frameworks"].values())
+        rows = "".join(
+            f"<tr><td>{e(item['id'])}</td><td>{e(item['title'])}</td>"
+            f"<td>{e(', '.join(item['frameworks']))}</td><td>{item['automated_checks']}</td></tr>"
+            for item in c["items"]
+        )
+        blocks.append(
+            f"<section id='controls'><h2>Verified Security Controls ({c['totalControls']})</h2>"
+            f"<p><strong>Frameworks mapped:</strong> {fw_names}</p>"
+            f"<table><thead><tr><th>ID</th><th>Control</th><th>Frameworks</th><th>Checks</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></section>"
+        )
+
+    if "subprocessors" in model:
+        rows = "".join(
+            f"<tr><td>{e(s['service'])}</td><td>{e(s['provider'])}</td><td>{e(s['purpose'])}</td></tr>"
+            for s in model["subprocessors"]
+        )
+        blocks.append(
+            f"<section id='subprocessors'><h2>Subprocessors &amp; External Services ({len(model['subprocessors'])})</h2>"
+            f"<table><thead><tr><th>Service</th><th>Provider</th><th>Purpose</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></section>"
+        )
+
+    if "assurancePack" in model:
+        ap = model["assurancePack"]
+        mail = e(ap["contactEmail"])
+        blocks.append(
+            f"<section id='assurance'><h2>Assurance Pack</h2>"
+            f"<p>{e(ap['description'])}</p>"
+            f"<p><a class='btn' href='mailto:{mail}?subject=Assurance%20Pack%20Request'>Request Assurance Pack</a></p></section>"
+        )
+
+    body = "\n".join(blocks)
+    return (
+        "<!DOCTYPE html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
+        f"<title>{org} — Trust Center</title>\n"
+        "<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#111}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}"
+        "section{margin:2rem 0}.btn{display:inline-block;padding:.6rem 1rem;background:#0b5fff;color:#fff;text-decoration:none;border-radius:4px}</style>\n"
+        f"</head>\n<body>\n<header><h1>{org} — Trust Center</h1>"
+        f"<p>Generated from platform compliance evidence on {e(model['generatedAt'])}.</p></header>\n"
+        f"<main>\n{body}\n</main>\n</body>\n</html>\n"
+    )
+
+
+def generate_trust_page(config, output_dir, *, controls_path=CONTROLS_FILE, external_services_doc=EXTERNAL_SERVICES_DOC):
+    model = build_trust_model(config, controls_path=controls_path, external_services_doc=external_services_doc)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "trust.json").write_text(json.dumps(model, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (out / "index.html").write_text(render_trust_html(model), encoding="utf-8")
+    return {"output_dir": str(out), "publishedSections": model["publishedSections"], "files": ["index.html", "trust.json"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", help="JSON or YAML trust page configuration file")
+    parser.add_argument("--output", required=True, help="Output directory for index.html and trust.json")
+    parser.add_argument("--enable", action="store_true", help="Explicitly opt in to publishing the public trust page")
+    parser.add_argument("--org-name", default="Example Organization")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    cfg = {}
+    if args.config:
+        p = Path(args.config)
+        cfg = json.loads(p.read_text(encoding="utf-8")) if p.suffix.lower() == ".json" else yaml.safe_load(p.read_text(encoding="utf-8"))
+    if args.enable:
+        cfg["enabled"] = True
+    cfg.setdefault("organizationName", args.org_name)
+
+    try:
+        res = generate_trust_page(cfg, args.output)
+    except (TrustPageDisabledError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(f"Published trust page to {res['output_dir']} ({len(res['publishedSections'])} sections)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
