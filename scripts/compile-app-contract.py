@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""Compile a single-file Swirl application contract (<30 lines) into platform manifests (TODO §64).
+
+Eliminates multi-file boilerplate from application repositories: developers commit one
+short swirl-app.yaml (or .json) declaring name, image, port, healthPath, hosts, and
+needed data services; the platform generates version-2 onboarding.json, hardened
+PSS-restricted Kubernetes manifests, ExternalSecrets, NetworkPolicies, PDBs, Ingress/
+HTTPRoute, Argo CD Applications, and a concise shared-CI include outside the app repo.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+ALLOWED_DATA_SERVICES = ("postgres", "redis", "kafka", "valkey", "bucket")
+ONBOARDING_DATA_SERVICES = {"postgres", "redis", "kafka"}
+ENV_PRIORITIES = {
+    "int": "integration",
+    "uat": "preproduction",
+    "prod": "production",
+}
+DATA_SECRET_KEYS = {
+    "postgres": ("database", "DATABASE_URL"),
+    "redis": ("redis", "REDIS_URL"),
+    "kafka": ("kafka", "KAFKA_BOOTSTRAP_SERVERS"),
+    "valkey": ("valkey", "VALKEY_URL"),
+    "bucket": ("bucket", "S3_BUCKET_ENDPOINT"),
+}
+DATA_EGRESS_PORTS = {
+    "postgres": 5432,
+    "redis": 6379,
+    "valkey": 6379,
+    "kafka": 9092,
+    "bucket": 9000,
+}
+
+
+class AppContractError(ValueError):
+    """Raised when a swirl-app contract violates platform rules."""
+
+
+def _dump_yaml(docs):
+    if yaml is not None:
+        if isinstance(docs, list):
+            return yaml.safe_dump_all(docs, sort_keys=False)
+        return yaml.safe_dump(docs, sort_keys=False)
+    if isinstance(docs, list):
+        return "\n---\n".join(json.dumps(d, indent=2, sort_keys=True) for d in docs) + "\n"
+    return json.dumps(docs, indent=2, sort_keys=True) + "\n"
+
+
+def load_contract(path):
+    raw = Path(path).read_text(encoding="utf-8")
+    non_empty_lines = [ln for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if Path(path).suffix.lower() == ".json":
+        data = json.loads(raw)
+    elif yaml is not None:
+        data = yaml.safe_load(raw)
+    else:
+        data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise AppContractError("App contract must be a mapping")
+    data["_line_count"] = len(non_empty_lines)
+    return data
+
+
+def validate_contract(contract, *, allow_mutable_tag=False):
+    """Validate and normalize a single-file app contract."""
+    if contract.get("schemaVersion", 1) != 1:
+        raise AppContractError(f"Unsupported schemaVersion {contract.get('schemaVersion')!r}")
+    name = str(contract.get("name") or "").strip()
+    if not DNS_LABEL_RE.match(name) or len(name) > 40:
+        raise AppContractError(f"Invalid application name {name!r}: must be lowercase DNS-1123 <= 40 chars")
+
+    image = str(contract.get("image") or "").strip()
+    if not image or " " in image:
+        raise AppContractError("Contract must specify a valid container image reference")
+    if not allow_mutable_tag:
+        if image.endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image):
+            raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
+
+    port = int(contract.get("port") or 0)
+    if port < 1024 or port > 65535:
+        raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
+
+    health_path = str(contract.get("healthPath") or "/healthz").strip()
+    if not health_path.startswith("/") or " " in health_path:
+        raise AppContractError(f"Invalid healthPath {health_path!r}")
+
+    environments = list(contract.get("environments") or ["int", "uat", "prod"])
+    if not environments:
+        raise AppContractError("Contract must declare at least one environment")
+    for env in environments:
+        if not DNS_LABEL_RE.match(str(env)):
+            raise AppContractError(f"Invalid environment name {env!r}")
+
+    raw_replicas = contract.get("replicas", 1)
+    replicas = {}
+    if isinstance(raw_replicas, int):
+        for env in environments:
+            replicas[env] = raw_replicas
+    elif isinstance(raw_replicas, dict):
+        for env in environments:
+            replicas[env] = int(raw_replicas.get(env, 1))
+    else:
+        raise AppContractError("replicas must be an integer or {env: count} mapping")
+    for env, count in replicas.items():
+        if count < 1 or count > 50:
+            raise AppContractError(f"Replica count for {env} must be between 1 and 50")
+
+    data_services = list(contract.get("data") or [])
+    for svc in data_services:
+        if svc not in ALLOWED_DATA_SERVICES:
+            raise AppContractError(f"Unsupported data service {svc!r}; allowed: {', '.join(ALLOWED_DATA_SERVICES)}")
+
+    host_prefix = str(contract.get("hostPrefix") or name).strip()
+    if not DNS_LABEL_RE.match(host_prefix):
+        raise AppContractError(f"Invalid hostPrefix {host_prefix!r}")
+
+    res_cfg = dict(contract.get("resources") or {})
+    resources = {
+        "requests": {
+            "cpu": str(res_cfg.get("cpuRequest", "100m")),
+            "memory": str(res_cfg.get("memoryRequest", "256Mi")),
+        },
+        "limits": {
+            "cpu": str(res_cfg.get("cpuLimit", "500m")),
+            "memory": str(res_cfg.get("memoryLimit", "512Mi")),
+        },
+    }
+
+    env_vars = {}
+    for k, v in (contract.get("env") or {}).items():
+        ks = str(k)
+        if not re.match(r"^[A-Z][A-Z0-9_]*$", ks):
+            raise AppContractError(f"Invalid environment variable name {ks!r}")
+        if any(tok in ks for tok in ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY")):
+            raise AppContractError(
+                f"Plaintext secret-like env var {ks!r} is forbidden in swirl-app contract; store in Vault"
+            )
+        env_vars[ks] = str(v)
+
+    return {
+        "schemaVersion": 1,
+        "name": name,
+        "image": image,
+        "digestPinned": bool(DIGEST_RE.search(image)),
+        "port": port,
+        "healthPath": health_path,
+        "environments": environments,
+        "replicas": replicas,
+        "data": data_services,
+        "hostPrefix": host_prefix,
+        "mail": bool(contract.get("mail", False)),
+        "tracing": bool(contract.get("tracing", False)),
+        "resources": resources,
+        "env": env_vars,
+        "lineCount": int(contract.get("_line_count", 0)),
+    }
+
+
+def compile_onboarding_json(cfg):
+    """Render Swirl Cloud onboarding contract version 2 (infra/onboarding.json)."""
+    deployment = {
+        "inventory": "infra/deployment-environments.json",
+        "settingsDirectory": "infra/environments",
+        "defaultEnvironment": cfg["environments"][0],
+        "dataServices": [s for s in cfg["data"] if s in ONBOARDING_DATA_SERVICES],
+    }
+    if cfg["mail"]:
+        deployment["mail"] = True
+    if cfg["tracing"]:
+        deployment["observability"] = {"tracing": True}
+    return {"version": 2, "deployment": deployment}
+
+
+def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
+    """Render hardened PSS-restricted Kubernetes manifests for one environment."""
+    name = cfg["name"]
+    ns = f"apps-{name}-{env}"
+    host = f"{cfg['hostPrefix']}.{domain}" if env == "prod" else f"{cfg['hostPrefix']}-{env}.{domain}"
+    labels = {
+        "app.kubernetes.io/name": name,
+        "app.kubernetes.io/managed-by": "swirl-app-contract",
+        "swirl.cloud/environment": env,
+    }
+
+    secret_refs = []
+    external_secrets = []
+    for svc in cfg["data"]:
+        vault_leaf, _ = DATA_SECRET_KEYS[svc]
+        sec_name = f"{name}-{vault_leaf}"
+        secret_refs.append({"secretRef": {"name": sec_name}})
+        external_secrets.append({
+            "apiVersion": "external-secrets.io/v1beta1",
+            "kind": "ExternalSecret",
+            "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
+            "spec": {
+                "refreshInterval": "1h",
+                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env}"},
+                "target": {"name": sec_name, "creationPolicy": "Owner"},
+                "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/{vault_leaf}"}}],
+            },
+        })
+    if cfg["mail"]:
+        sec_name = f"{name}-mail"
+        secret_refs.append({"secretRef": {"name": sec_name}})
+        external_secrets.append({
+            "apiVersion": "external-secrets.io/v1beta1",
+            "kind": "ExternalSecret",
+            "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
+            "spec": {
+                "refreshInterval": "1h",
+                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env}"},
+                "target": {"name": sec_name, "creationPolicy": "Owner"},
+                "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/mail"}}],
+            },
+        })
+    if cfg["tracing"]:
+        sec_name = f"{name}-observability"
+        secret_refs.append({"secretRef": {"name": sec_name}})
+        external_secrets.append({
+            "apiVersion": "external-secrets.io/v1beta1",
+            "kind": "ExternalSecret",
+            "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
+            "spec": {
+                "refreshInterval": "1h",
+                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env}"},
+                "target": {"name": sec_name, "creationPolicy": "Owner"},
+                "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/observability"}}],
+            },
+        })
+
+    sa = {
+        "apiVersion": "v1",
+        "kind": "ServiceAccount",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "automountServiceAccountToken": False,
+    }
+
+    container = {
+        "name": name,
+        "image": cfg["image"],
+        "imagePullPolicy": "IfNotPresent",
+        "ports": [{"name": "http", "containerPort": cfg["port"], "protocol": "TCP"}],
+        "env": [{"name": k, "value": v} for k, v in sorted(cfg["env"].items())],
+        "envFrom": secret_refs,
+        "resources": cfg["resources"],
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "runAsNonRoot": True,
+            "runAsUser": 10001,
+            "runAsGroup": 10001,
+            "capabilities": {"drop": ["ALL"]},
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+        "readinessProbe": {
+            "httpGet": {"path": cfg["healthPath"], "port": "http"},
+            "initialDelaySeconds": 5,
+            "periodSeconds": 10,
+        },
+        "livenessProbe": {
+            "httpGet": {"path": cfg["healthPath"], "port": "http"},
+            "initialDelaySeconds": 15,
+            "periodSeconds": 20,
+        },
+    }
+
+    pod_spec = {
+        "serviceAccountName": name,
+        "automountServiceAccountToken": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 10001,
+            "runAsGroup": 10001,
+            "fsGroup": 10001,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [container],
+        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
+    }
+    if env in ENV_PRIORITIES:
+        pod_spec["priorityClassName"] = ENV_PRIORITIES[env]
+
+    deployment = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "spec": {
+            "replicas": cfg["replicas"][env],
+            "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": pod_spec,
+            },
+        },
+    }
+
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "spec": {
+            "type": "ClusterIP",
+            "selector": {"app.kubernetes.io/name": name},
+            "ports": [{"name": "http", "port": 80, "targetPort": "http", "protocol": "TCP"}],
+        },
+    }
+
+    egress_rules = [
+        {
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+        }
+    ]
+    for svc in cfg["data"]:
+        egress_rules.append({
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+            "ports": [{"protocol": "TCP", "port": DATA_EGRESS_PORTS[svc]}],
+        })
+    if cfg["tracing"]:
+        egress_rules.append({
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+            "ports": [{"protocol": "TCP", "port": 4318}],
+        })
+
+    netpol = {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": f"{name}-isolation", "namespace": ns, "labels": labels},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": name}},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [
+                {
+                    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                    "ports": [{"protocol": "TCP", "port": cfg["port"]}],
+                }
+            ],
+            "egress": egress_rules,
+        },
+    }
+
+    if use_gateway_api:
+        route = {
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "HTTPRoute",
+            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "spec": {
+                "parentRefs": [{"name": "swirl-gateway", "namespace": "infra", "sectionName": "https"}],
+                "hostnames": [host],
+                "rules": [
+                    {
+                        "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                        "backendRefs": [{"name": name, "port": 80}],
+                    }
+                ],
+            },
+        }
+    else:
+        route = {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {
+                "name": name,
+                "namespace": ns,
+                "labels": labels,
+                "annotations": {"traefik.ingress.kubernetes.io/router.entrypoints": "websecure"},
+            },
+            "spec": {
+                "ingressClassName": "traefik",
+                "rules": [
+                    {
+                        "host": host,
+                        "http": {
+                            "paths": [
+                                {
+                                    "path": "/",
+                                    "pathType": "Prefix",
+                                    "backend": {"service": {"name": name, "port": {"number": 80}}},
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        }
+
+    docs = [sa, deployment, service, netpol, route] + external_secrets
+    if cfg["replicas"][env] >= 2:
+        docs.append({
+            "apiVersion": "policy/v1",
+            "kind": "PodDisruptionBudget",
+            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "spec": {
+                "minAvailable": 1,
+                "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
+            },
+        })
+    return docs
+
+
+def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
+    name = cfg["name"]
+    ns = f"apps-{name}-{env}"
+    return {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Application",
+        "metadata": {
+            "name": f"{name}-{env}",
+            "namespace": "argocd",
+            "labels": {"swirl.cloud/application": name, "swirl.cloud/environment": env},
+        },
+        "spec": {
+            "project": f"applications-{env}",
+            "source": {
+                "repoURL": repo_url,
+                "targetRevision": target_revision,
+                "path": f"environments/{env}",
+            },
+            "destination": {
+                "name": "in-cluster",
+                "namespace": ns,
+            },
+            "syncPolicy": {
+                "automated": {"prune": True, "selfHeal": True} if env == "int" else None,
+                "syncOptions": ["CreateNamespace=false"],
+            },
+        },
+    }
+
+
+def compile_shared_ci_snippet(cfg):
+    return (
+        "# Generated from single-file swirl-app contract (TODO §64)\n"
+        "include:\n"
+        "  - project: platform/ci-templates\n"
+        "    ref: main\n"
+        "    file: /templates/swirl-app-v2.gitlab-ci.yml\n"
+        "variables:\n"
+        f"  SWIRL_APP_NAME: \"{cfg['name']}\"\n"
+        f"  SWIRL_DEFAULT_ENV: \"{cfg['environments'][0]}\"\n"
+    )
+
+
+def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",
+                            repo_url="https://gitlab.example.internal/platform/gitops.git",
+                            use_gateway_api=False, allow_mutable_tag=False):
+    raw = load_contract(contract_path)
+    cfg = validate_contract(raw, allow_mutable_tag=allow_mutable_tag)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    written = []
+    onboarding = compile_onboarding_json(cfg)
+    ob_path = out / "infra/onboarding.json"
+    ob_path.parent.mkdir(parents=True, exist_ok=True)
+    ob_path.write_text(json.dumps(onboarding, indent=2) + "\n", encoding="utf-8")
+    written.append(str(ob_path))
+
+    for env in cfg["environments"]:
+        docs = compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)
+        env_path = out / f"environments/{env}/manifests.yaml"
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text(_dump_yaml(docs), encoding="utf-8")
+        written.append(str(env_path))
+
+        argo = compile_argocd_application(cfg, env, repo_url=repo_url)
+        argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
+        argo_path.parent.mkdir(parents=True, exist_ok=True)
+        argo_path.write_text(_dump_yaml(argo), encoding="utf-8")
+        written.append(str(argo_path))
+
+    ci_path = out / ".gitlab-ci-generated.yml"
+    ci_path.write_text(compile_shared_ci_snippet(cfg), encoding="utf-8")
+    written.append(str(ci_path))
+
+    return {
+        "name": cfg["name"],
+        "lineCount": cfg["lineCount"],
+        "compactUnder30Lines": cfg["lineCount"] <= 30,
+        "environments": cfg["environments"],
+        "dataServices": cfg["data"],
+        "gatewayApi": use_gateway_api,
+        "files": written,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("contract", help="Path to swirl-app.yaml or swirl-app.json")
+    parser.add_argument("--output", required=True, help="Output directory for generated platform manifests")
+    parser.add_argument("--domain", default="apps.example.internal", help="Base platform domain")
+    parser.add_argument("--repo-url", default="https://gitlab.example.internal/platform/gitops.git")
+    parser.add_argument("--gateway-api", action="store_true", help="Emit Gateway API HTTPRoute instead of Ingress")
+    parser.add_argument("--allow-mutable-tag", action="store_true", help="Allow :latest/unpinned images (dev only)")
+    parser.add_argument("--json", action="store_true", help="Emit JSON summary")
+    args = parser.parse_args()
+
+    try:
+        summary = compile_contract_to_dir(
+            args.contract,
+            args.output,
+            domain=args.domain,
+            repo_url=args.repo_url,
+            use_gateway_api=args.gateway_api,
+            allow_mutable_tag=args.allow_mutable_tag,
+        )
+    except AppContractError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        print(f"Compiled {summary['name']} ({summary['lineCount']} lines) -> {len(summary['files'])} files in {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
