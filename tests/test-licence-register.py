@@ -3,7 +3,8 @@
 entry needs a valid record, a record without an SBOM entry fails too, a release
 bundle ships THIRD_PARTY_NOTICES and VEX statements under its signed manifest or
 is not built at all, an expired exception never reaches the VEX, an exception
-for an image the release does not ship stops the bundle, and so does a component
+for an image the release does not ship stops the bundle, as does one for a chart's
+default image once another chart version is pinned, and so does a component
 past its end of life on the release date."""
 import json
 import os
@@ -141,6 +142,26 @@ class VexTest(LicenceRegisterTest):
         result, _ = self.bundle()
         self.assertNotEqual(0, result.returncode)
         self.assertIn("library/mongo CVE-2026-1", result.stderr)
+        self.assertFalse((self.repo / "dist").exists())
+
+    def test_chart_default_image_is_named_through_its_pinned_chart(self):
+        def chart_exception(chart):
+            self.exceptions({"vulnerability": "CVE-2026-1", "expires": "2999-01-01", "reason": "Not loaded.",
+                             "status": "not_affected", "justification": "    justification: vulnerable_code_not_in_execute_path\n"})
+            path = self.repo / "k8s/files/vulnerability-exceptions.yaml"
+            path.write_text(path.read_text().replace("image: library/postgres", f"image: hashicorp/vault\n    chart: {chart}"))
+
+        chart_exception("vault@0.34.1")
+        result, bundle = self.bundle()
+        self.assertEqual(0, result.returncode, result.stderr)
+        [statement] = json.loads((bundle / "vex.openvex.json").read_text())["statements"]
+        self.assertEqual([{"@id": "helm-chart:vault@0.34.1", "subcomponents": [{"@id": "pkg:oci/vault"}]}],
+                         statement["products"])
+        shutil.rmtree(self.repo / "dist")
+        chart_exception("vault@0.34.0")  # Triaged on a version the release no longer pins.
+        result, _ = self.bundle()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("hashicorp/vault CVE-2026-1 (chart vault@0.34.0)", result.stderr)
         self.assertFalse((self.repo / "dist").exists())
 
 

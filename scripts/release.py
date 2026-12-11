@@ -254,18 +254,31 @@ def notices(items, text):
     return "\n".join(lines)
 
 
+def chart_image_product(entry, charts):
+    """The product of an exception for a chart's default image (chart: <name>@<version>): the chart at the
+    version the release pins, with the image as its subcomponent; none once the release pins another version."""
+    name, _, version = entry["chart"].partition("@")
+    if not any(c["name"] == name and c["version"] == version for c in charts):
+        return []
+    # The exception names the repository without its registry, as Trivy reports it; within the chart the
+    # image's name is unambiguous.
+    return [{"@id": f"helm-chart:{name}@{version}", "subcomponents": [{"@id": f"pkg:oci/{entry['image'].rsplit('/', 1)[-1]}"}]}]
+
+
 def vex(items, text, timestamp):
     """OpenVEX 0.2.0 statements for the exceptions still valid at the release time, one per image and finding;
-    an exception for an image the release does not ship stops the build, since it would describe nothing."""
+    an exception for an image the release does not ship stops the build, since it would describe nothing, and
+    so does one for a chart's default image once the release pins another chart version (triage it again)."""
     day = timestamp[:10]
     images = [i for i in items["images"] if not i["name"].endswith(CHART_DEFAULT_IMAGE)]
     statements, stale = [], []
     for entry in (yaml.safe_load(text) or {}).get("exceptions") or []:
         if entry["expires"] < day:
             continue
-        products = [{"@id": purl(i)} for i in images if i["name"] == entry["image"] or i["name"].endswith("/" + entry["image"])]
+        products = (chart_image_product(entry, items["charts"]) if entry.get("chart") else
+                    [{"@id": purl(i)} for i in images if i["name"] == entry["image"] or i["name"].endswith("/" + entry["image"])])
         if not products:
-            stale.append(f"{entry['image']} {entry['vulnerability']}")
+            stale.append(f"{entry['image']} {entry['vulnerability']}" + (f" (chart {entry['chart']})" if entry.get("chart") else ""))
             continue
         statement = {"vulnerability": {"name": entry["vulnerability"]}, "products": products, "status": entry["status"],
                      "timestamp": f"{entry['triaged']}T00:00:00Z"}

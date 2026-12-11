@@ -49,6 +49,8 @@ done
 printf '[PASS] Ansible playbook syntax\n'
 python3 scripts/release.py notices > "$WORK/THIRD_PARTY_NOTICES"
 printf '[PASS] Third-party licence register covers the SBOM\n'
+python3 scripts/release.py vex > "$WORK/vex.openvex.json"
+printf '[PASS] Vulnerability exceptions name images the release ships\n'
 
 # Safety suites for data-loss, secret-handling and fencing paths; the selection
 # is explained in docs/testing.md.

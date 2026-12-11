@@ -650,6 +650,15 @@ first sighting, so its deadline resumes on expiry, and the report lists expired
 exceptions. A finding triaged without an ID stays in the tables below only and
 still counts: an image-wide exception would also hide new findings.
 
+Trivy reports the findings of SUSE-based images (Longhorn's) under the SUSE
+advisory's ID (`SUSE-SU-…`), and the exception names that ID. An image the
+platform does not pin but takes from a chart's defaults (Longhorn's) also names
+the chart and version it was triaged on (`chart: longhorn@1.13.0`): the release
+VEX names it as part of that chart, and once another chart version is pinned
+`scripts/release.py vex`, which `validate-repository.sh` runs, fails until the
+exception is triaged again or removed. An application's own image is not excepted
+here: this file ships to every installation and names no application.
+
 The servers' own packages are tracked the same way, as image `host/<node>`:
 once a day the `host-package-scan` DaemonSet in `host-agents`
 ([host-package-scan.yaml](../k8s/platform/host-package-scan.yaml)) scans each
@@ -729,6 +738,16 @@ Argo CD's Go `crypto/tls`, gone with v3.6) and are removed. Four remain, still
 without a Debian fix, and are renewed until 2027-03-03 on the grounds in the table
 above: zlib minizip, SQLite and libxml2 in `postgres:18.7-bookworm` (the `corp`
 instance), and zlib minizip in DBGate 7.3.6.
+
+Triage of 2026-12-11, Longhorn 1.13.0 (six findings past their deadline; checked in
+the running pods). Longhorn 1.13.1 is not released yet; its RC4 images scan with
+no Critical or High finding (Trivy, 2026-12-11), so the exceptions go with that
+upgrade.
+
+| Image | Finding | Why it does not apply here |
+| --- | --- | --- |
+| `longhorn-manager`, `-engine`, `-instance-manager`, `-ui`, `-share-manager` | SUSE-SU-2026:4619-1, `libexpat1` 2.7.1 (the expat XML parser's CVEs it lists, fixed in 2.8.5) | No running process of these images maps `libexpat.so.1` (`/proc/*/maps` of every container). Its users in the images are `dbus-daemon` (never started), Python's `pyexpat` (Python runs only in the SPDK start script, for the v2 data engine, which is off, and parses no XML), `thin-provisioning-tools` and `cmake` (not called by Longhorn's binaries) and `libfontconfig` in the UI (nginx does not load it). NFS-Ganesha in the share manager does not link it (`ldd`). |
+| `longhorn-instance-manager` | GHSA-hq85-5cpj-mr62, `uv` 0.12.20 bundled CA store | The CA store is built into the `uv` executable, which the image does not contain: only the Python package's launcher and metadata are in `site-packages`. |
 
 ### Exposed-secret findings
 

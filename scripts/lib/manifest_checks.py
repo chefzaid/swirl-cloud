@@ -357,14 +357,17 @@ def vulnerability_exceptions():
     for number, entry in enumerate(entries, 1):
         label = f"{path.relative_to(ROOT)} entry {number}"
         fields = {"image", "vulnerability", "owner", "triaged", "expires", "reason", "status"}
-        require(set(entry) in (fields, fields | {"justification"}), f"{label}: unexpected fields")
+        require(fields <= set(entry) <= fields | {"justification", "chart"}, f"{label}: unexpected fields")
+        require("chart" not in entry or re.fullmatch(r"[a-z0-9-]+@\d+\.\d+\.\d+", str(entry["chart"])),
+                f"{label}: chart is <chart>@<version>, the chart whose default image was triaged")
         require(entry["status"] in ("not_affected", "affected"), f"{label}: status must be not_affected or affected")
         require((entry["status"] == "not_affected") == (entry.get("justification") in VEX_JUSTIFICATIONS),
                 f"{label}: not_affected needs an OpenVEX justification, affected takes none")
         require(re.fullmatch(r"[a-z0-9]+([._/-][a-z0-9]+)*", str(entry["image"])),
                 f"{label}: image is a repository without registry, tag or digest")
-        require(re.fullmatch(r"(CVE-\d{4}-\d{4,}|GHSA(-[a-z0-9]{4}){3})", str(entry["vulnerability"])),
-                f"{label}: vulnerability must be one CVE or GHSA ID")
+        # Trivy reports SUSE base-image findings under the SUSE advisory's ID.
+        require(re.fullmatch(r"(CVE-\d{4}-\d{4,}|GHSA(-[a-z0-9]{4}){3}|SUSE-SU-\d{4}:\d+-\d+)", str(entry["vulnerability"])),
+                f"{label}: vulnerability must be one CVE, GHSA or SUSE advisory ID")
         require(str(entry["owner"]).strip() and str(entry["reason"]).strip(), f"{label}: owner and reason are required")
         require(all(isinstance(entry[key], str) for key in ("triaged", "expires")), f"{label}: quote the dates")
         triaged, expires = (datetime.date.fromisoformat(entry[key]) for key in ("triaged", "expires"))
