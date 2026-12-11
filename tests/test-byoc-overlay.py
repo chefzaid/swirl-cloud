@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Tests for the BYOC existing-cluster governance overlay generator (TODO §64)."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ByocOverlayTests(unittest.TestCase):
+    def test_render_audit_and_enforce_modes(self):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"),
+             "--namespaces", "payments,orders", "--mode", "audit"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = [d for d in yaml.safe_load_all(proc.stdout) if d]
+        ns = next(d for d in docs if d["kind"] == "Namespace")
+        self.assertEqual(ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
+        binding = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding")
+        self.assertEqual(binding["spec"]["validationActions"], ["Warn", "Audit"])
+        self.assertEqual(binding["spec"]["matchResources"]["namespaceSelector"]["matchExpressions"][0]["values"],
+                         ["payments", "orders"])
+        nps = [d for d in docs if d["kind"] == "NetworkPolicy"]
+        self.assertEqual({d["metadata"]["namespace"] for d in nps}, {"payments", "orders"})
+
+        proc_enf = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"),
+             "--namespaces", "prod", "--mode", "enforce"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc_enf.returncode, 0, proc_enf.stderr)
+        docs_enf = [d for d in yaml.safe_load_all(proc_enf.stdout) if d]
+        binding_enf = next(d for d in docs_enf if d["kind"] == "ValidatingAdmissionPolicyBinding")
+        self.assertEqual(binding_enf["spec"]["validationActions"], ["Deny"])
+
+    def test_rejects_bad_namespace_and_old_kubernetes_cluster(self):
+        bad = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"), "--namespaces", "BAD_NS"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("Invalid Kubernetes namespace", bad.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "kubectl"
+            stub.write_text('#!/usr/bin/env python3\nimport json\nprint(json.dumps({"serverVersion":{"major":"1","minor":"28"}}))\n')
+            stub.chmod(0o700)
+            old = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"),
+                 "--namespaces", "app", "--kubectl", str(stub), "--check-cluster"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(old.returncode, 1)
+            self.assertIn("below 1.30", old.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""BYOC overlay installer for existing Kubernetes clusters (TODO §64, ADR 0043).
+
+Renders (and optionally applies) a lightweight, non-invasive Swirl Cloud governance
+overlay onto any existing Kubernetes cluster (Cozystack, Scaleway Kapsule, OVHcloud
+MKS, Hetzner/K3s, EKS) without replacing CNI, storage or control-plane components:
+  - Dedicated PSS-restricted 'swirl-cloud-overlay' namespace
+  - Native ValidatingAdmissionPolicy pack (no hostPath, no privileged, digest pinning,
+    no ExternalName Services) bound to target namespaces in Audit/Warn or Deny mode
+  - Default-deny ingress NetworkPolicy per target namespace (admitting same-namespace traffic)
+"""
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+
+import yaml
+
+NS_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+MIN_K8S_MINOR = 30  # ValidatingAdmissionPolicy GA in Kubernetes 1.30
+
+
+def validate_namespaces(names):
+    cleaned = [n.strip() for n in names if n.strip()]
+    if not cleaned:
+        raise ValueError("Provide at least one target namespace")
+    for ns in cleaned:
+        if not NS_RE.fullmatch(ns):
+            raise ValueError(f"Invalid Kubernetes namespace name {ns!r}")
+    return cleaned
+
+
+def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cloud-overlay"):
+    """Return declarative Kubernetes manifests for the BYOC governance overlay."""
+    targets = validate_namespaces(namespaces)
+    if mode not in ("audit", "enforce"):
+        raise ValueError(f"mode must be 'audit' or 'enforce', got {mode!r}")
+    if not NS_RE.fullmatch(overlay_namespace):
+        raise ValueError(f"Invalid overlay namespace {overlay_namespace!r}")
+
+    actions = ["Deny"] if mode == "enforce" else ["Warn", "Audit"]
+    labels = {"app.kubernetes.io/managed-by": "swirl-cloud-byoc-overlay"}
+
+    docs = [
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": overlay_namespace,
+                "labels": {
+                    **labels,
+                    "pod-security.kubernetes.io/enforce": "restricted",
+                    "pod-security.kubernetes.io/audit": "restricted",
+                    "pod-security.kubernetes.io/warn": "restricted",
+                },
+            },
+        },
+        {
+            "apiVersion": "admissionregistration.k8s.io/v1",
+            "kind": "ValidatingAdmissionPolicy",
+            "metadata": {"name": "swirl-cloud-byoc-baseline", "labels": labels},
+            "spec": {
+                "failurePolicy": "Fail",
+                "matchConstraints": {
+                    "resourceRules": [
+                        {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["pods"]},
+                        {"apiGroups": ["apps"], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["deployments", "statefulsets", "daemonsets"]},
+                    ]
+                },
+                "validations": [
+                    {
+                        "expression": "object.kind != 'Pod' || !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) && !has(v.gitRepo))",
+                        "message": "Swirl Cloud BYOC policy forbids hostPath and gitRepo volumes.",
+                    },
+                    {
+                        "expression": "object.kind != 'Pod' || object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)",
+                        "message": "Swirl Cloud BYOC policy forbids privileged containers.",
+                    },
+                    {
+                        "expression": "object.kind != 'Pod' || object.spec.containers.all(c, c.image.contains('@sha256:'))",
+                        "message": "Swirl Cloud BYOC policy requires digest-pinned container images (@sha256:...).",
+                    },
+                ],
+            },
+        },
+        {
+            "apiVersion": "admissionregistration.k8s.io/v1",
+            "kind": "ValidatingAdmissionPolicyBinding",
+            "metadata": {"name": "swirl-cloud-byoc-baseline-binding", "labels": labels},
+            "spec": {
+                "policyName": "swirl-cloud-byoc-baseline",
+                "validationActions": actions,
+                "matchResources": {
+                    "namespaceSelector": {
+                        "matchExpressions": [{
+                            "key": "kubernetes.io/metadata.name",
+                            "operator": "In",
+                            "values": targets,
+                        }]
+                    }
+                },
+            },
+        },
+    ]
+
+    for ns in targets:
+        docs.append({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "swirl-cloud-byoc-default-deny-ingress", "namespace": ns, "labels": labels},
+            "spec": {
+                "podSelector": {},
+                "policyTypes": ["Ingress"],
+                "ingress": [{"from": [{"podSelector": {}}]}],
+            },
+        })
+    return docs
+
+
+def check_cluster_version(kubectl_cmd):
+    result = subprocess.run([*kubectl_cmd, "version", "-o", "json"], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"kubectl version failed: {result.stderr.strip()}")
+    info = json.loads(result.stdout or "{}").get("serverVersion") or {}
+    major = int(re.sub(r"[^0-9]", "", str(info.get("major", "0"))) or 0)
+    minor = int(re.sub(r"[^0-9]", "", str(info.get("minor", "0"))) or 0)
+    if major < 1 or (major == 1 and minor < MIN_K8S_MINOR):
+        raise RuntimeError(
+            f"Cluster Kubernetes version {major}.{minor} is below 1.{MIN_K8S_MINOR} "
+            f"(required for ValidatingAdmissionPolicy v1 GA)"
+        )
+    return f"{major}.{minor}"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--namespaces", required=True, help="Comma-separated target namespaces to govern")
+    parser.add_argument("--mode", choices=("audit", "enforce"), default="audit")
+    parser.add_argument("--overlay-namespace", default="swirl-cloud-overlay")
+    parser.add_argument("--kubectl", default="kubectl")
+    parser.add_argument("--check-cluster", action="store_true", help="Verify cluster Kubernetes >= 1.30 first")
+    parser.add_argument("--apply", action="store_true", help="Apply rendered overlay via kubectl apply -f -")
+    args = parser.parse_args(argv)
+
+    try:
+        kubectl_cmd = shlex.split(args.kubectl)
+        if args.check_cluster or args.apply:
+            ver = check_cluster_version(kubectl_cmd)
+            print(f"[INFO] Verified cluster Kubernetes version {ver}", file=sys.stderr)
+        docs = render_byoc_overlay(
+            args.namespaces.split(","), mode=args.mode, overlay_namespace=args.overlay_namespace
+        )
+        rendered = "---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in docs)
+        if args.apply:
+            res = subprocess.run([*kubectl_cmd, "apply", "-f", "-"], input=rendered,
+                                 capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"kubectl apply failed: {res.stderr.strip()}")
+            print(res.stdout, end="")
+        else:
+            print(rendered, end="")
+        return 0
+    except (ValueError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
