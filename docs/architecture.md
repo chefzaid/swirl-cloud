@@ -228,6 +228,8 @@ Name it `NNNN-short-title.md` with the next sequence number. Statuses:
 - [ADR 0046: Tenant Virtualization — KubeVirt on Dedicated Hypervisor Workers](./adr/0046-tenant-virtualization-kubevirt.md)
 - [ADR 0047: Tenant Networking — Kube-OVN Project VPCs and Default-Deny Isolation](./adr/0047-tenant-networking-kube-ovn.md)
 - [ADR 0048: S3 Object Storage for Platform and Tenants — Garage Default, SeaweedFS/Ceph RGW Upgrade Path](./adr/0048-tenant-object-storage-garage-seaweedfs.md)
+- [ADR 0049: Lighter Log Store — VictoriaLogs vs. Grafana Loki vs. Elasticsearch](./adr/0049-lighter-log-store-victorialogs-vs-loki.md)
+- [ADR 0050: Certification Path — ISO/IEC 27001, HDS, SOC 2 Type II, and SecNumCloud](./adr/0050-certification-path-iso27001-hds-soc2-secnumcloud.md)
 
 ## Superseded ADRs
 
