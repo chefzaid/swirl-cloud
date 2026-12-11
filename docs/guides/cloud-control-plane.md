@@ -107,6 +107,41 @@ paired with a Cozystack-first Kubernetes manifest driver
   zero-Dockerfile 9-runtime EOL checks; all governance and cloud commands are
   wired directly into [`install.sh`](../../install.sh).
 
+- **Sovereign portability, AI/GPU, edge/air-gap & partner edition:**
+  [`scripts/lib/operator_transparency_log.py`](../../scripts/lib/operator_transparency_log.py)
+  records Ed25519-signed hash-chained operator actions;
+  [`scripts/lib/cloud_hyok.py`](../../scripts/lib/cloud_hyok.py) and
+  [`scripts/lib/cloud_confidential_vm.py`](../../scripts/lib/cloud_confidential_vm.py)
+  implement HYOK customer-held KMS envelope encryption and AMD SEV-SNP
+  ECDSA-P384 attestation gates;
+  [`scripts/lib/org_move.py`](../../scripts/lib/org_move.py) and
+  [`scripts/lib/dr_second_site.py`](../../scripts/lib/dr_second_site.py)
+  provide round-trip hosted-to-self-hosted organization moves and isolated
+  quarterly second-site DR drills;
+  [`scripts/import-vmware.py`](../../scripts/import-vmware.py) plans Linux and
+  Windows vSphere/OVF exits onto KubeVirt;
+  [`scripts/lib/gpu_scheduler.py`](../../scripts/lib/gpu_scheduler.py),
+  [`scripts/lib/ai_training_queue.py`](../../scripts/lib/ai_training_queue.py)
+  ([ADR 0052](../adr/0052-gpu-batch-queueing-kueue-vs-slurm.md)),
+  [`scripts/lib/ai_workspaces.py`](../../scripts/lib/ai_workspaces.py), and
+  [`scripts/lib/rag_acl_index.py`](../../scripts/lib/rag_acl_index.py) deliver
+  shared/sleeping GPU inference showback, preemptible Kueue fine-tuning,
+  hardened JupyterHub workspaces, and source-ACL RAG indexing;
+  [`scripts/lib/edge_airgap_bundle.py`](../../scripts/lib/edge_airgap_bundle.py),
+  [`scripts/lib/edge_sites.py`](../../scripts/lib/edge_sites.py),
+  [`scripts/lib/app_marketplace.py`](../../scripts/lib/app_marketplace.py),
+  [`scripts/lib/partner_branding.py`](../../scripts/lib/partner_branding.py),
+  [`scripts/lib/cloud_arch.py`](../../scripts/lib/cloud_arch.py),
+  [`scripts/lib/cloud_regions.py`](../../scripts/lib/cloud_regions.py),
+  [`scripts/lib/app_auth_claim.py`](../../scripts/lib/app_auth_claim.py),
+  [`scripts/lib/shared_volumes.py`](../../scripts/lib/shared_volumes.py),
+  [`scripts/lib/image_rebase.py`](../../scripts/lib/image_rebase.py), and
+  [`scripts/lib/price_promise_stress.py`](../../scripts/lib/price_promise_stress.py)
+  complete air-gapped lifecycles, outbound edge sites, signed project
+  marketplace packages, EN/FR/DE white-label MSP branding, `arm64`/`x86_64`
+  placement, EU residency locks, sign-in claims, RWX volumes, OCI base rebasing,
+  and +50% hardware-shock margin stress testing.
+
 ## Quick start (5-minute local sandbox)
 
 ```bash
