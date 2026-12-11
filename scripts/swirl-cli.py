@@ -122,7 +122,56 @@ def build_parser():
     qset.add_argument("--volume-gib", type=int)
     qset.add_argument("--bucket-gib", type=int)
     qset.add_argument("--resources", type=int)
+    qset.add_argument("--public-ips", type=int)
+    qset.add_argument("--loadbalancers", type=int)
+    qset.add_argument("--gpus", type=int)
     qset.add_argument("--monthly-ceiling-eur", type=float)
+
+    sub.add_parser("price-promise", help="Show published price promise and EUR price history ledger")
+
+    org_p = sub.add_parser("org", help="Manage organization-wide quotas, spending policy, and suspension")
+    org_sub = org_p.add_subparsers(dest="action", required=True)
+    org_sub.add_parser("quotas")
+    org_sub.add_parser("policy-show")
+    opset = org_sub.add_parser("policy-set")
+    opset.add_argument("--monthly-ceiling-eur", type=float)
+    opset.add_argument("--dual-approval-threshold-eur", type=float)
+    osusp = org_sub.add_parser("suspend")
+    osusp.add_argument("--reason", default="policy-action")
+    org_sub.add_parser("unsuspend")
+
+    appr_p = sub.add_parser("approval", help="Manage two-person high-value order approvals")
+    appr_sub = appr_p.add_subparsers(dest="action", required=True)
+    appr_sub.add_parser("list")
+    areq = appr_sub.add_parser("request")
+    areq.add_argument("--kind", required=True)
+    areq.add_argument("--name", required=True)
+    areq.add_argument("--size", default="standard")
+    areq.add_argument("--region", default="eu-west-1")
+    areq.add_argument("--tag", action="append", default=[])
+    areq.add_argument("--spec-json", default="{}")
+    aapp = appr_sub.add_parser("approve")
+    aapp.add_argument("approval_id")
+
+    frz_p = sub.add_parser("freeze", help="Inspect, enable, or clear project environment release freezes")
+    frz_sub = frz_p.add_subparsers(dest="action", required=True)
+    fshow = frz_sub.add_parser("show")
+    fshow.add_argument("--env", default="prod")
+    fset = frz_sub.add_parser("set")
+    fset.add_argument("--env", default="prod")
+    fset.add_argument("--reason", default="scheduled release freeze")
+    fclr = frz_sub.add_parser("clear")
+    fclr.add_argument("--env", default="prod")
+
+    peer_p = sub.add_parser("peering", help="Request or approve cross-project VPC peerings")
+    peer_sub = peer_p.add_subparsers(dest="action", required=True)
+    preq = peer_sub.add_parser("request")
+    preq.add_argument("--source", dest="source_network_id", required=True)
+    preq.add_argument("--target", dest="target_network_id", required=True)
+    preq.add_argument("--endpoint-resource", dest="endpoint_resource_id")
+    preq.add_argument("--endpoint-port", dest="endpoint_port", type=int)
+    papp = peer_sub.add_parser("approve")
+    papp.add_argument("peering_id")
 
     for cmd, kind in KIND_MAP.items():
         rp = sub.add_parser(cmd, help=f"Manage {kind} resources")
@@ -173,7 +222,8 @@ def build_parser():
     inv_p.add_argument("--month", type=int)
     inv_p.add_argument("--country", default="FR")
     inv_p.add_argument("--eu-vat-valid", action="store_true")
-    sub.add_parser("events", help="Show append-only project audit events")
+    ev_p = sub.add_parser("events", help="Show append-only project audit events")
+    ev_p.add_argument("--role-filter", choices=cp.ROLES, help="Filter audit events by actor role (e.g. agent)")
     sub.add_parser("drift", help="Compare desired DB state against live driver state (local --db mode)")
     tofu_p = sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL")
     tofu_p.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
@@ -248,6 +298,70 @@ def _run_remote(args):
         res = _remote_request(base, "GET", "/v1/sizes", query={"category": args.category})
         print(json.dumps(res["sizes"], indent=2, sort_keys=True))
         return 0
+    if args.command == "price-promise":
+        print(json.dumps(_remote_request(base, "GET", "/v1/price-promise"), indent=2, sort_keys=True))
+        return 0
+    if args.command == "org":
+        if args.action == "quotas":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/quotas"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "policy-show":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/policy"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "policy-set":
+            body = {}
+            if args.monthly_ceiling_eur is not None:
+                body["monthly_ceiling_eur"] = args.monthly_ceiling_eur
+            if args.dual_approval_threshold_eur is not None:
+                body["dual_approval_threshold_eur"] = args.dual_approval_threshold_eur
+            print(json.dumps(_remote_request(base, "PUT", f"/v1/orgs/{args.org}/policy", payload=body), indent=2, sort_keys=True))
+            return 0
+        if args.action == "suspend":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{args.org}/suspend", payload={"reason": args.reason}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "unsuspend":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{args.org}/unsuspend", payload={}), indent=2, sort_keys=True))
+            return 0
+    if args.command == "approval":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/approvals")
+            print(json.dumps(res["items"], indent=2, sort_keys=True))
+            return 0
+        if args.action == "request":
+            res = _remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
+                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
+                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
+            })
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "approve":
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/approvals/{args.approval_id}/approve", payload={}), indent=2, sort_keys=True))
+            return 0
+    if args.command == "freeze":
+        if args.action == "show":
+            print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}), indent=2, sort_keys=True))
+            return 0
+        frozen = args.action == "set"
+        payload = {"env": args.env, "frozen": frozen}
+        if frozen:
+            payload["reason"] = args.reason
+        print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload), indent=2, sort_keys=True))
+        return 0
+    if args.command == "peering":
+        if args.action == "request":
+            payload = {
+                "source_network_id": args.source_network_id,
+                "target_network_id": args.target_network_id,
+            }
+            if args.endpoint_resource_id:
+                payload["endpoint_resource_id"] = args.endpoint_resource_id
+            if args.endpoint_port is not None:
+                payload["endpoint_port"] = args.endpoint_port
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload), indent=2, sort_keys=True))
+            return 0
+        if args.action == "approve":
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings/{args.peering_id}/approve", payload={}), indent=2, sort_keys=True))
+            return 0
     if args.command == "quota":
         if args.action == "show":
             print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/quotas"), indent=2, sort_keys=True))
@@ -255,6 +369,7 @@ def _run_remote(args):
         updates = {k: v for k, v in {
             "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
             "bucket_gib": args.bucket_gib, "resources": args.resources,
+            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
             "monthly_ceiling_eur": args.monthly_ceiling_eur,
         }.items() if v is not None}
         print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates), indent=2, sort_keys=True))
@@ -277,7 +392,8 @@ def _run_remote(args):
         print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query), indent=2, sort_keys=True))
         return 0
     if args.command == "events":
-        res = _remote_request(base, "GET", f"{proj_prefix}/events")
+        query = {"role": args.role_filter} if args.role_filter else None
+        res = _remote_request(base, "GET", f"{proj_prefix}/events", query=query)
         print(json.dumps(res["items"], indent=2, sort_keys=True))
         return 0
     if args.command == "export-tofu":
@@ -385,6 +501,13 @@ def main(argv=None):
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
+    if args.command == "sizes":
+        print(json.dumps(cloud_sizes.list_sizes(args.category), indent=2, sort_keys=True))
+        return 0
+    if args.command == "price-promise":
+        print(json.dumps(cloud_billing.load_and_validate_price_history(), indent=2, sort_keys=True))
+        return 0
+
     if not args.db:
         print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
         return 1
@@ -392,9 +515,72 @@ def main(argv=None):
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver)
     try:
-        if args.command == "sizes":
-            print(json.dumps(cloud_sizes.list_sizes(args.category), indent=2, sort_keys=True))
+        if args.command == "org":
+            if args.action == "quotas":
+                print(json.dumps(plane.get_org_quota_rollup(args.org), indent=2, sort_keys=True))
+                return 0
+            if args.action == "policy-show":
+                print(json.dumps(plane.get_org_order_policy(args.org), indent=2, sort_keys=True))
+                return 0
+            if args.action == "policy-set":
+                print(json.dumps(plane.set_org_order_policy(
+                    args.org,
+                    monthly_ceiling_eur=args.monthly_ceiling_eur,
+                    dual_approval_threshold_eur=args.dual_approval_threshold_eur,
+                    actor=args.actor, role=args.role,
+                ), indent=2, sort_keys=True))
+                return 0
+            if args.action == "suspend":
+                print(json.dumps(plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "unsuspend":
+                print(json.dumps(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+        if args.command == "approval":
+            if args.action == "list":
+                print(json.dumps(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role),
+                                 indent=2, sort_keys=True))
+                return 0
+            if args.action == "request":
+                rec = plane.request_order_approval(
+                    org_id=args.org, project_id=args.project, kind=args.kind, name=args.name,
+                    size=args.size, region=args.region, spec=json.loads(args.spec_json),
+                    tags=parse_tags(args.tag), actor=args.actor, role=args.role,
+                )
+                print(json.dumps({"approval": rec}, indent=2, sort_keys=True))
+                return 0
+            if args.action == "approve":
+                print(json.dumps(plane.approve_order(
+                    args.approval_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role,
+                ), indent=2, sort_keys=True))
+                return 0
+        if args.command == "freeze":
+            if args.action == "show":
+                print(json.dumps(plane.get_release_freeze(args.org, args.project, env=args.env), indent=2, sort_keys=True))
+                return 0
+            frozen = args.action == "set"
+            reason = args.reason if frozen else "cleared"
+            print(json.dumps(plane.set_release_freeze(
+                args.org, args.project, env=args.env, frozen=frozen, reason=reason, actor=args.actor, role=args.role,
+            ), indent=2, sort_keys=True))
             return 0
+        if args.command == "peering":
+            if args.action == "request":
+                peer = plane.request_peering(
+                    args.source_network_id, args.target_network_id,
+                    endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
+                    actor=args.actor, role=args.role,
+                )
+                print(json.dumps({"peering": peer}, indent=2, sort_keys=True))
+                return 0
+            if args.action == "approve":
+                print(json.dumps(plane.approve_peering(
+                    args.peering_id, actor=args.actor, role=args.role,
+                    approver_org_id=args.org, approver_project_id=args.project,
+                ), indent=2, sort_keys=True))
+                return 0
         if args.command == "quota":
             if args.action == "show":
                 print(json.dumps(plane.get_quota(args.org, args.project), indent=2, sort_keys=True))
@@ -402,6 +588,7 @@ def main(argv=None):
             updates = {k: v for k, v in {
                 "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
                 "bucket_gib": args.bucket_gib, "resources": args.resources,
+                "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
                 "monthly_ceiling_eur": args.monthly_ceiling_eur,
             }.items() if v is not None}
             print(json.dumps(plane.set_quota(args.org, args.project, updates, actor=args.actor, role=args.role),
@@ -429,8 +616,9 @@ def main(argv=None):
             print(json.dumps(inv, indent=2, sort_keys=True))
             return 0
         if args.command == "events":
-            print(json.dumps(plane.list_audit_events(args.org, args.project, actor=args.actor, role=args.role),
-                             indent=2, sort_keys=True))
+            print(json.dumps(plane.list_audit_events(
+                args.org, args.project, actor=args.actor, role=args.role, role_filter=args.role_filter
+            ), indent=2, sort_keys=True))
             return 0
         if args.command == "drift":
             print(json.dumps(plane.reconcile_drift(actor=args.actor, role=args.role), indent=2, sort_keys=True))
