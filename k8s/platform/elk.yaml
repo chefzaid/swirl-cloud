@@ -1630,6 +1630,38 @@ spec:
         - {port: 6443, protocol: TCP}
 
 ---
+# Outbound traffic: DNS only (TODO §6, default-deny egress in infra, staged per
+# service; chosen from about an hour of the pod's sockets, 2026-12-11). A single
+# node (discovery.type single-node) has no peers, its snapshot repositories are
+# directories on its own volume, and it has no remote clusters; the GeoIP database
+# download (ingest.geoip.downloader, geoip.elastic.co; last in April 2026, its
+# databases expired since) is refused.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elasticsearch-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: elasticsearch
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+
+---
 # Outbound traffic: DNS, Elasticsearch, and the OAuth2 proxy its sign-in filter asks,
 # nothing else (TODO §6, default-deny egress in infra, staged per service; Kibana
 # called Elastic's package registry before Fleet was set air-gapped).

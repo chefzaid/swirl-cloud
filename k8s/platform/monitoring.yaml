@@ -1852,3 +1852,215 @@ spec:
             cidr: 0.0.0.0/0
       ports:
         - {port: 6443, protocol: TCP}
+
+---
+# Outbound traffic: DNS, the Kubernetes API (service discovery), every pod in every
+# namespace on any port, and node addresses on the node exporter's and the
+# kubelet's ports, nothing else (TODO §6, default-deny egress in infra, staged per
+# service; chosen from about an hour of the pod's sockets, 2026-12-11). Pods name
+# their own metrics port (prometheus.io/port, in application repositories too), so
+# a rule per port would break a scrape the next time an application adds one;
+# outside the cluster everything but those ports stays closed.
+# tests/test-infra-egress.py keeps the node ports in step with the kubelet jobs
+# and the host-network exporters.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+    # Every pod of the cluster: scrape targets, the blackbox exporter, the probes
+    # and Alertmanager.
+    - to:
+        - namespaceSelector: {}
+    # Node addresses (each node's own, different on every installation): the node
+    # exporter (host network) and the kubelet (nodes/metrics, cAdvisor).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 9100, protocol: TCP}
+        - {port: 10250, protocol: TCP}
+
+---
+# Outbound traffic: DNS, GitLab's alert endpoint and the mail relay, the two
+# receivers its configuration names, nothing else (TODO §6, default-deny egress in
+# infra, staged per service). Notifications are paused, so neither is called today;
+# the rules keep them working when the owner restores the routes. A single
+# Alertmanager has no cluster peers. tests/test-infra-egress.py keeps it in step
+# with the configuration it mounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: alertmanager
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The gitlab receiver's webhook (http://gitlab.__INTERNAL_DNS_ZONE__/.../alerts/notify/...).
+    - to:
+        - podSelector:
+            matchLabels: {app: gitlab}
+      ports:
+        - {port: 80, protocol: TCP}
+    # The platform mail relay (Vault infra/smtp, the email receiver), outside the
+    # cluster at an address each installation chooses: the submission ports the
+    # installer defaults to, 465 (implicit TLS) and 587 (STARTTLS).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 465, protocol: TCP}
+        - {port: 587, protocol: TCP}
+
+---
+# Outbound traffic: DNS, the Kubernetes API (the dashboard sidecar and the
+# application discovery), its data sources (Prometheus and Elasticsearch), Kibana
+# (the application discovery) and HTTPS outside for the sign-in, nothing else
+# (TODO §6, default-deny egress in infra, staged per service; chosen from about an
+# hour of the pod's sockets, 2026-12-11; usage reports, update checks, the news
+# feed, Gravatar and plugin installs are off). tests/test-infra-egress.py keeps it
+# in step with the pod's settings and the configuration it mounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: grafana
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses (different on every
+    # installation): its port only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: prometheus}
+      ports:
+        - {port: 9090, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: elasticsearch}
+      ports:
+        - {port: 9200, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: kibana}
+      ports:
+        - {port: 5601, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host, and
+    # keycloak.__PUBLIC_DOMAIN__ (the token and user information endpoints) is the
+    # public edge's address (Cloudflare's networks, which change, or the node's own
+    # without Cloudflare). Every other port, and every cluster service that does not
+    # listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}
+
+---
+# Outbound traffic: DNS, the registry inside the cluster and HTTPS outside, nothing
+# else (TODO §6, default-deny egress in infra, staged per service; chosen from about
+# an hour of the pod's sockets, 2026-12-11). Its targets come from Prometheus's
+# jobs availability-probes (https://<each public Ingress host>/) and
+# registry-probes; tests/test-infra-egress.py keeps it in step with them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blackbox-exporter-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: blackbox-exporter
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The registry API inside the cluster (gitlab-registry.infra.svc.cluster.local:5050).
+    - to:
+        - podSelector:
+            matchLabels: {app: gitlab}
+      ports:
+        - {port: 5050, protocol: TCP}
+    # Any address on HTTPS's port only: a policy cannot name a host, and the public
+    # hosts it probes are the public edge's addresses (Cloudflare's networks, which
+    # change, or the node's own without Cloudflare). Every other port, and every
+    # cluster service that does not listen on 443, stays closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 443, protocol: TCP}

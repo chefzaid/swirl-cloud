@@ -5,7 +5,9 @@ settings name, on the port each listens on, and, only if it mounts a service acc
 token, the Kubernetes API's port, and, only if it loads the platform mail Secret
 (or a job writes it into the workload's own mail settings), the mail relay's
 submission ports; nothing else, unless OUTSIDE names the hosts it calls outside the
-cluster, which it then reaches on port 443 only. A URL added to
+cluster, which it then reaches on port 443 only. Prometheus and the page probe,
+whose in-cluster targets other repositories choose, reach every pod (CLUSTER_WIDE),
+and Prometheus node addresses on its node targets' ports. A URL added to
 the job without its rule fails here before the job fails in production."""
 import json
 from pathlib import Path
@@ -25,7 +27,8 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "kafka-exporter", "elasticsearch-exporter", "kube-state-metrics", "credential-age", "reloader", "snapshot-controller",
            "kibana", "postgres", "mongodb", "redis", "kafka", "kafka-controller", "logstash", "apm-gateway",
            "signin-probe", "oauth2-proxy", "kafka-ui", "vault", "portainer",
-           "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube"}
+           "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
+           "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch"}
 # Services of releases outside this chart: their pods' labels and the port clients call.
 RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io/name": "vault", "component": "server"}, 8200)}
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -67,6 +70,10 @@ OUTSIDE = {
     "clamav": {"database.clamav.net"},
     # The update center (sonar.updatecenter.url's default, in its binary); telemetry is off.
     "sonarqube": {"downloads.sonarsource.com"},
+    # The OIDC token and user information endpoints.
+    "grafana": {"keycloak.example.com"},
+    # Prometheus's registry probe, and every public Ingress host (availability probes).
+    "blackbox-exporter": {"registry.example.com"},
 }
 EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "protocol": "TCP"}]}
 # The platform mail relay (Vault infra/smtp, Secret platform-mail) is outside the
@@ -76,7 +83,16 @@ EDGE = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443, "pro
 MAIL = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 465, "protocol": "TCP"}, {"port": 587, "protocol": "TCP"}]}
 # Settings that name no call the pod makes: links people's browsers follow, and the
 # names a server answers to.
-NOT_CALLS = {"ACCOUNT_URL", "SIGN_OUT_URL", "HOMEPAGE_ALLOWED_HOSTS"}
+NOT_CALLS = {"ACCOUNT_URL", "SIGN_OUT_URL", "HOMEPAGE_ALLOWED_HOSTS", "GF_SERVER_ROOT_URL", "KIBANA_PUBLIC_URL"}
+# Every pod of every namespace, on any port: for workloads whose in-cluster targets
+# other repositories choose (Prometheus scrapes the port a pod's prometheus.io/port
+# names; the page probe reads the backend an Ingress's page-probe-backend names).
+# Outside the cluster they stay closed.
+CLUSTER = {"to": [{"namespaceSelector": {}}]}
+CLUSTER_WIDE = {"prometheus", "page-probe"}
+# Prometheus's node targets: the kubelet (jobs with node discovery) and exporters on
+# the host network, at each node's own address (test_prometheus_reaches_its_node_targets_ports).
+NODES = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 9100, "protocol": "TCP"}, {"port": 10250, "protocol": "TCP"}]}
 
 
 def vault_calls():
@@ -104,8 +120,28 @@ def sonarqube_stored_calls():
     return set(re.findall(r"'url': 'https?://([a-z0-9-]+)\.' \+ os\.environ\['INTERNAL_DNS_ZONE'\]", script))
 
 
+def blackbox_probed_calls(outside):
+    """The infra Services the blackbox exporter probes: the static targets of
+    Prometheus's jobs that send it their targets; hosts outside go to the outside set."""
+    config = yaml.safe_load((ROOT / "k8s/files/prometheus/prometheus.yml").read_text())
+    names = set()
+    for job in config["scrape_configs"]:
+        if not any("blackbox-exporter." in str(rule.get("replacement", "")) for rule in job.get("relabel_configs", [])):
+            continue
+        for static in job.get("static_configs", []):
+            for target in static["targets"]:
+                host = urlparse(target.replace("__PUBLIC_DOMAIN__", "example.com")).hostname
+                if host.endswith(".infra.svc.cluster.local"):
+                    names.add(host.split(".")[0])
+                else:
+                    outside.add(host)
+    return names
+
+
 # Infra Services a workload calls from settings kept in its own storage, not its pod's.
 STORED_CALLS = {"sonarqube": sonarqube_stored_calls}
+# Infra Services a workload calls from another workload's configuration.
+PROBED_CALLS = {"blackbox-exporter": blackbox_probed_calls}
 
 
 def render(profile):
@@ -185,6 +221,11 @@ def mounted_addresses(template, docs):
                     yield address, False
                 for host in re.findall(r"^(?:DatabaseMirror|PrivateMirror)\s+(\S+)", text, re.M):
                     yield host, True
+    # Configuration rendered into a mounted Secret (Alertmanager's receivers).
+    for external in mounted_secret_templates(template, docs):
+        for text in (external["spec"]["target"].get("template", {}).get("data") or {}).values():
+            for address in URL.findall(text):
+                yield address, False
 
 
 def destinations(template, docs=(), zone="internal.example.com", outside=None):
@@ -220,8 +261,21 @@ def destinations(template, docs=(), zone="internal.example.com", outside=None):
     return names
 
 
-def loads_mail_secret(template):
-    """Whether a pod's containers read the platform mail relay's Secret."""
+def mounted_secret_templates(template, docs):
+    """The ExternalSecrets that render the Secrets a pod mounts."""
+    names = {volume["secret"]["secretName"] for volume in template["spec"].get("volumes", []) if "secret" in volume}
+    return [doc for doc in infra(docs, "ExternalSecret")
+            if doc["spec"].get("target", {}).get("name", doc["metadata"]["name"]) in names]
+
+
+def loads_mail_secret(template, docs=()):
+    """Whether a pod's containers read the platform mail relay's Secret, or mount a
+    Secret rendered from its Vault path (Alertmanager's configuration)."""
+    for external in mounted_secret_templates(template, docs):
+        keys = [source.get("extract", {}).get("key") for source in external["spec"].get("dataFrom", [])]
+        keys += [item.get("remoteRef", {}).get("key") for item in external["spec"].get("data", [])]
+        if "infra/smtp" in keys:
+            return True
     for container in template["spec"].get("initContainers", []) + template["spec"]["containers"]:
         if any(source.get("secretRef", {}).get("name") == "platform-mail" for source in container.get("envFrom", [])):
             return True
@@ -288,12 +342,21 @@ class InfraEgress(unittest.TestCase):
                                     if pod_template(d)["metadata"].get("labels", {}).get("app") == app)
                     token = template["spec"].get("automountServiceAccountToken") is True
                     called = destinations(template, docs, outside=outside) | STORED_CALLS.get(app, set)()
-                    self.assertEqual(loads_mail_secret(template) or app in mailing, MAIL in rules,
+                    if app in PROBED_CALLS:
+                        called |= PROBED_CALLS[app](outside)
+                    self.assertEqual(loads_mail_secret(template, docs) or app in mailing, MAIL in rules,
                                      f"{profile}: {app} reaches the mail relay's ports if and only if it loads its Secret or a job writes it into its settings")
                 self.assertEqual(token, API in rules, f"{profile}: {app} reaches the API if and only if it calls it")
                 # Outside hosts its settings name are listed, and only listed workloads reach the edge.
                 self.assertLessEqual(outside, OUTSIDE.get(app, set()), f"{profile}: {app} calls these outside the cluster")
                 self.assertEqual(app in OUTSIDE, EDGE in rules, f"{profile}: {app} reaches port 443 outside if and only if OUTSIDE names its hosts")
+                # Every pod of the cluster, and Prometheus's node targets, for the workloads named.
+                self.assertEqual(app in CLUSTER_WIDE, CLUSTER in rules, f"{profile}: {app} reaches every pod if and only if CLUSTER_WIDE names it")
+                self.assertEqual(app == "prometheus", NODES in rules, f"{profile}: only Prometheus reaches node addresses")
+                if app in CLUSTER_WIDE:
+                    self.assertEqual(set(), {json.dumps(r) for r in rules[1:] if r not in (API, CLUSTER, NODES)},
+                                     f"{profile}: {app} needs no rule for single pods")
+                    continue
                 allowed = set()
                 for rule in (r for r in rules[1:] if r not in (API, EDGE, MAIL)):
                     self.assertEqual(1, len(rule["to"]), f"{profile}: {app}")
@@ -316,6 +379,21 @@ class InfraEgress(unittest.TestCase):
                     self.assertIn((labels, port), needed, f"{profile}: {app} may reach {dict(labels)}:{port}, which it never calls")
                 for labels in {labels for labels, _ in needed}:
                     self.assertTrue(any(found == labels for found, _ in allowed), f"{profile}: {app} cannot reach {dict(labels)}")
+
+    def test_prometheus_reaches_its_node_targets_ports(self):
+        """The kubelet's port for jobs with node discovery, and the ports of exporters
+        on the host network: the node addresses Prometheus scrapes."""
+        config = yaml.safe_load((ROOT / "k8s/files/prometheus/prometheus.yml").read_text())
+        for profile, docs in self.docs.items():
+            ports = set()
+            if any(sd.get("role") == "node" for job in config["scrape_configs"] for sd in job.get("kubernetes_sd_configs", [])):
+                ports.add(10250)
+            for doc in docs:
+                if doc["kind"] in ("Deployment", "StatefulSet", "DaemonSet"):
+                    template = doc["spec"]["template"]
+                    if template["spec"].get("hostNetwork"):
+                        ports |= {port["containerPort"] for container in template["spec"]["containers"] for port in container.get("ports", [])}
+            self.assertEqual(ports, {port["port"] for port in NODES["ports"]}, profile)
 
 
 if __name__ == "__main__":
