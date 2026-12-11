@@ -58,6 +58,8 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertIn("@sha256:", init_c["image"])
         self.assertTrue(init_c["securityContext"]["readOnlyRootFilesystem"])
         self.assertIn("/app/render-cloud-console.py", init_c["command"])
+        brand_idx = init_c["command"].index("--brand-name")
+        self.assertEqual(init_c["command"][brand_idx + 1], "Example Cloud")
         container = pod_spec["containers"][0]
         self.assertIn("@sha256:", container["image"])
         self.assertIn("--console-dir", container["command"])

@@ -9,7 +9,7 @@
 {{- $tlsSecret := get $identity "__TLS_SECRET_NAME__" -}}
 {{- $portalLang := get $identity "__PORTAL_LANGUAGE__" -}}
 {{- $orgSlug := get $identity "__ORGANIZATION_SLUG__" -}}
-{{- $orgName := (get $identity "__ORGANIZATION_NAME_JSON__") | fromJson -}}
+{{- $orgName := .Values.organizationName | default $orgSlug | toString -}}
 {{- $brandName := printf "%s Cloud" $orgName -}}
 {{- $storageSize := $cp.storageSize | default "5Gi" | toString -}}
 {{- $rateLimit := $cp.rateLimit | default 120 -}}
