@@ -226,9 +226,9 @@ INPUTS = (
           default="EUR", when=lambda v: bool(v.get("SERVER_MONTHLY_COST"))),
     Input("HIGH_AVAILABILITY_ENABLED", "Nodes", "Activate the opt-in high-availability profile?", kind="bool", default="false",
           help="Refused until three control planes exist; see docs/guides/high-availability.md."),
-    Input("SIZING_PROFILE", "Nodes", "Service sizing profile", kind="choice", choices=("standard", "large"),
+    Input("SIZING_PROFILE", "Nodes", "Service sizing profile", kind="choice", choices=("light", "standard", "large"),
           help="Empty keeps the installed profile, or suggests large for 16+ threads and 96+ GiB; "
-               "volumes only grow. See docs/guides/capacity-planning.md."),
+               "light targets a 16 GiB small-company server; volumes only grow. See docs/guides/capacity-planning.md."),
     Input("KUBELET_MAX_PODS", "Nodes", "Pods per node", kind="int",
           help="Empty follows the sizing profile: 200 on large, else the K3s default of 110. "
                f"At most {MAX_PODS_PER_NODE} on a node's /24 pod range."),

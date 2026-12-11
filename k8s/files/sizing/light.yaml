@@ -1,0 +1,100 @@
+# Sizing profile "light" (values.yaml sizingProfile, TODO §63): small-company
+# single-server profile targeting a 16 GiB EUR 40-60 bare-metal server.
+# Keeps every security, SSO, Vault, GitOps, monitoring and compliance-evidence
+# component active while bringing platform memory requests below 12 GiB so at
+# least 4 GiB remains available for applications. Volumes stay at standard sizes
+# (volumes never shrink on profile changes).
+values:
+  trivy-operator:
+    operator:
+      scanJobsConcurrentLimit: 1
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 768Mi}
+manifests:
+  platform/gitlab.yaml:
+    Deployment/gitlab:
+      replace:
+        - from: "puma['worker_processes'] = 2"
+          to: "puma['worker_processes'] = 1"
+        - from: "sidekiq['concurrency'] = 10"
+          to: "sidekiq['concurrency'] = 5"
+      containers:
+        gitlab:
+          resources:
+            requests: {cpu: 400m, memory: 2560Mi}
+            limits: {cpu: "3", memory: 5Gi}
+  platform/clamav.yaml:
+    StatefulSet/clamav:
+      replace:
+        - from: "  replicas: 2"
+          to: "  replicas: 1"
+      containers:
+        clamd:
+          resources:
+            requests: {cpu: 100m, memory: 1280Mi}
+            limits: {cpu: "1", memory: 2Gi}
+  platform/sonarqube.yaml:
+    Deployment/sonarqube:
+      containers:
+        sonarqube:
+          resources:
+            requests: {cpu: 200m, memory: 768Mi}
+            limits: {cpu: "2", memory: 2Gi}
+  platform/elk.yaml:
+    Deployment/elasticsearch:
+      containers:
+        elasticsearch:
+          env:
+            ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+          resources:
+            requests: {cpu: 150m, memory: 640Mi}
+            limits: {cpu: "2", memory: 1536Mi}
+    Deployment/logstash:
+      containers:
+        logstash:
+          env:
+            LS_JAVA_OPTS: "-Xms256m -Xmx512m"
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+    Deployment/kibana:
+      containers:
+        kibana:
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+  datastores/kafka.yaml:
+    StatefulSet/kafka:
+      containers:
+        kafka:
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+    StatefulSet/kafka-controller:
+      containers:
+        kafka-controller:
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+  platform/kafka-ui.yaml:
+    Deployment/kafka-ui:
+      containers:
+        kafka-ui:
+          resources:
+            requests: {cpu: 25m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+  platform/monitoring.yaml:
+    Deployment/prometheus:
+      containers:
+        prometheus:
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1536Mi}
+  platform/homepage.yaml:
+    Deployment/homepage:
+      containers:
+        homepage:
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 300m, memory: 256Mi}
