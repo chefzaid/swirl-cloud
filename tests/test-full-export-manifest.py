@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Tests for full sovereign installation export manifest builder & offline verifier."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import full_export_manifest as fem  # noqa: E402
+
+
+class FullExportManifestTest(unittest.TestCase):
+    def test_builds_and_verifies_all_11_domains_and_detects_tampering_or_plaintext_vault(self):
+        sample_files = [
+            ("git_bundles", "git/swirl-cloud.bundle", False),
+            ("oci_registry_layout", "oci/index.json", False),
+            ("postgres_dumps", "db/platform.pgdump", False),
+            ("mongodb_dumps", "db/apps.mongodump", False),
+            ("object_storage", "s3/buckets.tar", False),
+            ("keycloak_realm", "iam/realm-export.json", False),
+            ("vault_kv_encrypted", "secrets/vault-kv.json.age", True),
+            ("odoo_db_and_filestore", "corp/odoo-filestore.tar", False),
+            ("grafana_dashboards", "obs/dashboards.json", False),
+            ("argocd_applications", "gitops/argocd-apps.yaml", False),
+            ("reports_and_audit_store", "audit/13m-reports-and-seals.tar", False),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            artifacts = []
+            for dom, rel, enc in sample_files:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f"payload:{dom}\n", encoding="utf-8")
+                artifacts.append({"domain": dom, "path": rel, "encrypted_to_customer_key": enc})
+
+            manifest = fem.build_export_manifest(
+                export_dir=base,
+                installation_id="eu-inst-01",
+                artifacts=artifacts,
+                exclusions=[{"path": "var/cache/trivy", "reason": "rebuildable vulnerability cache"}],
+                customer_key_fingerprint="age1customerfingerprint0001",
+            )
+            self.assertEqual(manifest["domains_count"], 11)
+
+            ver = fem.verify_export_directory(base)
+            self.assertTrue(ver["passed"], msg=ver["failures"])
+            self.assertEqual(ver["verified_files"], 11)
+
+            # Tampering with any file breaks offline verification
+            (base / "db/platform.pgdump").write_text("tampered\n", encoding="utf-8")
+            bad = fem.verify_export_directory(base)
+            self.assertFalse(bad["passed"])
+            self.assertIn("SHA-256 mismatch", bad["failures"][0])
+
+            # Plaintext Vault KV export is strictly refused
+            (base / "secrets/vault-kv.json").write_text("{}\n", encoding="utf-8")
+            bad_artifacts = [
+                a if a["domain"] != "vault_kv_encrypted"
+                else {"domain": "vault_kv_encrypted", "path": "secrets/vault-kv.json", "encrypted_to_customer_key": True}
+                for a in artifacts
+            ]
+            with self.assertRaises(fem.FullExportError):
+                fem.build_export_manifest(
+                    export_dir=base,
+                    installation_id="eu-inst-01",
+                    artifacts=bad_artifacts,
+                    customer_key_fingerprint="age1customerfingerprint0001",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Full sovereign installation export manifest builder & offline verifier (TODO §42).
+
+Catalogues all 11 sovereign export domains (Git bundles, OCI registry layouts,
+PostgreSQL/MongoDB dumps, object storage, Keycloak realm, customer-key-encrypted
+Vault KV, Odoo DB & filestore, Grafana dashboards, Argo CD Applications, and
+13-month reports/audit store), records explicit exclusions with reasons, refuses
+plaintext Vault exports, and verifies every file's SHA-256 checksum offline.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+
+REQUIRED_DOMAINS = frozenset(
+    {
+        "git_bundles",
+        "oci_registry_layout",
+        "postgres_dumps",
+        "mongodb_dumps",
+        "object_storage",
+        "keycloak_realm",
+        "vault_kv_encrypted",
+        "odoo_db_and_filestore",
+        "grafana_dashboards",
+        "argocd_applications",
+        "reports_and_audit_store",
+    }
+)
+ENCRYPTED_SUFFIXES = (".age", ".gpg", ".enc")
+
+
+class FullExportError(ValueError):
+    pass
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_export_manifest(
+    *,
+    export_dir: str | Path,
+    installation_id: str,
+    artifacts: list[dict],
+    exclusions: list[dict] | None = None,
+    customer_key_fingerprint: str = "",
+    now: datetime | None = None,
+) -> dict:
+    """Hash all exported files under export_dir and write EXPORT-MANIFEST.json."""
+    base = Path(export_dir)
+    if not base.is_dir():
+        raise FullExportError(f"Export directory does not exist: {base}")
+    if not customer_key_fingerprint.strip():
+        raise FullExportError("customer_key_fingerprint is required to verify Vault KV encryption")
+
+    seen_domains: set[str] = set()
+    recorded_files: list[dict] = []
+
+    for item in artifacts:
+        domain = str(item.get("domain", "")).strip()
+        rel_path = str(item.get("path", "")).strip()
+        if domain not in REQUIRED_DOMAINS:
+            raise FullExportError(f"Unknown export domain {domain!r}")
+        if not rel_path or ".." in Path(rel_path).parts:
+            raise FullExportError(f"Unsafe export relative path {rel_path!r}")
+        full_path = base / rel_path
+        if not full_path.is_file():
+            raise FullExportError(f"Exported file missing on disk: {rel_path}")
+
+        if domain == "vault_kv_encrypted":
+            if not item.get("encrypted_to_customer_key"):
+                raise FullExportError("vault_kv_encrypted artifact must set encrypted_to_customer_key=True")
+            if not rel_path.endswith(ENCRYPTED_SUFFIXES):
+                raise FullExportError(
+                    f"Vault KV export {rel_path!r} must be encrypted ({', '.join(ENCRYPTED_SUFFIXES)}), never plaintext"
+                )
+
+        seen_domains.add(domain)
+        recorded_files.append(
+            {
+                "domain": domain,
+                "path": rel_path,
+                "bytes": full_path.stat().st_size,
+                "sha256": _sha256_file(full_path),
+                "encrypted_to_customer_key": bool(item.get("encrypted_to_customer_key", False)),
+            }
+        )
+
+    missing_domains = sorted(REQUIRED_DOMAINS - seen_domains)
+    if missing_domains:
+        raise FullExportError(f"Export missing required domain(s): {', '.join(missing_domains)}")
+
+    clean_exclusions = []
+    for exc in exclusions or []:
+        epath = str(exc.get("path", "")).strip()
+        reason = str(exc.get("reason", "")).strip()
+        if not epath or not reason:
+            raise FullExportError("Every excluded item must declare both path and reason")
+        clean_exclusions.append({"path": epath, "reason": reason})
+
+    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifest = {
+        "schemaVersion": 1,
+        "installation_id": installation_id,
+        "exported_at": ts,
+        "customer_key_fingerprint": customer_key_fingerprint.strip(),
+        "domains_count": len(seen_domains),
+        "files": sorted(recorded_files, key=lambda r: r["path"]),
+        "exclusions": clean_exclusions,
+    }
+    (base / "EXPORT-MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return manifest
+
+
+def verify_export_directory(export_dir: str | Path) -> dict:
+    """Verify an export directory completely offline against EXPORT-MANIFEST.json."""
+    base = Path(export_dir)
+    manifest_path = base / "EXPORT-MANIFEST.json"
+    if not manifest_path.is_file():
+        return {"passed": False, "failures": ["Missing EXPORT-MANIFEST.json"]}
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    failures: list[str] = []
+    seen_domains: set[str] = set()
+    verified_files = 0
+
+    for entry in manifest.get("files") or []:
+        domain = entry.get("domain", "")
+        rel = entry.get("path", "")
+        seen_domains.add(domain)
+        full_path = base / rel
+        if not full_path.is_file():
+            failures.append(f"Missing exported file: {rel}")
+            continue
+        actual_hash = _sha256_file(full_path)
+        if actual_hash != entry.get("sha256"):
+            failures.append(f"SHA-256 mismatch for {rel}: expected {entry.get('sha256')}, got {actual_hash}")
+            continue
+        if domain == "vault_kv_encrypted" and not rel.endswith(ENCRYPTED_SUFFIXES):
+            failures.append(f"Unencrypted Vault export detected: {rel}")
+            continue
+        verified_files += 1
+
+    missing_domains = sorted(REQUIRED_DOMAINS - seen_domains)
+    if missing_domains:
+        failures.append(f"Manifest missing required domain(s): {', '.join(missing_domains)}")
+
+    return {
+        "passed": not failures,
+        "verified_files": verified_files,
+        "domains_verified": len(seen_domains),
+        "failures": failures,
+    }
