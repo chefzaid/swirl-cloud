@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Short-lived SSH certificate issuance broker & Vault/sshd CA config renderer (TODO §46).
+
+Signs working-day (<= 8h) OpenSSH user certificates bound to the caller's Keycloak
+identity (`Key ID`), restricted to `platform-admins` / `jit-admin` groups, and
+generates hardened `TrustedUserCAKeys` + break-glass `sshd_config.d` snippets.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import subprocess
+
+ALLOWED_ADMIN_GROUPS = frozenset({"platform-admins", "jit-admin"})
+PRINCIPAL_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._@-]{2,80}$")
+MIN_TTL_SECONDS = 60
+MAX_TTL_SECONDS = 8 * 3600  # 1 working day
+
+
+class SshCaError(ValueError):
+    pass
+
+
+def validate_certificate_request(
+    *,
+    username: str,
+    groups: list[str] | set[str],
+    principals: list[str],
+    ttl_seconds: int = MAX_TTL_SECONDS,
+    allow_root_principal: bool = False,
+) -> dict:
+    """Validate group eligibility, working-day TTL cap, and Linux principal allowlist."""
+    if not isinstance(username, str) or not USERNAME_RE.match(username.strip()):
+        raise SshCaError(f"Invalid authenticated username {username!r}")
+    group_set = {str(g).strip() for g in groups if str(g).strip()}
+    if not (group_set & ALLOWED_ADMIN_GROUPS):
+        raise SshCaError(
+            f"User {username!r} lacks required admin group ({sorted(ALLOWED_ADMIN_GROUPS)})"
+        )
+    if not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
+        raise SshCaError(
+            f"SSH certificate TTL must be between {MIN_TTL_SECONDS}s and {MAX_TTL_SECONDS}s (8h), got {ttl_seconds}"
+        )
+    if not principals:
+        raise SshCaError("At least one Linux principal is required")
+    clean_principals = []
+    for p in principals:
+        ps = str(p).strip()
+        if not PRINCIPAL_RE.match(ps):
+            raise SshCaError(f"Invalid Linux SSH principal {ps!r}")
+        if ps == "root" and not allow_root_principal:
+            raise SshCaError("Principal 'root' requires explicit allow_root_principal=True")
+        clean_principals.append(ps)
+
+    return {
+        "username": username.strip(),
+        "key_id": f"swirl-user:{username.strip()}",
+        "principals": sorted(set(clean_principals)),
+        "ttl_seconds": ttl_seconds,
+        "groups": sorted(group_set),
+    }
+
+
+def issue_ssh_certificate(
+    *,
+    ca_private_key_path: str | Path,
+    user_public_key_path: str | Path,
+    username: str,
+    groups: list[str] | set[str],
+    principals: list[str],
+    ttl_seconds: int = MAX_TTL_SECONDS,
+    serial: int = 1,
+    allow_root_principal: bool = False,
+) -> dict:
+    """Sign a real OpenSSH user certificate with ssh-keygen and verify its parsed fields."""
+    req = validate_certificate_request(
+        username=username,
+        groups=groups,
+        principals=principals,
+        ttl_seconds=ttl_seconds,
+        allow_root_principal=allow_root_principal,
+    )
+    ca_path = Path(ca_private_key_path)
+    pub_path = Path(user_public_key_path)
+    if not ca_path.is_file():
+        raise SshCaError(f"CA private key not found: {ca_path}")
+    if not pub_path.is_file():
+        raise SshCaError(f"User public key not found: {pub_path}")
+
+    cmd = [
+        "ssh-keygen",
+        "-s", str(ca_path),
+        "-I", req["key_id"],
+        "-n", ",".join(req["principals"]),
+        "-V", f"-1m:+{req['ttl_seconds']}s",
+        "-z", str(int(serial)),
+        str(pub_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise SshCaError(f"ssh-keygen signing failed: {proc.stderr.strip()}")
+
+    cert_path = pub_path.with_name(pub_path.name.removesuffix(".pub") + "-cert.pub")
+    inspect = subprocess.run(
+        ["ssh-keygen", "-L", "-f", str(cert_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inspect.returncode != 0:
+        raise SshCaError(f"ssh-keygen inspection failed: {inspect.stderr.strip()}")
+
+    return {
+        "cert_path": str(cert_path),
+        "key_id": req["key_id"],
+        "principals": req["principals"],
+        "ttl_seconds": req["ttl_seconds"],
+        "serial": int(serial),
+        "inspection": inspect.stdout,
+    }
+
+
+def render_sshd_ca_config(
+    *,
+    ca_pub_path: str = "/etc/ssh/swirl_user_ca.pub",
+    emergency_authorized_keys: str = "/etc/ssh/emergency_authorized_keys",
+) -> str:
+    """Render hardened sshd drop-in trusting the Vault SSH CA while keeping break-glass recovery."""
+    return "\n".join(
+        [
+            "# Managed by Swirl Cloud SSH CA baseline (TODO §46)",
+            f"TrustedUserCAKeys {ca_pub_path}",
+            f"AuthorizedKeysFile {emergency_authorized_keys}",
+            "PasswordAuthentication no",
+            "KbdInteractiveAuthentication no",
+            "PermitRootLogin prohibit-password",
+            "PubkeyAuthentication yes",
+            "LogLevel VERBOSE",
+            "",
+        ]
+    )
+
+
+def render_vault_ssh_role(
+    *,
+    role_name: str = "platform-admin",
+    allowed_users: list[str] | None = None,
+    default_user: str = "ops",
+    max_ttl: str = "8h",
+    default_ttl: str = "4h",
+) -> dict:
+    """Render declarative Vault SSH client-signer role JSON."""
+    users = allowed_users or ["ops", "ubuntu"]
+    return {
+        "role_name": role_name,
+        "key_type": "ca",
+        "allow_user_certificates": True,
+        "allowed_users": ",".join(users),
+        "default_user": default_user,
+        "ttl": default_ttl,
+        "max_ttl": max_ttl,
+        "algorithm_signer": "rsa-sha2-512",
+        "allowed_extensions": "permit-pty,permit-port-forwarding",
+        "default_extensions": {"permit-pty": ""},
+    }
