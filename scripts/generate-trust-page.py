@@ -9,12 +9,14 @@ sections explicitly allowed by the installation administrator.
 """
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import html
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 import yaml
 
@@ -193,13 +195,89 @@ def render_trust_html(model):
     )
 
 
-def generate_trust_page(config, output_dir, *, controls_path=CONTROLS_FILE, external_services_doc=EXTERNAL_SERVICES_DOC):
+def render_security_txt(model):
+    """Render an RFC 9116 compliant /.well-known/security.txt file."""
+    domain = model.get("trustDomain") or "trust.example.internal"
+    contact = (
+        (model.get("assurancePack") or {}).get("contactEmail")
+        or "security@example.internal"
+    )
+    expires = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"Contact: mailto:{contact}\n"
+        f"Expires: {expires}\n"
+        f"Preferred-Languages: en, fr\n"
+        f"Canonical: https://{domain}/.well-known/security.txt\n"
+    )
+
+
+def sign_trust_summary(trust_json_path, signing_key_path, *, namespace="swirl-cloud-trust-page"):
+    """Sign trust.json offline using ssh-keygen -Y sign (Ed25519)."""
+    target = Path(trust_json_path)
+    key = Path(signing_key_path)
+    if not key.is_file():
+        raise ValueError(f"Signing key not found: {key}")
+    proc = subprocess.run(
+        ["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", namespace, str(target)],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
+    return Path(f"{target}.sig")
+
+
+def verify_trust_summary(
+    trust_json_path,
+    signature_path,
+    allowed_signers_path,
+    *,
+    identity="trust-page@swirl-cloud",
+    namespace="swirl-cloud-trust-page",
+):
+    """Verify trust.json against its ssh-keygen -Y signature strictly offline."""
+    data = Path(trust_json_path).read_bytes()
+    proc = subprocess.run(
+        [
+            "ssh-keygen", "-Y", "verify",
+            "-f", str(allowed_signers_path),
+            "-I", identity,
+            "-n", namespace,
+            "-s", str(signature_path),
+        ],
+        input=data, capture_output=True, check=False,
+    )
+    return proc.returncode == 0
+
+
+def generate_trust_page(
+    config,
+    output_dir,
+    *,
+    controls_path=CONTROLS_FILE,
+    external_services_doc=EXTERNAL_SERVICES_DOC,
+    signing_key_path=None,
+):
     model = build_trust_model(config, controls_path=controls_path, external_services_doc=external_services_doc)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "trust.json").write_text(json.dumps(model, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    trust_json = out / "trust.json"
+    trust_json.write_text(json.dumps(model, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (out / "index.html").write_text(render_trust_html(model), encoding="utf-8")
-    return {"output_dir": str(out), "publishedSections": model["publishedSections"], "files": ["index.html", "trust.json"]}
+    well_known = out / ".well-known"
+    well_known.mkdir(parents=True, exist_ok=True)
+    (well_known / "security.txt").write_text(render_security_txt(model), encoding="utf-8")
+    files = ["index.html", "trust.json", ".well-known/security.txt"]
+    signed = False
+    if signing_key_path:
+        sign_trust_summary(trust_json, signing_key_path)
+        files.append("trust.json.sig")
+        signed = True
+    return {
+        "output_dir": str(out),
+        "publishedSections": model["publishedSections"],
+        "files": files,
+        "signed": signed,
+    }
 
 
 def main():
@@ -208,8 +286,26 @@ def main():
     parser.add_argument("--output", required=True, help="Output directory for index.html and trust.json")
     parser.add_argument("--enable", action="store_true", help="Explicitly opt in to publishing the public trust page")
     parser.add_argument("--org-name", default="Example Organization")
+    parser.add_argument("--sign-key", help="Optional SSH Ed25519 private key path to sign trust.json offline")
+    parser.add_argument("--verify", action="store_true", help="Verify trust.json against trust.json.sig offline")
+    parser.add_argument("--allowed-signers", help="SSH allowed_signers file for --verify")
+    parser.add_argument("--signer-identity", default="trust-page@swirl-cloud")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+
+    if args.verify:
+        out = Path(args.output)
+        if not args.allowed_signers:
+            print("ERROR: --allowed-signers is required with --verify", file=sys.stderr)
+            return 1
+        ok = verify_trust_summary(
+            out / "trust.json",
+            out / "trust.json.sig",
+            args.allowed_signers,
+            identity=args.signer_identity,
+        )
+        print("OK: trust.json signature verified" if ok else "ERROR: trust.json signature invalid")
+        return 0 if ok else 1
 
     cfg = {}
     if args.config:
@@ -220,8 +316,8 @@ def main():
     cfg.setdefault("organizationName", args.org_name)
 
     try:
-        res = generate_trust_page(cfg, args.output)
-    except (TrustPageDisabledError, ValueError) as exc:
+        res = generate_trust_page(cfg, args.output, signing_key_path=args.sign_key)
+    except (TrustPageDisabledError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

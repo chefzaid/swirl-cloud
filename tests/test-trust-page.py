@@ -75,6 +75,53 @@ class TrustPageGeneratorTests(unittest.TestCase):
             self.assertNotIn("subprocessors", min_model)
             self.assertNotIn("drills", min_model)
 
+    def test_generates_rfc9116_security_txt_and_signs_verifies_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key = tmp_path / "trust_ed25519"
+            subprocess.run(
+                ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key)],
+                check=True, capture_output=True, text=True,
+            )
+            pub = Path(f"{key}.pub").read_text(encoding="utf-8").strip()
+            allowed = tmp_path / "allowed_signers"
+            allowed.write_text(f"trust-page@swirl-cloud {pub}\n", encoding="utf-8")
+
+            cfg = tmp_path / "trust.json"
+            cfg.write_text(json.dumps({
+                "enabled": True,
+                "organizationName": "Acme EU",
+                "trustDomain": "trust.acme.eu",
+                "assuranceContactEmail": "security@acme.eu",
+            }), encoding="utf-8")
+            out = tmp_path / "site"
+
+            p_gen = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(cfg), "--output", str(out), "--sign-key", str(key), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p_gen.returncode, 0, p_gen.stderr)
+            sec_txt = (out / ".well-known/security.txt").read_text(encoding="utf-8")
+            self.assertIn("Contact: mailto:security@acme.eu", sec_txt)
+            self.assertIn("Canonical: https://trust.acme.eu/.well-known/security.txt", sec_txt)
+            self.assertIn("Expires: ", sec_txt)
+            self.assertTrue((out / "trust.json.sig").is_file())
+
+            # Valid offline verification succeeds
+            p_ok = subprocess.run(
+                [sys.executable, str(SCRIPT), "--verify", "--output", str(out), "--allowed-signers", str(allowed)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+
+            # Tampering trust.json causes verification to fail
+            (out / "trust.json").write_text('{"tampered": true}\n', encoding="utf-8")
+            p_bad = subprocess.run(
+                [sys.executable, str(SCRIPT), "--verify", "--output", str(out), "--allowed-signers", str(allowed)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(p_bad.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
