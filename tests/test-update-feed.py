@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Tests for signed EU update feed & CRA Annex I security-patch policy (TODO §32)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+
+from update_feed import (  # noqa: E402
+    UpdateReleaseEntry,
+    build_signed_update_feed,
+    decide_update_action,
+    verify_update_feed,
+)
+
+H1 = "a" * 64
+H2 = "b" * 64
+
+
+class UpdateFeedTests(unittest.TestCase):
+    def test_signs_verifies_offline_and_rejects_tampering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            key = p / "feed_ed25519"
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
+            pub = Path(f"{key}.pub").read_text(encoding="utf-8").strip()
+            allowed = p / "allowed_signers"
+            allowed.write_text(f"release-feed@swirl-cloud {pub}\n", encoding="utf-8")
+
+            res = build_signed_update_feed(
+                feed_url="https://updates.example.eu/stable/feed.json",
+                hosting_country="FR",
+                releases=[
+                    UpdateReleaseEntry(
+                        version="v2.0.2",
+                        release_type="security",
+                        published_at="2026-12-13T10:00:00Z",
+                        support_until="2031-12-13T10:00:00Z",
+                        bundle_sha256=H1,
+                        vex_sha256=H2,
+                        trivy_db_sha256=H1,
+                    ),
+                    UpdateReleaseEntry(
+                        version="v2.1.0",
+                        release_type="feature",
+                        published_at="2026-12-13T12:00:00Z",
+                        support_until="2031-12-13T12:00:00Z",
+                        bundle_sha256=H2,
+                        vex_sha256=H1,
+                    ),
+                ],
+                output_dir=p / "feed",
+                signing_key_path=key,
+            )
+            verified = verify_update_feed(
+                feed_path=res["feedPath"],
+                signature_path=res["signaturePath"],
+                allowed_signers_path=allowed,
+            )
+            self.assertEqual(len(verified["releases"]), 2)
+            self.assertEqual(verified["hostingCountry"], "FR")
+
+            # Tampering is refused
+            Path(res["feedPath"]).write_text('{"tampered":true}\n', encoding="utf-8")
+            with self.assertRaises(PermissionError):
+                verify_update_feed(
+                    feed_path=res["feedPath"],
+                    signature_path=res["signaturePath"],
+                    allowed_signers_path=allowed,
+                )
+
+    def test_enforces_eu_hosting_and_cra_free_security_updates(self) -> None:
+        with self.assertRaises(ValueError):
+            UpdateReleaseEntry(
+                version="v2.0.2",
+                release_type="security",
+                published_at="2026-12-13T10:00:00Z",
+                support_until="2031-12-13T10:00:00Z",
+                bundle_sha256=H1,
+                vex_sha256=H2,
+                free_of_charge=False,
+            ).validate()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.com/feed.json",
+                    hosting_country="US",
+                    releases=[],
+                    output_dir=tmp,
+                    signing_key_path=Path(tmp) / "missing",
+                )
+
+    def test_cra_security_auto_apply_opt_out_postpone_and_feature_gate(self) -> None:
+        sec = {"version": "v2.0.2", "releaseType": "security"}
+        feat = {"version": "v2.1.0", "releaseType": "feature"}
+        self.assertEqual(
+            decide_update_action(release=sec, in_maintenance_window=True)["action"],
+            "auto-apply-with-rollback-guard",
+        )
+        self.assertEqual(
+            decide_update_action(release=sec, in_maintenance_window=False)["action"],
+            "defer-to-maintenance-window",
+        )
+        self.assertEqual(
+            decide_update_action(release=sec, in_maintenance_window=True, auto_security_updates_enabled=False)["action"],
+            "notify-opted-out",
+        )
+        self.assertEqual(
+            decide_update_action(
+                release=sec,
+                in_maintenance_window=True,
+                postponed_until="2026-12-20T00:00:00Z",
+                now_iso="2026-12-13T22:00:00Z",
+            )["action"],
+            "postponed",
+        )
+        self.assertEqual(
+            decide_update_action(release=feat, in_maintenance_window=True)["action"],
+            "await-admin-approval",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

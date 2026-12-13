@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Signed EU update feed & CRA Annex I security-patch planner (TODO §32).
+
+Builds and offline-verifies Ed25519 (`ssh-keygen -Y`) signed release/update
+feeds hosted strictly in the EU, separating free-of-charge `security` patch
+releases (unattended maintenance-window auto-apply by default with opt-out and
+automatic rollback on failed health check, per CRA Annex I) from `feature`
+releases (administrator-approved).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+_SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_EU_EEA = frozenset(
+    {
+        "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
+        "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT",
+        "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "CH",
+    }
+)
+
+
+@dataclass(frozen=True)
+class UpdateReleaseEntry:
+    version: str
+    release_type: str  # "security" | "feature"
+    published_at: str
+    support_until: str
+    bundle_sha256: str
+    vex_sha256: str
+    trivy_db_sha256: str = ""
+    clamav_cvd_sha256: str = ""
+    free_of_charge: bool = True
+
+    def validate(self) -> None:
+        if not _SEMVER_RE.match(self.version):
+            raise ValueError(f"Invalid version tag {self.version!r}; expected vMAJOR.MINOR.PATCH")
+        if self.release_type not in ("security", "feature"):
+            raise ValueError(f"release_type must be 'security' or 'feature', got {self.release_type!r}")
+        if self.release_type == "security" and not self.free_of_charge:
+            raise ValueError("CRA Annex I requires security updates to be provided free of charge")
+        if not _SHA256_RE.match(self.bundle_sha256) or not _SHA256_RE.match(self.vex_sha256):
+            raise ValueError("bundle_sha256 and vex_sha256 must be 64-char hex SHA-256 digests")
+        pub = datetime.fromisoformat(self.published_at.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(self.support_until.replace("Z", "+00:00"))
+        if end <= pub:
+            raise ValueError("support_until must be after published_at")
+
+
+def build_signed_update_feed(
+    *,
+    feed_url: str,
+    hosting_country: str,
+    releases: list[UpdateReleaseEntry],
+    output_dir: str | Path,
+    signing_key_path: str | Path,
+    namespace: str = "swirl-cloud-update-feed",
+) -> dict[str, Any]:
+    """Write `feed.json` and sign it offline with Ed25519 `ssh-keygen -Y sign`."""
+    parsed = urlparse(feed_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("feed_url must use HTTPS")
+    if hosting_country.upper() not in _EU_EEA:
+        raise ValueError(f"Update feed must be hosted in EU/EEA/CH, got {hosting_country!r}")
+    if not releases:
+        raise ValueError("Update feed must contain at least one release entry")
+
+    entries = []
+    for rel in releases:
+        rel.validate()
+        entries.append(
+            {
+                "version": rel.version,
+                "releaseType": rel.release_type,
+                "publishedAt": rel.published_at,
+                "supportUntil": rel.support_until,
+                "bundleSha256": rel.bundle_sha256,
+                "vexSha256": rel.vex_sha256,
+                "trivyDbSha256": rel.trivy_db_sha256 or None,
+                "clamavCvdSha256": rel.clamav_cvd_sha256 or None,
+                "freeOfCharge": rel.free_of_charge,
+            }
+        )
+
+    feed_obj = {
+        "schemaVersion": 1,
+        "feedUrl": feed_url,
+        "hostingCountry": hosting_country.upper(),
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": entries,
+    }
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    feed_path = out / "feed.json"
+    raw = json.dumps(feed_obj, indent=2, sort_keys=True) + "\n"
+    feed_path.write_text(raw, encoding="utf-8")
+
+    proc = subprocess.run(
+        ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
+    return {
+        "feedPath": str(feed_path),
+        "signaturePath": f"{feed_path}.sig",
+        "feedSha256": hashlib.sha256(raw.encode()).hexdigest(),
+        "releaseCount": len(entries),
+    }
+
+
+def verify_update_feed(
+    *,
+    feed_path: str | Path,
+    signature_path: str | Path,
+    allowed_signers_path: str | Path,
+    identity: str = "release-feed@swirl-cloud",
+    namespace: str = "swirl-cloud-update-feed",
+) -> dict[str, Any]:
+    """Verify `feed.json` offline and refuse unsigned/tampered feeds."""
+    raw_bytes = Path(feed_path).read_bytes()
+    proc = subprocess.run(
+        [
+            "ssh-keygen", "-Y", "verify",
+            "-f", str(allowed_signers_path),
+            "-I", identity,
+            "-n", namespace,
+            "-s", str(signature_path),
+        ],
+        input=raw_bytes, capture_output=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise PermissionError("Update feed signature verification failed")
+    return json.loads(raw_bytes.decode("utf-8"))
+
+
+def decide_update_action(
+    *,
+    release: dict[str, Any],
+    in_maintenance_window: bool,
+    auto_security_updates_enabled: bool = True,
+    postponed_until: str | None = None,
+    now_iso: str = "2026-12-13T22:00:00Z",
+) -> dict[str, Any]:
+    """Decide auto-apply vs. admin-approval per CRA Annex I security-update rules."""
+    rtype = release["releaseType"]
+    if rtype == "feature":
+        return {
+            "action": "await-admin-approval",
+            "version": release["version"],
+            "rollbackPointRequired": True,
+            "reason": "feature releases require explicit administrator approval",
+        }
+    if not auto_security_updates_enabled:
+        return {
+            "action": "notify-opted-out",
+            "version": release["version"],
+            "rollbackPointRequired": True,
+            "reason": "administrator opted out of automatic security updates (recorded in evidence pack)",
+        }
+    if postponed_until and now_iso < postponed_until:
+        return {
+            "action": "postponed",
+            "version": release["version"],
+            "postponedUntil": postponed_until,
+            "rollbackPointRequired": True,
+        }
+    if not in_maintenance_window:
+        return {
+            "action": "defer-to-maintenance-window",
+            "version": release["version"],
+            "rollbackPointRequired": True,
+        }
+    return {
+        "action": "auto-apply-with-rollback-guard",
+        "version": release["version"],
+        "rollbackPointRequired": True,
+        "autoRollbackOnFailedHealthCheck": True,
+    }
