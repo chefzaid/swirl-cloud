@@ -7,6 +7,8 @@
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) -}}
 {{- $className := $gw.gatewayClassName | default "traefik" -}}
 {{- $cp := .Values.cloudControlPlane | default dict -}}
+{{- $platformRoutes := true -}}
+{{- if hasKey $gw "platformRoutes" }}{{- $platformRoutes = $gw.platformRoutes -}}{{- end -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -38,6 +40,21 @@ spec:
           selector:
             matchLabels:
               swirl-cloud.io/gateway-routes: allowed
+{{- range $listener := ($gw.extraListeners | default list) }}
+    - name: {{ required "extraListeners[].name is required" $listener.name | quote }}
+      protocol: {{ $listener.protocol | default "TCP" | quote }}
+      port: {{ required "extraListeners[].port is required" $listener.port }}
+{{- if $listener.hostname }}
+      hostname: {{ $listener.hostname | quote }}
+{{- end }}
+{{- if eq ($listener.protocol | default "TCP") "TLS" }}
+      tls:
+        mode: {{ $listener.tlsMode | default "Passthrough" | quote }}
+{{- end }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+{{- end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -75,5 +92,116 @@ spec:
       backendRefs:
         - name: cloud-control-plane
           port: 8090
+{{- end }}
+{{- if $platformRoutes }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: swirl-cloud-portal
+  namespace: infra
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      sectionName: websecure
+  hostnames:
+    - {{ printf "cloud.%s" $domain | quote }}
+  rules:
+{{- if $cp.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /console
+        - path:
+            type: PathPrefix
+            value: /v1
+      backendRefs:
+        - name: cloud-control-plane
+          port: 8090
+{{- end }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: homepage
+          port: 3000
+{{- range $svc := (list (dict "name" "grafana" "host" "grafana" "service" "grafana" "port" 3000) (dict "name" "argocd" "host" "argocd" "service" "argocd-server" "port" 80) (dict "name" "gitlab" "host" "gitlab" "service" "gitlab" "port" 80) (dict "name" "keycloak" "host" "keycloak" "service" "keycloak" "port" 8080)) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ printf "swirl-cloud-%s" $svc.name | quote }}
+  namespace: infra
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      sectionName: websecure
+  hostnames:
+    - {{ printf "%s.%s" $svc.host $domain | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ $svc.service | quote }}
+          port: {{ $svc.port }}
+{{- end }}
+{{- end }}
+{{- range $tcp := ($gw.tcpRoutes | default list) }}
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: {{ required "tcpRoutes[].name is required" $tcp.name | quote }}
+  namespace: {{ $tcp.namespace | default "infra" | quote }}
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      namespace: infra
+      sectionName: {{ required "tcpRoutes[].sectionName is required" $tcp.sectionName | quote }}
+  rules:
+    - backendRefs:
+        - name: {{ required "tcpRoutes[].service is required" $tcp.service | quote }}
+          port: {{ required "tcpRoutes[].port is required" $tcp.port }}
+{{- end }}
+{{- range $tls := ($gw.tlsRoutes | default list) }}
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TLSRoute
+metadata:
+  name: {{ required "tlsRoutes[].name is required" $tls.name | quote }}
+  namespace: {{ $tls.namespace | default "infra" | quote }}
+spec:
+  parentRefs:
+    - name: swirl-cloud-gateway
+      namespace: infra
+      sectionName: {{ required "tlsRoutes[].sectionName is required" $tls.sectionName | quote }}
+  hostnames:
+    - {{ required "tlsRoutes[].hostname is required" $tls.hostname | quote }}
+  rules:
+    - backendRefs:
+        - name: {{ required "tlsRoutes[].service is required" $tls.service | quote }}
+          port: {{ required "tlsRoutes[].port is required" $tls.port }}
+{{- end }}
+{{- range $grant := ($gw.referenceGrants | default list) }}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: {{ required "referenceGrants[].name is required" $grant.name | quote }}
+  namespace: {{ required "referenceGrants[].toNamespace is required" $grant.toNamespace | quote }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: {{ $grant.fromKind | default "HTTPRoute" | quote }}
+      namespace: {{ $grant.fromNamespace | default "infra" | quote }}
+  to:
+    - group: ""
+      kind: Service
+      {{- if $grant.serviceName }}
+      name: {{ $grant.serviceName | quote }}
+      {{- end }}
 {{- end }}
 {{- end }}

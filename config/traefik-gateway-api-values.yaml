@@ -1,0 +1,14 @@
+# Opt-in Traefik Helm values overlay enabling Kubernetes Gateway API alongside
+# legacy Ingress (TODO §49). Apply only after installing Gateway API CRDs
+# (`gateway.networking.k8s.io/v1` + experimental `TCPRoute`/`TLSRoute`) so
+# Traefik never crashes on clusters without the CRDs.
+providers:
+  kubernetesGateway:
+    enabled: true
+    experimentalChannel: true
+    labelSelector: app.kubernetes.io/managed-by=swirl-cloud
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: true
+  name: traefik
