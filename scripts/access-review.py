@@ -69,7 +69,7 @@ for realm in $($kc get realms --config "$cfg" --fields realm --format csv --noqu
   echo; echo "##OLDEST"
   $kc get "realms/$realm/events" --config "$cfg" -q type=LOGIN -q first=0 -q max=1 -q direction=asc 2>/dev/null || echo "[]"
   echo; echo "##USERS"
-  $kc get users -r "$realm" --config "$cfg" -q max=10000 -q briefRepresentation=true
+  $kc get users -r "$realm" --config "$cfg" -q max=10000 -q briefRepresentation=false
   for id in $($kc get users -r "$realm" --config "$cfg" -q max=10000 --fields id --format csv --noquotes); do
     echo; echo "##USER $id"
     $kc get "users/$id/groups" -r "$realm" --config "$cfg" --fields name,path
@@ -166,10 +166,24 @@ def keycloak(now):
             users_by_id = {u["id"]: u for u in loads(body, [])}
         elif marker == "USER":
             source = users_by_id.get(argument, {"id": argument})
+            attrs = source.get("attributes") or {}
+            terms_raw = (attrs.get("terms_and_conditions") or [""])[0]
+            try:
+                charter_accepted_at = iso(int(terms_raw) * 1000) if terms_raw else ""
+            except (TypeError, ValueError):
+                charter_accepted_at = ""
+            charter_version = (attrs.get("it_charter_version") or [""])[0]
+            required_actions = source.get("requiredActions") or []
+            charter_pending = (
+                realm != "master"
+                and (not charter_accepted_at or "TERMS_AND_CONDITIONS" in required_actions)
+            )
             user = {"system": "Keycloak", "scope": realm, "identity": source.get("username", argument),
                     "email": source.get("email", ""), "active": bool(source.get("enabled", True)),
                     "created": iso(source.get("createdTimestamp")), "groups": [g.get("path", g.get("name")) for g in loads(body, [])],
-                    "roles": [], "last_activity": "", "federated": bool(source.get("federationLink"))}
+                    "roles": [], "last_activity": "", "federated": bool(source.get("federationLink")),
+                    "charter_accepted_at": charter_accepted_at, "charter_version": charter_version,
+                    "charter_pending": charter_pending}
             identities.append(user)
         elif marker == "ROLES":
             user["roles"] = sorted(r["name"] for r in loads(body, [])
@@ -314,6 +328,14 @@ def identity_findings(item, review):
         found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
     if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
         found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
+    if item["system"] == "Keycloak" and item["scope"] != "master" and item["active"]:
+        if item.get("charter_pending"):
+            found.append(f"{label} has not accepted the IT charter; require TERMS_AND_CONDITIONS at next sign-in.")
+        elif review.get("it_charter_version") and item.get("charter_version") != review["it_charter_version"]:
+            found.append(
+                f"{label} accepted IT charter version {item.get('charter_version') or 'unversioned'} "
+                f"instead of current {review['it_charter_version']}."
+            )
     return found
 
 
@@ -358,6 +380,22 @@ def render_markdown(review):
     lines += ["", "## Vault sign-in roles", "", "| Method | Role | Admits | Policies | Keep / Revoke |", "|---|---|---|---|---|"]
     lines += [f"| {r['mount']} | {r['role']} | {r['admits']} | {', '.join(r['policies']) or 'none'} | |" for r in review.get("vault_roles", [])] \
         or ["| | Not collected | | | |"]
+    kc_staff = [i for i in review["identities"] if i["system"] == "Keycloak" and i["scope"] != "master" and i["active"]]
+    if kc_staff:
+        lines += ["", "## IT charter acceptance", ""]
+        if review.get("it_charter_version"):
+            lines += [f"Current IT charter version: `{review['it_charter_version']}`.", ""]
+        lines += ["| Realm | Identity | Status | Version | Accepted at (UTC) |", "|---|---|---|---|---|"]
+        for item in kc_staff:
+            pending = bool(item.get("charter_pending"))
+            if not pending and review.get("it_charter_version") and item.get("charter_version") != review["it_charter_version"]:
+                status = "outdated"
+            else:
+                status = "not accepted" if pending else "accepted"
+            lines.append(
+                f"| {item['scope']} | {item['identity']} | {status} | "
+                f"{item.get('charter_version') or '—'} | {item.get('charter_accepted_at') or '—'} |"
+            )
     lines += ["", f"Argo CD default role for signed-in users: `{review['argocd_default_role'] or 'none'}`.", "",
               "## Sign-off", "", "Reviewer: ____________________  Date: ____________  Signature: ____________________", ""]
     return "\n".join(lines)
