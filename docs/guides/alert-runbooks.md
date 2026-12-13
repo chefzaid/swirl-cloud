@@ -808,6 +808,15 @@ Inside the cluster as well, GitLab's registry is down: check the `gitlab` pod an
 `kubectl -n infra exec deploy/gitlab -- gitlab-ctl status registry`. The probe
 proves the API answers; it does not push or pull an image.
 
+### RegistryPushPullProbeFailing
+
+The scheduled synthetic OCI push/pull/delete probe (`scripts/lib/registry_push_probe.py`)
+failed for 15 minutes. Check:
+
+1. `gitlab-data` PVC free space and Longhorn volume health (`kubectl -n infra get pvc gitlab-data`).
+2. Whether the dedicated push-scoped registry probe token expired or was revoked in GitLab/Vault.
+3. Registry logs in Kibana or `kubectl -n infra logs deploy/gitlab` for `401`/`403`/`500` during blob upload or manifest `PUT`/`DELETE`.
+
 ### KafkaEnvironmentPartitionsHigh
 
 An application environment's topics (`<application>.<environment>.*`) hold more

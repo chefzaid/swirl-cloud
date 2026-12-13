@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Per-project application backup, sandbox restore & cross-cluster migration (TODO §38).
+
+Captures a project namespace's declarative manifests (scrubbing cluster-bound
+metadata), Longhorn PVC snapshots, and claimed database logical dumps into a
+SHA-256 verified archive manifest; plans safe self-service restores into an
+isolated sandbox namespace (remapping hosts, Vault paths, and DB names so live
+production is never touched) and cross-cluster project migrations.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any
+
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_SCRUB_META_KEYS = {"uid", "resourceVersion", "generation", "creationTimestamp", "managedFields"}
+
+
+def scrub_manifest_for_export(doc: dict[str, Any]) -> dict[str, Any]:
+    """Return a clean copy of a Kubernetes manifest safe for re-application."""
+    cleaned = json.loads(json.dumps(doc))
+    meta = cleaned.get("metadata") or {}
+    for key in _SCRUB_META_KEYS:
+        meta.pop(key, None)
+    cleaned.pop("status", None)
+    if cleaned.get("kind") == "Service" and isinstance(cleaned.get("spec"), dict):
+        cleaned["spec"].pop("clusterIP", None)
+        cleaned["spec"].pop("clusterIPs", None)
+    return cleaned
+
+
+def build_project_backup_manifest(
+    *,
+    project: str,
+    source_namespace: str,
+    source_cluster: str,
+    manifests: list[dict[str, Any]],
+    volumes: list[dict[str, Any]],
+    databases: list[dict[str, Any]],
+    created_at: str,
+) -> dict[str, Any]:
+    """Assemble a SHA-256 verified project backup manifest."""
+    if not _DNS_LABEL_RE.match(project) or not _DNS_LABEL_RE.match(source_namespace):
+        raise ValueError("project and source_namespace must be valid DNS labels")
+    scrubbed = [scrub_manifest_for_export(m) for m in manifests]
+    canonical = json.dumps(
+        {
+            "project": project,
+            "sourceNamespace": source_namespace,
+            "sourceCluster": source_cluster,
+            "manifests": scrubbed,
+            "volumes": volumes,
+            "databases": databases,
+        },
+        sort_keys=True,
+    ).encode()
+    return {
+        "schemaVersion": 1,
+        "project": project,
+        "sourceNamespace": source_namespace,
+        "sourceCluster": source_cluster,
+        "createdAt": created_at,
+        "manifests": scrubbed,
+        "volumes": volumes,
+        "databases": databases,
+        "sha256": hashlib.sha256(canonical).hexdigest(),
+    }
+
+
+def plan_sandbox_restore(
+    backup: dict[str, Any],
+    *,
+    sandbox_suffix: str,
+    sandbox_domain: str,
+) -> dict[str, Any]:
+    """Plan a self-service restore into an isolated sandbox namespace.
+
+    Remaps namespace, Ingress hostnames, Vault ExternalSecret paths, and
+    database restore targets so a sandbox restore can NEVER hijack production
+    traffic or overwrite production secrets/databases.
+    """
+    if not _DNS_LABEL_RE.match(sandbox_suffix):
+        raise ValueError(f"Invalid sandbox_suffix: {sandbox_suffix!r}")
+    target_ns = f"{backup['project']}-sandbox-{sandbox_suffix}"[:63].rstrip("-")
+    if target_ns == backup["sourceNamespace"]:
+        raise ValueError("Sandbox namespace must differ from sourceNamespace")
+
+    remapped_manifests: list[dict[str, Any]] = []
+    remapped_hosts: list[str] = []
+    for raw in backup["manifests"]:
+        doc = json.loads(json.dumps(raw))
+        doc.setdefault("metadata", {})["namespace"] = target_ns
+        if doc.get("kind") == "Ingress":
+            for rule in doc.get("spec", {}).get("rules", []):
+                old_host = rule.get("host", "")
+                if old_host:
+                    new_host = f"{target_ns}.{sandbox_domain}"
+                    rule["host"] = new_host
+                    remapped_hosts.append(new_host)
+        if doc.get("kind") == "ExternalSecret":
+            for item in doc.get("spec", {}).get("data", []):
+                ref = item.get("remoteRef") or {}
+                if ref.get("key"):
+                    ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
+        remapped_manifests.append(doc)
+
+    db_restores = [
+        {
+            "engine": db["engine"],
+            "sourceDatabase": db["name"],
+            "targetDatabase": f"{db['name']}_sandbox_{sandbox_suffix.replace('-', '_')}",
+            "dumpSha256": db["sha256"],
+        }
+        for db in backup["databases"]
+    ]
+    volume_restores = [
+        {
+            "pvc": vol["pvc"],
+            "snapshotId": vol["snapshotId"],
+            "targetNamespace": target_ns,
+        }
+        for vol in backup["volumes"]
+    ]
+    return {
+        "mode": "sandbox-restore",
+        "sourceNamespace": backup["sourceNamespace"],
+        "targetNamespace": target_ns,
+        "backupSha256": backup["sha256"],
+        "remappedHosts": remapped_hosts,
+        "manifests": remapped_manifests,
+        "databaseRestores": db_restores,
+        "volumeRestores": volume_restores,
+    }
+
+
+def plan_cross_cluster_migration(
+    backup: dict[str, Any],
+    *,
+    target_cluster: str,
+    target_storage_class: str = "longhorn",
+    target_domain: str = "",
+) -> dict[str, Any]:
+    """Plan moving a project cleanly from sourceCluster to targetCluster."""
+    if not target_cluster or target_cluster == backup["sourceCluster"]:
+        raise ValueError("target_cluster must be non-empty and distinct from sourceCluster")
+    steps = [
+        f"1. Freeze writes and take final verified backup ({backup['sha256'][:12]}) on {backup['sourceCluster']}",
+        f"2. Create isolated namespace {backup['sourceNamespace']} with PSS restricted + quotas on {target_cluster}",
+        f"3. Restore {len(backup['volumes'])} PVC(s) using StorageClass {target_storage_class} on {target_cluster}",
+        f"4. Restore {len(backup['databases'])} database dump(s) and verify SHA-256 digests on {target_cluster}",
+        f"5. Apply {len(backup['manifests'])} scrubbed manifest(s) on {target_cluster}",
+        f"6. Verify health probes, then cut over DNS to {target_domain or 'target ingress'} and retire source",
+    ]
+    return {
+        "mode": "cross-cluster-migration",
+        "project": backup["project"],
+        "sourceCluster": backup["sourceCluster"],
+        "targetCluster": target_cluster,
+        "targetStorageClass": target_storage_class,
+        "backupSha256": backup["sha256"],
+        "steps": steps,
+    }

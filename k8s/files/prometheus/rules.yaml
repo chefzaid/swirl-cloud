@@ -902,6 +902,16 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#registryapiunavailable
           summary: Container registry API is not answering clients
           description: '{{ $labels.instance }} has not answered an anonymous registry API request with 401 and its version header for 10 minutes, so image pushes and pulls through it fail.'
+      - alert: RegistryPushPullProbeFailing
+        expr: swirl_registry_push_pull_probe_success == 0
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#registrypushpullprobefailing
+          summary: Container registry synthetic push/pull/delete probe is failing
+          description: 'Synthetic OCI push, pull, digest verify, and delete against {{ $labels.repository }} failed for 15 minutes; check registry storage space, authentication token exchange, and push-scoped probe credentials.'
       # The probe signs in every five minutes; six minutes at 0 means two runs in a row failed.
       - alert: SignInProbeFailing
         expr: swirl_signin_probe_success == 0
