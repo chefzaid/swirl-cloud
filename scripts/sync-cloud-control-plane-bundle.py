@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -188,6 +189,44 @@ def compile_help_docs(root: Path = ROOT) -> dict:
     return {"schemaVersion": 1, "sections": sections, "articles": articles}
 
 
+def compile_module_catalog(root: Path = ROOT) -> dict:
+    """Compile the 36+ declarative platform modules from scripts/lib/module_catalog.py into JSON."""
+    mod_path = root / "scripts/lib/module_catalog.py"
+    spec = importlib.util.spec_from_file_location("_bundle_module_catalog", mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_bundle_module_catalog"] = mod
+    spec.loader.exec_module(mod)
+    modules = []
+    for slug, desc in sorted(mod.BUILTIN_MODULES.items()):
+        modules.append({
+            "slug": slug,
+            "name": desc.name,
+            "category": desc.category,
+            "spdxLicence": desc.spdx_licence,
+            "namespace": desc.namespace,
+            "minRamMib": desc.min_ram_mib,
+            "minCpuMillicores": desc.min_cpu_millicores,
+            "storageGib": desc.storage_gib,
+            "dependencies": list(desc.dependencies),
+            "keycloakClient": desc.keycloak_client,
+            "vaultSecretPath": desc.vault_secret_path,
+            "networkPolicy": desc.network_policy,
+            "backupIncluded": desc.backup_included,
+            "restoreTestScript": desc.restore_test_script,
+            "alertGroup": desc.alert_group,
+            "osiApproved": desc.osi_approved,
+            "managedSaasAllowed": desc.managed_saas_allowed,
+            "helmTemplate": desc.helm_template,
+            "valuesToggle": desc.values_toggle,
+        })
+    return {
+        "schemaVersion": 1,
+        "summary": mod.catalog_summary(),
+        "modules": modules,
+    }
+
+
 def _make_configmap(data: dict[str, str], *, namespace: str, name: str) -> dict:
     digest = hashlib.sha256(
         json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -249,6 +288,10 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
     if (root / "help/sections.yaml").is_file():
         docs_payload = compile_help_docs(root)
         data["help-docs.json"] = json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n"
+
+    if (root / "scripts/lib/module_catalog.py").is_file():
+        cat_payload = compile_module_catalog(root)
+        data["module-catalog.json"] = json.dumps(cat_payload, separators=(",", ":"), sort_keys=True) + "\n"
 
     return _make_configmap(data, namespace=namespace, name=name)
 

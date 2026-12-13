@@ -2902,10 +2902,11 @@ async function renderAppsMarketplace(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [rtData, addonData, mktData, depData, prvData] = await Promise.all([
+    const [rtData, addonData, mktData, modData, depData, prvData] = await Promise.all([
       apiGet("/catalog/runtimes"),
       apiGet("/catalog/addons"),
       apiGet("/catalog/marketplace-apps").catch(() => ({ apps: [] })),
+      apiGet("/catalog/modules").catch(() => ({ modules: [], summary: {} })),
       apiGet(`${scopeBase()}/deployments`).catch(() => ({ items: [] })),
       apiGet(`${scopeBase()}/previews`).catch(() => ({ items: [] })),
     ]);
@@ -3064,6 +3065,121 @@ async function renderAppsMarketplace(container) {
         mktSearchIn,
       ),
       mktGridSlot,
+    ));
+
+    // Part 2b: Unified Platform Capability Catalog (All Opt-In Helm Modules + Dependency & Safe-Uninstall Planner)
+    const platMods = modData.modules || [];
+    const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
+    const modCatSel = el("select", { style: "max-width:170px" },
+      el("option", { value: "", text: `All Categories (${platMods.length})` }),
+      ...modCategories.map((c) => el("option", { value: c, text: c })),
+    );
+    const modSearchIn = el("input", { type: "search", placeholder: "Filter modules, SPDX, toggle…", style: "max-width:240px" });
+    const modGridSlot = el("div");
+    function paintPlatformModules() {
+      modGridSlot.textContent = "";
+      const cat = modCatSel.value;
+      const q = modSearchIn.value.trim().toLowerCase();
+      const filtered = platMods.filter((m) =>
+        (!cat || m.category === cat) &&
+        (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)),
+      );
+      if (!filtered.length) {
+        modGridSlot.appendChild(el("div", { class: "card-sub", text: "No platform modules match your filter." }));
+        return;
+      }
+      modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) =>
+        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+          el("div", { class: "card-header", style: "margin-bottom:6px" },
+            el("strong", { text: m.name }),
+            el("span", { class: "pill pill-info", text: m.spdxLicence || "OSS" }),
+          ),
+          el("div", { class: "page-actions", style: "margin-bottom:6px" },
+            el("span", { class: `pill ${m.valuesToggle ? "pill-ok" : "pill-muted"}`, text: m.valuesToggle ? "Opt-In Helm" : "Core" }),
+            el("span", { class: "pill pill-muted", text: `${m.category} · ns:${m.namespace}` }),
+          ),
+          el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
+          el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
+          el("div", { class: "page-actions", style: "margin-top:10px" },
+            el("button", {
+              class: "btn btn-primary btn-sm",
+              type: "button",
+              text: "Plan Install",
+              onclick: async () => {
+                try {
+                  const res = await apiRequest("POST", "/catalog/modules/plan-install", {
+                    module: m.slug,
+                    installed: ["postgresql"],
+                    available_ram_mib: 8192,
+                  });
+                  const p = res.plan;
+                  openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
+                    el("div", { class: "page-actions", style: "margin-bottom:10px" },
+                      el("span", { class: "pill pill-ok", text: `Order: ${(p.installOrder || []).join(" → ") || "already installed"}` }),
+                      el("span", { class: "pill pill-info", text: `+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB` }),
+                    ),
+                    renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
+                  ), [
+                    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Helm Command", onclick: () => copyText(p.helmCommand, `${m.slug} Helm command`) }),
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Plan Uninstall",
+              onclick: () => {
+                const retSel = el("select", null,
+                  el("option", { value: "snapshot-then-purge", text: "snapshot-then-purge (Recommended)" }),
+                  el("option", { value: "retain-pvc", text: "retain-pvc (Keep data volumes)" }),
+                  el("option", { value: "purge-immediately", text: "purge-immediately (Type slug to confirm)" }),
+                );
+                const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
+                const outSlot = el("div", { style: "margin-top:10px" });
+                openModal(`Safe Module Uninstall — ${m.name}`, el("div", null,
+                  el("div", { class: "field" }, el("label", { text: "Data Retention Policy" }), retSel),
+                  el("div", { class: "field" }, el("label", { text: "Confirmation Slug (purge-immediately only)" }), confIn),
+                  outSlot,
+                ), [
+                  el("button", {
+                    class: "btn btn-danger btn-sm",
+                    type: "button",
+                    text: "Validate Uninstall Plan",
+                    onclick: async () => {
+                      outSlot.textContent = "";
+                      try {
+                        const r = await apiRequest("POST", "/catalog/modules/plan-uninstall", {
+                          module: m.slug,
+                          installed: [m.slug],
+                          data_retention: retSel.value,
+                          confirm_slug: confIn.value.trim(),
+                        });
+                        outSlot.appendChild(renderCodeBox(JSON.stringify(r.plan, null, 2), "json"));
+                      } catch (e) { outSlot.appendChild(renderActionableError(e)); }
+                    },
+                  }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              },
+            }),
+          ),
+        )
+      )));
+    }
+    modCatSel.addEventListener("change", paintPlatformModules);
+    modSearchIn.addEventListener("input", paintPlatformModules);
+    paintPlatformModules();
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Platform Capability Catalog (${platMods.length} Sovereign Modules)` }),
+          el("div", { class: "card-sub", text: `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).` }),
+        ),
+        el("div", { class: "page-actions" }, modCatSel, modSearchIn),
+      ),
+      modGridSlot,
     ));
 
     // Part 3: Sovereign Add-On Marketplace

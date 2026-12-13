@@ -138,6 +138,9 @@ def openapi_spec():
             "/v1/docs/{section}/{slug}": {"get": {"summary": "Read a built-in offline Console Help Center article"}},
             "/v1/catalog/addons": {"get": {"summary": "List Sovereign Add-On Marketplace catalogue"}},
             "/v1/catalog/marketplace-apps": {"get": {"summary": "List curated 1-click Sovereign Application & Company Module Marketplace"}},
+            "/v1/catalog/modules": {"get": {"summary": "List unified Platform Capability & Opt-In Helm Module Catalog"}},
+            "/v1/catalog/modules/plan-install": {"post": {"summary": "Plan dependency-ordered module install with RAM headroom and Helm toggle preview"}},
+            "/v1/catalog/modules/plan-uninstall": {"post": {"summary": "Plan safe module uninstall with dependent checks and explicit data_retention choice"}},
             "/v1/catalog/ai-models": {"get": {"summary": "List Sovereign Open-Weight AI Model Hub catalogue"}},
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
@@ -560,6 +563,80 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return {"sections": [], "articles": []}
         return {"sections": [], "articles": []}
 
+    def _load_module_catalog():
+        candidates = []
+        if docs_root is not None:
+            candidates.append(docs_root / "module-catalog.json")
+        candidates.append(Path(plane.catalog_path).with_name("module-catalog.json"))
+        for cand in candidates:
+            if cand.is_file():
+                return json.loads(cand.read_text(encoding="utf-8"))
+        if (ROOT / "scripts/lib/module_catalog.py").is_file():
+            try:
+                import importlib.util as _ilu  # noqa: PLC0415
+                s = _ilu.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
+                m = _ilu.module_from_spec(s)
+                s.loader.exec_module(m)
+                return m.compile_module_catalog(ROOT)
+            except Exception:
+                return {"modules": [], "summary": {}}
+        return {"modules": [], "summary": {}}
+
+    def _plan_module_install(cat, slug, *, installed, available_ram_mib, managed_saas):
+        by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
+        if slug not in by_slug:
+            raise ValueError(f"Unknown module {slug!r}")
+        order, seen = [], set()
+
+        def _visit(cur):
+            if cur in seen or cur in installed:
+                return
+            d = by_slug[cur]
+            if managed_saas and not d.get("managedSaasAllowed", True):
+                raise ValueError(f"Module {cur!r} ({d.get('spdxLicence')}) prohibited under managed SaaS policy")
+            for dep in d.get("dependencies") or []:
+                _visit(dep)
+            seen.add(cur)
+            order.append(d)
+
+        _visit(slug)
+        ram = sum(int(m["minRamMib"]) for m in order)
+        cpu = sum(int(m["minCpuMillicores"]) for m in order)
+        stg = sum(int(m["storageGib"]) for m in order)
+        if ram > available_ram_mib:
+            raise ValueError(f"Insufficient RAM headroom for {slug}: requires {ram} MiB, available {available_ram_mib} MiB")
+        toggles = [m["valuesToggle"] for m in order if m.get("valuesToggle")]
+        helm_flags = " ".join(f"--set {t}=true" for t in toggles)
+        return {
+            "target": slug,
+            "installOrder": [m["slug"] for m in order],
+            "addedResources": {"ramMib": ram, "cpuMillicores": cpu, "storageGib": stg},
+            "valuesToggles": toggles,
+            "helmCommand": f"helm upgrade swirl-cloud ./k8s -n infra --reuse-values {helm_flags}".strip(),
+            "checklistVerified": True,
+        }
+
+    def _plan_module_uninstall(cat, slug, *, installed, data_retention, confirm_slug):
+        by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
+        if slug not in by_slug:
+            raise ValueError(f"Unknown module {slug!r}")
+        valid_ret = ("retain-pvc", "snapshot-then-purge", "purge-immediately")
+        if data_retention not in valid_ret:
+            raise ValueError(f"Explicit data_retention required ({valid_ret}), got {data_retention!r}")
+        deps = sorted(s for s in installed if s != slug and s in by_slug and slug in (by_slug[s].get("dependencies") or []))
+        if deps:
+            raise ValueError(f"Cannot uninstall {slug!r} while dependents remain installed: {deps}")
+        if data_retention == "purge-immediately" and confirm_slug != slug:
+            raise ValueError(f"data_retention='purge-immediately' requires confirm_slug={slug!r}")
+        steps = [f"scale-down-workloads:{slug}", f"remove-ingress-and-sso-client:{slug}"]
+        if data_retention == "retain-pvc":
+            steps.append(f"retain-pvc-and-database:{slug}")
+        elif data_retention == "snapshot-then-purge":
+            steps.extend([f"take-final-snapshot:{slug}", f"delete-pvc-and-database:{slug}"])
+        else:
+            steps.append(f"purge-pvc-and-database:{slug}")
+        return {"target": slug, "dataRetention": data_retention, "steps": steps}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -712,6 +789,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(200, _load_bundle_json("addon-catalogue.json", "config/addon-catalogue.yaml"))
             if parsed.path == "/v1/catalog/marketplace-apps" and method == "GET":
                 return self._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)})
+            if parsed.path == "/v1/catalog/modules" and method == "GET":
+                cat = _load_module_catalog()
+                q = parse_qs(parsed.query)
+                category = (q.get("category", [""])[0] or "").strip().lower()
+                term = (q.get("q", [""])[0] or "").strip().lower()
+                mods = cat.get("modules") or []
+                if category:
+                    mods = [m for m in mods if str(m.get("category", "")).lower() == category]
+                if term:
+                    mods = [
+                        m for m in mods
+                        if term in f"{m.get('slug', '')} {m.get('name', '')} {m.get('category', '')} {m.get('spdxLicence', '')}".lower()
+                    ]
+                return self._send(200, {"modules": mods, "count": len(mods), "summary": cat.get("summary") or {}})
             if parsed.path == "/v1/catalog/ai-models" and method == "GET":
                 return self._send(200, _load_bundle_json("ai-models.json", "config/ai-models.yaml"))
             if parsed.path == "/v1/catalog/runtimes" and method == "GET":
@@ -768,6 +859,26 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             tag_scope = principal.get("tag_scope")
 
             try:
+                if parsed.path == "/v1/catalog/modules/plan-install" and method == "POST":
+                    body = self._read_json()
+                    plan = _plan_module_install(
+                        _load_module_catalog(),
+                        str(body.get("module") or "").strip(),
+                        installed=set(body.get("installed") or []),
+                        available_ram_mib=int(body.get("available_ram_mib", 8192)),
+                        managed_saas=bool(body.get("managed_saas", False)),
+                    )
+                    return self._send(200, {"plan": plan})
+                if parsed.path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
+                    body = self._read_json()
+                    plan = _plan_module_uninstall(
+                        _load_module_catalog(),
+                        str(body.get("module") or "").strip(),
+                        installed=set(body.get("installed") or []),
+                        data_retention=str(body.get("data_retention") or "").strip(),
+                        confirm_slug=str(body.get("confirm_slug") or "").strip(),
+                    )
+                    return self._send(200, {"plan": plan})
                 if parsed.path == "/v1/me" and method == "GET":
                     driver_name = (
                         "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"

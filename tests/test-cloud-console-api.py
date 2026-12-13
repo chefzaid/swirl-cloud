@@ -932,6 +932,47 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, bad = self.req("GET", "/v1/compliance/connector?target=invalid")
         self.assertEqual(400, code, bad)
 
+    def test_platform_module_catalog_api(self):
+        code, cat = self.req("GET", "/v1/catalog/modules", token=None)
+        self.assertEqual(200, code, cat)
+        self.assertGreaterEqual(cat["count"], 36)
+        self.assertGreaterEqual(cat["summary"]["optInModules"], 33)
+
+        code, filtered = self.req("GET", "/v1/catalog/modules?category=workplace&q=bookstack", token=None)
+        self.assertEqual(200, code, filtered)
+        self.assertEqual([m["slug"] for m in filtered["modules"]], ["bookstack"])
+
+        code, plan = self.req("POST", "/v1/catalog/modules/plan-install", {
+            "module": "collabora",
+            "installed": ["postgresql"],
+            "available_ram_mib": 4096,
+        })
+        self.assertEqual(200, code, plan)
+        self.assertEqual(plan["plan"]["installOrder"], ["valkey", "nextcloud", "collabora"])
+        self.assertIn("--set office.collabora.enabled=true", plan["plan"]["helmCommand"])
+
+        code, low_ram = self.req("POST", "/v1/catalog/modules/plan-install", {
+            "module": "collabora",
+            "installed": [],
+            "available_ram_mib": 256,
+        })
+        self.assertEqual(400, code, low_ram)
+
+        code, blocked_un = self.req("POST", "/v1/catalog/modules/plan-uninstall", {
+            "module": "nextcloud",
+            "installed": ["nextcloud", "collabora"],
+            "data_retention": "retain-pvc",
+        })
+        self.assertEqual(400, code, blocked_un)
+
+        code, ok_un = self.req("POST", "/v1/catalog/modules/plan-uninstall", {
+            "module": "collabora",
+            "installed": ["nextcloud", "collabora"],
+            "data_retention": "snapshot-then-purge",
+        })
+        self.assertEqual(200, code, ok_un)
+        self.assertIn("take-final-snapshot:collabora", ok_un["plan"]["steps"])
+
 
 if __name__ == "__main__":
     unittest.main()

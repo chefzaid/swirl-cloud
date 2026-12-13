@@ -36,6 +36,10 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("runtime-support.json", docs_cm["data"])
         self.assertIn("compliance-controls.json", docs_cm["data"])
         self.assertIn("help-docs.json", docs_cm["data"])
+        self.assertIn("module-catalog.json", docs_cm["data"])
+        mod_parsed = json.loads(docs_cm["data"]["module-catalog.json"])
+        self.assertGreaterEqual(len(mod_parsed["modules"]), 36)
+        self.assertGreaterEqual(mod_parsed["summary"]["optInModules"], 33)
         docs_parsed = json.loads(docs_cm["data"]["help-docs.json"])
         self.assertTrue(any(a["id"] == "reference/cloud-catalogue-api" for a in docs_parsed["articles"]))
 
