@@ -1,0 +1,257 @@
+{{- if and .Values.aiAssistant .Values.aiAssistant.openWebUI .Values.aiAssistant.openWebUI.enabled }}
+{{- $domain := required "publicDomain is required when aiAssistant.openWebUI.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.aiAssistant.openWebUI.subdomain | default "ai" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Open WebUI sovereign company AI assistant (TODO §41).
+# Authenticates strictly via Keycloak OIDC, disables all vendor telemetry/update
+# checks, displays the EU AI Act Art. 50 disclosure banner, and routes all model
+# requests exclusively through the in-cluster AI gateway.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-webui-credentials
+  namespace: corp
+  labels:
+    app: open-webui
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: open-webui-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: WEBUI_SECRET_KEY
+      remoteRef:
+        key: corp/open-webui
+        property: secret_key
+    - secretKey: DATABASE_URL
+      remoteRef:
+        key: corp/open-webui
+        property: database_url
+    - secretKey: OAUTH_CLIENT_SECRET
+      remoteRef:
+        key: corp/open-webui
+        property: oidc_client_secret
+    - secretKey: OPENAI_API_KEY
+      remoteRef:
+        key: corp/open-webui
+        property: ai_gateway_key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: open-webui
+  namespace: corp
+  labels:
+    app: open-webui
+spec:
+  type: ClusterIP
+  selector:
+    app: open-webui
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: open-webui
+  namespace: corp
+  labels:
+    app: open-webui
+spec:
+  serviceName: open-webui
+  replicas: 1
+  selector:
+    matchLabels:
+      app: open-webui
+  template:
+    metadata:
+      labels:
+        app: open-webui
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: open-webui
+          image: ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
+          env:
+            - name: WEBUI_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: ENABLE_SIGNUP
+              value: "false"
+            - name: ENABLE_LOGIN_FORM
+              value: "false"
+            - name: ENABLE_OAUTH_SIGNUP
+              value: "true"
+            - name: OAUTH_PROVIDER_NAME
+              value: "SSO"
+            - name: OAUTH_CLIENT_ID
+              value: "open-webui"
+            - name: OPENID_PROVIDER_URL
+              value: {{ printf "https://keycloak.%s/auth/realms/%s/.well-known/openid-configuration" $domain $realm | quote }}
+            - name: OPENAI_API_BASE_URL
+              value: "http://ai-gateway.infra.svc.cluster.local:8080/v1"
+            - name: ENABLE_OLLAMA_API
+              value: "false"
+            - name: ENABLE_VERSION_UPDATE_CHECK
+              value: "false"
+            - name: SCARF_NO_ANALYTICS
+              value: "true"
+            - name: DO_NOT_TRACK
+              value: "true"
+            - name: ANONYMIZED_TELEMETRY
+              value: "false"
+            - name: WEBUI_BANNERS
+              value: '[{"id":"eu-ai-act-art50","type":"info","title":"AI Transparency Notice (EU AI Act Art. 50)","content":"You are interacting with an AI assistant routed through the organization AI gateway. Verify outputs before relying on them.","dismissible":false}]'
+          envFrom:
+            - secretRef:
+                name: open-webui-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /app/backend/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.aiAssistant.openWebUI.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.aiAssistant.openWebUI.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: open-webui
+  namespace: corp
+  labels:
+    app: open-webui
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: open-webui
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-policy
+  namespace: corp
+  labels:
+    app: open-webui
+spec:
+  podSelector:
+    matchLabels:
+      app: open-webui
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: ai-gateway
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

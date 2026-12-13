@@ -590,6 +590,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in consent-gated, session-recorded IT remote assistance server behind VPN (ADR 0060, TODO §48).
+  - name: ghcr.io/open-webui/open-webui
+    licence: Open-WebUI-License
+    source: https://github.com/open-webui/open-webui
+    maintainer: Open WebUI Inc.
+    jurisdiction: Canada / United States
+    end_of_life: latest-only
+    support_source: https://github.com/open-webui/open-webui/releases
+    customer_use: allowed
+    obligations: Keep Open WebUI branding visible above 50 active users in 30 days unless an enterprise licence is held.
+    notes: Opt-in self-hosted AI assistant routed strictly through Swirl Cloud AI gateway (TODO §41).
+  - name: docker.io/libretranslate/libretranslate
+    licence: AGPL-3.0-only
+    source: https://github.com/LibreTranslate/LibreTranslate
+    maintainer: LibreTranslate / Argos Translate community
+    jurisdiction: Global / Open Source
+    end_of_life: latest-only
+    support_source: https://github.com/LibreTranslate/LibreTranslate/releases
+    customer_use: allowed
+    obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
+    notes: Opt-in offline private translation server with zero external egress (TODO §45).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

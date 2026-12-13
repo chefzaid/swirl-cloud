@@ -424,3 +424,19 @@ remoteAssistance:
     subdomain: assist
     storageClassName: longhorn
     storageSize: 5Gi
+
+# Opt-in Open WebUI sovereign AI assistant routed strictly through the AI gateway (TODO §41).
+aiAssistant:
+  openWebUI:
+    enabled: false
+    subdomain: ai
+    storageClassName: longhorn
+    storageSize: 5Gi
+
+# Opt-in LibreTranslate (AGPL-3.0) offline private translation service (TODO §45).
+translation:
+  libretranslate:
+    enabled: false
+    languages: "en,fr,de,es"
+    storageClassName: longhorn
+    storageSize: 5Gi

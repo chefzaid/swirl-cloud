@@ -1,0 +1,150 @@
+{{- if and .Values.translation .Values.translation.libretranslate .Values.translation.libretranslate.enabled }}
+# Opt-in LibreTranslate (AGPL-3.0) offline private translation engine (TODO §45).
+# Runs PSS-restricted in corp with zero external egress so confidential corporate
+# text translated from Odoo or BookStack never leaves the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: libretranslate
+  namespace: corp
+  labels:
+    app: libretranslate
+spec:
+  type: ClusterIP
+  selector:
+    app: libretranslate
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: libretranslate
+  namespace: corp
+  labels:
+    app: libretranslate
+spec:
+  serviceName: libretranslate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: libretranslate
+  template:
+    metadata:
+      labels:
+        app: libretranslate
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "5000"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-background
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1032
+        runAsGroup: 1032
+        fsGroup: 1032
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: libretranslate
+          image: docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2
+          env:
+            - name: LT_HOST
+              value: "0.0.0.0"
+            - name: LT_PORT
+              value: "5000"
+            - name: LT_LOAD_ONLY
+              value: {{ .Values.translation.libretranslate.languages | default "en,fr,de,es" | quote }}
+            - name: LT_UPDATE_MODELS
+              value: "false"
+            - name: LT_METRICS
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /languages
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /languages
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: models
+              mountPath: /home/libretranslate/.local
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: models
+      spec:
+        storageClassName: {{ .Values.translation.libretranslate.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.translation.libretranslate.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: libretranslate-policy
+  namespace: corp
+  labels:
+    app: libretranslate
+spec:
+  podSelector:
+    matchLabels:
+      app: libretranslate
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: odoo
+        - podSelector:
+            matchLabels:
+              app: bookstack
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 5000
+  egress: []
+{{- end }}
