@@ -79,33 +79,6 @@ class OllamaAndSearxngTemplateTests(unittest.TestCase):
         np_pull = next(d for d in docs_pull if d["kind"] == "NetworkPolicy")
         self.assertIn("0.0.0.0/0", yaml.safe_dump(np_pull))
 
-    def test_searxng_disabled_by_default_zero_ingress_and_openwebui_only(self) -> None:
-        self.assertEqual(render_template("searxng.yaml", {}), [])
-        docs = render_template("searxng.yaml", {"aiAssistant": {"searxng": {"enabled": True}}})
-        kinds = {d["kind"] for d in docs}
-        self.assertTrue({"ExternalSecret", "ConfigMap", "ServiceAccount", "Deployment", "Service", "NetworkPolicy"}.issubset(kinds))
-        self.assertNotIn("Ingress", kinds)
-
-        dep = next(d for d in docs if d["kind"] == "Deployment")
-        pod_spec = dep["spec"]["template"]["spec"]
-        self.assertFalse(pod_spec["hostUsers"])
-        self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
-        c = pod_spec["containers"][0]
-        self.assertIn("docker.io/searxng/searxng:2026.12.12-24d2ed53d@sha256:", c["image"])
-        self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
-
-        cm = next(d for d in docs if d["kind"] == "ConfigMap")
-        self.assertIn("limiter: true", cm["data"]["settings.yml"])
-        self.assertIn("public_instance: false", cm["data"]["settings.yml"])
-
-        np = next(d for d in docs if d["kind"] == "NetworkPolicy")
-        ingress_apps = [
-            p["podSelector"]["matchLabels"]["app"]
-            for rule in np["spec"]["ingress"]
-            for p in rule["from"]
-        ]
-        self.assertEqual(ingress_apps, ["open-webui"])
-
 
 if __name__ == "__main__":
     unittest.main()

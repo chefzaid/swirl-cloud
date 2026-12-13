@@ -60,21 +60,6 @@ class ApacheKafkaAndNetBirdTemplateTests(unittest.TestCase):
         self.assertRegex(c["image"], DIGEST_RE)
         self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
 
-    def test_netbird_opt_in_enforces_keycloak_oidc_no_anonymous_metrics_and_ro_fs(self) -> None:
-        self.assertEqual(self._render("templates/netbird.yaml"), [])
-        docs = self._render("templates/netbird.yaml", {"vpn": {"netbird": {"enabled": True}}})
-        by_kind = {d["kind"]: d for d in docs}
-        self.assertEqual(set(by_kind), {"ExternalSecret", "ConfigMap", "Service", "Deployment", "Ingress", "NetworkPolicy"})
-        cfg = json.loads(by_kind["ConfigMap"]["data"]["management.json"])
-        self.assertTrue(cfg["DisableAnonymousMetrics"])
-        self.assertIn("keycloak.example.eu/auth/realms/example", cfg["HttpConfig"]["AuthIssuer"])
-        dep = by_kind["Deployment"]
-        self.assertFalse(dep["spec"]["template"]["spec"]["hostUsers"])
-        c = dep["spec"]["template"]["spec"]["containers"][0]
-        self.assertRegex(c["image"], DIGEST_RE)
-        self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
-        self.assertEqual(by_kind["Ingress"]["spec"]["rules"][0]["host"], "vpn.example.eu")
-
 
 if __name__ == "__main__":
     unittest.main()

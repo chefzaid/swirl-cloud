@@ -72,27 +72,6 @@ class MattermostAndWhisperTemplateTests(unittest.TestCase):
         np = next(d for d in docs if d["kind"] == "NetworkPolicy")
         self.assertNotIn("0.0.0.0/0", yaml.safe_dump(np))
 
-    def test_whisper_disabled_by_default_offline_and_zero_ingress(self) -> None:
-        self.assertEqual(render_template("whisper-asr.yaml", {}), [])
-        docs = render_template("whisper-asr.yaml", {"aiAssistant": {"whisperAsr": {"enabled": True}}})
-        kinds = {d["kind"] for d in docs}
-        self.assertTrue({"PersistentVolumeClaim", "ServiceAccount", "Deployment", "Service", "NetworkPolicy"}.issubset(kinds))
-        self.assertNotIn("Ingress", kinds)
-
-        dep = next(d for d in docs if d["kind"] == "Deployment")
-        pod_spec = dep["spec"]["template"]["spec"]
-        self.assertEqual(pod_spec["priorityClassName"], "platform-background")
-        self.assertFalse(pod_spec["hostUsers"])
-        self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
-        c = pod_spec["containers"][0]
-        self.assertIn("docker.io/onerahmet/openai-whisper-asr-webservice:v1.9.1@sha256:", c["image"])
-        self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
-        env = {e["name"]: e.get("value") for e in c["env"]}
-        self.assertEqual(env["HF_HUB_OFFLINE"], "1")
-
-        np = next(d for d in docs if d["kind"] == "NetworkPolicy")
-        self.assertNotIn("0.0.0.0/0", yaml.safe_dump(np))
-
 
 if __name__ == "__main__":
     unittest.main()

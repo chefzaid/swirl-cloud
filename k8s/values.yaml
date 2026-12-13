@@ -439,13 +439,6 @@ aiAssistant:
     memoryLimit: 16Gi
     keepAlive: 5m
     allowModelPull: false
-  searxng:
-    enabled: false
-  whisperAsr:
-    enabled: false
-    model: base
-    storageClassName: longhorn
-    storageSize: 5Gi
 
 # Opt-in LibreTranslate (AGPL-3.0) offline private translation service (TODO §45).
 translation:
@@ -529,17 +522,11 @@ securityAwareness:
     storageClassName: longhorn
     storageSize: 2Gi
 
-# Opt-in ASF Apache Kafka 4.x (Apache-2.0) KRaft broker replacing Confluent cp-kafka (TODO §32).
+# Opt-in ASF Apache Kafka 4.x (Apache-2.0) KRaft reference template for migrating k8s/datastores/kafka.yaml (TODO §32).
 apacheKafka:
   enabled: false
   storageClassName: longhorn
   storageSize: 20Gi
-
-# Opt-in NetBird (BSD-3-Clause, Germany EU) self-hosted staff VPN management plane (ADR 0073, TODO §33, §45).
-vpn:
-  netbird:
-    enabled: false
-    subdomain: vpn
 
 # Opt-in KEDA 2.x (Apache-2.0, CNCF graduated) event-driven & scale-to-zero autoscaler (TODO §49).
 autoscaling:
@@ -553,7 +540,7 @@ packageProxy:
     storageClassName: longhorn
     storageSize: 20Gi
 
-# Opt-in Collabora Online CODE (MPL-2.0) WOPI office suite paired with Nextcloud (TODO §40).
+# Detached opt-in Collabora Online CODE (MPL-2.0) WOPI office suite — kept inactive until Nextcloud is deployed live (TODO §40).
 office:
   collabora:
     enabled: false

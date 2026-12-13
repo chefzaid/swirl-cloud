@@ -720,16 +720,6 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in official ASF Apache Kafka KRaft image replacing Confluent cp-kafka (TODO §32).
-  - name: docker.io/netbirdio/management
-    licence: BSD-3-Clause
-    source: https://github.com/netbirdio/netbird
-    maintainer: NetBird GmbH
-    jurisdiction: Germany (European Union)
-    end_of_life: latest-only
-    support_source: https://github.com/netbirdio/netbird/releases
-    customer_use: allowed
-    obligations: Keep the BSD-3-Clause copyright notice and disclaimer in copies.
-    notes: Opt-in self-hosted sovereign staff VPN management server with Keycloak OIDC (ADR 0073, TODO §33, §45).
   - name: ghcr.io/kedacore/keda
     licence: Apache-2.0
     source: https://github.com/kedacore/keda
@@ -790,16 +780,6 @@ components:
     customer_use: allowed
     obligations: Keep the MIT copyright notice and permission notice in copies.
     notes: Opt-in local CPU/GPU open-weight LLM runtime in corp paired with Open WebUI, zero external egress by default (TODO §28).
-  - name: docker.io/searxng/searxng
-    licence: AGPL-3.0-only
-    source: https://github.com/searxng/searxng
-    maintainer: SearXNG maintainers
-    jurisdiction: International (open-source community)
-    end_of_life: latest-only
-    support_source: https://github.com/searxng/searxng
-    customer_use: allowed
-    obligations: Provide AGPL-3.0-only corresponding source if modified and served over a network.
-    notes: Opt-in private metasearch backend in corp with zero Ingress, reachable strictly by Open WebUI (TODO §28).
   - name: docker.io/mattermost/mattermost-team-edition
     licence: MIT
     source: https://github.com/mattermost/mattermost
@@ -810,16 +790,6 @@ components:
     customer_use: allowed
     obligations: Keep the MIT copyright notice and permission notice in copies.
     notes: Opt-in Team Edition sovereign chat and operations alert channels in infra with diagnostics disabled (TODO §29).
-  - name: docker.io/onerahmet/openai-whisper-asr-webservice
-    licence: MIT
-    source: https://github.com/ahmetoner/whisper-asr-webservice
-    maintainer: Ahmet Oner & community
-    jurisdiction: International (open-source community)
-    end_of_life: latest-only
-    support_source: https://github.com/ahmetoner/whisper-asr-webservice/releases
-    customer_use: allowed
-    obligations: Keep the MIT copyright notice and permission notice in copies.
-    notes: Opt-in offline CPU faster-whisper speech-to-text service in corp with zero Ingress and zero external egress (TODO §28).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
