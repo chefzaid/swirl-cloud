@@ -1426,3 +1426,33 @@ groups:
       - record: swirl_cloud_hyperscaler_equivalent_monthly
         labels: {exchange_rate: "ECB 2026-10-23, 1 EUR = 1.1193 USD"}
         expr: label_replace(swirl_cloud_hyperscaler_equivalent_monthly{currency="USD"}, "currency", "EUR", "currency", "USD") / 1.1193
+  # Energy and Scope 2 carbon showback (TODO §34, ADR 0061): Kepler RAPL/BMC
+  # node Joules converted to monthly kWh (Watts * 730 / 1000) and kgCO2e using
+  # the dated official grid intensity factor.
+  - name: swirl-cloud.energy
+    interval: 1m
+    rules:
+      - record: swirl_cloud_grid_carbon_intensity_gco2_per_kwh
+        expr: vector(213)
+        labels: {country: EU27, source: "EEA EU-27 Average", intensity_date: "2025-12-31"}
+      - record: swirl_cloud_energy_node_kwh_monthly
+        expr: sum by (node) (rate(kepler_node_platform_joules_total[5m])) * 730 / 1000
+      - record: swirl_cloud_energy_namespace_kwh_monthly
+        expr: |
+          sum by (namespace) (
+            (
+              swirl_cloud_cost_pod_cpu_cores
+              / on (node) group_left() (sum by (node) (swirl_cloud_cost_pod_cpu_cores) > 0)
+            )
+            * on (node) group_left() swirl_cloud_energy_node_kwh_monthly
+          )
+      - record: swirl_cloud_carbon_namespace_kgco2e_monthly
+        expr: |
+          swirl_cloud_energy_namespace_kwh_monthly
+          * on () group_left (country, intensity_date, source)
+            (swirl_cloud_grid_carbon_intensity_gco2_per_kwh / 1000)
+      - record: swirl_cloud_carbon_total_kgco2e_monthly
+        expr: |
+          sum (swirl_cloud_energy_node_kwh_monthly)
+          * on () group_left (country, intensity_date, source)
+            (swirl_cloud_grid_carbon_intensity_gco2_per_kwh / 1000)

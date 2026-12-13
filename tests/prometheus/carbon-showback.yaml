@@ -1,0 +1,36 @@
+# promtool unit test for monthly energy (kWh) and Scope 2 carbon (kgCO2e) showback (TODO §34).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true
+tests:
+  - interval: 1m
+    input_series:
+      # 100 W server = 100 Joules/sec = 6000 Joules/min -> 100 * 730 / 1000 = 73.0 kWh/month
+      - series: 'kepler_node_platform_joules_total{node="node-1"}'
+        values: '0+6000x10'
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="apps",pod="web-1",container="web",resource="cpu"}'
+        values: '3x10'
+      - series: 'kube_pod_status_phase{namespace="apps",pod="web-1",phase="Running"}'
+        values: '1x10'
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="infra",pod="db-1",container="db",resource="cpu"}'
+        values: '1x10'
+      - series: 'kube_pod_status_phase{namespace="infra",pod="db-1",phase="Running"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: swirl_cloud_energy_node_kwh_monthly{node="node-1"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'swirl_cloud_energy_node_kwh_monthly{node="node-1"}'
+            value: 73
+      # 73 kWh * 213 gCO2e/kWh (default EU27) / 1000 = 15.549 kgCO2e/month
+      - expr: swirl_cloud_carbon_total_kgco2e_monthly
+        eval_time: 6m
+        exp_samples:
+          - labels: 'swirl_cloud_carbon_total_kgco2e_monthly{country="EU27",intensity_date="2025-12-31",source="EEA EU-27 Average"}'
+            value: 15.549
+      # apps holds 3/4 = 75% of CPU -> 54.75 kWh -> 11.66175 kgCO2e/month
+      - expr: swirl_cloud_energy_namespace_kwh_monthly{namespace="apps"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'swirl_cloud_energy_namespace_kwh_monthly{namespace="apps"}'
+            value: 54.75

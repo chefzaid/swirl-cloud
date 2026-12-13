@@ -33,6 +33,8 @@ data:
             "ratio": {"type": "double"},
             "passing": {"type": "double"},
             "monthly_cost": {"type": "double"},
+            "kwh_monthly": {"type": "double"},
+            "kgco2e_monthly": {"type": "double"},
             "cpu_cores": {"type": "double"},
             "memory_bytes": {"type": "double"},
             "severity": {"type": "keyword"},
@@ -174,6 +176,20 @@ data:
     for (const { metric, value } of await query("swirl_cloud_hyperscaler_equivalent_monthly")) {
       const scope = `${metric.provider}_${metric.basis}`;
       add(`cost:${scope}:${metric.currency}`, { kind: "cost", scope, currency: metric.currency, monthly_cost: value });
+    }
+    const nsEnergy = new Map((await query("swirl_cloud_energy_namespace_kwh_monthly"))
+      .map(({ metric, value }) => [metric.namespace, Number(value)]));
+    for (const { metric, value } of await query("swirl_cloud_carbon_namespace_kgco2e_monthly")) {
+      add(`energy:namespace:${metric.namespace}`, {
+        kind: "energy",
+        scope: "namespace",
+        namespace: metric.namespace,
+        kwh_monthly: nsEnergy.get(metric.namespace) ?? null,
+        kgco2e_monthly: value,
+      });
+    }
+    for (const { value } of await query("swirl_cloud_carbon_total_kgco2e_monthly")) {
+      add("energy:total", { kind: "energy", scope: "total", kgco2e_monthly: value });
     }
     for (const [indicator, expr] of [
       ["datastore", "avg by (service) (avg_over_time(swirl_cloud_sli:datastore_up[1h]))"],
