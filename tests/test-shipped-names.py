@@ -16,15 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = ("k8s", "scripts", "config", "ansible", "help", "install.sh", "install-control-plane.sh",
            "prepare.md", "install.md", "README.md")
 OWNER = re.compile(r"indezy|thoughty|designxprint|travelmapster|swirl-demo-app|swirlit|chefzaid|\bzaid\b", re.IGNORECASE)
-ICONS = "the owner's applications' portal icons, until each application serves its own"
 BRANDING = "the sign-in and portal branding, waiting on Needs Input (whose name and logo)"
 KNOWN = {
     "k8s/platform/vault.yaml": "Indezy's read of the relay key, waiting on Needs Input",
-    "k8s/platform/homepage.yaml": ICONS,
-    "k8s/files/homepage-icons/indezy.svg": ICONS,
-    "k8s/files/homepage-icons/swirl-demo-app.svg": ICONS,
-    "k8s/files/homepage-icons/thoughty.svg": ICONS,
-    "k8s/files/homepage-icons/travelmapster.svg": ICONS,
     "k8s/files/homepage-custom.css": BRANDING,
     "k8s/files/homepage-custom.js": BRANDING,
     "k8s/files/portal-gate.mjs": BRANDING,

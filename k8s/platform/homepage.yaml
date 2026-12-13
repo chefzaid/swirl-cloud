@@ -60,16 +60,8 @@ metadata:
     app.kubernetes.io/name: homepage
     app.kubernetes.io/part-of: swirl-cloud
 data:
-  indezy.svg: |
-    # swirl-cloud:file homepage-icons/indezy.svg
   swirl.svg: |
     # swirl-cloud:file homepage-icons/swirl.svg
-  swirl-demo-app.svg: |
-    # swirl-cloud:file homepage-icons/swirl-demo-app.svg
-  thoughty.svg: |
-    # swirl-cloud:file homepage-icons/thoughty.svg
-  travelmapster.svg: |
-    # swirl-cloud:file homepage-icons/travelmapster.svg
   # Logos of services missing from Homepage's icon sets.
   resend.svg: |
     # swirl-cloud:file homepage-icons/resend.svg
