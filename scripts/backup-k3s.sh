@@ -276,7 +276,31 @@ if command -v kubectl >/dev/null 2>&1 && kubectl get --raw=/readyz >/dev/null 2>
 password: '\''$quoted'\''
 EOF
     ' > "$staging_dir/application-data/mongodb.archive.gz"
-    unset mongodb_username mongodb_password
+    # Per-database MongoDB archives allow restoring one application database alone (TODO §63).
+    mkdir -p "$staging_dir/application-data/mongodb-databases"
+    mongo_dbs="$({ printf '%s\n%s\n' "$mongodb_username" "$mongodb_password"; } | kubectl exec -i -n infra deployment/mongodb -- sh -ceu '
+      IFS= read -r MONGODB_USER
+      IFS= read -r MONGODB_PASSWORD
+      export MONGODB_USER MONGODB_PASSWORD
+      mongosh --quiet --eval "db.getSiblingDB(\"admin\").auth(process.env.MONGODB_USER, process.env.MONGODB_PASSWORD); print(db.adminCommand({listDatabases:1,nameOnly:true}).databases.map(d=>d.name).join(\"\\n\"));"
+    ' 2>/dev/null || true)"
+    while IFS= read -r mongo_db; do
+      case "$mongo_db" in
+        ""|admin|config|local) continue ;;
+        *[!a-zA-Z0-9_-]*) continue ;;
+      esac
+      { printf '%s\n%s\n%s\n' "$mongodb_username" "$mongodb_password" "$mongo_db"; } | kubectl exec -i -n infra deployment/mongodb -- sh -ceu '
+        IFS= read -r mongodb_username
+        IFS= read -r mongodb_password
+        IFS= read -r mongodb_db
+        quoted="$(printf "%s" "$mongodb_password" | sed "s/'\''/'\'''\''/g")"
+        exec mongodump --config=/dev/fd/3 --username "$mongodb_username" \
+          --authenticationDatabase admin --db "$mongodb_db" --archive --gzip 3<<EOF
+password: '\''$quoted'\''
+EOF
+      ' > "$staging_dir/application-data/mongodb-databases/${mongo_db}.archive.gz"
+    done <<< "$mongo_dbs"
+    unset mongodb_username mongodb_password mongo_dbs mongo_db
   fi
 
   # Attachments live outside PostgreSQL; copy them after the dump that references them.

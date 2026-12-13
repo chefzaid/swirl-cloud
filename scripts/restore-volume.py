@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Restores one Longhorn volume from its off-node backup, beside the live one.
 
-  ./install.sh --restore --only volume NAMESPACE/CLAIM [--list] [--from TIME] [--timeout SECONDS]
+  ./install.sh --restore --only volume NAMESPACE/CLAIM [--list] [--from TIME] [--in-place --confirm NAMESPACE/CLAIM] [--timeout SECONDS]
 
 The newest completed backup of the claim's volume (or the first whose UTC time
 starts with --from, such as 20261208T05) comes back as a new claim,
@@ -87,16 +87,70 @@ def wait(what, check, timeout, pause=5):
         time.sleep(pause)
 
 
+def referencing_workloads(namespace, claim_name):
+    """Return list of (kind, name, replicas) for Deployments/StatefulSets mounting claim_name."""
+    refs = []
+    for kind in ("deployments", "statefulsets"):
+        items = (kubectl_json("get", kind, "-n", namespace, check=False) or {}).get("items") or []
+        for obj in items:
+            vols = (obj.get("spec", {}).get("template", {}).get("spec", {}).get("volumes") or [])
+            vcts = (obj.get("spec", {}).get("volumeClaimTemplates") or [])
+            uses_pvc = any((v.get("persistentVolumeClaim") or {}).get("claimName") == claim_name for v in vols)
+            uses_vct = any(claim_name.startswith((t.get("metadata") or {}).get("name", "") + "-") for t in vcts)
+            if uses_pvc or uses_vct:
+                replicas = int((obj.get("spec") or {}).get("replicas", 1))
+                refs.append((kind, obj["metadata"]["name"], replicas))
+    return refs
+
+
+def swap_volume_in_place(namespace, name, old_volume, restored, restored_volume, claim):
+    """Safely swap restored_volume into live PVC `namespace/name`, preserving old_volume as Retain."""
+    workloads = referencing_workloads(namespace, name)
+    for kind, wname, replicas in workloads:
+        if replicas > 0:
+            run("kubectl", REQUEST_TIMEOUT, "scale", kind, wname, "-n", namespace, "--replicas=0")
+    try:
+        # Protect both old and restored PVs so deleting PVCs never deletes underlying volumes.
+        for pv_name in (old_volume, restored_volume):
+            run("kubectl", REQUEST_TIMEOUT, "patch", "pv", pv_name, "--type=merge",
+                "-p", '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}')
+        run("kubectl", REQUEST_TIMEOUT, "delete", "pvc", restored, "-n", namespace)
+        run("kubectl", REQUEST_TIMEOUT, "delete", "pvc", name, "-n", namespace)
+        run("kubectl", REQUEST_TIMEOUT, "patch", "pv", restored_volume, "--type=merge",
+            "-p", '{"spec":{"claimRef":null}}')
+        rebound_pvc = {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {
+                "storageClassName": claim["spec"].get("storageClassName"),
+                "accessModes": claim["spec"].get("accessModes") or ["ReadWriteOnce"],
+                "volumeName": restored_volume,
+                "resources": {"requests": {"storage": claim["status"]["capacity"]["storage"]}},
+            },
+        }
+        run("kubectl", REQUEST_TIMEOUT, "apply", "-f", "-", stdin=json.dumps(rebound_pvc))
+    finally:
+        for kind, wname, replicas in workloads:
+            if replicas > 0:
+                run("kubectl", REQUEST_TIMEOUT, "scale", kind, wname, "-n", namespace, f"--replicas={replicas}")
+    return workloads
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("claim", help="NAMESPACE/CLAIM")
     parser.add_argument("--list", action="store_true", help="list the backups and change nothing")
     parser.add_argument("--from", dest="start", help="the backup whose UTC time starts with this, e.g. 20261208T05")
+    parser.add_argument("--in-place", action="store_true", help="swap the restored volume into the live claim (requires --confirm NAMESPACE/CLAIM)")
+    parser.add_argument("--confirm", default="", help="type NAMESPACE/CLAIM verbatim to confirm --in-place")
     parser.add_argument("--timeout", type=int, default=3600, help="seconds to wait for the data (default 3600)")
     args = parser.parse_args(argv)
     namespace, _, name = args.claim.partition("/")
     if not namespace or not name:
         raise SystemExit("Name the claim as NAMESPACE/CLAIM.")
+    if args.in_place and args.confirm != args.claim:
+        raise SystemExit(f"--in-place requires --confirm {args.claim} to prevent accidental live overwrites.")
     claim = kubectl_json("get", "pvc", name, "-n", namespace, check=False)
     if not claim or not claim["spec"].get("volumeName"):
         raise SystemExit(f"No bound claim {namespace}/{name}.")
@@ -139,6 +193,12 @@ def main(argv=None):
     # The backup stays: the content's deletion policy is Retain.
     run("kubectl", REQUEST_TIMEOUT, "delete", "volumesnapshot", restored, "-n", namespace, "--ignore-not-found")
     run("kubectl", REQUEST_TIMEOUT, "delete", "volumesnapshotcontent", content, "--ignore-not-found")
+    if args.in_place:
+        scaled = swap_volume_in_place(namespace, name, volume, restored, restored_volume, claim)
+        print(f"Swapped {namespace}/{name} in place in {time.monotonic() - started:.0f} s "
+              f"(new PV {restored_volume}, previous PV {volume} kept with reclaimPolicy=Retain, "
+              f"rescaled {len(scaled)} workload(s)).")
+        return 0
     print(f"Restored in {time.monotonic() - started:.0f} s. Mount {namespace}/{restored} in a pod to compare or copy, "
           f"then delete it: kubectl delete pvc {restored} -n {namespace}")
     return 0

@@ -31,16 +31,19 @@ FAKE = textwrap.dedent("""\
     if args[:2] == ["get", "pv"]: out(state["pvs"][args[2]])
     if args[:2] == ["get", "backups.longhorn.io"]: out({"items": state["backups"]})
     if args[:2] == ["get", "volumes.longhorn.io"]: out({"status": {"restoreRequired": False, "state": "detached"}})
+    if args[:2] == ["get", "deployments"]: out({"items": state.get("deployments", [])})
+    if args[:2] == ["get", "statefulsets"]: out({"items": state.get("statefulsets", [])})
     if args[:3] == ["apply", "-f", "-"]:
         applied = json.load(sys.stdin)
         open(os.environ["FAKE_APPLIED"], "w").write(json.dumps(applied))
-        for item in applied["items"]:
+        items = applied["items"] if applied.get("kind") == "List" else [applied]
+        for item in items:
             if item["kind"] == "PersistentVolumeClaim":
                 key = item["metadata"]["namespace"] + "/" + item["metadata"]["name"]
-                state["pvcs"][key] = {"spec": {"volumeName": "pvc-new"}, "status": {"phase": "Bound"}}
+                state["pvcs"][key] = {"spec": {"volumeName": item["spec"].get("volumeName", "pvc-new")}, "status": {"phase": "Bound"}}
         json.dump(state, open(os.environ["FAKE_STATE"], "w"))
         sys.exit(0)
-    if args[0] == "delete": sys.exit(0)
+    if args[0] in ("delete", "patch", "scale"): sys.exit(0)
     sys.exit(1)
 """)
 
@@ -111,7 +114,22 @@ class RestoreVolume(unittest.TestCase):
         self.state["backups"] = []
         self.assertIn("no completed backup", self.run_command("infra/data").stderr)
         self.assertIn("NAMESPACE/CLAIM", self.run_command("data").stderr)
+        self.assertIn("--confirm infra/data", self.run_command("infra/data", "--in-place").stderr)
         self.assertIsNone(self.applied())
+
+    def test_in_place_swap_scales_workloads_retains_old_pv_and_rebinds_live_claim(self):
+        self.state["deployments"] = [{
+            "metadata": {"name": "web"},
+            "spec": {"replicas": 2, "template": {"spec": {"volumes": [{"name": "d", "persistentVolumeClaim": {"claimName": "data"}}]}}},
+        }]
+        result = self.run_command("infra/data", "--in-place", "--confirm", "infra/data", "--timeout", "5")
+        self.assertEqual(0, result.returncode, result.stderr)
+        log = (self.directory / "log").read_text()
+        self.assertIn("scale deployments web -n infra --replicas=0", log)
+        self.assertIn('patch pv pvc-live --type=merge -p {"spec":{"persistentVolumeReclaimPolicy":"Retain"}}', log)
+        self.assertIn('patch pv pvc-new --type=merge -p {"spec":{"claimRef":null}}', log)
+        self.assertIn("scale deployments web -n infra --replicas=2", log)
+        self.assertIn("previous PV pvc-live kept with reclaimPolicy=Retain", result.stdout)
 
 
 if __name__ == "__main__":
