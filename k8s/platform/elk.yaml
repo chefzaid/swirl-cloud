@@ -359,6 +359,43 @@ metadata:
 automountServiceAccountToken: false
 
 ---
+# Outbound traffic of the Sync security bootstrap: DNS, Elasticsearch (9200),
+# and the Kubernetes API (reads corp/zammad-elasticsearch-credentials).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elasticsearch-security-bootstrap-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels:
+      app: elasticsearch-security-bootstrap
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: elasticsearch}
+      ports:
+        - {port: 9200, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -396,6 +433,8 @@ spec:
             - secretRef:
                 name: kibana-keycloak-proxy-credentials
           env:
+            - name: ELASTICSEARCH_URL
+              value: http://elasticsearch.__INTERNAL_DNS_ZONE__:9200
             - name: SECURITY_DETECTION_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -413,7 +452,7 @@ spec:
             - -c
             - |
               set -eu
-              endpoint=http://elasticsearch.__INTERNAL_DNS_ZONE__:9200
+              endpoint="$ELASTICSEARCH_URL"
 
               # es_curl (scripts/lib/elastic_shell.py): the superuser password in a
               # curl config on a pipe, and every request body with a password on

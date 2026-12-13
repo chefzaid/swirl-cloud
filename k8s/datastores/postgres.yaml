@@ -244,8 +244,6 @@ spec:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
         env:
-        - name: PGHOST
-          value: postgres.__INTERNAL_DNS_ZONE__
         - name: PGDATABASE
           value: postgres
         - name: PGUSER
@@ -262,17 +260,17 @@ spec:
         - sh
         - -ec
         - |
-          until pg_isready -q; do
+          until pg_isready --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -q; do
             echo "Waiting for PostgreSQL..."
             sleep 3
           done
           # CloudNativePG (the HA profile) turns ALTER SYSTEM off and sets these
           # through the cluster's parameters instead.
-          if [ "$(psql -X -qAt -c 'SHOW allow_alter_system')" = off ]; then
+          if [ "$(psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -X -qAt -c 'SHOW allow_alter_system')" = off ]; then
             echo "ALTER SYSTEM is off: the cluster's parameters set audit logging."
             exit 0
           fi
-          psql -X -q --set=ON_ERROR_STOP=1 <<'SQL'
+          psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -X -q --set=ON_ERROR_STOP=1 <<'SQL'
           ALTER SYSTEM SET log_connections = 'authorization';
           ALTER SYSTEM SET log_disconnections = on;
           ALTER SYSTEM SET log_statement = 'ddl';
@@ -283,10 +281,10 @@ spec:
           SELECT pg_reload_conf();
           SQL
           # Statement statistics for the exporter, once the server loads the library.
-          if psql -X -qAt -c 'SHOW shared_preload_libraries' | grep -qw pg_stat_statements; then
-            psql -X -q --set=ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          if psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -X -qAt -c 'SHOW shared_preload_libraries' | grep -qw pg_stat_statements; then
+            psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -X -q --set=ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
           fi
-          psql -X -qAt -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('log_connections', 'log_disconnections', 'log_statement', 'log_min_duration_statement', 'log_parameter_max_length') ORDER BY name"
+          psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 -X -qAt -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('log_connections', 'log_disconnections', 'log_statement', 'log_min_duration_statement', 'log_parameter_max_length') ORDER BY name"
         resources:
           requests:
             cpu: 10m
@@ -295,6 +293,37 @@ spec:
           limits:
             cpu: 200m
             memory: 128Mi
+---
+# Outbound traffic of the PostSync audit-settings Job: DNS and PostgreSQL only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-audit-settings-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres-audit-settings
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
 ---
 # Outbound traffic: DNS only; the server and its exporter talk over loopback (TODO §6, default-deny egress in infra, staged per service;
 # chosen from an hour of the pod's sockets, 2026-12-10). tests/test-infra-egress.py

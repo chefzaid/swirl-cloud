@@ -152,3 +152,17 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: [Ingress]
+---
+# Every workload and Job in infra carries its own explicit egress NetworkPolicy
+# (tests/test-infra-egress.py); anything unlabelled or newly added without one
+# cannot reach the cluster or the Internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector: {}
+  policyTypes: [Egress]

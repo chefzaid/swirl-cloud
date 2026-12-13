@@ -32,7 +32,9 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
            "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab",
            "mail-relay", "vault-ui-theme", "keycloak-sso-reconcile", "sonarqube-sso-admin-bootstrap",
-           "corp-postgres-bootstrap",
+           "corp-postgres-bootstrap", "postgres-audit-settings", "elasticsearch-security-bootstrap",
+           "kibana-applications-namespace-bootstrap", "kibana-lynis-bootstrap",
+           "portainer-bootstrap", "signin-probe-account", "descheduler",
            "argocd-application-controller", "argocd-repo-server", "argocd-server", "argocd-applicationset-controller",
            "argocd-notifications-controller", "argocd-redis",
            "argocd-redis-secret-init", "argocd-redis-ha-server", "argocd-redis-ha-haproxy",
@@ -55,7 +57,10 @@ RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io
             "external-secrets-webhook": ({"app.kubernetes.io/instance": "external-secrets", "app.kubernetes.io/name": "external-secrets-webhook"}, None),
             "external-secrets-cert-controller": ({"app.kubernetes.io/instance": "external-secrets",
                                                   "app.kubernetes.io/name": "external-secrets-cert-controller"}, None),
-            "traefik": ({"app.kubernetes.io/name": "traefik"}, None)}
+            "traefik": ({"app.kubernetes.io/name": "traefik"}, None),
+            "descheduler": ({"app": "descheduler"}, None),
+            "shared-redis-ha-server": ({"app": "redis-ha", "release": "swirl-cloud"}, (6379, 26379)),
+            "shared-redis-ha-haproxy": ({"app": "redis-ha-haproxy", "release": "swirl-cloud", "component": "haproxy"}, 6379)}
 # Releases whose values file adds their pods' policies (extraObjects); the overlays
 # scripts/reconcile-platform-release.sh layers on it (config/<release>-*-values.yaml)
 # must not replace that list.
@@ -197,7 +202,10 @@ def traefik_calls(docs):
     values = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text())
     assert values["global"]["checkNewVersion"] is False
     assert values["global"]["sendAnonymousUsage"] is False
-    return {"traefik": (True, set(), set(), set())}
+    return {"traefik": (True, set(), set(), set()),
+            "descheduler": (True, set(), set(), set()),
+            "shared-redis-ha-server": (False, {6379, 26379}, set(), set()),
+            "shared-redis-ha-haproxy": (False, set(), set(), {"shared-redis-ha-server"})}
 
 
 def external_secrets_calls(docs):
@@ -476,9 +484,14 @@ class InfraEgress(unittest.TestCase):
                 released_calls.update(calls(docs))
             for p in infra(docs, "NetworkPolicy") + released_policies():
                 if p["spec"].get("policyTypes") == ["Egress"]:
+                    if p["metadata"]["name"] == "default-deny-egress":
+                        continue
                     labels = p["spec"]["podSelector"]["matchLabels"]
                     limited[released.get(tuple(sorted(labels.items()))) or labels["app"]] = p
-            self.assertEqual(LIMITED, set(limited), profile)
+            expected = set(LIMITED)
+            if profile == "ha":
+                expected |= {"shared-redis-ha-server", "shared-redis-ha-haproxy"}
+            self.assertEqual(expected, set(limited), profile)
             services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
             mailing = mail_configured(docs)
             self.assertIn("keycloak", mailing, f"{profile}: keycloak-sso-reconcile writes Keycloak's realm mail settings")
@@ -561,6 +574,22 @@ class InfraEgress(unittest.TestCase):
                     if template["spec"].get("hostNetwork"):
                         ports |= {port["containerPort"] for container in template["spec"]["containers"] for port in container.get("ports", [])}
             self.assertEqual(ports, {port["port"] for port in NODES["ports"]}, profile)
+
+    def test_default_deny_egress_and_full_infra_coverage(self):
+        """Namespace-wide default-deny-egress is enforced in infra, and every rendered
+        workload and Job in infra matches a specific egress policy."""
+        for profile, docs in self.docs.items():
+            egress_policies = [p for p in infra(docs, "NetworkPolicy") + released_policies()
+                               if "Egress" in (p["spec"].get("policyTypes") or [])]
+            deny = [p for p in egress_policies if p["metadata"]["name"] == "default-deny-egress"]
+            self.assertEqual(1, len(deny), profile)
+            self.assertEqual({"podSelector": {}, "policyTypes": ["Egress"]}, deny[0]["spec"], profile)
+            selectors = [p["spec"]["podSelector"].get("matchLabels") or {}
+                         for p in egress_policies if p["metadata"]["name"] != "default-deny-egress"]
+            for doc in workloads(docs) + infra(docs, "Job"):
+                labels = pod_template(doc)["metadata"].get("labels") or {}
+                matched = any(sel and all(labels.get(k) == v for k, v in sel.items()) for sel in selectors)
+                self.assertTrue(matched, f"{profile}: {doc['kind']}/{doc['metadata']['name']} ({labels}) lacks an egress policy")
 
 
 if __name__ == "__main__":
