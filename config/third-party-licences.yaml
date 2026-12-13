@@ -760,6 +760,26 @@ components:
     customer_use: allowed
     obligations: Preserve GPL-2.0-or-later notices and provide corresponding source when redistributed.
     notes: Opt-in build package caching proxy for PyPI, npm, Maven and APT (ADR 0058, TODO §48).
+  - name: docker.io/collabora/code
+    licence: MPL-2.0
+    source: https://github.com/CollaboraOnline/online
+    maintainer: Collabora Productivity Ltd.
+    jurisdiction: United Kingdom
+    end_of_life: latest-only
+    support_source: https://www.collaboraonline.com/code/
+    customer_use: allowed
+    obligations: Modified MPL-2.0 files must retain notices and source availability.
+    notes: Opt-in Collabora Online Development Edition (CODE) WOPI office server paired with Nextcloud (TODO §40).
+  - name: docker.io/freeradius/freeradius-server
+    licence: GPL-2.0-only
+    source: https://github.com/FreeRADIUS/freeradius-server
+    maintainer: FreeRADIUS Project
+    jurisdiction: International (Network RADIUS SARL, France / global maintainers)
+    end_of_life: latest-only
+    support_source: https://freeradius.org/releases/
+    customer_use: allowed
+    obligations: Preserve GPL-2.0-only notices and provide corresponding source when redistributed.
+    notes: Opt-in RADIUS/802.1X authentication server for Wi-Fi APs, NAS, printers and network equipment (TODO §48).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

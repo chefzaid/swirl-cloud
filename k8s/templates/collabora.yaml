@@ -1,0 +1,211 @@
+{{- if and .Values.office .Values.office.collabora .Values.office.collabora.enabled }}
+{{- $subdomain := default "office" .Values.office.collabora.subdomain }}
+{{- $host := printf "%s.%s" $subdomain .Values.publicDomain }}
+{{- $filesHost := printf "%s.%s" (default "files" ((.Values.files).nextcloud).subdomain) .Values.publicDomain }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: collabora-credentials
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: collabora-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: admin-username
+      remoteRef:
+        key: infra/collabora
+        property: admin_username
+    - secretKey: admin-password
+      remoteRef:
+        key: infra/collabora
+        property: admin_password
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collabora
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collabora
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: collabora
+  template:
+    metadata:
+      labels:
+        app: collabora
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: collabora
+      hostUsers: false
+      priorityClassName: platform-standard
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: collabora
+          image: docker.io/collabora/code:26.04.6.2.1@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b
+          env:
+            - name: aliasgroup1
+              value: {{ printf "https://%s:443" $filesHost | quote }}
+            - name: extra_params
+              value: "--o:ssl.enable=false --o:ssl.termination=true --o:user_interface.mode=compact --o:net.proto=IPv4 --o:logging.level=warning"
+            - name: DONT_GEN_SSL_CERT
+              value: "true"
+            - name: username
+              valueFrom:
+                secretKeyRef:
+                  name: collabora-credentials
+                  key: admin-username
+            - name: password
+              valueFrom:
+                secretKeyRef:
+                  name: collabora-credentials
+                  key: admin-password
+          ports:
+            - name: http
+              containerPort: 9980
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /hosting/capabilities
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /hosting/discovery
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: collabora
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: collabora
+  ports:
+    - name: http
+      port: 9980
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: collabora
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ .Values.tlsSecretName }}
+      hosts:
+        - {{ $host | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: collabora
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collabora-policy
+  namespace: corp
+  labels:
+    app: collabora
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: collabora
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: nextcloud
+      ports:
+        - protocol: TCP
+          port: 9980
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: nextcloud
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080
+{{- end }}

@@ -538,3 +538,14 @@ packageProxy:
     enabled: false
     storageClassName: longhorn
     storageSize: 20Gi
+
+# Opt-in Collabora Online CODE (MPL-2.0) WOPI office suite paired with Nextcloud (TODO §40).
+office:
+  collabora:
+    enabled: false
+    subdomain: office
+
+# Opt-in FreeRADIUS 3.2 (GPL-2.0-only) equipment RADIUS/802.1X auth server (TODO §48).
+equipmentAuth:
+  freeradius:
+    enabled: false
