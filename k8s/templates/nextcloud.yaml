@@ -1,0 +1,317 @@
+{{- if and .Values.files .Values.files.nextcloud .Values.files.nextcloud.enabled }}
+{{- $domain := required "publicDomain is required when files.nextcloud.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.files.nextcloud.subdomain | default "files" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Nextcloud (AGPL-3.0) sovereign files & office module (TODO §40).
+# Backed by platform PostgreSQL, Redis, S3 object storage, ClamAV scanning,
+# Keycloak OIDC, dedicated background CronJob, and scoped NetworkPolicy.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: nextcloud-credentials
+  namespace: corp
+  labels:
+    app: nextcloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: nextcloud-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: POSTGRES_PASSWORD
+      remoteRef:
+        key: corp/nextcloud
+        property: db_password
+    - secretKey: REDIS_HOST_PASSWORD
+      remoteRef:
+        key: corp/nextcloud
+        property: redis_password
+    - secretKey: OBJECTSTORE_S3_KEY
+      remoteRef:
+        key: corp/nextcloud
+        property: s3_access_key
+    - secretKey: OBJECTSTORE_S3_SECRET
+      remoteRef:
+        key: corp/nextcloud
+        property: s3_secret_key
+    - secretKey: NEXTCLOUD_ADMIN_PASSWORD
+      remoteRef:
+        key: corp/nextcloud
+        property: admin_password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nextcloud
+  namespace: corp
+  labels:
+    app: nextcloud
+spec:
+  type: ClusterIP
+  selector:
+    app: nextcloud
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nextcloud
+  namespace: corp
+  labels:
+    app: nextcloud
+spec:
+  serviceName: nextcloud
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nextcloud
+  template:
+    metadata:
+      labels:
+        app: nextcloud
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nextcloud
+          image: docker.io/library/nextcloud:35.0.4-apache@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
+          env:
+            - name: POSTGRES_HOST
+              value: "postgresql.infra.svc.cluster.local"
+            - name: POSTGRES_DB
+              value: "nextcloud"
+            - name: POSTGRES_USER
+              value: "nextcloud"
+            - name: REDIS_HOST
+              value: "redis.infra.svc.cluster.local"
+            - name: OBJECTSTORE_S3_HOST
+              value: {{ .Values.files.nextcloud.s3Host | default "s3.infra.svc.cluster.local" | quote }}
+            - name: OBJECTSTORE_S3_BUCKET
+              value: {{ .Values.files.nextcloud.s3Bucket | default "nextcloud-files" | quote }}
+            - name: OBJECTSTORE_S3_USEPATH_STYLE
+              value: "true"
+            - name: OBJECTSTORE_S3_SSL
+              value: "true"
+            - name: NEXTCLOUD_TRUSTED_DOMAINS
+              value: {{ $host | quote }}
+            - name: OVERWRITEPROTOCOL
+              value: "https"
+            - name: NEXTCLOUD_UPDATE
+              value: "0"
+          envFrom:
+            - secretRef:
+                name: nextcloud-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /status.php
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status.php
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+  volumeClaimTemplates:
+    - metadata:
+        name: html
+      spec:
+        storageClassName: {{ .Values.files.nextcloud.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.files.nextcloud.storageSize | default "10Gi" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nextcloud-cron
+  namespace: corp
+  labels:
+    app: nextcloud
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: nextcloud-cron
+        spec:
+          priorityClassName: platform-background
+          restartPolicy: Never
+          hostUsers: false
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cron
+              image: docker.io/library/nextcloud:35.0.4-apache@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
+              command: ["php", "-f", "/var/www/html/cron.php"]
+              envFrom:
+                - secretRef:
+                    name: nextcloud-credentials
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                  ephemeral-storage: 64Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+                  ephemeral-storage: 256Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nextcloud
+  namespace: corp
+  labels:
+    app: nextcloud
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nextcloud
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nextcloud-policy
+  namespace: corp
+  labels:
+    app: nextcloud
+spec:
+  podSelector:
+    matchLabels:
+      app: nextcloud
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: clamav
+      ports:
+        - protocol: TCP
+          port: 3310
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

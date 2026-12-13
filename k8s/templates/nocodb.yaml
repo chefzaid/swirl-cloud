@@ -1,0 +1,215 @@
+{{- if and .Values.internalTools .Values.internalTools.nocodb .Values.internalTools.nocodb.enabled }}
+{{- $domain := required "publicDomain is required when internalTools.nocodb.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.internalTools.nocodb.subdomain | default "tables" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in NocoDB (AGPL-3.0) low-code data grid & internal forms over PostgreSQL (ADR 0075, TODO §45).
+# Fronted by Keycloak ForwardAuth on Traefik with telemetry disabled, Vault-backed
+# database credentials, PSS-restricted hardening, and strict internal-only egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: nocodb-credentials
+  namespace: corp
+  labels:
+    app: nocodb
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: nocodb-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: NC_DB
+      remoteRef:
+        key: corp/nocodb
+        property: database_url
+    - secretKey: NC_AUTH_JWT_SECRET
+      remoteRef:
+        key: corp/nocodb
+        property: jwt_secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nocodb
+  namespace: corp
+  labels:
+    app: nocodb
+spec:
+  type: ClusterIP
+  selector:
+    app: nocodb
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nocodb
+  namespace: corp
+  labels:
+    app: nocodb
+spec:
+  serviceName: nocodb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nocodb
+  template:
+    metadata:
+      labels:
+        app: nocodb
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nocodb
+          image: docker.io/nocodb/nocodb:0.301.5@sha256:d9516f0bf546fd6c78a382ab0657626c683fca7aaafdbbe53c66baf15df7fc0d
+          env:
+            - name: NC_PUBLIC_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: NC_DISABLE_TELE
+              value: "true"
+            - name: NC_INVITE_ONLY_SIGNUP
+              value: "true"
+            - name: PORT
+              value: "8080"
+          envFrom:
+            - secretRef:
+                name: nocodb-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /usr/app/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.internalTools.nocodb.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.internalTools.nocodb.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nocodb
+  namespace: corp
+  labels:
+    app: nocodb
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-nocodb@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nocodb
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nocodb-policy
+  namespace: corp
+  labels:
+    app: nocodb
+spec:
+  podSelector:
+    matchLabels:
+      app: nocodb
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

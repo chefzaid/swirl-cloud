@@ -610,6 +610,26 @@ components:
     customer_use: allowed
     obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
     notes: Opt-in offline private translation server with zero external egress (TODO §45).
+  - name: docker.io/library/nextcloud
+    licence: AGPL-3.0-or-later
+    source: https://github.com/nextcloud/server
+    maintainer: Nextcloud GmbH
+    jurisdiction: Germany (European Union)
+    end_of_life: latest-only
+    support_source: https://github.com/nextcloud/server/wiki/Maintenance-and-Release-Schedule
+    customer_use: allowed
+    obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
+    notes: Opt-in sovereign files & group-folders module backed by PostgreSQL, S3, and ClamAV (TODO §40).
+  - name: docker.io/nocodb/nocodb
+    licence: AGPL-3.0-only
+    source: https://github.com/nocodb/nocodb
+    maintainer: NocoDB Inc.
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://github.com/nocodb/nocodb/releases
+    customer_use: allowed
+    obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
+    notes: Opt-in lightweight PostgreSQL data-grid & form builder behind Keycloak ForwardAuth (ADR 0075, TODO §45).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

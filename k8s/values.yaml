@@ -440,3 +440,21 @@ translation:
     languages: "en,fr,de,es"
     storageClassName: longhorn
     storageSize: 5Gi
+
+# Opt-in Nextcloud (AGPL-3.0) sovereign files & group folders backed by PostgreSQL + S3 (TODO §40).
+files:
+  nextcloud:
+    enabled: false
+    subdomain: files
+    storageClassName: longhorn
+    storageSize: 10Gi
+    s3Host: "s3.infra.svc.cluster.local"
+    s3Bucket: "nextcloud-files"
+
+# Opt-in NocoDB (AGPL-3.0) low-code PostgreSQL data grid & forms behind Keycloak (ADR 0075, TODO §45).
+internalTools:
+  nocodb:
+    enabled: false
+    subdomain: tables
+    storageClassName: longhorn
+    storageSize: 5Gi
