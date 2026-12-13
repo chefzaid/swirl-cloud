@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Tests for ADR 0054 OCI asset packaging graduation path (TODO §67 Phase 3)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE_VALUES = {
+    "publicDomain": "example.com",
+    "internalDnsZone": "internal.example.com",
+    "gitopsRepositoryURL": "https://example.com/swirl-cloud.git",
+    "cloudflareAccessTeamName": "team",
+    "organizationName": "Example",
+    "organizationSlug": "example",
+    "tlsSecretName": "example-origin-tls",
+}
+
+
+class ConsoleOciPackagingTests(unittest.TestCase):
+    def _render_cp(self, cp_overrides: dict) -> subprocess.CompletedProcess:
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({**BASE_VALUES, "cloudControlPlane": {"enabled": True, **cp_overrides}}, f)
+            f.flush()
+            return subprocess.run(
+                ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra",
+                 "--values", f.name, "--show-only", "templates/cloud-control-plane.yaml"],
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_stage_oci_context_and_render_from_staged_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Path(tmp) / "ctx"
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/stage-console-image-context.py"),
+                 "--output", str(ctx), "--json"],
+                capture_output=True, text=True, check=True,
+            )
+            meta = json.loads(res.stdout)
+            self.assertGreaterEqual(meta["appFiles"], 50)
+            self.assertGreaterEqual(meta["docsFiles"], 7)
+            self.assertEqual(64, len(meta["contextSha256"]))
+
+            cf = (ctx / "Containerfile").read_text(encoding="utf-8")
+            self.assertIn("@sha256:", cf)
+            self.assertIn("USER 10001:10001", cf)
+            self.assertNotIn("pip install", cf)
+            self.assertNotIn("curl", cf)
+
+            # Verify staged /app/render-cloud-console.py runs standalone using staged /app-docs
+            out_console = Path(tmp) / "console-out"
+            run = subprocess.run(
+                [sys.executable, str(ctx / "app/render-cloud-console.py"),
+                 "--output", str(out_console)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(0, run.returncode)
+            self.assertTrue((out_console / "index.html").is_file())
+            self.assertTrue((out_console / "console.js").is_file())
+
+    def test_helm_template_supports_configmap_and_digest_pinned_oci_modes(self) -> None:
+        # 1. Default ConfigMap mode mounts code & docs ConfigMaps
+        r_cm = self._render_cp({})
+        self.assertEqual(0, r_cm.returncode, r_cm.stderr)
+        dep_cm = next(d for d in yaml.safe_load_all(r_cm.stdout) if d and d["kind"] == "Deployment")
+        vol_names_cm = {v["name"] for v in dep_cm["spec"]["template"]["spec"]["volumes"]}
+        self.assertIn("code", vol_names_cm)
+        self.assertIn("docs", vol_names_cm)
+
+        # 2. Digest-pinned OCI mode omits code & docs ConfigMap volumes
+        pinned = "registry.example.com/platform/cloud-control-plane:v2.0.0@sha256:" + ("a" * 64)
+        r_oci = self._render_cp({"image": pinned})
+        self.assertEqual(0, r_oci.returncode, r_oci.stderr)
+        dep_oci = next(d for d in yaml.safe_load_all(r_oci.stdout) if d and d["kind"] == "Deployment")
+        vol_names_oci = {v["name"] for v in dep_oci["spec"]["template"]["spec"]["volumes"]}
+        self.assertNotIn("code", vol_names_oci)
+        self.assertNotIn("docs", vol_names_oci)
+        self.assertEqual(pinned, dep_oci["spec"]["template"]["spec"]["containers"][0]["image"])
+
+        # 3. Unpinned mutable tag must be refused
+        r_bad = self._render_cp({"image": "registry.example.com/platform/cloud-control-plane:latest"})
+        self.assertNotEqual(0, r_bad.returncode)
+        self.assertIn("@sha256", r_bad.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

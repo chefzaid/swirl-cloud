@@ -30,6 +30,7 @@ def _load_asset(filename: str) -> str:
     candidates = [
         here / filename,
         here / "lib" / "console" / filename,
+        here.parent / "app-docs" / filename,
         pathlib.Path("/app-docs") / filename,
     ]
     if env_dir:

@@ -18,6 +18,10 @@
 {{- $defaultOrg := $cp.defaultOrg | default $orgSlug | toString -}}
 {{- $defaultProject := $cp.defaultProject | default "core" | toString -}}
 {{- $pyImage := "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67" -}}
+{{- $customImage := $cp.image | default "" | toString -}}
+{{- if and $customImage (not (contains "@sha256:" $customImage)) }}{{ fail "cloudControlPlane.image must be pinned by @sha256 digest" }}{{ end -}}
+{{- $runtimeImage := default $pyImage $customImage -}}
+{{- $useOciImage := ne $customImage "" -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -78,7 +82,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: render-console
-          image: {{ $pyImage }}
+          image: {{ $runtimeImage }}
           command:
             - python3
             - /app/render-cloud-console.py
@@ -110,19 +114,21 @@ spec:
               drop:
                 - ALL
           volumeMounts:
+{{- if not $useOciImage }}
             - name: code
               mountPath: /app
               readOnly: true
             - name: docs
               mountPath: /app-docs
               readOnly: true
+{{- end }}
             - name: console
               mountPath: /var/lib/swirl-cloud-console
             - name: tmp
               mountPath: /tmp
       containers:
         - name: cloud-api
-          image: {{ $pyImage }}
+          image: {{ $runtimeImage }}
           command:
             - python3
             - /app/cloud-api.py
@@ -184,12 +190,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/swirl-cloud-cp
+{{- if not $useOciImage }}
             - name: code
               mountPath: /app
               readOnly: true
             - name: docs
               mountPath: /app-docs
               readOnly: true
+{{- end }}
             - name: console
               mountPath: /var/lib/swirl-cloud-console
               readOnly: true
@@ -199,6 +207,7 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: cloud-control-plane-data
+{{- if not $useOciImage }}
         - name: code
           configMap:
             name: cloud-control-plane-bundle
@@ -206,6 +215,7 @@ spec:
           configMap:
             name: cloud-control-plane-docs
             optional: true
+{{- end }}
         - name: console
           emptyDir:
             sizeLimit: 16Mi
