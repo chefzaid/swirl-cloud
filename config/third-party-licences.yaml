@@ -780,6 +780,26 @@ components:
     customer_use: allowed
     obligations: Preserve GPL-2.0-only notices and provide corresponding source when redistributed.
     notes: Opt-in RADIUS/802.1X authentication server for Wi-Fi APs, NAS, printers and network equipment (TODO §48).
+  - name: docker.io/ollama/ollama
+    licence: MIT
+    source: https://github.com/ollama/ollama
+    maintainer: Ollama Inc.
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://github.com/ollama/ollama/releases
+    customer_use: allowed
+    obligations: Keep the MIT copyright notice and permission notice in copies.
+    notes: Opt-in local CPU/GPU open-weight LLM runtime in corp paired with Open WebUI, zero external egress by default (TODO §28).
+  - name: docker.io/searxng/searxng
+    licence: AGPL-3.0-only
+    source: https://github.com/searxng/searxng
+    maintainer: SearXNG maintainers
+    jurisdiction: International (open-source community)
+    end_of_life: latest-only
+    support_source: https://github.com/searxng/searxng
+    customer_use: allowed
+    obligations: Provide AGPL-3.0-only corresponding source if modified and served over a network.
+    notes: Opt-in private metasearch backend in corp with zero Ingress, reachable strictly by Open WebUI (TODO §28).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

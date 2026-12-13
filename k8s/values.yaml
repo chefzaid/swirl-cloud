@@ -432,6 +432,15 @@ aiAssistant:
     subdomain: ai
     storageClassName: longhorn
     storageSize: 5Gi
+  ollama:
+    enabled: false
+    storageClassName: longhorn
+    storageSize: 40Gi
+    memoryLimit: 16Gi
+    keepAlive: 5m
+    allowModelPull: false
+  searxng:
+    enabled: false
 
 # Opt-in LibreTranslate (AGPL-3.0) offline private translation service (TODO §45).
 translation:
