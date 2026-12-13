@@ -1,0 +1,212 @@
+{{- if and .Values.featureFlags .Values.featureFlags.enabled }}
+{{- $domain := required "publicDomain is required when featureFlags.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.featureFlags.subdomain | default "flags" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Unleash (Apache-2.0) feature flag server (ADR 0062, TODO §35).
+# Runs PSS-restricted in infra on PostgreSQL with version/telemetry checks disabled,
+# Vault-backed API tokens, and scoped NetworkPolicy.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: unleash-credentials
+  namespace: infra
+  labels:
+    app: unleash
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: unleash-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: DATABASE_URL
+      remoteRef:
+        key: platform/unleash
+        property: database_url
+    - secretKey: INIT_ADMIN_API_TOKENS
+      remoteRef:
+        key: platform/unleash
+        property: admin_api_tokens
+    - secretKey: INIT_CLIENT_API_TOKENS
+      remoteRef:
+        key: platform/unleash
+        property: client_api_tokens
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unleash
+  namespace: infra
+  labels:
+    app: unleash
+spec:
+  type: ClusterIP
+  selector:
+    app: unleash
+  ports:
+    - name: http
+      port: 4242
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unleash
+  namespace: infra
+  labels:
+    app: unleash
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unleash
+  template:
+    metadata:
+      labels:
+        app: unleash
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4242"
+        prometheus.io/path: /internal-backstage/prometheus
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: unleash
+          image: docker.io/unleashorg/unleash-server:8.4.0@sha256:f618b247ef7d85ba7fc3ea93ae0dd34ef44bf6cb574c7e3e7e58c6c975781b5e
+          env:
+            - name: UNLEASH_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: CHECK_VERSION
+              value: "false"
+            - name: TELEMETRY_ENABLED
+              value: "false"
+            - name: DATABASE_SSL
+              value: "false"
+          envFrom:
+            - secretRef:
+                name: unleash-credentials
+          ports:
+            - name: http
+              containerPort: 4242
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: unleash
+  namespace: infra
+  labels:
+    app: unleash
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: unleash
+                port:
+                  number: 4242
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: unleash-policy
+  namespace: infra
+  labels:
+    app: unleash
+spec:
+  podSelector:
+    matchLabels:
+      app: unleash
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/environment-tier: application
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 4242
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

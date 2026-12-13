@@ -1,0 +1,342 @@
+{{- if and .Values.matomo .Values.matomo.enabled }}
+{{- $domain := required "publicDomain is required when matomo.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.matomo.subdomain | default "analytics" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Matomo (GPL-3.0-or-later) CNIL-exempt web analytics (ADR 0034, TODO §53).
+# Backed by MariaDB 11.8 LTS in infra, hourly CronJob report archiving, public
+# rate-limited tracking endpoints (/matomo.js, /matomo.php), Keycloak-gated
+# reporting UI, and zero external update/telemetry egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: matomo-credentials
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: matomo-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: MATOMO_DATABASE_PASSWORD
+      remoteRef:
+        key: corp/matomo
+        property: db_password
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: matomo-cnil-config
+  namespace: corp
+  labels:
+    app: matomo
+data:
+  cnil.ini.php: |
+    [General]
+    enable_browser_archiving_triggering = 0
+    enable_auto_update = 0
+    enable_update_communication = 0
+    enable_marketplace = 0
+    [Tracker]
+    cookie_expire = 34186698
+    [PrivacyManager]
+    ip_address_mask_length = 2
+    use_anonymized_ip_for_enrich_visit_ip = 1
+    delete_logs_enable = 1
+    delete_logs_older_than = 180
+    delete_reports_enable = 1
+    delete_reports_older_than = 25
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: matomo
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  type: ClusterIP
+  selector:
+    app: matomo
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: matomo
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  serviceName: matomo
+  replicas: 1
+  selector:
+    matchLabels:
+      app: matomo
+  template:
+    metadata:
+      labels:
+        app: matomo
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: matomo
+          image: docker.io/library/matomo:5.14.3-apache@sha256:ba13c4fc70f67c5b68a441cba06ae12904e58318ba86fcbf6603bd4bf5ee35c6
+          env:
+            - name: MATOMO_DATABASE_HOST
+              value: "mariadb.infra.svc.cluster.local"
+            - name: MATOMO_DATABASE_USERNAME
+              value: "matomo"
+            - name: MATOMO_DATABASE_DBNAME
+              value: "matomo"
+            - name: MATOMO_DATABASE_TABLES_PREFIX
+              value: "matomo_"
+          envFrom:
+            - secretRef:
+                name: matomo-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /matomo.php
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /matomo.php
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/www/html
+            - name: cnil-config
+              mountPath: /var/www/html/config/cnil.ini.php
+              subPath: cnil.ini.php
+              readOnly: true
+      volumes:
+        - name: cnil-config
+          configMap:
+            name: matomo-cnil-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.matomo.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.matomo.storageSize | default "10Gi" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: matomo-archive
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  schedule: "15 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: matomo-archive
+        spec:
+          priorityClassName: platform-background
+          restartPolicy: Never
+          hostUsers: false
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: docker.io/library/matomo:5.14.3-apache@sha256:ba13c4fc70f67c5b68a441cba06ae12904e58318ba86fcbf6603bd4bf5ee35c6
+              command: ["php", "/var/www/html/console", "core:archive", "--url=http://matomo.corp.svc.cluster.local:8080/"]
+              envFrom:
+                - secretRef:
+                    name: matomo-credentials
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 192Mi
+                  ephemeral-storage: 64Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+                  ephemeral-storage: 256Mi
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: matomo-tracking-ratelimit
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  rateLimit:
+    average: 40
+    burst: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: matomo-tracking
+  namespace: corp
+  labels:
+    app: matomo
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: corp-matomo-tracking-ratelimit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /matomo.js
+            pathType: Exact
+            backend:
+              service:
+                name: matomo
+                port:
+                  number: 8080
+          - path: /matomo.php
+            pathType: Exact
+            backend:
+              service:
+                name: matomo
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: matomo-ui
+  namespace: corp
+  labels:
+    app: matomo
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-matomo@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: matomo
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: matomo-policy
+  namespace: corp
+  labels:
+    app: matomo
+spec:
+  podSelector:
+    matchLabels:
+      app: matomo
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - podSelector:
+            matchLabels:
+              app: matomo-archive
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: mariadb
+      ports:
+        - protocol: TCP
+          port: 3306
+{{- end }}

@@ -386,3 +386,15 @@ paperless:
 signing:
   enabled: false
   subdomain: sign
+
+# Opt-in Matomo (GPL-3.0-or-later) CNIL-exempt web analytics backed by MariaDB (ADR 0034, TODO §53).
+matomo:
+  enabled: false
+  subdomain: analytics
+  storageClassName: longhorn
+  storageSize: 10Gi
+
+# Opt-in Unleash (Apache-2.0) feature flag server backed by PostgreSQL (ADR 0062, TODO §35).
+featureFlags:
+  enabled: false
+  subdomain: flags

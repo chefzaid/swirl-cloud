@@ -530,6 +530,26 @@ components:
     customer_use: allowed
     obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
     notes: Opt-in self-hosted eIDAS SES document signing module (ADR 0072, TODO §40).
+  - name: docker.io/library/matomo
+    licence: GPL-3.0-or-later
+    source: https://github.com/matomo-org/matomo
+    maintainer: InnoCraft Ltd. / Matomo community
+    jurisdiction: New Zealand / European Union
+    end_of_life: latest-only
+    support_source: https://matomo.org/changelog/
+    customer_use: allowed
+    obligations: Offer corresponding source with any distributed copy; free core only (no paid plugins).
+    notes: Opt-in CNIL-exempt web analytics module backed by MariaDB (ADR 0034, TODO §53).
+  - name: docker.io/unleashorg/unleash-server
+    licence: Apache-2.0
+    source: https://github.com/Unleash/unleash
+    maintainer: Unleash AS
+    jurisdiction: Norway (EEA)
+    end_of_life: latest-only
+    support_source: https://github.com/Unleash/unleash/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in self-hosted feature flag server backed by PostgreSQL (ADR 0062, TODO §35).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
