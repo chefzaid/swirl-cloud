@@ -360,9 +360,13 @@ policy first, which leaves the index unmanaged.
 
 Kubernetes volume snapshots work on Longhorn volumes through the CSI snapshot
 controller ([volume-snapshots.yaml](../k8s/platform/volume-snapshots.yaml)) and
-the `longhorn-snapshot` class. A snapshot stays on the volume's own replicas: it
-is a quick checkpoint before a risky change or the source of a copy, not a
-backup, and it is lost with the volume.
+two snapshot classes: `longhorn-snapshot` (`type: snap`, local replica snapshot
+for fast checkpoints and clones, `deletionPolicy: Delete`) and `longhorn-backup`
+(`type: bak`, off-site backup through Longhorn's encrypted backup target,
+`deletionPolicy: Retain` so deleting the Kubernetes `VolumeSnapshot` object does
+not erase the off-site copy). A local snapshot stays on the volume's own
+replicas: it is a quick checkpoint before a risky change or the source of a copy,
+not a backup, and it is lost with the volume.
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
