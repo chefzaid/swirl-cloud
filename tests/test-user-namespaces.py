@@ -25,24 +25,10 @@ HOST_EXEMPT = {
         "uses hostNetwork, hostPID and hostPath /proc /sys /",
 }
 
-# Workloads queued for Stage 2 (stateful platform/corp + root mail-relay/gitlab)
-# and Stage 3 (core datastores) per the staged rollout in TODO.md §6.
+# Workloads queued for Stage 3 (core datastores and GitLab Omnibus) per the
+# staged rollout in TODO.md §6.
 STAGED_REMAINING = {
-    # Stage 2: stateful platform services, mail-relay, gitlab and corp apps
-    ("k8s/platform/clamav.yaml", "StatefulSet", "clamav"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/dbgate.yaml", "Deployment", "dbgate"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/elk.yaml", "Deployment", "elasticsearch"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/gitlab.yaml", "Deployment", "gitlab"): "Stage 2/3: Omnibus multi-service root container with PVCs",
-    ("k8s/platform/mail-relay.yaml", "Deployment", "mail-relay"): "Stage 2: root Postfix container",
-    ("k8s/platform/monitoring.yaml", "Deployment", "prometheus"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/monitoring.yaml", "Deployment", "grafana"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/portainer.yaml", "Deployment", "portainer"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/sonarqube.yaml", "Deployment", "sonarqube"): "Stage 2: stateful PVC workload",
-    ("k8s/platform/vaultwarden.yaml", "Deployment", "vaultwarden"): "Stage 2: stateful PVC workload",
-    ("k8s/corp/odoo.yaml", "Deployment", "odoo"): "Stage 2: corp stateful PVC workload",
-    ("k8s/corp/zammad.yaml", "Deployment", "zammad"): "Stage 2: corp workload",
-    ("k8s/corp/zammad.yaml", "Deployment", "zammad-redis"): "Stage 2: corp workload",
-    # Stage 3: core datastores
+    ("k8s/platform/gitlab.yaml", "Deployment", "gitlab"): "Stage 3: Omnibus multi-service root container with PVCs",
     ("k8s/datastores/kafka.yaml", "StatefulSet", "kafka-controller"): "Stage 3: core datastore",
     ("k8s/datastores/kafka.yaml", "StatefulSet", "kafka"): "Stage 3: core datastore",
     ("k8s/datastores/mongodb.yaml", "Deployment", "mongodb"): "Stage 3: core datastore",

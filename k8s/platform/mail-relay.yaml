@@ -27,6 +27,7 @@ spec:
         app: mail-relay
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

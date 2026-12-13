@@ -44,6 +44,7 @@ spec:
         app: dbgate
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

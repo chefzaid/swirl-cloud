@@ -158,6 +158,7 @@ spec:
         swirl-cloud.io/zammad: pending
     spec:
       priorityClassName: production
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -464,6 +465,7 @@ spec:
         app: zammad-redis
     spec:
       priorityClassName: production
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

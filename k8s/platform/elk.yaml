@@ -244,6 +244,7 @@ spec:
         app: elasticsearch
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 1000

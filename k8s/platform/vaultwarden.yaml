@@ -197,6 +197,7 @@ spec:
         checksum.swirl-cloud.io/vaultwarden: pending
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

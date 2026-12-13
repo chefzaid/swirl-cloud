@@ -1096,6 +1096,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: prometheus
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
@@ -1426,6 +1427,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: grafana
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true

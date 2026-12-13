@@ -140,6 +140,7 @@ spec:
         swirl-cloud.io/odoo-addons: pending
     spec:
       priorityClassName: production
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

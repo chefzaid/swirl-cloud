@@ -97,6 +97,7 @@ spec:
         # Prometheus scrapes the exporter through its own job (files/prometheus/prometheus.yml).
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

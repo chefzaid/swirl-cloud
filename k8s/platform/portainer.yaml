@@ -80,6 +80,7 @@ spec:
     spec:
       priorityClassName: platform-background
       serviceAccountName: portainer
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
