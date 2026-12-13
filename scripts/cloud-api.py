@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
+import auditor_room  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
@@ -38,6 +39,7 @@ import cloud_regions  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cloud_vpn  # noqa: E402
+import console_governance  # noqa: E402
 import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
 import office_hours  # noqa: E402
@@ -114,6 +116,30 @@ def openapi_spec():
             "/v1/finops/office-hours/simulate": {"post": {"summary": "Simulate office-hours non-prod scale-to-zero and reclaimed capacity"}},
             "/v1/migrations/vmware/plan": {"post": {"summary": "Plan VMware vSphere/RVTools exit with fixed quote and KubeVirt/CDI YAML"}},
             "/v1/orgs/{org}/data-act/exit": {"post": {"summary": "Generate EU Data Act Art. 25-30 zero-fee exit schedule and OpenTofu/JSON bundle"}},
+            "/v1/orgs/{org}/support-access": {
+                "get": {"summary": "List customer-approved time-limited support access grants"},
+                "post": {"summary": "Request <=8h vendor support access (Vault/HYOK keys strictly excluded)"},
+            },
+            "/v1/orgs/{org}/support-access/{id}/approve": {"post": {"summary": "Approve pending support grant as customer admin (no self-approval)"}},
+            "/v1/orgs/{org}/support-access/{id}/revoke": {"post": {"summary": "Immediately revoke an active support access grant"}},
+            "/v1/orgs/{org}/hyok": {
+                "get": {"summary": "Read organization HYOK external KMS custody binding"},
+                "put": {"summary": "Bind organization to external customer Vault/OpenBao/HSM KMS"},
+            },
+            "/v1/orgs/{org}/hyok/withdraw": {"post": {"summary": "Trigger HYOK KMS kill-switch (withdraw customer key)"}},
+            "/v1/orgs/{org}/hyok/restore": {"post": {"summary": "Restore a withdrawn HYOK KMS binding"}},
+            "/v1/orgs/{org}/auditor-room": {"post": {"summary": "Generate SHA-256 sealed read-only Auditor's Room governance & control bundle"}},
+            "/v1/projects/{org}/{project}/config": {
+                "get": {"summary": "List and resolve hierarchical project/env/app config & write-only secrets"},
+                "post": {"summary": "Set config key or bulk-import .env (secrets stored write-only)"},
+            },
+            "/v1/projects/{org}/{project}/config/{id}": {"delete": {"summary": "Delete a project/env/app config entry"}},
+            "/v1/projects/{org}/{project}/webhooks": {
+                "get": {"summary": "List signed HMAC-SHA256 deployment webhooks"},
+                "post": {"summary": "Create anti-SSRF validated HTTPS deployment webhook"},
+            },
+            "/v1/projects/{org}/{project}/webhooks/{id}": {"delete": {"summary": "Delete a deployment webhook"}},
+            "/v1/projects/{org}/{project}/webhooks/{id}/test": {"post": {"summary": "Build dry-run signed HMAC test-ping and Grafana annotation"}},
             "/v1/projects/{org}/{project}/stream": {"get": {"summary": "Real-time Server-Sent Events (SSE) stream for project state updates"}},
             "/v1/projects/{org}/{project}/focus": {"get": {"summary": "Export project metering in FinOps FOCUS 1.0 JSON and CSV"}},
             "/v1/directory": {
@@ -814,6 +840,89 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "resources": exported_resources,
                         "opentofu_hcl": "\n\n".join(hcl_blocks),
                     })
+                if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] in ("support-access", "hyok", "auditor-room"):
+                    target_org = parts[2]
+                    if principal.get("org_id") and principal["org_id"] != target_org:
+                        raise cp.AuthorizationError("API key is scoped to another organization")
+                    sub = parts[3]
+                    if sub == "support-access":
+                        if len(parts) == 4 and method == "GET":
+                            return self._send(200, {"items": console_governance.list_support_grants(plane, org_id=target_org, actor=actor, role=role)})
+                        if len(parts) == 4 and method == "POST":
+                            body = self._read_json()
+                            g = console_governance.request_support_grant(
+                                plane, org_id=target_org,
+                                vendor_engineer=body["vendor_engineer"],
+                                ticket_ref=body["ticket_ref"],
+                                scope=body["scope"],
+                                ttl_minutes=int(body.get("ttl_minutes", 120)),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, {"grant": g})
+                        if len(parts) == 6 and parts[5] == "approve" and method == "POST":
+                            g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
+                            return self._send(200, {"grant": g})
+                        if len(parts) == 6 and parts[5] == "revoke" and method == "POST":
+                            g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
+                            return self._send(200, {"grant": g})
+                    if sub == "hyok":
+                        if len(parts) == 4 and method == "GET":
+                            return self._send(200, {"binding": console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role)})
+                        if len(parts) == 4 and method == "PUT":
+                            body = self._read_json()
+                            b = console_governance.bind_hyok_kms(
+                                plane, org_id=target_org,
+                                provider_type=body["provider_type"],
+                                kms_endpoint=body["kms_endpoint"],
+                                key_ref=body["key_ref"],
+                                actor=actor, role=role,
+                            )
+                            return self._send(200, {"binding": b})
+                        if len(parts) == 5 and parts[4] in ("withdraw", "restore") and method == "POST":
+                            body = self._read_json()
+                            new_st = "withdrawn" if parts[4] == "withdraw" else "active"
+                            b = console_governance.set_hyok_status(
+                                plane, org_id=target_org, new_status=new_st,
+                                reason=body.get("reason", ""), actor=actor, role=role,
+                            )
+                            return self._send(200, {"binding": b})
+                    if sub == "auditor-room" and len(parts) == 4 and method == "POST":
+                        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        today_s = datetime.now(timezone.utc).date().isoformat()
+                        as_of = str(body.get("as_of") or today_s)
+                        next_year = f"{int(as_of[:4]) + 1}-06-01"
+                        policies = body.get("policies") or [
+                            {"id": "POL-ISP", "title": "Information Security Policy", "version": "2.1", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
+                            {"id": "POL-ACC", "title": "Access Control & MFA Policy", "version": "1.4", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
+                        ]
+                        people = body.get("people") or {"leaver_revocation_sla_hours": 4.0, "max_observed_leaver_hours": 1.5, "joiners_trained_pct": 100.0}
+                        suppliers = body.get("suppliers") or [
+                            {"name": "EU Bare-Metal Datacenter", "data_class": "infrastructure", "certificate": "ISO 27001 + Tier III", "review_due_date": next_year},
+                        ]
+                        risks = body.get("risks") or [
+                            {"id": "RSK-01", "title": "Single-region hardware outage", "owner": actor, "review_due_date": next_year},
+                        ]
+                        gov = auditor_room.evaluate_governance_registers(
+                            as_of=as_of, policies=policies, people=people, suppliers=suppliers, risks=risks,
+                        )
+                        raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                        live_comp = _fetch_live_compliance()
+                        import hashlib as _hl  # noqa: PLC0415
+                        bundle = {
+                            "schemaVersion": 1,
+                            "org_id": target_org,
+                            "generated_at": cp.iso(None),
+                            "generated_by": actor,
+                            "governance": gov,
+                            "control_count": len(raw_ctrl.get("controls") or []),
+                            "frameworks": raw_ctrl.get("frameworks") or {},
+                            "live_compliance": live_comp,
+                        }
+                        bundle["manifestSha256"] = _hl.sha256(
+                            json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                        ).hexdigest()
+                        return self._send(200, bundle)
                 if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs":
                     target_org, action = parts[2], parts[3]
                     if principal.get("org_id") and principal["org_id"] != target_org:
@@ -1350,6 +1459,67 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "policy": policy,
                             "lifecycle": lifecycle,
                         })
+                    if section == "config":
+                        if len(parts) == 5 and method == "GET":
+                            query = parse_qs(parsed.query)
+                            return self._send(200, console_governance.list_and_resolve_config(
+                                plane, org_id=org_id, project_id=project_id,
+                                env=query.get("env", ["int"])[0],
+                                app=query.get("app", [""])[0],
+                                actor=actor, role=role,
+                            ))
+                        if len(parts) == 5 and method == "POST":
+                            body = self._read_json()
+                            if "dotenv_text" in body:
+                                imported = console_governance.import_dotenv_entries(
+                                    plane, org_id=org_id, project_id=project_id,
+                                    dotenv_text=body["dotenv_text"],
+                                    scope=body.get("scope", "environment"),
+                                    env=body.get("env", "int"),
+                                    app=body.get("app", ""),
+                                    actor=actor, role=role,
+                                )
+                                return self._send(201, {"imported": imported, "count": len(imported)})
+                            entry = console_governance.set_config_entry(
+                                plane, org_id=org_id, project_id=project_id,
+                                scope=body.get("scope", "project"),
+                                key=body["key"],
+                                value=body["value"],
+                                env=body.get("env", ""),
+                                app=body.get("app", ""),
+                                is_secret=bool(body.get("is_secret", False)),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, {"entry": entry})
+                        if len(parts) == 6 and method == "DELETE":
+                            res = console_governance.delete_config_entry(
+                                plane, org_id=org_id, project_id=project_id,
+                                entry_id=parts[5], actor=actor, role=role,
+                            )
+                            return self._send(200, res)
+                    if section == "webhooks":
+                        if len(parts) == 5 and method == "GET":
+                            return self._send(200, {"items": console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
+                        if len(parts) == 5 and method == "POST":
+                            body = self._read_json()
+                            wh = console_governance.create_webhook(
+                                plane, org_id=org_id, project_id=project_id,
+                                name=body["name"], url=body["url"], secret=body["secret"],
+                                events=body.get("events"), environments=body.get("environments"),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, {"webhook": wh})
+                        if len(parts) == 6 and method == "DELETE":
+                            return self._send(200, console_governance.delete_webhook(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5], actor=actor, role=role))
+                        if len(parts) == 7 and parts[6] == "test" and method == "POST":
+                            body = self._read_json()
+                            ping = console_governance.build_webhook_test_ping(
+                                plane, org_id=org_id, project_id=project_id,
+                                webhook_id=parts[5],
+                                signing_secret=body.get("signing_secret") or "test-preview-signing-key",
+                                actor=actor, role=role,
+                            )
+                            return self._send(200, ping)
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

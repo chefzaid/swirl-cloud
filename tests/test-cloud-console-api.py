@@ -480,6 +480,100 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(400, code, bad_ex)
 
+    def test_config_secrets_webhooks_support_hyok_and_auditor_room(self):
+        # 1. Hierarchical Config & Write-Only Secrets
+        code, p1 = self.req("POST", "/v1/projects/acme/web/config", {
+            "scope": "project", "key": "LOG_LEVEL", "value": "warn",
+        })
+        self.assertEqual(201, code, p1)
+        code, e1 = self.req("POST", "/v1/projects/acme/web/config", {
+            "scope": "environment", "env": "int", "key": "LOG_LEVEL", "value": "debug",
+        })
+        self.assertEqual(201, code, e1)
+        code, s1 = self.req("POST", "/v1/projects/acme/web/config", {
+            "scope": "environment", "env": "int", "key": "STRIPE_API_KEY", "value": "sk_test_123456",
+        })
+        self.assertEqual(201, code, s1)
+        self.assertEqual("********", s1["entry"]["value"])
+        self.assertTrue(s1["entry"]["is_secret"])
+
+        code, resolved = self.req("GET", "/v1/projects/acme/web/config?env=int")
+        self.assertEqual(200, code, resolved)
+        by_key = {x["key"]: x for x in resolved["resolved"]}
+        self.assertEqual("debug", by_key["LOG_LEVEL"]["value"])
+        self.assertEqual("********", by_key["STRIPE_API_KEY"]["value"])
+
+        # Bulk .env import
+        code, imp = self.req("POST", "/v1/projects/acme/web/config", {
+            "dotenv_text": "FEATURE_A=true\nDB_PASSWORD=supersecret\n",
+            "scope": "environment", "env": "int",
+        })
+        self.assertEqual(201, code, imp)
+        self.assertEqual(2, imp["count"])
+
+        # Delete entry
+        code, deleted = self.req("DELETE", f"/v1/projects/acme/web/config/{p1['entry']['id']}")
+        self.assertEqual(200, code, deleted)
+
+        # 2. Signed HMAC Deployment Webhooks (SSRF refused, valid + test-ping ok)
+        code, bad_wh = self.req("POST", "/v1/projects/acme/web/webhooks", {
+            "name": "ssrf", "url": "https://169.254.169.254/hook", "secret": "a-very-long-webhook-secret-1234",
+        })
+        self.assertEqual(400, code, bad_wh)
+
+        code, wh = self.req("POST", "/v1/projects/acme/web/webhooks", {
+            "name": "deploys", "url": "https://hooks.example.eu/deploy", "secret": "a-very-long-webhook-secret-1234",
+        })
+        self.assertEqual(201, code, wh)
+        code, ping = self.req("POST", f"/v1/projects/acme/web/webhooks/{wh['webhook']['id']}/test", {})
+        self.assertEqual(200, code, ping)
+        self.assertTrue(ping["headers"]["X-Swirl-Signature-256"].startswith("sha256="))
+        self.assertIn("tags", ping["grafana_annotation"])
+
+        code, _ = self.req("DELETE", f"/v1/projects/acme/web/webhooks/{wh['webhook']['id']}")
+        self.assertEqual(200, code)
+
+        # 3. Customer-Approved Support Access Grants
+        code, forb = self.req("POST", "/v1/orgs/acme/support-access", {
+            "vendor_engineer": "eng@vendor.example", "ticket_ref": "ZAM-1", "scope": "vault-recovery-keys", "ttl_minutes": 60,
+        })
+        self.assertEqual(403, code, forb)
+
+        code, req_g = self.req("POST", "/v1/orgs/acme/support-access", {
+            "vendor_engineer": "eng@vendor.example", "ticket_ref": "ZAM-2", "scope": "read-only-diagnostics", "ttl_minutes": 120,
+        })
+        self.assertEqual(201, code, req_g)
+        gid = req_g["grant"]["id"]
+
+        code, appr_g = self.req("POST", f"/v1/orgs/acme/support-access/{gid}/approve", {})
+        self.assertEqual(200, code, appr_g)
+        self.assertEqual("active", appr_g["grant"]["status"])
+
+        code, rev_g = self.req("POST", f"/v1/orgs/acme/support-access/{gid}/revoke", {})
+        self.assertEqual(200, code, rev_g)
+        self.assertEqual("revoked", rev_g["grant"]["status"])
+
+        # 4. HYOK External Customer KMS Binding & Kill-Switch
+        code, bound = self.req("PUT", "/v1/orgs/acme/hyok", {
+            "provider_type": "vault", "kms_endpoint": "https://kms.customer.example.eu/v1/transit", "key_ref": "kek-acme-1",
+        })
+        self.assertEqual(200, code, bound)
+        self.assertEqual("active", bound["binding"]["status"])
+
+        code, wd = self.req("POST", "/v1/orgs/acme/hyok/withdraw", {"reason": "drill"})
+        self.assertEqual(200, code, wd)
+        self.assertEqual("withdrawn", wd["binding"]["status"])
+
+        code, rs = self.req("POST", "/v1/orgs/acme/hyok/restore", {"reason": "drill done"})
+        self.assertEqual(200, code, rs)
+        self.assertEqual("active", rs["binding"]["status"])
+
+        # 5. Read-Only Auditor's Room Bundle
+        code, aud = self.req("POST", "/v1/orgs/acme/auditor-room", {})
+        self.assertEqual(200, code, aud)
+        self.assertEqual(64, len(aud["manifestSha256"]))
+        self.assertGreaterEqual(aud["control_count"], 20)
+
 
 if __name__ == "__main__":
     unittest.main()

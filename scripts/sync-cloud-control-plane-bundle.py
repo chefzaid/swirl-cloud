@@ -27,6 +27,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/console/console.css",
     "scripts/lib/console/console.js",
     "scripts/lib/api_gateway_service.py",
+    "scripts/lib/auditor_room.py",
     "scripts/lib/cloud_billing.py",
     "scripts/lib/cloud_buckets.py",
     "scripts/lib/cloud_control_plane.py",
@@ -40,11 +41,15 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cloud_tofu.py",
     "scripts/lib/cloud_validation.py",
     "scripts/lib/cloud_vpn.py",
+    "scripts/lib/console_governance.py",
     "scripts/lib/cozystack_driver.py",
     "scripts/lib/data_act_exit.py",
+    "scripts/lib/deployment_webhooks.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/operator_transparency_log.py",
     "scripts/lib/project_drains.py",
+    "scripts/lib/support_access_broker.py",
+    "scripts/lib/team_config_store.py",
 )
 
 YAML_TO_JSON_CONFIGS = (

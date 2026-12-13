@@ -29,11 +29,13 @@ const I18N = {
     navOrgExit: "Org Policy & Exit",
     navHosts: "Hypervisor Hosts",
     navApps: "Apps & Marketplace",
+    navConfigWebhooks: "Config, Secrets & Webhooks",
     navAiHub: "AI Model Hub",
     navFinops: "FinOps & Quotas",
     navApprovals: "Approvals & Freezes",
     navKeys: "API Keys & Access",
     navCompliance: "Compliance & Controls",
+    navSecurityTrust: "Support, HYOK & Auditor",
     navAudit: "Audit & AI Agents",
     navTransparency: "Transparency Log",
     navRegions: "EU Regions",
@@ -92,8 +94,10 @@ const I18N = {
     transparencyDesc: "Hash-chained Operator Transparency Log recording every platform-operator action on your organization's infrastructure.",
     regionsDesc: "Sovereign EU regions and SecNumCloud-qualified partner zones where workloads and backups stay strictly inside EU jurisdiction.",
     appsDesc: "Generate a declarative <30-line swirl-app.yaml contract for any of the 9 supported runtimes with live EOL checks, and browse the Sovereign Add-On Marketplace.",
+    configWebhooksDesc: "Manage hierarchical project < environment < application configuration and write-only secrets (auto-masked, prod gated to owners/admins) plus anti-SSRF HMAC-SHA256 deployment webhooks.",
     aiHubDesc: "Curated open-weight AI models with EU jurisdiction provenance, commercial-licence verification, VRAM sizing, SHA-256 mirror checksums, and EU AI Act GPAI readiness.",
     complianceDesc: "All 27 platform controls mapped across NIS2, ISO 27001, DORA, GDPR, CIS, SOC 2, HDS, and BSI C5 — clearly distinguishing real control proofs from tool-only checks.",
+    securityTrustDesc: "Operate zero-trust sovereignty controls: <=8h customer-approved vendor support access (excluding Vault/HYOK keys), external HYOK KMS kill-switch, and read-only Auditor's Room evidence bundles.",
     docsDesc: "Built-in offline Help Center compiled directly from this installation's documentation — zero external CDN, full-text search, and exact version parity.",
     recycleDesc: "Soft-deleted resources retained before permanent purge. Restore any resource with one click while within its retention window.",
     errBlockedTitle: "Action blocked by platform guardrail",
@@ -166,6 +170,12 @@ const HELP_TOPICS = {
   },
   "org-exit": {
     en: { title: "Org Governance & EU Data Act Exit", body: "Organization spending ceilings and dual-approval thresholds apply across all projects in your org. Under Regulation (EU) 2023/2854 (EU Data Act Art. 25-30), switching and data egress fees are guaranteed EUR 0.00 with <=60d notice, >=30d transition, and full OpenTofu HCL + JSON export." },
+  },
+  "config-webhooks": {
+    en: { title: "Hierarchical Config, Write-Only Secrets & Webhooks", body: "Settings resolve project < environment < application (narrowest wins). Any key marked secret — or matching SECRET/TOKEN/PASSWORD/API_KEY/DSN — is stored write-only as a SHA-256 digest and always displays ******** on read. Production mutations require admin/owner role. Webhooks validate HTTPS against SSRF and sign payloads with X-Swirl-Signature-256." },
+  },
+  "security-trust": {
+    en: { title: "Support Access Broker, HYOK Kill-Switch & Auditor's Room", body: "Vendor support access is strictly time-boxed (<=8h), requires customer-admin approval (no self-approval), and can never touch Vault recovery or HYOK keys. HYOK binds your organization to your own external Vault/OpenBao/HSM KMS with an instant withdraw kill-switch. Auditor's Room assembles governance registers + live compliance proof into a SHA-256-sealed bundle." },
   },
 };
 
@@ -456,8 +466,10 @@ function openCommandPalette() {
     { label: `${t("navTransparency")} — Operator Transparency Log`, key: "transparency", run: () => navigate("transparency") },
     { label: `${t("navRegions")} — Sovereign EU Regions`, key: "regions", run: () => navigate("regions") },
     { label: `${t("navApps")} — One-Click App Contract & Marketplace`, key: "apps", run: () => navigate("apps") },
+    { label: `${t("navConfigWebhooks")} — Hierarchical Config, Secrets & Webhooks`, key: "config-webhooks", run: () => navigate("config-webhooks") },
     { label: `${t("navAiHub")} — Sovereign Open-Weight AI Model Hub`, key: "ai-hub", run: () => navigate("ai-hub") },
     { label: `${t("navCompliance")} — NIS2 / ISO 27001 / DORA / BSI C5 Controls`, key: "compliance", run: () => navigate("compliance") },
+    { label: `${t("navSecurityTrust")} — Support Grants, HYOK KMS & Auditor's Room`, key: "security-trust", run: () => navigate("security-trust") },
     { label: `${t("navDocs")} — Built-in Offline Help Center`, key: "docs", run: () => navigate("docs") },
     { label: `${t("navRecycle")} — Soft-Delete Recycle Bin`, key: "recycle", run: () => navigate("recycle") },
     ...state.docsArticles.map((a) => ({ label: `Docs: ${a.title}`, key: a.id, run: () => openDocArticle(a.id) })),
@@ -514,6 +526,7 @@ function renderSidebar() {
       label: t("grpApps"),
       items: [
         { id: "apps", icon: "AP", label: t("navApps") },
+        { id: "config-webhooks", icon: "CF", label: t("navConfigWebhooks") },
         { id: "ai-hub", icon: "AI", label: t("navAiHub") },
       ],
     },
@@ -530,6 +543,7 @@ function renderSidebar() {
       label: t("grpSecurity"),
       items: [
         { id: "compliance", icon: "CM", label: t("navCompliance") },
+        { id: "security-trust", icon: "ZT", label: t("navSecurityTrust") },
         { id: "audit", icon: "AU", label: t("navAudit") },
         { id: "transparency", icon: "TL", label: t("navTransparency") },
         { id: "regions", icon: "RG", label: t("navRegions") },
@@ -3327,6 +3341,396 @@ async function renderOrgExit(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+/* ---------- Hierarchical Config, Write-Only Secrets & Webhooks Studio ---------- */
+async function renderConfigWebhooks(container) {
+  container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", []));
+  const envFilterSel = el("select", { style: "max-width:140px" },
+    ...["int", "uat", "prod"].map((e) => el("option", { value: e, text: e })),
+  );
+  const appFilterIn = el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" });
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+
+  async function loadAll() {
+    slot.textContent = t("loading");
+    try {
+      const envVal = envFilterSel.value || "int";
+      const appVal = appFilterIn.value.trim();
+      const qs = `?env=${encodeURIComponent(envVal)}${appVal ? `&app=${encodeURIComponent(appVal)}` : ""}`;
+      const [cfg, wh] = await Promise.all([
+        apiGet(`${scopeBase()}/config${qs}`),
+        apiGet(`${scopeBase()}/webhooks`).catch(() => ({ items: [] })),
+      ]);
+      slot.textContent = "";
+
+      // 1. Hierarchical Config & Write-Only Secrets Card
+      const cErr = el("div");
+      const scopeSel = el("select", null,
+        el("option", { value: "project", text: "project (all envs)" }),
+        el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }),
+        el("option", { value: "application", text: "application (overrides env)" }),
+      );
+      const envIn = el("input", { type: "text", value: envVal, placeholder: "int / uat / prod" });
+      const appIn = el("input", { type: "text", value: appVal, placeholder: "app name (for application scope)" });
+      const keyIn = el("input", { type: "text", placeholder: "UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)" });
+      const valIn = el("input", { type: "text", placeholder: "Value (auto-masked if secret)" });
+      const secCb = el("input", { type: "checkbox" });
+      const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
+
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})` }),
+            el("div", { class: "card-sub", text: `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)` }),
+          ),
+          el("div", { class: "check-row" }, envFilterSel, appFilterIn, el("button", { class: "btn btn-sm", type: "button", text: "Resolve", onclick: loadAll })),
+        ),
+        cErr,
+        el("div", { class: "form-row" },
+          el("div", { class: "field" }, el("label", { text: "Scope" }), scopeSel),
+          el("div", { class: "field" }, el("label", { text: "Environment" }), envIn),
+          el("div", { class: "field" }, el("label", { text: "App (if app scope)" }), appIn),
+        ),
+        el("div", { class: "form-row" },
+          el("div", { class: "field" }, el("label", { text: "Key (UPPER_SNAKE_CASE)" }), keyIn),
+          el("div", { class: "field" }, el("label", { text: "Value" }), valIn),
+        ),
+        el("div", { class: "toolbar" },
+          el("label", { class: "check-row" }, secCb, el("span", { text: "Write-only secret (stored as SHA-256 only, never shown again)" })),
+          el("button", {
+            class: "btn btn-primary btn-sm",
+            type: "button",
+            text: "Save Config Entry",
+            onclick: async () => {
+              cErr.textContent = "";
+              try {
+                await apiRequest("POST", `${scopeBase()}/config`, {
+                  scope: scopeSel.value,
+                  env: envIn.value.trim(),
+                  app: appIn.value.trim(),
+                  key: keyIn.value.trim(),
+                  value: valIn.value,
+                  is_secret: secCb.checked,
+                });
+                toast(`Saved ${keyIn.value.trim()}`, "ok");
+                loadAll();
+              } catch (e) { cErr.appendChild(renderActionableError(e)); }
+            },
+          }),
+        ),
+        el("details", { style: "margin-bottom:12px" },
+          el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
+          el("div", { style: "margin-top:8px" },
+            dotenvIn,
+            el("button", {
+              class: "btn btn-sm",
+              style: "margin-top:6px",
+              type: "button",
+              text: "Import .env Lines",
+              onclick: async () => {
+                cErr.textContent = "";
+                try {
+                  const res = await apiRequest("POST", `${scopeBase()}/config`, {
+                    dotenv_text: dotenvIn.value,
+                    scope: scopeSel.value,
+                    env: envIn.value.trim() || envVal,
+                    app: appIn.value.trim(),
+                  });
+                  toast(`Imported ${res.count} entries`, "ok");
+                  loadAll();
+                } catch (e) { cErr.appendChild(renderActionableError(e)); }
+              },
+            }),
+          ),
+        ),
+        (cfg.resolved || []).length ? buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"],
+          cfg.resolved.map((e) => [
+            el("span", { class: "mono", text: e.key }),
+            el("span", { class: "mono", text: e.value }),
+            el("span", { class: "pill pill-info", text: `${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}` }),
+            el("span", { class: `pill ${e.is_secret ? "pill-warn" : "pill-muted"}`, text: e.is_secret ? "Write-Only Secret" : "Plain" }),
+            e.updated_by,
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: t("delete"),
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
+                  toast(`Deleted ${e.key}`, "warn");
+                  loadAll();
+                } catch (err) { toast(err.message, "err"); }
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: "No config keys or write-only secrets set for this project yet." }),
+      ));
+
+      // 2. Signed HMAC-SHA256 Deployment Webhooks Card
+      const wErr = el("div");
+      const wNameIn = el("input", { type: "text", value: "chat-deploys" });
+      const wUrlIn = el("input", { type: "text", value: "https://hooks.example.eu/swirl-deploys" });
+      const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
+      const items = wh.items || [];
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Signed HMAC-SHA256 Deployment Webhooks (${items.length})` }),
+          el("span", { class: "pill pill-ok", text: "Anti-SSRF · X-Swirl-Signature-256" }),
+        ),
+        wErr,
+        el("div", { class: "form-row" },
+          el("div", { class: "field" }, el("label", { text: "Webhook Name" }), wNameIn),
+          el("div", { class: "field" }, el("label", { text: "HTTPS Destination URL" }), wUrlIn),
+          el("div", { class: "field" }, el("label", { text: "HMAC Signing Secret (>=16 chars)" }), wSecIn),
+        ),
+        el("button", {
+          class: "btn btn-primary btn-sm",
+          type: "button",
+          text: "Add Deployment Webhook",
+          onclick: async () => {
+            wErr.textContent = "";
+            try {
+              await apiRequest("POST", `${scopeBase()}/webhooks`, {
+                name: wNameIn.value.trim(),
+                url: wUrlIn.value.trim(),
+                secret: wSecIn.value,
+                environments: ["int", "uat", "prod"],
+              });
+              toast(`Added webhook ${wNameIn.value.trim()}`, "ok");
+              loadAll();
+            } catch (e) { wErr.appendChild(renderActionableError(e)); }
+          },
+        }),
+        items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"],
+          items.map((w) => [
+            el("strong", { text: w.name }),
+            el("span", { class: "mono", text: w.url }),
+            `${(w.events || []).length} events`,
+            el("span", { class: "mono", text: `${w.secret_sha256_prefix}...` }),
+            el("div", { class: "page-actions" },
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Test Ping",
+                onclick: async () => {
+                  try {
+                    const p = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, {});
+                    openModal(`Signed Test-Ping Preview: ${w.name}`, el("pre", { class: "code-box", text: JSON.stringify(p, null, 2) }), [
+                      el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload") }),
+                      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                    ]);
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm btn-danger",
+                type: "button",
+                text: t("delete"),
+                onclick: async () => {
+                  try {
+                    await apiRequest("DELETE", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`);
+                    toast(`Deleted webhook ${w.name}`, "warn");
+                    loadAll();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+            ),
+          ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
+      ));
+    } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+  }
+  loadAll();
+}
+
+/* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
+async function renderSecurityTrust(container) {
+  container.appendChild(pageHeader(t("navSecurityTrust"), t("securityTrustDesc"), "security-trust", []));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const [supRes, hyokRes] = await Promise.all([
+      apiGet(`/orgs/${encodeURIComponent(state.org)}/support-access`).catch(() => ({ items: [] })),
+      apiGet(`/orgs/${encodeURIComponent(state.org)}/hyok`).catch(() => ({ binding: null })),
+    ]);
+    slot.textContent = "";
+
+    // 1. Customer-Approved Time-Limited Support Access (<=8h)
+    const grants = supRes.items || [];
+    const sErr = el("div");
+    const engIn = el("input", { type: "text", placeholder: "engineer@support.example.eu" });
+    const tktIn = el("input", { type: "text", value: "ZAM-2026-1042" });
+    const scopeSel = el("select", null,
+      el("option", { value: "read-only-diagnostics", text: "read-only-diagnostics" }),
+      el("option", { value: "cluster-maintenance", text: "cluster-maintenance" }),
+      el("option", { value: "database-recovery", text: "database-recovery" }),
+    );
+    const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Customer-Approved Support Access Grants (${grants.length})` }),
+        el("span", { class: "pill pill-ok", text: "<=8h TTL · Vault/HYOK Excluded · No Self-Approve" }),
+      ),
+      sErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Vendor Engineer" }), engIn),
+        el("div", { class: "field" }, el("label", { text: "Support Ticket Ref" }), tktIn),
+        el("div", { class: "field" }, el("label", { text: "Allowed Scope" }), scopeSel),
+        el("div", { class: "field" }, el("label", { text: "TTL Minutes (15-480)" }), ttlIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: "Log Support Access Request",
+        onclick: async () => {
+          sErr.textContent = "";
+          try {
+            await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access`, {
+              vendor_engineer: engIn.value.trim(),
+              ticket_ref: tktIn.value.trim(),
+              scope: scopeSel.value,
+              ttl_minutes: Number(ttlIn.value) || 120,
+            });
+            toast("Support access request logged (awaiting customer-admin approval)", "ok");
+            renderView();
+          } catch (e) { sErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      grants.length ? el("div", { style: "margin-top:12px" }, buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"],
+        grants.map((g) => [
+          el("span", { class: "mono", text: g.ticket_ref }),
+          g.vendor_engineer,
+          el("span", { class: "mono", text: g.scope }),
+          `${g.ttl_minutes}m`,
+          statusPill(g.status),
+          g.expires_at ? formatDate(g.expires_at) : "—",
+          el("div", { class: "page-actions" },
+            g.status === "pending_customer_approval" ? el("button", {
+              class: "btn btn-sm btn-ok",
+              type: "button",
+              text: t("approve"),
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access/${encodeURIComponent(g.id)}/approve`, {});
+                  toast(`Approved support grant ${g.ticket_ref}`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }) : null,
+            g.status !== "revoked" ? el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: t("revoke"),
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access/${encodeURIComponent(g.id)}/revoke`, {});
+                  toast(`Revoked support grant ${g.ticket_ref}`, "warn");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }) : null,
+          ),
+        ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." }),
+    ));
+
+    // 2. HYOK External Customer KMS Binding & Kill-Switch
+    const bind = hyokRes.binding;
+    const hErr = el("div");
+    const provSel = el("select", null,
+      ...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })),
+    );
+    const kmsUrlIn = el("input", { type: "text", value: (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit" });
+    const keyRefIn = el("input", { type: "text", value: (bind && bind.key_ref) || `kek-${state.org}-prod` });
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : el("span", { class: "pill pill-muted", text: "Platform Vault Managed" })),
+        bind ? el("div", { class: "page-actions" },
+          bind.status === "active" ? el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Trigger HYOK Kill-Switch (Withdraw Key)",
+            onclick: () => openConfirmModal(
+              `Withdraw HYOK Key for ${state.org}`,
+              `Type "${bind.key_ref}" to withdraw external KMS custody. Bound DEKs are evicted and volumes become unreadable until restored.`,
+              bind.key_ref,
+              async () => {
+                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/withdraw`, { reason: "customer kill-switch" });
+                toast("HYOK key WITHDRAWN — kill-switch active", "warn");
+                renderView();
+              },
+            ),
+          }) : el("button", {
+            class: "btn btn-sm btn-ok",
+            type: "button",
+            text: "Restore HYOK Key",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/restore`, { reason: "customer restore" });
+                toast("HYOK KMS custody restored", "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ) : null,
+      ),
+      hErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "External KMS Provider" }), provSel),
+        el("div", { class: "field" }, el("label", { text: "Customer KMS HTTPS Endpoint" }), kmsUrlIn),
+        el("div", { class: "field" }, el("label", { text: "Customer KEK Key Reference" }), keyRefIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: bind ? "Update HYOK KMS Binding" : "Bind Customer External KMS (HYOK)",
+        onclick: async () => {
+          hErr.textContent = "";
+          try {
+            await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/hyok`, {
+              provider_type: provSel.value,
+              kms_endpoint: kmsUrlIn.value.trim(),
+              key_ref: keyRefIn.value.trim(),
+            });
+            toast("HYOK KMS binding saved", "ok");
+            renderView();
+          } catch (e) { hErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ));
+
+    // 3. Read-Only Auditor's Room Bundle Generator
+    const audOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)" }),
+        el("span", { class: "pill pill-info", text: "SHA-256 Sealed Bundle" }),
+      ),
+      el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores." }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Generate Read-Only Auditor's Room Bundle",
+        onclick: async () => {
+          audOut.textContent = t("loading");
+          try {
+            const b = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room`, {});
+            audOut.textContent = "";
+            const findings = (b.governance && b.governance.findings) || [];
+            audOut.appendChild(el("div", { style: "margin-top:12px" },
+              el("div", { class: "page-actions", style: "margin-bottom:10px" },
+                el("span", { class: `pill ${findings.length ? "pill-warn" : "pill-ok"}`, text: findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)" }),
+                el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Download Auditor's Room JSON", onclick: () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json") }),
+                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
+              ),
+              el("div", { class: "card-sub", text: `${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}` }),
+            ));
+            toast("Auditor's Room evidence bundle generated", "ok");
+          } catch (e) { audOut.textContent = ""; audOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      audOut,
+    ));
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
 /* ---------- Real-Time SSE Project Event Stream ---------- */
 function connectProjectStream() {
   if (state.sseSource) {
@@ -3375,11 +3779,13 @@ function renderView() {
     peerings: renderPeerings,
     hosts: renderHosts,
     apps: renderAppsMarketplace,
+    "config-webhooks": renderConfigWebhooks,
     "ai-hub": renderAiHub,
     finops: renderFinops,
     approvals: renderApprovals,
     keys: renderKeys,
     compliance: renderCompliance,
+    "security-trust": renderSecurityTrust,
     audit: renderAudit,
     transparency: renderTransparency,
     regions: renderRegions,

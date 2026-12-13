@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""Durable SQLite backing for Swirl Cloud Web Console governance & app config studios (TODO §67).
+
+Persists four zero-trust platform features directly in CloudControlPlane's SQLite database
+using 100% Python standard library:
+1. Hierarchical Config & Write-Only Secrets (project < environment < application)
+2. Signed HMAC-SHA256 Deployment Webhooks (anti-SSRF, dry-run signed test-ping)
+3. Customer-Approved Time-Limited Support Access (<=8h, Vault/HYOK forbidden, no self-approve)
+4. Hold Your Own Key (HYOK) External Customer KMS Bindings & Kill-Switch
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+
+import cloud_control_plane as cp
+import cloud_validation as cv
+import deployment_webhooks as dw
+import support_access_broker as sab
+import team_config_store as tcs
+
+ALLOWED_KMS_PROVIDERS = frozenset({"vault", "openbao", "hsm-kmip"})
+
+GOVERNANCE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS project_config_entries (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    env TEXT NOT NULL,
+    app TEXT NOT NULL,
+    cfg_key TEXT NOT NULL,
+    is_secret INTEGER NOT NULL,
+    value_plain TEXT,
+    secret_sha256 TEXT,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (org_id, project_id, scope, env, app, cfg_key)
+);
+
+CREATE TABLE IF NOT EXISTS project_webhooks (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    secret_sha256 TEXT NOT NULL,
+    events_json TEXT NOT NULL,
+    environments_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (org_id, project_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS support_access_grants (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    vendor_engineer TEXT NOT NULL,
+    ticket_ref TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    ttl_minutes INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    approved_by TEXT,
+    approved_at TEXT,
+    expires_at TEXT,
+    revoked_by TEXT,
+    revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS hyok_bindings (
+    org_id TEXT PRIMARY KEY,
+    provider_type TEXT NOT NULL,
+    kms_endpoint TEXT NOT NULL,
+    key_ref TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def ensure_governance_schema(plane: cp.CloudControlPlane) -> None:
+    plane.conn.executescript(GOVERNANCE_SCHEMA_SQL)
+
+
+# ---------- 1. Hierarchical Config & Write-Only Secrets ----------
+def set_config_entry(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    scope: str,
+    key: str,
+    value: str,
+    env: str = "",
+    app: str = "",
+    is_secret: bool = False,
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    if scope not in tcs.SCOPES:
+        raise ValueError(f"Invalid scope {scope!r}; expected {tcs.SCOPES}")
+    if scope in ("environment", "application") and not env.strip():
+        raise ValueError(f"Scope {scope!r} requires env")
+    if scope == "application" and not app.strip():
+        raise ValueError("Scope 'application' requires app")
+    tcs._validate_key(key)
+    norm_env = env.strip().lower() if scope != "project" else ""
+    norm_app = app.strip().lower() if scope == "application" else ""
+    if norm_env == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only org owners/admins may modify production config or secrets")
+
+    auto_secret = bool(is_secret) or bool(tcs.SECRET_NAME_RE.search(key))
+    sec_hash = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if auto_secret else None
+    plain = None if auto_secret else str(value)
+    ts = cp.iso(None)
+    cid = cp.new_id("cfg")
+
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO project_config_entries
+               (id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(org_id, project_id, scope, env, app, cfg_key) DO UPDATE SET
+                 is_secret=excluded.is_secret,
+                 value_plain=excluded.value_plain,
+                 secret_sha256=excluded.secret_sha256,
+                 updated_by=excluded.updated_by,
+                 updated_at=excluded.updated_at""",
+            (cid, org_id, project_id, scope, norm_env, norm_app, key, 1 if auto_secret else 0, plain, sec_hash, actor, ts),
+        )
+        row = dict(plane.conn.execute(
+            """SELECT id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at
+               FROM project_config_entries
+               WHERE org_id=? AND project_id=? AND scope=? AND env=? AND app=? AND cfg_key=?""",
+            (org_id, project_id, scope, norm_env, norm_app, key),
+        ).fetchone())
+        out = {
+            "id": row["id"],
+            "scope": row["scope"],
+            "env": row["env"],
+            "app": row["app"],
+            "key": row["cfg_key"],
+            "is_secret": bool(row["is_secret"]),
+            "value": tcs.MASKED_VALUE if row["is_secret"] else row["value_plain"],
+            "secret_sha256": row["secret_sha256"],
+            "updated_by": row["updated_by"],
+            "updated_at": row["updated_at"],
+        }
+        plane._record_audit(
+            actor, role, "config.set", org_id, project_id, row["id"],
+            None, {k: v for k, v in out.items() if k != "value" or not out["is_secret"]},
+            "allowed", f"Set {scope} key {key}", None,
+        )
+        plane.conn.execute("COMMIT")
+        return out
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def import_dotenv_entries(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    dotenv_text: str,
+    scope: str = "environment",
+    env: str = "int",
+    app: str = "",
+    actor: str = "developer",
+    role: str = "developer",
+) -> list[dict]:
+    imported = []
+    for raw_line in str(dotenv_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        imported.append(set_config_entry(
+            plane, org_id=org_id, project_id=project_id,
+            scope=scope, key=k, value=v, env=env, app=app,
+            is_secret=bool(tcs.SECRET_NAME_RE.search(k)),
+            actor=actor, role=role,
+        ))
+    return imported
+
+
+def list_and_resolve_config(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    env: str = "int",
+    app: str = "",
+    actor: str = "viewer",
+    role: str = "viewer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    rows = plane.conn.execute(
+        """SELECT id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at
+           FROM project_config_entries
+           WHERE org_id=? AND project_id=?
+           ORDER BY cfg_key ASC, scope ASC""",
+        (org_id, project_id),
+    ).fetchall()
+    entries = []
+    resolved: dict[str, dict] = {}
+    precedence = {"project": 1, "environment": 2, "application": 3}
+    norm_env = (env or "").strip().lower()
+    norm_app = (app or "").strip().lower()
+
+    for r in rows:
+        item = {
+            "id": r["id"],
+            "scope": r["scope"],
+            "env": r["env"],
+            "app": r["app"],
+            "key": r["cfg_key"],
+            "is_secret": bool(r["is_secret"]),
+            "value": tcs.MASKED_VALUE if r["is_secret"] else r["value_plain"],
+            "secret_sha256": r["secret_sha256"],
+            "updated_by": r["updated_by"],
+            "updated_at": r["updated_at"],
+        }
+        entries.append(item)
+        applies = (
+            r["scope"] == "project"
+            or (r["scope"] == "environment" and r["env"] == norm_env)
+            or (r["scope"] == "application" and r["env"] == norm_env and r["app"] == norm_app)
+        )
+        if applies:
+            cur = resolved.get(r["cfg_key"])
+            if cur is None or precedence[r["scope"]] >= precedence[cur["scope"]]:
+                resolved[r["cfg_key"]] = item
+
+    checksum = hashlib.sha256(
+        json.dumps(
+            {k: (v["secret_sha256"] if v["is_secret"] else v["value"]) for k, v in sorted(resolved.items())},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+
+    return {
+        "env": norm_env,
+        "app": norm_app,
+        "checksum": checksum,
+        "entries": entries,
+        "resolved": [resolved[k] for k in sorted(resolved)],
+    }
+
+
+def delete_config_entry(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    entry_id: str,
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.delete", org_id, project_id)
+    row = plane.conn.execute(
+        "SELECT * FROM project_config_entries WHERE id=? AND org_id=? AND project_id=?",
+        (entry_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Config entry {entry_id!r} not found")
+    if row["env"] == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only org owners/admins may delete production config or secrets")
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("DELETE FROM project_config_entries WHERE id=?", (entry_id,))
+        plane._record_audit(
+            actor, role, "config.delete", org_id, project_id, entry_id,
+            {"scope": row["scope"], "env": row["env"], "key": row["cfg_key"]}, None,
+            "allowed", f"Deleted config key {row['cfg_key']}", None,
+        )
+        plane.conn.execute("COMMIT")
+        return {"deleted": entry_id, "key": row["cfg_key"]}
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+# ---------- 2. Signed HMAC-SHA256 Deployment Webhooks ----------
+def create_webhook(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    name: str,
+    url: str,
+    secret: str,
+    events: list[str] | None = None,
+    environments: list[str] | None = None,
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    sub = dw.validate_subscription(
+        name=name, url=url, secret=secret,
+        projects=[project_id], environments=environments, events=events,
+    )
+    wid = cp.new_id("whk")
+    ts = cp.iso(None)
+    sec_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO project_webhooks
+               (id, org_id, project_id, name, url, secret_sha256, events_json, environments_json, created_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (wid, org_id, project_id, sub["name"], sub["url"], sec_hash,
+             json.dumps(sorted(sub["events"])), json.dumps(sorted(sub["environments"])), actor, ts),
+        )
+        out = {
+            "id": wid,
+            "org_id": org_id,
+            "project_id": project_id,
+            "name": sub["name"],
+            "url": sub["url"],
+            "events": sorted(sub["events"]),
+            "environments": sorted(sub["environments"]),
+            "secret_sha256_prefix": sec_hash[:12],
+            "created_by": actor,
+            "created_at": ts,
+        }
+        plane._record_audit(actor, role, "webhook.create", org_id, project_id, wid, None, out, "allowed", f"Created webhook {sub['name']}", None)
+        plane.conn.execute("COMMIT")
+        return out
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def list_webhooks(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    rows = plane.conn.execute(
+        "SELECT * FROM project_webhooks WHERE org_id=? AND project_id=? ORDER BY name ASC",
+        (org_id, project_id),
+    ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "org_id": r["org_id"],
+            "project_id": r["project_id"],
+            "name": r["name"],
+            "url": r["url"],
+            "events": json.loads(r["events_json"]),
+            "environments": json.loads(r["environments_json"]),
+            "secret_sha256_prefix": r["secret_sha256"][:12],
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def delete_webhook(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, webhook_id: str, actor: str = "developer", role: str = "developer") -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.delete", org_id, project_id)
+    row = plane.conn.execute(
+        "SELECT id, name FROM project_webhooks WHERE id=? AND org_id=? AND project_id=?",
+        (webhook_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Webhook {webhook_id!r} not found")
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("DELETE FROM project_webhooks WHERE id=?", (webhook_id,))
+        plane._record_audit(actor, role, "webhook.delete", org_id, project_id, webhook_id, dict(row), None, "allowed", f"Deleted webhook {row['name']}", None)
+        plane.conn.execute("COMMIT")
+        return {"deleted": webhook_id, "name": row["name"]}
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def build_webhook_test_ping(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    webhook_id: str,
+    signing_secret: str = "test-preview-signing-key",
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    row = plane.conn.execute(
+        "SELECT * FROM project_webhooks WHERE id=? AND org_id=? AND project_id=?",
+        (webhook_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Webhook {webhook_id!r} not found")
+    event = {
+        "event": "deployment.succeeded",
+        "org": org_id,
+        "project": project_id,
+        "env": "int",
+        "app": f"{project_id}-web",
+        "revision": "preview-sha-01",
+        "actor": actor,
+        "timestamp": cp.iso(None),
+    }
+    body_bytes = json.dumps(event, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sig = dw.sign_payload(body_bytes, signing_secret)
+    return {
+        "webhook": row["name"],
+        "url": row["url"],
+        "headers": {"Content-Type": "application/json", "X-Swirl-Signature-256": sig},
+        "payload": event,
+        "grafana_annotation": dw.build_grafana_annotation(event),
+    }
+
+
+# ---------- 3. Customer-Approved Support Access Grants (<=8h) ----------
+def request_support_grant(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    vendor_engineer: str,
+    ticket_ref: str,
+    scope: str,
+    ttl_minutes: int = 120,
+    actor: str = "operator",
+    role: str = "operator",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "audit.read", org_id, "platform")
+    if scope in sab.FORBIDDEN_SCOPES:
+        raise cp.AuthorizationError(
+            f"Scope {scope!r} is strictly forbidden: customer always retains exclusive control of Vault/HYOK keys"
+        )
+    if scope not in sab.ALLOWED_SCOPES:
+        raise ValueError(f"Unknown support scope {scope!r}; choose from {sorted(sab.ALLOWED_SCOPES)}")
+    if not (15 <= int(ttl_minutes) <= sab.MAX_TTL_MINUTES):
+        raise ValueError(f"ttl_minutes must be between 15 and {sab.MAX_TTL_MINUTES} (8 hours max)")
+    if not str(vendor_engineer or "").strip() or not str(ticket_ref or "").strip():
+        raise ValueError("vendor_engineer and ticket_ref are required")
+
+    gid = cp.new_id("sup")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO support_access_grants
+               (id, org_id, vendor_engineer, ticket_ref, scope, ttl_minutes, status, requested_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'pending_customer_approval', ?)""",
+            (gid, org_id, vendor_engineer.strip(), ticket_ref.strip(), scope, int(ttl_minutes), ts),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM support_access_grants WHERE id=?", (gid,)).fetchone())
+        plane._record_audit(actor, role, "support_access.request", org_id, "platform", gid, None, row, "allowed", f"Ticket {ticket_ref}", None)
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def list_support_grants(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "audit.read", org_id, "platform")
+    rows = plane.conn.execute(
+        "SELECT * FROM support_access_grants WHERE org_id=? ORDER BY requested_at DESC",
+        (org_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str) -> dict:
+    ensure_governance_schema(plane)
+    if role not in ("admin", "owner"):
+        raise cp.AuthorizationError("Only an organization owner or admin may approve vendor support access")
+    row = plane.conn.execute(
+        "SELECT * FROM support_access_grants WHERE id=? AND org_id=?",
+        (grant_id, org_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Support grant {grant_id!r} not found")
+    if actor.strip() == row["vendor_engineer"]:
+        raise cp.AuthorizationError("Vendor engineer cannot self-approve customer support access")
+    if row["status"] != "pending_customer_approval":
+        raise ValueError(f"Grant {grant_id!r} is already in state {row['status']!r}")
+
+    now_dt = datetime.now(timezone.utc)
+    exp_dt = now_dt + timedelta(minutes=int(row["ttl_minutes"]))
+    ts = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    exp_s = exp_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """UPDATE support_access_grants
+               SET status='active', approved_by=?, approved_at=?, expires_at=?
+               WHERE id=?""",
+            (actor, ts, exp_s, grant_id),
+        )
+        updated = dict(plane.conn.execute("SELECT * FROM support_access_grants WHERE id=?", (grant_id,)).fetchone())
+        plane._record_audit(actor, role, "support_access.approve", org_id, "platform", grant_id, dict(row), updated, "allowed", f"Approved until {exp_s}", None)
+        plane.conn.execute("COMMIT")
+        return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def revoke_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str) -> dict:
+    ensure_governance_schema(plane)
+    if role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Insufficient permissions to revoke support access")
+    row = plane.conn.execute(
+        "SELECT * FROM support_access_grants WHERE id=? AND org_id=?",
+        (grant_id, org_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Support grant {grant_id!r} not found")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            "UPDATE support_access_grants SET status='revoked', revoked_by=?, revoked_at=? WHERE id=?",
+            (actor, ts, grant_id),
+        )
+        updated = dict(plane.conn.execute("SELECT * FROM support_access_grants WHERE id=?", (grant_id,)).fetchone())
+        plane._record_audit(actor, role, "support_access.revoke", org_id, "platform", grant_id, dict(row), updated, "allowed", "Revoked support grant", None)
+        plane.conn.execute("COMMIT")
+        return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+# ---------- 4. HYOK External Customer KMS Custody & Kill-Switch ----------
+def get_hyok_binding(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer") -> dict | None:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "quota.read", org_id, "platform")
+    row = plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def bind_hyok_kms(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    provider_type: str,
+    kms_endpoint: str,
+    key_ref: str,
+    actor: str,
+    role: str,
+) -> dict:
+    ensure_governance_schema(plane)
+    if role not in ("admin", "owner"):
+        raise cp.AuthorizationError("Only organization owners/admins may configure HYOK KMS bindings")
+    if provider_type not in ALLOWED_KMS_PROVIDERS:
+        raise ValueError(f"Unsupported KMS provider_type {provider_type!r}; choose from {sorted(ALLOWED_KMS_PROVIDERS)}")
+    cv.validate_https_url_no_ssrf(kms_endpoint, label="KMS endpoint", error_cls=ValueError)
+    if not str(key_ref or "").strip():
+        raise ValueError("key_ref is required")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO hyok_bindings (org_id, provider_type, kms_endpoint, key_ref, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'active', ?, ?)
+               ON CONFLICT(org_id) DO UPDATE SET
+                 provider_type=excluded.provider_type,
+                 kms_endpoint=excluded.kms_endpoint,
+                 key_ref=excluded.key_ref,
+                 status='active',
+                 updated_at=excluded.updated_at""",
+            (org_id, provider_type, kms_endpoint.strip(), key_ref.strip(), ts, ts),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
+        plane._record_audit(actor, role, "hyok.bind", org_id, "platform", org_id, None, row, "allowed", f"Bound HYOK {provider_type} key {key_ref}", None)
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str, reason: str, actor: str, role: str) -> dict:
+    ensure_governance_schema(plane)
+    if role not in ("admin", "owner"):
+        raise cp.AuthorizationError("Only organization owners/admins may operate the HYOK kill-switch")
+    if new_status not in ("active", "withdrawn"):
+        raise ValueError(f"Invalid HYOK status {new_status!r}")
+    row = plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"No HYOK KMS binding configured for org {org_id!r}")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("UPDATE hyok_bindings SET status=?, updated_at=? WHERE org_id=?", (new_status, ts, org_id))
+        updated = dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
+        action = "hyok.kill_switch.withdraw" if new_status == "withdrawn" else "hyok.kill_switch.restore"
+        plane._record_audit(actor, role, action, org_id, "platform", org_id, dict(row), updated, "allowed", reason or action, None)
+        plane.conn.execute("COMMIT")
+        return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
