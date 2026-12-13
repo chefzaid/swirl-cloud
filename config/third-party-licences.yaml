@@ -550,6 +550,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in self-hosted feature flag server backed by PostgreSQL (ADR 0062, TODO §35).
+  - name: docker.io/apache/superset
+    licence: Apache-2.0
+    source: https://github.com/apache/superset
+    maintainer: Apache Software Foundation
+    jurisdiction: United States (Apache Software Foundation)
+    end_of_life: latest-only
+    support_source: https://github.com/apache/superset/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in self-service BI module with Keycloak OIDC and group RLS (ADR 0074, TODO §45).
+  - name: docker.io/kopia/kopia
+    licence: Apache-2.0
+    source: https://github.com/kopia/kopia
+    maintainer: Kopia project
+    jurisdiction: United States / Global
+    end_of_life: latest-only
+    support_source: https://github.com/kopia/kopia/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in encrypted staff endpoint backup repository server (ADR 0059, TODO §48).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

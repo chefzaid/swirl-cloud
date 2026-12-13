@@ -1482,3 +1482,13 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#controlcalendardutyoverdue
           summary: Control calendar periodic duty is overdue
           description: 'Periodic compliance duty {{ $labels.duty }} has never been recorded or has exceeded its scheduled cadence in config/control-calendar.yaml; complete the procedure and run ./install.sh --duty done {{ $labels.duty }}.'
+      - alert: StaffDeviceBackupStale
+        expr: (time() - swirl_cloud_staff_device_last_backup_timestamp_seconds) > 604800
+        for: 1h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#staffdevicebackupstale
+          summary: Staff computer has not completed a backup for over 7 days
+          description: 'Enrolled staff endpoint {{ $labels.device }} ({{ $labels.user }}) has not pushed a Kopia backup snapshot for more than 7 days; verify network/VPN connectivity and Kopia client status.'

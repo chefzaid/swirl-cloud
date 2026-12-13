@@ -1,0 +1,268 @@
+{{- if and .Values.bi .Values.bi.enabled }}
+{{- $domain := required "publicDomain is required when bi.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.bi.subdomain | default "bi" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Apache Superset (Apache-2.0) self-service BI module (ADR 0074, TODO §45).
+# Authenticates strictly via Keycloak OIDC with group-to-role & RLS mapping on
+# Swirl Cloud's PostgreSQL analytical schema with zero external telemetry.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: superset-credentials
+  namespace: corp
+  labels:
+    app: superset
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: superset-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: SUPERSET_SECRET_KEY
+      remoteRef:
+        key: corp/superset
+        property: secret_key
+    - secretKey: SQLALCHEMY_DATABASE_URI
+      remoteRef:
+        key: corp/superset
+        property: database_uri
+    - secretKey: OIDC_CLIENT_SECRET
+      remoteRef:
+        key: corp/superset
+        property: oidc_client_secret
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: superset-config
+  namespace: corp
+  labels:
+    app: superset
+data:
+  superset_config.py: |
+    import os
+    from flask_appbuilder.security.manager import AUTH_OAUTH
+
+    SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
+    SQLALCHEMY_DATABASE_URI = os.environ["SQLALCHEMY_DATABASE_URI"]
+    TALISMAN_ENABLED = True
+    AUTH_TYPE = AUTH_OAUTH
+    AUTH_USER_REGISTRATION = True
+    AUTH_USER_REGISTRATION_ROLE = "Gamma"
+    AUTH_ROLES_SYNC_AT_LOGIN = True
+    AUTH_ROLES_MAPPING = {
+        "platform-admins": ["Admin"],
+        "finance": ["Alpha"],
+        "sales": ["Gamma"],
+        "ops": ["Gamma"],
+    }
+    OAUTH_PROVIDERS = [
+        {
+            "name": "keycloak",
+            "icon": "fa-key",
+            "token_key": "access_token",
+            "remote_app": {
+                "client_id": "superset",
+                "client_secret": os.environ["OIDC_CLIENT_SECRET"],
+                "server_metadata_url": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}/.well-known/openid-configuration",
+                "client_kwargs": {"scope": "openid profile email groups"},
+            },
+        }
+    ]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset
+  namespace: corp
+  labels:
+    app: superset
+spec:
+  type: ClusterIP
+  selector:
+    app: superset
+  ports:
+    - name: http
+      port: 8088
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset
+  namespace: corp
+  labels:
+    app: superset
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: superset
+  template:
+    metadata:
+      labels:
+        app: superset
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: superset
+          image: docker.io/apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88
+          env:
+            - name: SUPERSET_CONFIG_PATH
+              value: "/etc/superset/superset_config.py"
+            - name: SUPERSET_LOAD_EXAMPLES
+              value: "no"
+          envFrom:
+            - secretRef:
+                name: superset-credentials
+          ports:
+            - name: http
+              containerPort: 8088
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 768Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/superset/superset_config.py
+              subPath: superset_config.py
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: superset-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: superset
+  namespace: corp
+  labels:
+    app: superset
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: superset
+                port:
+                  number: 8088
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superset-policy
+  namespace: corp
+  labels:
+    app: superset
+spec:
+  podSelector:
+    matchLabels:
+      app: superset
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8088
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

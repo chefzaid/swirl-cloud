@@ -1,0 +1,18 @@
+# promtool unit test for StaffDeviceBackupStale, run by validate-manifests.py
+# against each rendered profile's rules (it replaces rule_files).
+rule_files: [rules.yaml]
+evaluation_interval: 15m
+tests:
+  - interval: 15m
+    input_series:
+      - series: 'swirl_cloud_staff_device_last_backup_timestamp_seconds{device="laptop-01",user="alice"}'
+        values: '-700000x8'
+    promql_expr_test:
+      - expr: ALERTS{alertname="StaffDeviceBackupStale", alertstate="firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="StaffDeviceBackupStale", alertstate="firing"}
+        eval_time: 75m
+        exp_samples:
+          - labels: 'ALERTS{alertname="StaffDeviceBackupStale",alertstate="firing",severity="warning",owner="platform",device="laptop-01",user="alice"}'
+            value: 1

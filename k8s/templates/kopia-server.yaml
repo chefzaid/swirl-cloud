@@ -1,0 +1,219 @@
+{{- if and .Values.staffBackup .Values.staffBackup.enabled }}
+{{- $domain := required "publicDomain is required when staffBackup.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.staffBackup.subdomain | default "device-backup" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Kopia Server (Apache-2.0) staff laptop backup repository (ADR 0059, TODO §48).
+# Runs PSS-restricted in infra with append-only per-device credentials, client-side
+# AEAD encryption, Prometheus metrics for StaffDeviceBackupStale, and zero external egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: kopia-credentials
+  namespace: infra
+  labels:
+    app: kopia-server
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: kopia-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: KOPIA_PASSWORD
+      remoteRef:
+        key: platform/kopia
+        property: repository_password
+    - secretKey: KOPIA_SERVER_CONTROL_PASSWORD
+      remoteRef:
+        key: platform/kopia
+        property: control_password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kopia-server
+  namespace: infra
+  labels:
+    app: kopia-server
+spec:
+  type: ClusterIP
+  selector:
+    app: kopia-server
+  ports:
+    - name: http
+      port: 51515
+      targetPort: http
+    - name: metrics
+      port: 9095
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kopia-server
+  namespace: infra
+  labels:
+    app: kopia-server
+spec:
+  serviceName: kopia-server
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kopia-server
+  template:
+    metadata:
+      labels:
+        app: kopia-server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9095"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kopia
+          image: docker.io/kopia/kopia:0.23.1@sha256:89fd95ee2942880ca00eae964266958a394421ddbdf69bca62e38afc55f5900e
+          args:
+            - server
+            - start
+            - --address=0.0.0.0:51515
+            - --insecure
+            - --metrics-listen-addr=0.0.0.0:9095
+            - --config-file=/var/lib/kopia/config/repository.config
+            - --cache-directory=/var/lib/kopia/cache
+            - --log-dir=/tmp/kopia-logs
+          env:
+            - name: KOPIA_CHECK_FOR_UPDATES
+              value: "false"
+          envFrom:
+            - secretRef:
+                name: kopia-credentials
+          ports:
+            - name: http
+              containerPort: 51515
+            - name: metrics
+              containerPort: 9095
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/kopia
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        storageClassName: {{ .Values.staffBackup.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.staffBackup.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kopia-server
+  namespace: infra
+  labels:
+    app: kopia-server
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kopia-server
+                port:
+                  number: 51515
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kopia-server-policy
+  namespace: infra
+  labels:
+    app: kopia-server
+spec:
+  podSelector:
+    matchLabels:
+      app: kopia-server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 51515
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9095
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

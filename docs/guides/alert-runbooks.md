@@ -146,6 +146,13 @@ record completion with `./install.sh --duty done <duty>` (or run the automating
 command such as `./install.sh --access-review` / `./install.sh --game-day`).
 `swirl-cloud-duty-metrics.timer` refreshes the Prometheus gauge hourly.
 
+### StaffDeviceBackupStale
+
+An enrolled staff computer has not completed an encrypted Kopia backup snapshot
+for over 7 days (ADR 0059). Confirm the laptop is active (not on leave or
+decommissioned), verify its NetBird/VPN connectivity to `kopia-server`, and
+inspect recent snapshot errors on the Kopia status page.
+
 ### PlatformTokenExpiring
 
 A GitLab token the platform's jobs use (registry retention, Sonar discovery)

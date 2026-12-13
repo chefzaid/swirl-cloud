@@ -398,3 +398,15 @@ matomo:
 featureFlags:
   enabled: false
   subdomain: flags
+
+# Opt-in Apache Superset (Apache-2.0) self-service BI with Keycloak OIDC + group RLS (ADR 0074, TODO §45).
+bi:
+  enabled: false
+  subdomain: bi
+
+# Opt-in Kopia Server (Apache-2.0) encrypted staff laptop backup repository (ADR 0059, TODO §48).
+staffBackup:
+  enabled: false
+  subdomain: device-backup
+  storageClassName: longhorn
+  storageSize: 5Gi
