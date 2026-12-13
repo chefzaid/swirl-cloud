@@ -780,6 +780,21 @@ async function openResourceDrawer(res, tab = "overview") {
       if (res.kind === "postgres") {
         actions.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("pitr"), onclick: () => openPitrModal(res) }));
       }
+      if (res.kind === "kubernetes") {
+        actions.appendChild(el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "OIDC kubeconfig",
+          onclick: async () => {
+            errSlot.textContent = "";
+            try {
+              const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
+              downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml, "text/yaml");
+              toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
+            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+          },
+        }));
+      }
       actions.appendChild(el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(res) }));
 
       body.appendChild(errSlot);
@@ -2188,6 +2203,45 @@ async function renderKeys(container) {
       sshSlot.appendChild(el("div", { class: "card-sub", text: "No personal SSH keys registered yet." }));
     }
   } catch (err) { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(err)); }
+
+  // Working-Day (<=8h) OpenSSH CA Short-Lived Certificate Validator
+  const caPrinIn = el("input", { type: "text", value: "ubuntu" });
+  const caTtlIn = el("input", { type: "number", value: "28800", min: "60", max: "28800" });
+  const caOut = el("div");
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)" }),
+      el("span", { class: "pill pill-ok", text: "Zero Standing Root Keys · 8h Max TTL" }),
+    ),
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Linux Principals (comma-separated)" }), caPrinIn),
+      el("div", { class: "field" }, el("label", { text: "TTL Seconds (60..28800)" }), caTtlIn),
+      el("div", { class: "field", style: "justify-content:flex-end" },
+        el("button", {
+          class: "btn btn-primary btn-sm",
+          type: "button",
+          text: "Validate & Generate Vault Sign CLI",
+          onclick: async () => {
+            caOut.textContent = "";
+            try {
+              const r = await apiRequest("POST", "/me/ssh-ca/validate", {
+                principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+                ttl_seconds: Number(caTtlIn.value) || 28800,
+              });
+              caOut.appendChild(el("div", { style: "margin-top:10px" },
+                el("div", { class: "page-actions", style: "margin-bottom:6px" },
+                  el("span", { class: "pill pill-ok", text: `Key ID: ${r.request.key_id}` }),
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy Vault CLI", onclick: () => copyText(r.vault_cli, "Vault SSH CA CLI") }),
+                ),
+                el("pre", { class: "code-box", text: r.vault_cli }),
+              ));
+            } catch (e) { caOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+    ),
+    caOut,
+  ));
 }
 
 async function renderAudit(container) {
@@ -4133,6 +4187,56 @@ async function renderSecurityTrust(container) {
         },
       }),
       audOut,
+    ));
+
+    // 4. Joiner / Mover / Leaver (JML) ISO 27001 A.5.18 Identity Lifecycle Planner
+    const jmlEvSel = el("select", null,
+      el("option", { value: "joiner", text: "Joiner (Onboard across 6 systems)" }),
+      el("option", { value: "mover", text: "Mover (Minimal group diff on role change)" }),
+      el("option", { value: "leaver", text: "Leaver (Offboard, revoke keys & transfer ownership)" }),
+    );
+    const jmlEmailIn = el("input", { type: "text", value: "claire.martin@example.eu" });
+    const jmlRoleSel = el("select", null, ...["engineer", "operations", "sales", "finance", "auditor"].map((r) => el("option", { value: r, text: r })));
+    const jmlNewRoleSel = el("select", null, ...["operations", "engineer", "sales", "finance", "auditor"].map((r) => el("option", { value: r, text: r })));
+    const jmlSuccIn = el("input", { type: "text", value: "lead@example.eu", placeholder: "Successor email (required for Leaver)" });
+    const jmlOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Joiner / Mover / Leaver (JML) Identity Lifecycle Planner" }),
+        el("span", { class: "pill pill-info", text: "ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Lifecycle Event" }), jmlEvSel),
+        el("div", { class: "field" }, el("label", { text: "Employee Email" }), jmlEmailIn),
+        el("div", { class: "field" }, el("label", { text: "Role (or Old Role)" }), jmlRoleSel),
+        el("div", { class: "field" }, el("label", { text: "New Role (Mover)" }), jmlNewRoleSel),
+      ),
+      el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: "Generate Audited JML Action Plan",
+        onclick: async () => {
+          jmlOut.textContent = "";
+          try {
+            const ev = jmlEvSel.value;
+            const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
+            if (ev === "joiner") body.role = jmlRoleSel.value;
+            if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
+            if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
+            const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
+            jmlOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("div", { class: "page-actions", style: "margin-bottom:6px" },
+                el("span", { class: "pill pill-ok", text: `${(r.actions || []).length} Deterministic System Actions` }),
+                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
+              ),
+              el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
+            ));
+            toast(`Generated JML ${ev} plan`, "ok");
+          } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      jmlOut,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }

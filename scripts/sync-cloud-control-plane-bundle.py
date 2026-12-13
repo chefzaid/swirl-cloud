@@ -54,6 +54,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/data_act_exit.py",
     "scripts/lib/deployment_webhooks.py",
     "scripts/lib/env_clone.py",
+    "scripts/lib/jml_lifecycle.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/operator_transparency_log.py",
     "scripts/lib/oscal.py",
@@ -61,6 +62,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/project_drains.py",
     "scripts/lib/rag_acl_index.py",
     "scripts/lib/ransomware_backup_policy.py",
+    "scripts/lib/ssh_ca_broker.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",
 )

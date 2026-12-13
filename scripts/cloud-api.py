@@ -52,6 +52,7 @@ import console_governance  # noqa: E402
 import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
+import jml_lifecycle  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import oscal  # noqa: E402
@@ -59,6 +60,7 @@ import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
 import rag_acl_index  # noqa: E402
 import ransomware_backup_policy  # noqa: E402
+import ssh_ca_broker  # noqa: E402
 
 
 def _load_sibling_script(module_name: str, filename: str):
@@ -141,6 +143,9 @@ def openapi_spec():
                 "post": {"summary": "Register an OpenSSH public key (selectable in VM creation wizards)"},
             },
             "/v1/me/ssh-keys/{id}": {"delete": {"summary": "Delete a personal OpenSSH public key"}},
+            "/v1/me/ssh-ca/validate": {"post": {"summary": "Validate <=8h working-day OpenSSH CA certificate request and render Vault sign CLI"}},
+            "/v1/orgs/{org}/jml/plan": {"post": {"summary": "Generate ISO 27001 A.5.18 Joiner/Mover/Leaver plan across all 6 platform systems"}},
+            "/v1/projects/{org}/{project}/resources/{id}/kubeconfig": {"get": {"summary": "Generate zero-static-cert Keycloak OIDC kubeconfig for a Managed Kubernetes cluster"}},
             "/v1/partner/branding/compile": {"post": {"summary": "Validate white-label MSP partner palette (WCAG AA + SVG XSS guard) and render CSS"}},
             "/v1/projects/{org}/{project}/edge-rules/compile": {"post": {"summary": "Compile Traefik Middleware and Chain YAML for app edge rules"}},
             "/v1/projects/{org}/{project}/jobs/compile": {"post": {"summary": "Compile PSS-restricted CronJob and missed-run PrometheusRule YAML"}},
@@ -726,6 +731,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(201, {"key": k})
                 if len(parts) == 4 and parts[0] == "v1" and parts[1] == "me" and parts[2] == "ssh-keys" and method == "DELETE":
                     return self._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3]))
+                if parsed.path == "/v1/me/ssh-ca/validate" and method == "POST":
+                    body = self._read_json()
+                    groups = body.get("groups") or (["platform-admins"] if role in ("admin", "owner", "operator") else ["developers"])
+                    validated = ssh_ca_broker.validate_certificate_request(
+                        username=actor,
+                        groups=groups,
+                        principals=body.get("principals") or ["ubuntu"],
+                        ttl_seconds=int(body.get("ttl_seconds", 28800)),
+                        allow_root_principal=bool(body.get("allow_root_principal", False)),
+                    )
+                    cli = (
+                        f"vault write -field=signed_key ssh-client-signer/sign/platform-admin "
+                        f"public_key=@~/.ssh/id_ed25519.pub valid_principals={','.join(validated['principals'])} "
+                        f"ttl={validated['ttl_seconds']}s > ~/.ssh/id_ed25519-cert.pub"
+                    )
+                    return self._send(200, {"request": validated, "vault_cli": cli})
                 if parsed.path == "/v1/partner/branding/compile" and method == "POST":
                     body = self._read_json()
                     compiled = partner_branding.compile_partner_branding(body)
@@ -1059,6 +1080,31 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if not partner_id:
                             raise ValueError("partner_id query parameter is required")
                         return self._send(200, cloud_fleet.fleet_health_report(plane, partner_id=partner_id))
+                if len(parts) == 5 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] == "jml" and parts[4] == "plan" and method == "POST":
+                    target_org = parts[2]
+                    if principal.get("org_id") and principal["org_id"] != target_org:
+                        raise cp.AuthorizationError("API key is scoped to another organization")
+                    plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+                    body = self._read_json()
+                    ev_type = str(body.get("event") or "joiner").lower()
+                    emp = {"employee_id": body.get("employee_id") or "EMP-100", "email": body["email"]}
+                    if ev_type == "joiner":
+                        plan = jml_lifecycle.plan_joiner(emp, role=body.get("role", "engineer"))
+                    elif ev_type == "mover":
+                        plan = jml_lifecycle.plan_mover(emp, old_role=body["old_role"], new_role=body["new_role"])
+                    elif ev_type == "leaver":
+                        plan = jml_lifecycle.plan_leaver(
+                            emp,
+                            owned_projects=body.get("owned_projects") or [],
+                            owned_files=body.get("owned_files") or [],
+                            successor_email=body.get("successor_email"),
+                            active_sessions=int(body.get("active_sessions", 0)),
+                            active_api_keys=body.get("active_api_keys") or [],
+                            active_ssh_certs=body.get("active_ssh_certs") or [],
+                        )
+                    else:
+                        raise ValueError("event must be 'joiner', 'mover', or 'leaver'")
+                    return self._send(200, plan)
                 if len(parts) == 5 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] == "data-act" and parts[4] == "exit" and method == "POST":
                     target_org = parts[2]
                     if principal.get("org_id") and principal["org_id"] != target_org:
@@ -1323,6 +1369,49 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             tag_scope=tag_scope, allowed_actions=allowed_actions,
                         )
                         return self._send(201, sess)
+                    if section == "resources" and len(parts) == 7 and parts[6] == "kubeconfig" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
+                            raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
+                        cname = res["name"]
+                        ns = f"tenant-{org_id}-{project_id}"
+                        kc = {
+                            "apiVersion": "v1",
+                            "kind": "Config",
+                            "current-context": f"{org_id}-{project_id}-{cname}",
+                            "clusters": [{
+                                "name": cname,
+                                "cluster": {
+                                    "server": f"https://k8s-{cname}.{org_id}.cloud.example:6443",
+                                },
+                            }],
+                            "contexts": [{
+                                "name": f"{org_id}-{project_id}-{cname}",
+                                "context": {"cluster": cname, "namespace": ns, "user": "keycloak-oidc"},
+                            }],
+                            "users": [{
+                                "name": "keycloak-oidc",
+                                "user": {
+                                    "exec": {
+                                        "apiVersion": "client.authentication.k8s.io/v1beta1",
+                                        "command": "kubectl",
+                                        "args": [
+                                            "oidc-login", "get-token",
+                                            "--oidc-issuer-url=https://auth.cloud.example/realms/platform",
+                                            "--oidc-client-id=kubernetes",
+                                            "--oidc-extra-scope=groups",
+                                        ],
+                                    }
+                                },
+                            }],
+                        }
+                        return self._send(200, {
+                            "cluster": cname,
+                            "auth_mode": "keycloak-oidc-short-lived",
+                            "static_admin_certs": False,
+                            "kubeconfig_yaml": cozystack_driver._dump_doc(kc),
+                        })
                     if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
                         res_id = parts[5]
                         res = plane.get_resource(res_id, actor=actor, role=role)

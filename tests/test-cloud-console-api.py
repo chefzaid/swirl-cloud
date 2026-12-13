@@ -777,6 +777,38 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(201, code, dbg)
         self.assertTrue(dbg["grant"]["session_id"].startswith("ssh_"))
 
+    def test_kamaji_oidc_kubeconfig_jml_and_ssh_ca(self):
+        # 1. Managed Kubernetes (Kamaji) zero-static-cert OIDC kubeconfig
+        code, sizes = self.req("GET", "/v1/sizes", token=None)
+        k8s_size = sizes["sizes"]["kubernetes"][0]["name"]
+        code, k8s = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "kubernetes", "name": "prod-k8s", "size": k8s_size, "region": "eu-west-1", "reconcile": True,
+        })
+        self.assertEqual(202, code, k8s)
+        code, kc = self.req("GET", f"/v1/projects/acme/web/resources/{k8s['resource']['id']}/kubeconfig")
+        self.assertEqual(200, code, kc)
+        self.assertFalse(kc["static_admin_certs"])
+        self.assertIn("oidc-login", kc["kubeconfig_yaml"])
+
+        # 2. Working-day <=8h OpenSSH CA validator (rejects >8h TTL and root without override)
+        code, bad_ca = self.req("POST", "/v1/me/ssh-ca/validate", {"principals": ["root"], "ttl_seconds": 3600})
+        self.assertEqual(400, code, bad_ca)
+        code, ok_ca = self.req("POST", "/v1/me/ssh-ca/validate", {"principals": ["ubuntu"], "ttl_seconds": 28800})
+        self.assertEqual(200, code, ok_ca)
+        self.assertIn("ssh-client-signer/sign", ok_ca["vault_cli"])
+
+        # 3. Joiner / Mover / Leaver (JML) ISO 27001 A.5.18 planner
+        code, j_plan = self.req("POST", "/v1/orgs/acme/jml/plan", {
+            "event": "joiner", "employee_id": "E1", "email": "claire@example.eu", "role": "engineer",
+        })
+        self.assertEqual(200, code, j_plan)
+        self.assertEqual(64, len(j_plan["record_sha256"]))
+
+        code, l_bad = self.req("POST", "/v1/orgs/acme/jml/plan", {
+            "event": "leaver", "employee_id": "E1", "email": "claire@example.eu", "owned_projects": ["web"],
+        })
+        self.assertEqual(400, code, l_bad)
+
 
 if __name__ == "__main__":
     unittest.main()
