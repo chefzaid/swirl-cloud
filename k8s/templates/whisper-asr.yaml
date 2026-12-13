@@ -1,0 +1,159 @@
+{{- if and .Values.aiAssistant .Values.aiAssistant.whisperAsr .Values.aiAssistant.whisperAsr.enabled }}
+{{- $model := default "base" .Values.aiAssistant.whisperAsr.model }}
+{{- $storageClass := default "longhorn" .Values.aiAssistant.whisperAsr.storageClassName }}
+{{- $storageSize := default "5Gi" .Values.aiAssistant.whisperAsr.storageSize }}
+# Opt-in local CPU Whisper ASR webservice (MIT) in corp for private Open WebUI dictation (TODO §28).
+# Zero Ingress and zero external internet egress: audio never leaves the server.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: whisper-asr-cache
+  namespace: corp
+  labels:
+    app: whisper-asr
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ $storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $storageSize }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: whisper-asr
+  namespace: corp
+  labels:
+    app: whisper-asr
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whisper-asr
+  namespace: corp
+  labels:
+    app: whisper-asr
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: whisper-asr
+  template:
+    metadata:
+      labels:
+        app: whisper-asr
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: whisper-asr
+      hostUsers: false
+      priorityClassName: platform-background
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whisper-asr
+          image: docker.io/onerahmet/openai-whisper-asr-webservice:v1.9.1@sha256:03b402335881cdab2e4939b24620809df8d6ceec3bf2712217d41c8761a0f5d4
+          env:
+            - name: ASR_ENGINE
+              value: "faster_whisper"
+            - name: ASR_MODEL
+              value: {{ $model | quote }}
+            - name: ASR_MODEL_PATH
+              value: "/cache/whisper"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 9000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          volumeMounts:
+            - name: cache
+              mountPath: /cache/whisper
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: whisper-asr-cache
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: whisper-asr
+  namespace: corp
+  labels:
+    app: whisper-asr
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: whisper-asr
+  ports:
+    - name: http
+      port: 9000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: whisper-asr-policy
+  namespace: corp
+  labels:
+    app: whisper-asr
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: whisper-asr
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: open-webui
+      ports:
+        - protocol: TCP
+          port: 9000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

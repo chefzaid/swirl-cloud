@@ -441,6 +441,11 @@ aiAssistant:
     allowModelPull: false
   searxng:
     enabled: false
+  whisperAsr:
+    enabled: false
+    model: base
+    storageClassName: longhorn
+    storageSize: 5Gi
 
 # Opt-in LibreTranslate (AGPL-3.0) offline private translation service (TODO §45).
 translation:
@@ -558,3 +563,11 @@ office:
 equipmentAuth:
   freeradius:
     enabled: false
+
+# Opt-in Mattermost Team Edition 12.2 (MIT) sovereign team chat & ops alerts (TODO §29).
+chat:
+  mattermost:
+    enabled: false
+    subdomain: chat
+    storageClassName: longhorn
+    storageSize: 10Gi

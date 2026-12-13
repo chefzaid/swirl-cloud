@@ -1,0 +1,253 @@
+{{- if and .Values.chat .Values.chat.mattermost .Values.chat.mattermost.enabled }}
+{{- $subdomain := default "chat" .Values.chat.mattermost.subdomain }}
+{{- $host := printf "%s.%s" $subdomain .Values.publicDomain }}
+{{- $storageClass := default "longhorn" .Values.chat.mattermost.storageClassName }}
+{{- $storageSize := default "10Gi" .Values.chat.mattermost.storageSize }}
+# Opt-in Mattermost Team Edition (MIT) in infra for team chat and CI/Argo CD/Alertmanager channels (TODO §29).
+# Telemetry & security update check disabled; zero external internet egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: mattermost-credentials
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: mattermost-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: db-datasource
+      remoteRef:
+        key: infra/mattermost
+        property: db_datasource
+    - secretKey: at-rest-encrypt-key
+      remoteRef:
+        key: infra/mattermost
+        property: at_rest_encrypt_key
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mattermost-data
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ $storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $storageSize }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mattermost
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mattermost
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mattermost
+  template:
+    metadata:
+      labels:
+        app: mattermost
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: mattermost
+      hostUsers: false
+      priorityClassName: platform-standard
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 2000
+        runAsGroup: 2000
+        fsGroup: 2000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mattermost
+          image: docker.io/mattermost/mattermost-team-edition:12.2.0@sha256:12622c12b33b30a508a7a768e50c626ef75cd5a9e3677c342c612028538e59df
+          env:
+            - name: MM_SERVICESETTINGS_SITEURL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: MM_SQLSETTINGS_DRIVERNAME
+              value: "postgres"
+            - name: MM_SQLSETTINGS_DATASOURCE
+              valueFrom:
+                secretKeyRef:
+                  name: mattermost-credentials
+                  key: db-datasource
+            - name: MM_SQLSETTINGS_ATRESTENCRYPTKEY
+              valueFrom:
+                secretKeyRef:
+                  name: mattermost-credentials
+                  key: at-rest-encrypt-key
+            - name: MM_LOGSETTINGS_ENABLEDIAGNOSTICS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLESECURITYFIXALERT
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEINCOMINGWEBHOOKS
+              value: "true"
+            - name: MM_EMAILSETTINGS_ENABLESIGNUPWITHEMAIL
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 8065
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
+          volumeMounts:
+            - name: data
+              mountPath: /mattermost/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mattermost-data
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mattermost
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: mattermost
+  ports:
+    - name: http
+      port: 8065
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mattermost
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ .Values.tlsSecretName }}
+      hosts:
+        - {{ $host | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mattermost
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mattermost-policy
+  namespace: infra
+  labels:
+    app: mattermost
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: mattermost
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["gitlab", "alertmanager", "argocd-notifications-controller", "prometheus"]
+      ports:
+        - protocol: TCP
+          port: 8065
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mail-relay
+      ports:
+        - protocol: TCP
+          port: 25
+{{- end }}
