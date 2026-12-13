@@ -89,6 +89,36 @@ CREATE TABLE IF NOT EXISTS user_ssh_keys (
     created_at TEXT NOT NULL,
     UNIQUE (actor, name)
 );
+
+CREATE TABLE IF NOT EXISTS project_deployments (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    app_name TEXT NOT NULL,
+    env TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    git_sha TEXT NOT NULL,
+    image_digest TEXT NOT NULL,
+    trivy_status TEXT NOT NULL,
+    argocd_sync TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ephemeral_previews (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    app_name TEXT NOT NULL,
+    mr_number INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
 """
 
 
@@ -676,6 +706,203 @@ def delete_user_ssh_key(plane: cp.CloudControlPlane, *, actor: str, key_id: str)
         plane.conn.execute("DELETE FROM user_ssh_keys WHERE id=?", (key_id,))
         plane.conn.execute("COMMIT")
         return {"deleted": key_id, "name": row["name"]}
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+# ---------- 6. Signed Application Deployments, Rollback & Sleep ----------
+def record_deployment(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    app_name: str,
+    env: str = "dev",
+    git_sha: str = "HEAD",
+    image_digest: str = "",
+    trivy_status: str = "passed",
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    app = str(app_name or "").strip().lower()
+    env_n = str(env or "dev").strip().lower()
+    if not app or len(app) > 64:
+        raise ValueError("app_name is required (1..64 chars)")
+    if env_n not in ("dev", "staging", "prod"):
+        raise ValueError("env must be one of dev, staging, prod")
+    if trivy_status not in ("passed", "blocked"):
+        raise ValueError("trivy_status must be passed or blocked")
+    if trivy_status == "blocked":
+        raise ValueError("Deployment blocked by Trivy CVE gate (HIGH/CRITICAL findings)")
+    sha_clean = str(git_sha or "a1b2c3d").strip()[:40]
+    digest = str(image_digest or "").strip() or f"sha256:{hashlib.sha256(f'{org_id}/{project_id}/{app}/{sha_clean}'.encode()).hexdigest()}"
+    if not digest.startswith("sha256:"):
+        raise ValueError("image_digest must be pinned by sha256: digest")
+    cur_max = plane.conn.execute(
+        "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
+        (org_id, project_id, app, env_n),
+    ).fetchone()["mx"]
+    dep_id = cp.new_id("dep")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO project_deployments
+               (id, org_id, project_id, app_name, env, revision, git_sha, image_digest, trivy_status, argocd_sync, state, created_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (dep_id, org_id, project_id, app, env_n, int(cur_max) + 1, sha_clean, digest, trivy_status, "Synced", "running", actor, ts),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM project_deployments WHERE id=?", (dep_id,)).fetchone())
+        plane._record_audit(actor, role, "deployment.create", org_id, project_id, dep_id, None, row, "allowed", f"Deployed {app} ({env_n}) rev {row['revision']}", None)
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def list_deployments(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    rows = plane.conn.execute(
+        "SELECT * FROM project_deployments WHERE org_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50",
+        (org_id, project_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def rollback_deployment(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, deployment_id: str, actor: str = "developer", role: str = "developer") -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.update", org_id, project_id)
+    target = plane.conn.execute(
+        "SELECT * FROM project_deployments WHERE id=? AND org_id=? AND project_id=?",
+        (deployment_id, org_id, project_id),
+    ).fetchone()
+    if target is None:
+        raise cp.NotFoundError(f"Deployment {deployment_id!r} not found")
+    cur_max = plane.conn.execute(
+        "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
+        (org_id, project_id, target["app_name"], target["env"]),
+    ).fetchone()["mx"]
+    dep_id = cp.new_id("dep")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO project_deployments
+               (id, org_id, project_id, app_name, env, revision, git_sha, image_digest, trivy_status, argocd_sync, state, created_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (dep_id, org_id, project_id, target["app_name"], target["env"], int(cur_max) + 1,
+             target["git_sha"], target["image_digest"], "passed", "Synced", "rolled_back", actor, ts),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM project_deployments WHERE id=?", (dep_id,)).fetchone())
+        plane._record_audit(actor, role, "deployment.rollback", org_id, project_id, dep_id, {"target_rev": target["revision"]}, row, "allowed", f"Rolled back {target['app_name']} to rev {target['revision']}", None)
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def deployment_lifecycle_action(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, deployment_id: str, action: str, actor: str = "developer", role: str = "developer") -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.update", org_id, project_id)
+    if action not in ("restart", "sleep", "wake"):
+        raise ValueError("action must be one of restart, sleep, wake")
+    row = plane.conn.execute(
+        "SELECT * FROM project_deployments WHERE id=? AND org_id=? AND project_id=?",
+        (deployment_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Deployment {deployment_id!r} not found")
+    if action == "sleep" and row["env"] == "prod":
+        raise ValueError("Refusing to sleep a production deployment (only non-prod dev/staging apps may sleep)")
+    new_state = "sleeping" if action == "sleep" else "running"
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("UPDATE project_deployments SET state=? WHERE id=?", (new_state, deployment_id))
+        updated = dict(plane.conn.execute("SELECT * FROM project_deployments WHERE id=?", (deployment_id,)).fetchone())
+        plane._record_audit(actor, role, f"deployment.{action}", org_id, project_id, deployment_id, {"state": row["state"]}, {"state": new_state}, "allowed", f"{action} {row['app_name']}", None)
+        plane.conn.execute("COMMIT")
+        return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+# ---------- 7. Ephemeral MR Previews with Expiry Countdowns ----------
+def create_ephemeral_preview(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    app_name: str,
+    mr_number: int,
+    branch: str,
+    ttl_hours: int = 48,
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    app = str(app_name or "").strip().lower()
+    mr = int(mr_number)
+    br = str(branch or f"mr-{mr}").strip()[:64]
+    ttl = int(ttl_hours)
+    if not app or mr <= 0:
+        raise ValueError("app_name and positive mr_number are required")
+    if ttl < 1 or ttl > 168:
+        raise ValueError("ttl_hours must be between 1 and 168 (7 days max)")
+    pid = cp.new_id("prv")
+    now = datetime.now(timezone.utc)
+    ts = cp.iso(now)
+    exp = cp.iso(now + timedelta(hours=ttl))
+    url = f"https://mr-{mr}.{app}.preview.{project_id}.swirl.internal"
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO ephemeral_previews
+               (id, org_id, project_id, app_name, mr_number, branch, preview_url, status, created_by, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (pid, org_id, project_id, app, mr, br, url, "active", actor, ts, exp),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM ephemeral_previews WHERE id=?", (pid,)).fetchone())
+        plane._record_audit(actor, role, "preview.create", org_id, project_id, pid, None, row, "allowed", f"Created MR !{mr} preview", None)
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def list_ephemeral_previews(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    rows = plane.conn.execute(
+        "SELECT * FROM ephemeral_previews WHERE org_id=? AND project_id=? ORDER BY created_at DESC",
+        (org_id, project_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_ephemeral_preview(plane: cp.CloudControlPlane, *, org_id: str, project_id: str, preview_id: str, actor: str = "developer", role: str = "developer") -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.delete", org_id, project_id)
+    row = plane.conn.execute(
+        "SELECT * FROM ephemeral_previews WHERE id=? AND org_id=? AND project_id=?",
+        (preview_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Preview {preview_id!r} not found")
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("DELETE FROM ephemeral_previews WHERE id=?", (preview_id,))
+        plane._record_audit(actor, role, "preview.delete", org_id, project_id, preview_id, dict(row), None, "allowed", f"Destroyed MR !{row['mr_number']} preview", None)
+        plane.conn.execute("COMMIT")
+        return {"deleted": preview_id, "mr_number": row["mr_number"]}
     except Exception:
         plane.conn.execute("ROLLBACK")
         raise

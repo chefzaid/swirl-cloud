@@ -84,6 +84,8 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn("/catalog/marketplace-apps", js_txt)
             self.assertIn("/marketplace/install-plan", js_txt)
             self.assertIn("/volumes/shared-rwx", js_txt)
+            self.assertIn("/deployments/plan-waves", js_txt)
+            self.assertIn("/previews", js_txt)
             self.assertIn("console-session", js_txt)
             self.assertIn("EventSource", js_txt)
             self.assertIn("createElementNS", js_txt)

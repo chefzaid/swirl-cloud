@@ -873,6 +873,49 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(404, code, missing)
 
+    def test_deployment_timeline_rollback_waves_and_ephemeral_previews(self):
+        # 1. Record signed deployment & trigger 1-click rollback + non-prod sleep guard
+        code, d1 = self.req("POST", "/v1/projects/acme/web/deployments", {
+            "app_name": "orders-api", "env": "dev", "git_sha": "abc1234",
+        })
+        self.assertEqual(201, code, d1)
+        self.assertEqual(1, d1["deployment"]["revision"])
+
+        code, rb = self.req("POST", f"/v1/projects/acme/web/deployments/{d1['deployment']['id']}/rollback", {})
+        self.assertEqual(201, code, rb)
+        self.assertEqual("rolled_back", rb["deployment"]["state"])
+
+        code, slp = self.req("POST", f"/v1/projects/acme/web/deployments/{d1['deployment']['id']}/action", {"action": "sleep"})
+        self.assertEqual(200, code, slp)
+        self.assertEqual("sleeping", slp["deployment"]["state"])
+
+        # Prod sleep must be refused
+        code, dp = self.req("POST", "/v1/projects/acme/web/deployments", {"app_name": "orders-api", "env": "prod", "git_sha": "def5678"})
+        self.assertEqual(201, code, dp)
+        code, bad_slp = self.req("POST", f"/v1/projects/acme/web/deployments/{dp['deployment']['id']}/action", {"action": "sleep"})
+        self.assertEqual(400, code, bad_slp)
+
+        # 2. Staged Argo CD sync-wave DAG planner
+        code, w = self.req("POST", "/v1/projects/acme/web/deployments/plan-waves", {
+            "services": [
+                {"name": "pg", "stage": "data"},
+                {"name": "api", "stage": "backends", "depends_on": ["pg"]},
+            ],
+        })
+        self.assertEqual(200, code, w)
+        self.assertEqual("0", w["plan"]["argocd_sync_waves"]["pg"])
+        self.assertEqual("1", w["plan"]["argocd_sync_waves"]["api"])
+
+        # 3. Ephemeral MR previews
+        code, prv = self.req("POST", "/v1/projects/acme/web/previews", {
+            "app_name": "web-ui", "mr_number": 77, "branch": "feat/hero", "ttl_hours": 24,
+        })
+        self.assertEqual(201, code, prv)
+        self.assertIn("mr-77", prv["preview"]["preview_url"])
+
+        code, dl = self.req("DELETE", f"/v1/projects/acme/web/previews/{prv['preview']['id']}")
+        self.assertEqual(200, code, dl)
+
 
 if __name__ == "__main__":
     unittest.main()

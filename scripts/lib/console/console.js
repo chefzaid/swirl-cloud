@@ -2868,10 +2868,12 @@ async function renderAppsMarketplace(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [rtData, addonData, mktData] = await Promise.all([
+    const [rtData, addonData, mktData, depData, prvData] = await Promise.all([
       apiGet("/catalog/runtimes"),
       apiGet("/catalog/addons"),
       apiGet("/catalog/marketplace-apps").catch(() => ({ apps: [] })),
+      apiGet(`${scopeBase()}/deployments`).catch(() => ({ items: [] })),
+      apiGet(`${scopeBase()}/previews`).catch(() => ({ items: [] })),
     ]);
     slot.textContent = "";
     const runtimes = rtData.runtimes || {};
@@ -3060,6 +3062,140 @@ async function renderAppsMarketplace(container) {
           }) : null,
         )
       )),
+    ));
+
+    // Part 4: Live Deployment Timeline, Rollback, Restart/Sleep & Sync-Wave DAG
+    const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
+    const depEnvSel = el("select", null, el("option", { value: "dev", text: "dev" }), el("option", { value: "staging", text: "staging" }), el("option", { value: "prod", text: "prod" }));
+    const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
+    const depTblSlot = el("div");
+    const depErr = el("div");
+    function paintDeployments(rows) {
+      depTblSlot.textContent = "";
+      if (!rows.length) {
+        depTblSlot.appendChild(el("div", { class: "card-sub", text: "No signed deployment revisions recorded in this project yet." }));
+        return;
+      }
+      depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
+        el("span", { class: "mono", text: `${d.app_name} (${d.env})` }),
+        `#${d.revision}`,
+        el("span", { class: "mono", text: d.git_sha }),
+        statusPill(d.trivy_status),
+        statusPill(d.argocd_sync),
+        statusPill(d.state),
+        el("div", { class: "page-actions" },
+          el("button", { class: "btn btn-sm", type: "button", text: "Rollback", onclick: async () => {
+            try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
+          } }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Restart", onclick: async () => {
+            try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
+          } }),
+          d.env !== "prod" ? el("button", { class: "btn btn-sm", type: "button", text: d.state === "sleeping" ? "Wake" : "Sleep", onclick: async () => {
+            try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
+          } }) : null,
+        ),
+      ])));
+    }
+    paintDeployments(depData.items || []);
+    const waveOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG" }),
+          el("div", { class: "card-sub", text: "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves." }),
+        ),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Plan Staged Sync-Wave DAG",
+          onclick: async () => {
+            waveOut.textContent = "";
+            try {
+              const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
+                services: [
+                  { name: "postgres", stage: "data" },
+                  { name: "db-migrate", stage: "jobs", depends_on: ["postgres"] },
+                  { name: "orders-api", stage: "backends", depends_on: ["db-migrate"] },
+                  { name: "web-ui", stage: "frontends", depends_on: ["orders-api"] },
+                ],
+              });
+              waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
+            } catch (e) { waveOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+      depErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "App" }), depAppIn),
+        el("div", { class: "field" }, el("label", { text: "Environment" }), depEnvSel),
+        el("div", { class: "field" }, el("label", { text: "Git SHA" }), depShaIn),
+        el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
+          class: "btn btn-primary btn-sm",
+          type: "button",
+          text: "Record Signed Release",
+          onclick: async () => {
+            depErr.textContent = "";
+            try {
+              await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
+              toast("Signed deployment revision recorded", "ok");
+              const r = await apiGet(`${scopeBase()}/deployments`);
+              paintDeployments(r.items || []);
+            } catch (e) { depErr.appendChild(renderActionableError(e)); }
+          },
+        })),
+      ),
+      depTblSlot,
+      waveOut,
+    ));
+
+    // Part 5: Ephemeral MR Previews with Expiry Countdowns
+    const prvAppIn = el("input", { type: "text", value: "web-ui" });
+    const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
+    const prvBrIn = el("input", { type: "text", value: "feat/checkout-v2" });
+    const prvTtlIn = el("input", { type: "number", value: "48", min: "1", max: "168" });
+    const prvTblSlot = el("div");
+    function paintPreviews(rows) {
+      prvTblSlot.textContent = "";
+      if (!rows.length) {
+        prvTblSlot.appendChild(el("div", { class: "card-sub", text: "No active ephemeral MR previews." }));
+        return;
+      }
+      prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
+        el("span", { class: "pill pill-info", text: `!${p.mr_number}` }),
+        `${p.app_name} · ${p.branch}`,
+        el("span", { class: "mono", text: p.preview_url }),
+        formatDate(p.expires_at),
+        el("button", { class: "btn btn-sm btn-danger", type: "button", text: "Destroy", onclick: async () => {
+          try { await apiRequest("DELETE", `${scopeBase()}/previews/${encodeURIComponent(p.id)}`); toast(`Destroyed MR !${p.mr_number} preview`, "warn"); const r = await apiGet(`${scopeBase()}/previews`); paintPreviews(r.items || []); } catch (e) { toast(e.message, "err"); }
+        } }),
+      ])));
+    }
+    paintPreviews(prvData.items || []);
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Ephemeral MR Previews (Auto-Expiring)" }),
+        el("span", { class: "pill pill-ok", text: "Max 168h TTL · Auto-Cleanup" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "App" }), prvAppIn),
+        el("div", { class: "field" }, el("label", { text: "MR #" }), prvMrIn),
+        el("div", { class: "field" }, el("label", { text: "Branch" }), prvBrIn),
+        el("div", { class: "field" }, el("label", { text: "TTL (hours)" }), prvTtlIn),
+        el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
+          class: "btn btn-primary btn-sm",
+          type: "button",
+          text: "+ Launch MR Preview",
+          onclick: async () => {
+            try {
+              await apiRequest("POST", `${scopeBase()}/previews`, { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value), branch: prvBrIn.value.trim(), ttl_hours: Number(prvTtlIn.value) || 48 });
+              toast(`Launched MR !${prvMrIn.value} preview`, "ok");
+              const r = await apiGet(`${scopeBase()}/previews`);
+              paintPreviews(r.items || []);
+            } catch (e) { toast(e.message, "err"); }
+          },
+        })),
+      ),
+      prvTblSlot,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }

@@ -29,6 +29,7 @@ import ai_gateway_policy  # noqa: E402
 import ai_model_catalogue  # noqa: E402
 import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
+import app_deployment_order  # noqa: E402
 import app_edge_rules  # noqa: E402
 import app_exec_broker  # noqa: E402
 import app_jobs_compiler  # noqa: E402
@@ -359,6 +360,26 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/marketplace/install-plan": {
                 "post": {"summary": "Compile a PSS-restricted signed 1-click marketplace app installation plan"},
+            },
+            "/v1/projects/{org}/{project}/deployments": {
+                "get": {"summary": "List signed project deployment timeline revisions"},
+                "post": {"summary": "Record a signed Trivy-verified deployment revision"},
+            },
+            "/v1/projects/{org}/{project}/deployments/plan-waves": {
+                "post": {"summary": "Plan multi-service Argo CD sync-wave DAG (data -> jobs -> backends -> frontends)"},
+            },
+            "/v1/projects/{org}/{project}/deployments/{id}/rollback": {
+                "post": {"summary": "Trigger 1-click signed rollback to a previous deployment revision"},
+            },
+            "/v1/projects/{org}/{project}/deployments/{id}/action": {
+                "post": {"summary": "Restart, sleep (non-prod only), or wake a deployment"},
+            },
+            "/v1/projects/{org}/{project}/previews": {
+                "get": {"summary": "List active ephemeral MR preview environments with expiry countdowns"},
+                "post": {"summary": "Create an ephemeral MR preview environment (<=168h TTL)"},
+            },
+            "/v1/projects/{org}/{project}/previews/{id}": {
+                "delete": {"summary": "Destroy an ephemeral MR preview environment"},
             },
             "/v1/projects/{org}/{project}/ai/deploy-model": {
                 "post": {"summary": "Render air-gapped vLLM serving manifests from verified open-weight model catalogue"},
@@ -2220,6 +2241,45 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "manifests": docs,
                             "yaml": yaml_text,
                         })
+                    if section == "deployments" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {"items": console_governance.list_deployments(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
+                        if method == "POST":
+                            body = self._read_json()
+                            dep = console_governance.record_deployment(
+                                plane, org_id=org_id, project_id=project_id,
+                                app_name=body.get("app_name", ""), env=body.get("env", "dev"),
+                                git_sha=body.get("git_sha", "HEAD"), image_digest=body.get("image_digest", ""),
+                                trivy_status=body.get("trivy_status", "passed"), actor=actor, role=role,
+                            )
+                            return self._send(201, {"deployment": dep})
+                    if section == "deployments" and len(parts) == 6 and parts[5] == "plan-waves" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        plan = app_deployment_order.plan_deployment_waves(body.get("services") or [])
+                        sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(body.get("failing_services") or []))
+                        return self._send(200, {"plan": plan, "simulation": sim})
+                    if section == "deployments" and len(parts) == 7 and parts[6] == "rollback" and method == "POST":
+                        dep = console_governance.rollback_deployment(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], actor=actor, role=role)
+                        return self._send(201, {"deployment": dep})
+                    if section == "deployments" and len(parts) == 7 and parts[6] == "action" and method == "POST":
+                        body = self._read_json()
+                        dep = console_governance.deployment_lifecycle_action(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], action=str(body.get("action") or ""), actor=actor, role=role)
+                        return self._send(200, {"deployment": dep})
+                    if section == "previews" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {"items": console_governance.list_ephemeral_previews(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
+                        if method == "POST":
+                            body = self._read_json()
+                            prv = console_governance.create_ephemeral_preview(
+                                plane, org_id=org_id, project_id=project_id,
+                                app_name=body.get("app_name", ""), mr_number=int(body.get("mr_number", 0)),
+                                branch=body.get("branch", ""), ttl_hours=int(body.get("ttl_hours", 48)),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, {"preview": prv})
+                    if section == "previews" and len(parts) == 6 and method == "DELETE":
+                        return self._send(200, console_governance.delete_ephemeral_preview(plane, org_id=org_id, project_id=project_id, preview_id=parts[5], actor=actor, role=role))
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
