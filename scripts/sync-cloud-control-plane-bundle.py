@@ -65,6 +65,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/ssh_ca_broker.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",
+    "scripts/lib/tenant_observability.py",
 )
 
 DOCS_STATIC_FILES = (

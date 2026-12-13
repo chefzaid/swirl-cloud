@@ -79,6 +79,8 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn("/me/ssh-ca/validate", js_txt)
             self.assertIn("/jml/plan", js_txt)
             self.assertIn("/kubeconfig", js_txt)
+            self.assertIn("/buckets/presign", js_txt)
+            self.assertIn("/alerts/compile", js_txt)
             self.assertIn("console-session", js_txt)
             self.assertIn("EventSource", js_txt)
             self.assertIn("createElementNS", js_txt)
@@ -86,6 +88,22 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn('src="/console/console.js"', html_txt)
             self.assertIn("#1B4332", css_txt)
             self.assertIn("#e8650f", css_txt)
+
+            # Verify every t("...") key and navigate("...") target in console.js is defined
+            import re
+            en_block = re.search(r"en:\s*\{(.*?)\n  \},", js_txt, re.S)
+            self.assertIsNotNone(en_block, "Could not locate I18N.en block")
+            defined_keys = set(re.findall(r"^\s+([a-zA-Z0-9_]+):", en_block.group(1), re.M))
+            used_keys = set(re.findall(r'\bt\("([a-zA-Z0-9_]+)"\)', js_txt))
+            missing_keys = sorted(used_keys - defined_keys)
+            self.assertEqual([], missing_keys, f"Undefined I18N.en keys referenced by t(): {missing_keys}")
+
+            views_block = re.search(r"const views = \{(.*?)\n  \};", js_txt, re.S)
+            self.assertIsNotNone(views_block, "Could not locate views map in renderView()")
+            defined_views = set(re.findall(r'^\s+"?([a-z0-9-]+)"?:', views_block.group(1), re.M))
+            used_views = set(re.findall(r'navigate\("([a-z0-9-]+)"\)', js_txt))
+            missing_views = sorted(used_views - defined_views)
+            self.assertEqual([], missing_views, f"Undefined navigate() routes: {missing_views}")
 
             # Verify valid JS syntax with node --check if node is installed
             node = shutil.which("node")

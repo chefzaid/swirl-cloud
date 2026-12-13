@@ -809,6 +809,38 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(400, code, l_bad)
 
+    def test_s3_presign_and_tenant_alert_thresholds(self):
+        # 1. SigV4 presigned URL minter
+        code, ps = self.req("POST", "/v1/projects/acme/web/buckets/presign", {
+            "bucket_name": "acme-assets", "object_key": "docs/a.pdf",
+            "access_key_id": "SWIRL1234567890AB", "secret_access_key": "super-secret-signing-key",
+            "method": "GET", "expires_seconds": 900,
+        })
+        self.assertEqual(200, code, ps)
+        self.assertIn("X-Amz-Signature=", ps["url"])
+
+        # Reject > 7 days expiry
+        code, bad_ps = self.req("POST", "/v1/projects/acme/web/buckets/presign", {
+            "bucket_name": "acme-assets", "object_key": "docs/a.pdf",
+            "access_key_id": "SWIRL1234567890AB", "secret_access_key": "super-secret-signing-key",
+            "expires_seconds": 999999,
+        })
+        self.assertEqual(400, code, bad_ps)
+
+        # 2. Tenant-scoped PrometheusRule alert thresholds compiler
+        code, al = self.req("POST", "/v1/projects/acme/web/alerts/compile", {
+            "thresholds": {"vm_cpu_steal_ratio": 0.15, "volume_used_ratio": 0.80, "postgres_lag_seconds": 45},
+        })
+        self.assertEqual(200, code, al)
+        self.assertIn("kind: PrometheusRule", al["yaml"])
+        self.assertIn('namespace="tenant-acme-web"', al["yaml"])
+
+        # Foreign namespace custom PromQL must be refused
+        code, bad_al = self.req("POST", "/v1/projects/acme/web/alerts/compile", {
+            "custom_rules": [{"alert": "Leak", "expr": 'up{namespace="infra"} == 0'}],
+        })
+        self.assertEqual(400, code, bad_al)
+
 
 if __name__ == "__main__":
     unittest.main()

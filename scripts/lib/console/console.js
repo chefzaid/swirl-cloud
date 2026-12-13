@@ -3590,6 +3590,92 @@ async function renderStorageDrains(container) {
     ));
 
     slot.appendChild(drainsCard);
+
+    // 4. SigV4 Presigned S3 URL Minter & Tunable Tenant Alert Thresholds
+    const psBktIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
+    const psKeyIn = el("input", { type: "text", value: "exports/report-2026.csv" });
+    const psMethSel = el("select", null, el("option", { value: "GET", text: "GET (download)" }), el("option", { value: "PUT", text: "PUT (upload)" }));
+    const psExpIn = el("input", { type: "number", value: "900", min: "60", max: "604800" });
+    const psAkIn = el("input", { type: "text", placeholder: "SWIRL... access key ID" });
+    const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
+    const psOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "SigV4 Presigned S3 Object URL Minter" }),
+        el("span", { class: "pill pill-info", text: "HTTPS-Only · Max 7 Days (604800s)" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Bucket" }), psBktIn),
+        el("div", { class: "field" }, el("label", { text: "Object Key" }), psKeyIn),
+        el("div", { class: "field" }, el("label", { text: "Method" }), psMethSel),
+        el("div", { class: "field" }, el("label", { text: "Expiry (seconds)" }), psExpIn),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Access Key ID" }), psAkIn),
+        el("div", { class: "field" }, el("label", { text: "Secret Access Key" }), psSkIn),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Mint SigV4 Presigned URL",
+        onclick: async () => {
+          psOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/buckets/presign`, {
+              bucket_name: psBktIn.value.trim(), object_key: psKeyIn.value.trim(),
+              method: psMethSel.value, expires_seconds: Number(psExpIn.value) || 900,
+              access_key_id: psAkIn.value.trim(), secret_access_key: psSkIn.value,
+            });
+            psOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy URL", onclick: () => copyText(r.url, "Presigned URL") }),
+              el("pre", { class: "code-box", style: "margin-top:6px", text: r.url }),
+            ));
+          } catch (e) { psOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      psOut,
+    ));
+
+    const alCpuIn = el("input", { type: "number", value: "0.10", step: "0.01" });
+    const alVolIn = el("input", { type: "number", value: "0.85", step: "0.05" });
+    const alPgIn = el("input", { type: "number", value: "30", step: "5" });
+    const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
+    const alOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Tunable Tenant-Scoped PrometheusRule Alert Thresholds" }),
+        el("span", { class: "pill pill-ok", text: `Namespace-Pinned: tenant-${state.org}-${state.project}` }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "VM CPU Steal Ratio (0.02..0.50)" }), alCpuIn),
+        el("div", { class: "field" }, el("label", { text: "Volume Used Ratio (0.50..0.95)" }), alVolIn),
+        el("div", { class: "field" }, el("label", { text: "PostgreSQL Lag (5..300s)" }), alPgIn),
+        el("div", { class: "field" }, el("label", { text: "S3 Quota Ratio (0.50..0.98)" }), alBktIn),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Compile Namespace-Isolated PrometheusRule",
+        onclick: async () => {
+          alOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/alerts/compile`, {
+              thresholds: {
+                vm_cpu_steal_ratio: Number(alCpuIn.value),
+                volume_used_ratio: Number(alVolIn.value),
+                postgres_lag_seconds: Number(alPgIn.value),
+                bucket_used_ratio: Number(alBktIn.value),
+              },
+            });
+            alOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy PrometheusRule YAML", onclick: () => copyText(r.yaml, "PrometheusRule YAML") }),
+              el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+            ));
+          } catch (e) { alOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      alOut,
+    ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

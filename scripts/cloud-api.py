@@ -61,6 +61,7 @@ import project_drains  # noqa: E402
 import rag_acl_index  # noqa: E402
 import ransomware_backup_policy  # noqa: E402
 import ssh_ca_broker  # noqa: E402
+import tenant_observability  # noqa: E402
 
 
 def _load_sibling_script(module_name: str, filename: str):
@@ -333,6 +334,12 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/buckets/worm": {
                 "post": {"summary": "Compile ransomware-resilient COMPLIANCE Object Lock & append-only writer policy"},
+            },
+            "/v1/projects/{org}/{project}/buckets/presign": {
+                "post": {"summary": "Mint time-bounded (60s..7d) HTTPS SigV4 presigned S3 object URL"},
+            },
+            "/v1/projects/{org}/{project}/alerts/compile": {
+                "post": {"summary": "Compile namespace-pinned tunable tenant PrometheusRule alerts"},
             },
             "/v1/projects/{org}/{project}/ai/deploy-model": {
                 "post": {"summary": "Render air-gapped vLLM serving manifests from verified open-weight model catalogue"},
@@ -1834,6 +1841,39 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "bucket_name": body["bucket_name"],
                             "object_lock": lock_cfg,
                             "append_only_writer_policy": writer_pol,
+                        })
+                    if section == "buckets" and len(parts) == 6 and parts[5] == "presign" and method == "POST":
+                        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        url = cloud_buckets.generate_presigned_url(
+                            endpoint=body.get("endpoint") or f"https://s3.{org_id}.cloud.example",
+                            bucket_name=body["bucket_name"],
+                            object_key=body["object_key"],
+                            access_key_id=body["access_key_id"],
+                            secret_access_key=body["secret_access_key"],
+                            region=body.get("region", "eu-west-1"),
+                            method=str(body.get("method", "GET")).upper(),
+                            expires_seconds=int(body.get("expires_seconds", 900)),
+                        )
+                        return self._send(200, {
+                            "bucket_name": body["bucket_name"],
+                            "object_key": body["object_key"],
+                            "method": str(body.get("method", "GET")).upper(),
+                            "expires_seconds": int(body.get("expires_seconds", 900)),
+                            "url": url,
+                        })
+                    if section == "alerts" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        rule_doc = tenant_observability.render_tenant_prometheus_rule(
+                            org=org_id,
+                            project=project_id,
+                            thresholds=body.get("thresholds") or None,
+                            custom_rules=body.get("custom_rules") or None,
+                        )
+                        return self._send(200, {
+                            "manifest": rule_doc,
+                            "yaml": cozystack_driver._dump_doc(rule_doc),
                         })
                     if section == "ai" and len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
