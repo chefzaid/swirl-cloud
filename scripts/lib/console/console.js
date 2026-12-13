@@ -30,12 +30,14 @@ const I18N = {
     navHosts: "Hypervisor Hosts",
     navApps: "Apps & Marketplace",
     navConfigWebhooks: "Config, Secrets & Webhooks",
+    navDevStudio: "Workspaces, Edge & Jobs",
     navAiHub: "AI Model Hub",
     navFinops: "FinOps & Quotas",
     navApprovals: "Approvals & Freezes",
     navKeys: "API Keys & Access",
     navCompliance: "Compliance & Controls",
     navSecurityTrust: "Support, HYOK & Auditor",
+    navPartner: "Partner & Fleet Studio",
     navAudit: "Audit & AI Agents",
     navTransparency: "Transparency Log",
     navRegions: "EU Regions",
@@ -95,9 +97,11 @@ const I18N = {
     regionsDesc: "Sovereign EU regions and SecNumCloud-qualified partner zones where workloads and backups stay strictly inside EU jurisdiction.",
     appsDesc: "Generate a declarative <30-line swirl-app.yaml contract for any of the 9 supported runtimes with live EOL checks, and browse the Sovereign Add-On Marketplace.",
     configWebhooksDesc: "Manage hierarchical project < environment < application configuration and write-only secrets (auto-masked, prod gated to owners/admins) plus anti-SSRF HMAC-SHA256 deployment webhooks.",
+    devStudioDesc: "Compile PSS-restricted Cloud Dev Workspaces (code-server with idle auto-stop), Traefik Gateway Edge Rules (IP allowlists, rate limits, CORS, staff gate), and hardened CronJobs with missed-run alerts.",
     aiHubDesc: "Curated open-weight AI models with EU jurisdiction provenance, commercial-licence verification, VRAM sizing, SHA-256 mirror checksums, and EU AI Act GPAI readiness.",
     complianceDesc: "All 27 platform controls mapped across NIS2, ISO 27001, DORA, GDPR, CIS, SOC 2, HDS, and BSI C5 — clearly distinguishing real control proofs from tool-only checks.",
     securityTrustDesc: "Operate zero-trust sovereignty controls: <=8h customer-approved vendor support access (excluding Vault/HYOK keys), external HYOK KMS kill-switch, and read-only Auditor's Room evidence bundles.",
+    partnerDesc: "Validate white-label MSP Partner branding (WCAG AA contrast + SVG XSS guard + reseller margin) and inspect zero-PII multi-cluster fleet health.",
     docsDesc: "Built-in offline Help Center compiled directly from this installation's documentation — zero external CDN, full-text search, and exact version parity.",
     recycleDesc: "Soft-deleted resources retained before permanent purge. Restore any resource with one click while within its retention window.",
     errBlockedTitle: "Action blocked by platform guardrail",
@@ -218,6 +222,7 @@ const state = {
   sseConnected: false,
   sseSource: null,
   finopsTab: "quotas",
+  devTab: "workspaces",
 };
 
 function t(key) {
@@ -467,9 +472,11 @@ function openCommandPalette() {
     { label: `${t("navRegions")} — Sovereign EU Regions`, key: "regions", run: () => navigate("regions") },
     { label: `${t("navApps")} — One-Click App Contract & Marketplace`, key: "apps", run: () => navigate("apps") },
     { label: `${t("navConfigWebhooks")} — Hierarchical Config, Secrets & Webhooks`, key: "config-webhooks", run: () => navigate("config-webhooks") },
+    { label: `${t("navDevStudio")} — Dev Workspaces, Edge Rules & CronJobs`, key: "dev-studio", run: () => navigate("dev-studio") },
     { label: `${t("navAiHub")} — Sovereign Open-Weight AI Model Hub`, key: "ai-hub", run: () => navigate("ai-hub") },
     { label: `${t("navCompliance")} — NIS2 / ISO 27001 / DORA / BSI C5 Controls`, key: "compliance", run: () => navigate("compliance") },
     { label: `${t("navSecurityTrust")} — Support Grants, HYOK KMS & Auditor's Room`, key: "security-trust", run: () => navigate("security-trust") },
+    { label: `${t("navPartner")} — White-Label Branding & Multi-Cluster Fleet`, key: "partner", run: () => navigate("partner") },
     { label: `${t("navDocs")} — Built-in Offline Help Center`, key: "docs", run: () => navigate("docs") },
     { label: `${t("navRecycle")} — Soft-Delete Recycle Bin`, key: "recycle", run: () => navigate("recycle") },
     ...state.docsArticles.map((a) => ({ label: `Docs: ${a.title}`, key: a.id, run: () => openDocArticle(a.id) })),
@@ -527,6 +534,7 @@ function renderSidebar() {
       items: [
         { id: "apps", icon: "AP", label: t("navApps") },
         { id: "config-webhooks", icon: "CF", label: t("navConfigWebhooks") },
+        { id: "dev-studio", icon: "DW", label: t("navDevStudio") },
         { id: "ai-hub", icon: "AI", label: t("navAiHub") },
       ],
     },
@@ -544,6 +552,7 @@ function renderSidebar() {
       items: [
         { id: "compliance", icon: "CM", label: t("navCompliance") },
         { id: "security-trust", icon: "ZT", label: t("navSecurityTrust") },
+        { id: "partner", icon: "PT", label: t("navPartner") },
         { id: "audit", icon: "AU", label: t("navAudit") },
         { id: "transparency", icon: "TL", label: t("navTransparency") },
         { id: "regions", icon: "RG", label: t("navRegions") },
@@ -2024,6 +2033,61 @@ async function renderKeys(container) {
       ]),
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+
+  // Personal OpenSSH Public Keys Card
+  const sshSlot = el("div", { class: "card", text: t("loading") });
+  container.appendChild(sshSlot);
+  try {
+    const sshData = await apiGet("/me/ssh-keys").catch(() => ({ items: [] }));
+    const sshKeys = sshData.items || [];
+    sshSlot.textContent = "";
+    const sshErr = el("div");
+    const sshNameIn = el("input", { type: "text", placeholder: "e.g. laptop-ed25519" });
+    const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
+    sshSlot.appendChild(el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: `Personal OpenSSH Public Keys (${sshKeys.length})` }),
+      el("span", { class: "pill pill-ok", text: "ssh_pwauth: false Enforced on VMs" }),
+    ));
+    sshSlot.appendChild(sshErr);
+    sshSlot.appendChild(el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Key Label" }), sshNameIn),
+      el("div", { class: "field" }, el("label", { text: "OpenSSH Public Key" }), sshPubIn),
+      el("div", { class: "field", style: "justify-content:flex-end" },
+        el("button", {
+          class: "btn btn-primary",
+          type: "button",
+          text: "+ Add SSH Key",
+          onclick: async () => {
+            sshErr.textContent = "";
+            try {
+              await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
+              toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
+              renderView();
+            } catch (e) { sshErr.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+    ));
+    if (sshKeys.length) {
+      sshSlot.appendChild(buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"],
+        sshKeys.map((k) => [
+          el("strong", { text: k.name }),
+          el("span", { class: "mono", text: k.fingerprint }),
+          formatDate(k.created_at),
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: t("delete"),
+            onclick: async () => {
+              try { await apiRequest("DELETE", `/me/ssh-keys/${encodeURIComponent(k.id)}`); toast(`Deleted SSH key ${k.name}`, "warn"); renderView(); }
+              catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ])));
+    } else {
+      sshSlot.appendChild(el("div", { class: "card-sub", text: "No personal SSH keys registered yet." }));
+    }
+  } catch (err) { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(err)); }
 }
 
 async function renderAudit(container) {
@@ -3731,6 +3795,274 @@ async function renderSecurityTrust(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+/* ---------- Dev Workspaces, Gateway Edge Rules & Scheduled CronJobs Studio ---------- */
+function renderDevStudio(container) {
+  container.appendChild(pageHeader(t("navDevStudio"), t("devStudioDesc"), "overview", []));
+  const tabs = [
+    ["workspaces", "Cloud Dev Workspaces (code-server)"],
+    ["edge", "Gateway Edge Rules (Traefik)"],
+    ["jobs", "Scheduled CronJobs & Alerts"],
+  ];
+  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
+    el("button", {
+      class: `filter-pill${state.devTab === id ? " active" : ""}`,
+      type: "button",
+      text: lbl,
+      onclick: () => { state.devTab = id; renderView(); },
+    })
+  )));
+
+  const errSlot = el("div");
+  const outSlot = el("div");
+
+  if (state.devTab === "workspaces") {
+    const devIn = el("input", { type: "text", value: ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase() });
+    const repoIn = el("input", { type: "text", value: "https://git.example.eu/acme/storefront.git" });
+    const sizeSel = el("select", null,
+      el("option", { value: "small", text: "small (2 vCPU / 4 GiB / 20 GiB)" }),
+      el("option", { value: "medium", text: "medium (4 vCPU / 8 GiB / 50 GiB)", selected: "selected" }),
+      el("option", { value: "large", text: "large (8 vCPU / 16 GiB / 100 GiB)" }),
+    );
+    const idleIn = el("input", { type: "number", value: "30", min: "5", max: "480" });
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "PSS-Restricted Cloud Dev Workspace Compiler" }),
+        el("span", { class: "pill pill-ok", text: "Keycloak OIDC · Idle Auto-Stop" }),
+      ),
+      errSlot,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Developer Slug" }), devIn),
+        el("div", { class: "field" }, el("label", { text: "Workspace Size" }), sizeSel),
+        el("div", { class: "field" }, el("label", { text: "Idle Auto-Stop (minutes)" }), idleIn),
+      ),
+      el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Compile Dev Workspace Manifests",
+        onclick: async () => {
+          errSlot.textContent = "";
+          outSlot.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
+              developer: devIn.value.trim(),
+              repo_url: repoIn.value.trim(),
+              size: sizeSel.value,
+              idle_timeout_minutes: Number(idleIn.value) || 30,
+            });
+            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+              el("div", { class: "card-header" },
+                el("h3", { class: "card-title", text: `Workspace Manifests (${r.manifests.length} objects)` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Workspace manifests") }),
+              ),
+              el("pre", { class: "code-box", text: r.yaml }),
+            ));
+            toast("Cloud Dev Workspace manifests compiled", "ok");
+          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ), outSlot);
+    return;
+  }
+
+  if (state.devTab === "edge") {
+    const appIn = el("input", { type: "text", value: `${state.project}-web` });
+    const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => el("option", { value: x, text: x })));
+    const ipIn = el("input", { type: "text", value: "198.51.100.0/24", placeholder: "Optional CIDRs (comma-separated)" });
+    const avgIn = el("input", { type: "number", value: "100" });
+    const burstIn = el("input", { type: "number", value: "200" });
+    const staffCb = el("input", { type: "checkbox" });
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Declarative Traefik Gateway Edge Rules" }),
+        el("span", { class: "pill pill-info", text: "Previews Default to Staff-Only" }),
+      ),
+      errSlot,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "App Name" }), appIn),
+        el("div", { class: "field" }, el("label", { text: "Environment" }), envSel),
+        el("div", { class: "field" }, el("label", { text: "IP Allowlist CIDRs" }), ipIn),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Rate Limit Average (/s)" }), avgIn),
+        el("div", { class: "field" }, el("label", { text: "Rate Limit Burst" }), burstIn),
+      ),
+      el("label", { class: "check-row", style: "margin-bottom:10px" }, staffCb, el("span", { text: "Require Keycloak staff sign-in gate (oauth2-proxy-staff)" })),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Compile Traefik Middlewares",
+        onclick: async () => {
+          errSlot.textContent = "";
+          outSlot.textContent = "";
+          try {
+            const cidrs = ipIn.value.split(",").map((s) => s.trim()).filter(Boolean);
+            const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
+              app_name: appIn.value.trim(),
+              env: envSel.value,
+              ip_allowlist: cidrs.length ? cidrs : null,
+              rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
+              staff_gate: staffCb.checked ? true : null,
+            });
+            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+              el("div", { class: "card-header" },
+                el("h3", { class: "card-title", text: `Traefik Edge Middlewares (${(r.manifests || []).length} objects)` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Edge rules YAML") }),
+              ),
+              el("pre", { class: "code-box", text: r.yaml || JSON.stringify(r, null, 2) }),
+            ));
+            toast("Gateway edge rules compiled", "ok");
+          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ), outSlot);
+    return;
+  }
+
+  // Tab 3: Scheduled CronJobs
+  const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
+  const jNameIn = el("input", { type: "text", value: "nightly-cleanup" });
+  const jSchedIn = el("input", { type: "text", value: "0 3 * * *" });
+  const jTzIn = el("input", { type: "text", value: "Europe/Paris" });
+  const jImgIn = el("input", { type: "text", value: "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000" });
+  const jCmdIn = el("input", { type: "text", value: "/bin/sh -c 'echo nightly maintenance'" });
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Hardened Scheduled CronJob + Missed-Run Alert Compiler" }),
+      el("span", { class: "pill pill-ok", text: "Digest-Pinned · PSS Restricted" }),
+    ),
+    errSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "App Name" }), jAppIn),
+      el("div", { class: "field" }, el("label", { text: "Job Name" }), jNameIn),
+      el("div", { class: "field" }, el("label", { text: "5-Field Cron" }), jSchedIn),
+      el("div", { class: "field" }, el("label", { text: "IANA Timezone" }), jTzIn),
+    ),
+    el("div", { class: "field", style: "margin-bottom:8px" }, el("label", { text: "Digest-Pinned Image (@sha256:...)" }), jImgIn),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Command" }), jCmdIn),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Compile CronJob & PrometheusRule",
+      onclick: async () => {
+        errSlot.textContent = "";
+        outSlot.textContent = "";
+        try {
+          const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
+            app_name: jAppIn.value.trim(),
+            job_name: jNameIn.value.trim(),
+            schedule: jSchedIn.value.trim(),
+            timezone: jTzIn.value.trim(),
+            image: jImgIn.value.trim(),
+            command: jCmdIn.value.trim().split(/\s+/),
+          });
+          outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+            el("div", { class: "card-header" },
+              el("h3", { class: "card-title", text: `CronJob + Alert Manifests (${r.manifests.length} objects)` }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "CronJob YAML") }),
+            ),
+            el("pre", { class: "code-box", text: r.yaml }),
+          ));
+          toast("Scheduled CronJob & PrometheusRule compiled", "ok");
+        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+      },
+    }),
+  ), outSlot);
+}
+
+/* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
+function renderPartnerStudio(container) {
+  container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
+
+  // 1. White-Label Partner Branding & WCAG AA Validator
+  const bNameIn = el("input", { type: "text", value: "Nordic Sovereign Cloud" });
+  const slugIn = el("input", { type: "text", value: "nordic-cloud" });
+  const domIn = el("input", { type: "text", value: "cloud.nordic.example" });
+  const emailIn = el("input", { type: "text", value: "noc@nordic.example" });
+  const primIn = el("input", { type: "text", value: "#1B4332" });
+  const accIn = el("input", { type: "text", value: "#6A33A6" });
+  const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
+  const bErr = el("div");
+  const bOut = el("div");
+
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "White-Label Partner Branding & WCAG AA Contrast Compiler" }),
+      el("span", { class: "pill pill-ok", text: "WCAG AA >=4.5:1 · SVG XSS Guard" }),
+    ),
+    bErr,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Partner Brand Name" }), bNameIn),
+      el("div", { class: "field" }, el("label", { text: "Partner Slug" }), slugIn),
+      el("div", { class: "field" }, el("label", { text: "Portal Domain" }), domIn),
+      el("div", { class: "field" }, el("label", { text: "Support Email" }), emailIn),
+    ),
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Primary Color (#RRGGBB)" }), primIn),
+      el("div", { class: "field" }, el("label", { text: "Accent Color (#RRGGBB)" }), accIn),
+      el("div", { class: "field" }, el("label", { text: "Reseller Margin (%)" }), marginIn),
+    ),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Validate Contrast & Compile Partner Theme",
+      onclick: async () => {
+        bErr.textContent = "";
+        bOut.textContent = "";
+        try {
+          const res = await apiRequest("POST", "/partner/branding/compile", {
+            brandName: bNameIn.value.trim(),
+            slug: slugIn.value.trim(),
+            domain: domIn.value.trim(),
+            supportEmail: emailIn.value.trim(),
+            primaryColor: primIn.value.trim(),
+            accentColor: accIn.value.trim(),
+            marginPct: Number(marginIn.value),
+            languages: ["en"],
+          });
+          bOut.appendChild(el("div", { style: "margin-top:12px" },
+            el("div", { class: "page-actions", style: "margin-bottom:8px" },
+              el("span", { class: "pill pill-ok", text: `Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1` }),
+              el("span", { class: "pill pill-ok", text: `Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1` }),
+              el("span", { class: "pill pill-info", text: `Reseller Margin: ${res.marginPct}%` }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy Partner CSS", onclick: () => copyText(res.portalCss || "", "Partner CSS") }),
+            ),
+            el("pre", { class: "code-box", text: res.portalCss || JSON.stringify(res, null, 2) }),
+          ));
+          toast("Partner theme passed WCAG AA & SVG security checks", "ok");
+        } catch (e) { bErr.appendChild(renderActionableError(e)); }
+      },
+    }),
+    bOut,
+  ));
+
+  // 2. Zero-PII Multi-Cluster Partner Fleet Health
+  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:220px" });
+  const fOut = el("div", { class: "card-sub", text: "Enter a partner ID to query zero-PII multi-cluster fleet health (/v1/fleet/health)." });
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Zero-PII Multi-Cluster Partner Fleet Health" }),
+      el("div", { class: "check-row" },
+        pidIn,
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Inspect Fleet",
+          onclick: async () => {
+            fOut.textContent = t("loading");
+            try {
+              const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`);
+              fOut.textContent = "";
+              fOut.appendChild(el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }));
+            } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+    ),
+    fOut,
+  ));
+}
+
 /* ---------- Real-Time SSE Project Event Stream ---------- */
 function connectProjectStream() {
   if (state.sseSource) {
@@ -3780,12 +4112,14 @@ function renderView() {
     hosts: renderHosts,
     apps: renderAppsMarketplace,
     "config-webhooks": renderConfigWebhooks,
+    "dev-studio": renderDevStudio,
     "ai-hub": renderAiHub,
     finops: renderFinops,
     approvals: renderApprovals,
     keys: renderKeys,
     compliance: renderCompliance,
     "security-trust": renderSecurityTrust,
+    partner: renderPartnerStudio,
     audit: renderAudit,
     transparency: renderTransparency,
     regions: renderRegions,

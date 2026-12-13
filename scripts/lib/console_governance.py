@@ -79,6 +79,16 @@ CREATE TABLE IF NOT EXISTS hyok_bindings (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_ssh_keys (
+    id TEXT PRIMARY KEY,
+    actor TEXT NOT NULL,
+    name TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (actor, name)
+);
 """
 
 
@@ -612,6 +622,60 @@ def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str
         plane._record_audit(actor, role, action, org_id, "platform", org_id, dict(row), updated, "allowed", reason or action, None)
         plane.conn.execute("COMMIT")
         return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+# ---------- 5. Personal SSH Public Keys (selectable in VM wizard) ----------
+ALLOWED_SSH_PREFIXES = ("ssh-ed25519 ", "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ", "ssh-rsa ")
+
+
+def add_user_ssh_key(plane: cp.CloudControlPlane, *, actor: str, name: str, public_key: str) -> dict:
+    ensure_governance_schema(plane)
+    clean_name = str(name or "").strip()
+    clean_key = str(public_key or "").strip()
+    if not clean_name or len(clean_name) > 64:
+        raise ValueError("SSH key name must be 1..64 characters")
+    if not clean_key.startswith(ALLOWED_SSH_PREFIXES) or "\n" in clean_key or len(clean_key.split()) < 2:
+        raise ValueError("Public key must be a single-line OpenSSH key (ssh-ed25519, ecdsa-sha2-*, or ssh-rsa)")
+    fp = "SHA256:" + hashlib.sha256(clean_key.split()[1].encode("ascii", errors="ignore")).hexdigest()[:24]
+    kid = cp.new_id("ssh")
+    ts = cp.iso(None)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            """INSERT INTO user_ssh_keys (id, actor, name, public_key, fingerprint, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (kid, actor, clean_name, clean_key, fp, ts),
+        )
+        row = dict(plane.conn.execute("SELECT * FROM user_ssh_keys WHERE id=?", (kid,)).fetchone())
+        plane.conn.execute("COMMIT")
+        return row
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
+def list_user_ssh_keys(plane: cp.CloudControlPlane, *, actor: str) -> list[dict]:
+    ensure_governance_schema(plane)
+    rows = plane.conn.execute(
+        "SELECT * FROM user_ssh_keys WHERE actor=? ORDER BY created_at DESC",
+        (actor,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_user_ssh_key(plane: cp.CloudControlPlane, *, actor: str, key_id: str) -> dict:
+    ensure_governance_schema(plane)
+    row = plane.conn.execute("SELECT id, name FROM user_ssh_keys WHERE id=? AND actor=?", (key_id, actor)).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"SSH key {key_id!r} not found")
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute("DELETE FROM user_ssh_keys WHERE id=?", (key_id,))
+        plane.conn.execute("COMMIT")
+        return {"deleted": key_id, "name": row["name"]}
     except Exception:
         plane.conn.execute("ROLLBACK")
         raise

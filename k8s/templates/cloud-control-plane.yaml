@@ -113,6 +113,9 @@ spec:
             - name: code
               mountPath: /app
               readOnly: true
+            - name: docs
+              mountPath: /app-docs
+              readOnly: true
             - name: console
               mountPath: /var/lib/swirl-cloud-console
             - name: tmp

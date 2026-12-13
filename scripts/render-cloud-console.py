@@ -24,8 +24,17 @@ DEFAULT_PRIMARY_COLOR = "#6a33a6"
 
 
 def _load_asset(filename: str) -> str:
+    import os  # noqa: PLC0415
     here = pathlib.Path(__file__).resolve().parent
-    for candidate in (here / filename, here / "lib" / "console" / filename):
+    env_dir = os.environ.get("SWIRL_CONSOLE_ASSETS_DIR")
+    candidates = [
+        here / filename,
+        here / "lib" / "console" / filename,
+        pathlib.Path("/app-docs") / filename,
+    ]
+    if env_dir:
+        candidates.insert(0, pathlib.Path(env_dir) / filename)
+    for candidate in candidates:
         if candidate.is_file():
             return candidate.read_text(encoding="utf-8")
     raise FileNotFoundError(f"Console asset {filename!r} not found beside {here}")

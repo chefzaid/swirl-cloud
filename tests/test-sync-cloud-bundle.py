@@ -49,14 +49,19 @@ class SyncCloudBundleTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = Path(tmp) / "app"
+            docs_dir = Path(tmp) / "app-docs"
             console_dir = Path(tmp) / "console"
             app_dir.mkdir()
+            docs_dir.mkdir()
             for key, content in cm["data"].items():
                 (app_dir / key).write_text(content, encoding="utf-8")
+            for key, content in docs_cm["data"].items():
+                (docs_dir / key).write_text(content, encoding="utf-8")
 
-            # 1. Run render-cloud-console.py from flat /app without PyYAML or cryptography
+            # 1. Run render-cloud-console.py from flat /app + /app-docs without PyYAML or cryptography
             render_code = f"""
-import sys
+import os, sys
+os.environ['SWIRL_CONSOLE_ASSETS_DIR'] = {str(docs_dir)!r}
 sys.modules['yaml'] = None
 sys.modules['cryptography'] = None
 sys.path.insert(0, {str(app_dir)!r})

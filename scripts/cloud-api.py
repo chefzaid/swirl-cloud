@@ -26,10 +26,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
+import app_edge_rules  # noqa: E402
+import app_jobs_compiler  # noqa: E402
 import auditor_room  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_dev_workspace  # noqa: E402
 import cloud_firewall  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
@@ -44,6 +47,7 @@ import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
+import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
 
 
@@ -115,6 +119,15 @@ def openapi_spec():
             "/v1/finops/bill-quote": {"post": {"summary": "Offline hyperscaler bill CSV/JSON to Swirl Cloud fixed-EUR quote"}},
             "/v1/finops/office-hours/simulate": {"post": {"summary": "Simulate office-hours non-prod scale-to-zero and reclaimed capacity"}},
             "/v1/migrations/vmware/plan": {"post": {"summary": "Plan VMware vSphere/RVTools exit with fixed quote and KubeVirt/CDI YAML"}},
+            "/v1/me/ssh-keys": {
+                "get": {"summary": "List personal OpenSSH public keys for the signed-in user"},
+                "post": {"summary": "Register an OpenSSH public key (selectable in VM creation wizards)"},
+            },
+            "/v1/me/ssh-keys/{id}": {"delete": {"summary": "Delete a personal OpenSSH public key"}},
+            "/v1/partner/branding/compile": {"post": {"summary": "Validate white-label MSP partner palette (WCAG AA + SVG XSS guard) and render CSS"}},
+            "/v1/projects/{org}/{project}/edge-rules/compile": {"post": {"summary": "Compile Traefik Middleware and Chain YAML for app edge rules"}},
+            "/v1/projects/{org}/{project}/jobs/compile": {"post": {"summary": "Compile PSS-restricted CronJob and missed-run PrometheusRule YAML"}},
+            "/v1/projects/{org}/{project}/workspaces/compile": {"post": {"summary": "Compile hardened code-server Cloud Dev Workspace manifests"}},
             "/v1/orgs/{org}/data-act/exit": {"post": {"summary": "Generate EU Data Act Art. 25-30 zero-fee exit schedule and OpenTofu/JSON bundle"}},
             "/v1/orgs/{org}/support-access": {
                 "get": {"summary": "List customer-approved time-limited support access grants"},
@@ -625,6 +638,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                         ],
                     })
+                if parsed.path == "/v1/me/ssh-keys":
+                    if method == "GET":
+                        return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})
+                    if method == "POST":
+                        body = self._read_json()
+                        k = console_governance.add_user_ssh_key(plane, actor=actor, name=body["name"], public_key=body["public_key"])
+                        return self._send(201, {"key": k})
+                if len(parts) == 4 and parts[0] == "v1" and parts[1] == "me" and parts[2] == "ssh-keys" and method == "DELETE":
+                    return self._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3]))
+                if parsed.path == "/v1/partner/branding/compile" and method == "POST":
+                    body = self._read_json()
+                    compiled = partner_branding.compile_partner_branding(body)
+                    return self._send(200, compiled)
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
                 if parsed.path == "/v1/finops/bill-quote" and method == "POST":
@@ -1520,6 +1546,54 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 actor=actor, role=role,
                             )
                             return self._send(200, ping)
+                    if section == "edge-rules" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        compiled = app_edge_rules.compile_edge_rules(
+                            app_name=body.get("app_name") or f"{project_id}-web",
+                            namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
+                            env=body.get("env", "prod"),
+                            ip_allowlist=body.get("ip_allowlist") or None,
+                            rate_limit=body.get("rate_limit") or None,
+                            max_body_bytes=body.get("max_body_bytes"),
+                            cors=body.get("cors") or None,
+                            staff_gate=body.get("staff_gate"),
+                            allow_public_preview=bool(body.get("allow_public_preview", False)),
+                            sticky_sessions=bool(body.get("sticky_sessions", False)),
+                            grpc_backend=bool(body.get("grpc_backend", False)),
+                        )
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in (compiled.get("manifests") or []))
+                        return self._send(200, {**compiled, "yaml": yaml_text})
+                    if section == "jobs" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        docs = app_jobs_compiler.compile_scheduled_job(
+                            app_name=body.get("app_name") or f"{project_id}-web",
+                            namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
+                            job_name=body.get("job_name") or "nightly-cleanup",
+                            schedule=body.get("schedule") or "0 3 * * *",
+                            image=body.get("image") or "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000",
+                            command=body.get("command") or ["/bin/sh", "-c", "echo cleanup"],
+                            timezone_name=body.get("timezone") or "Europe/Paris",
+                            concurrency_policy=body.get("concurrency_policy") or "Forbid",
+                            secret_name=body.get("secret_name") or None,
+                        )
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"manifests": docs, "yaml": yaml_text})
+                    if section == "workspaces" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        docs = cloud_dev_workspace.compile_dev_workspace(
+                            org=org_id,
+                            project=project_id,
+                            developer=body.get("developer") or actor.split("@")[0].replace(".", "-").lower(),
+                            repo_url=body.get("repo_url") or "https://git.example.eu/acme/app.git",
+                            size=body.get("size") or "medium",
+                            idle_timeout_minutes=int(body.get("idle_timeout_minutes", 30)),
+                            allowed_egress_cidrs=body.get("allowed_egress_cidrs") or None,
+                        )
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"manifests": docs, "yaml": yaml_text})
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

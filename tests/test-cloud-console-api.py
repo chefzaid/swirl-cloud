@@ -574,6 +574,57 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(64, len(aud["manifestSha256"]))
         self.assertGreaterEqual(aud["control_count"], 20)
 
+    def test_ssh_keys_workspaces_edge_rules_jobs_and_partner_branding(self):
+        # 1. Personal SSH keys (add, list, reject invalid, delete)
+        code, bad_ssh = self.req("POST", "/v1/me/ssh-keys", {"name": "bad", "public_key": "not-an-ssh-key"})
+        self.assertEqual(400, code, bad_ssh)
+
+        code, added = self.req("POST", "/v1/me/ssh-keys", {
+            "name": "laptop",
+            "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyDataForTestingOnly alice@laptop",
+        })
+        self.assertEqual(201, code, added)
+        self.assertTrue(added["key"]["fingerprint"].startswith("SHA256:"))
+
+        code, listed = self.req("GET", "/v1/me/ssh-keys")
+        self.assertEqual(200, code, listed)
+        self.assertEqual(1, len(listed["items"]))
+
+        code, _ = self.req("DELETE", f"/v1/me/ssh-keys/{added['key']['id']}")
+        self.assertEqual(200, code)
+
+        # 2. Cloud Dev Workspace compiler
+        code, ws = self.req("POST", "/v1/projects/acme/web/workspaces/compile", {
+            "developer": "alice", "repo_url": "https://git.example.eu/acme/web.git", "size": "medium", "idle_timeout_minutes": 30,
+        })
+        self.assertEqual(200, code, ws)
+        self.assertIn("kind: StatefulSet", ws["yaml"])
+
+        # 3. Gateway Edge Rules compiler
+        code, edge = self.req("POST", "/v1/projects/acme/web/edge-rules/compile", {
+            "app_name": "storefront", "env": "preview", "ip_allowlist": ["198.51.100.0/24"],
+            "rate_limit": {"average": 100, "burst": 200, "period": "1s"},
+        })
+        self.assertEqual(200, code, edge)
+        self.assertIn("kind: Middleware", edge["yaml"])
+
+        # 4. Scheduled CronJob + Alert compiler
+        code, job = self.req("POST", "/v1/projects/acme/web/jobs/compile", {
+            "app_name": "storefront", "job_name": "cleanup", "schedule": "0 3 * * *", "timezone": "Europe/Paris",
+        })
+        self.assertEqual(200, code, job)
+        self.assertIn("kind: CronJob", job["yaml"])
+
+        # 5. White-label Partner Branding compiler (WCAG AA + reseller margin)
+        code, brand = self.req("POST", "/v1/partner/branding/compile", {
+            "brandName": "Nordic Sovereign Cloud", "slug": "nordic-cloud", "domain": "cloud.nordic.example",
+            "supportEmail": "noc@nordic.example", "primaryColor": "#1B4332", "accentColor": "#6A33A6",
+            "marginPct": 25, "languages": ["en"],
+        })
+        self.assertEqual(200, code, brand)
+        self.assertGreaterEqual(brand["contrast"]["primary"]["ratio"], 4.5)
+        self.assertIn("#1B4332", brand["portalCss"])
+
 
 if __name__ == "__main__":
     unittest.main()

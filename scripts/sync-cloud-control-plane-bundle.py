@@ -24,13 +24,14 @@ BUNDLE_SCRIPTS = (
     "scripts/cloud-bill-quote.py",
     "scripts/import-vmware.py",
     "scripts/render-cloud-console.py",
-    "scripts/lib/console/console.css",
-    "scripts/lib/console/console.js",
     "scripts/lib/api_gateway_service.py",
+    "scripts/lib/app_edge_rules.py",
+    "scripts/lib/app_jobs_compiler.py",
     "scripts/lib/auditor_room.py",
     "scripts/lib/cloud_billing.py",
     "scripts/lib/cloud_buckets.py",
     "scripts/lib/cloud_control_plane.py",
+    "scripts/lib/cloud_dev_workspace.py",
     "scripts/lib/cloud_firewall.py",
     "scripts/lib/cloud_fleet.py",
     "scripts/lib/cloud_images.py",
@@ -47,9 +48,15 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/deployment_webhooks.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/operator_transparency_log.py",
+    "scripts/lib/partner_branding.py",
     "scripts/lib/project_drains.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",
+)
+
+DOCS_STATIC_FILES = (
+    "scripts/lib/console/console.css",
+    "scripts/lib/console/console.js",
 )
 
 YAML_TO_JSON_CONFIGS = (
@@ -152,8 +159,14 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
 
 
 def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
-    """Build a dedicated ConfigMap holding compiled offline Help Center pages & catalogues."""
+    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets & catalogues."""
     data: dict[str, str] = {}
+    for rel in DOCS_STATIC_FILES:
+        src = root / rel
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing console UI asset: {src}")
+        data[src.name] = src.read_text(encoding="utf-8")
+
     for rel_yaml, json_name in DOCS_YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
         if not src.is_file():
