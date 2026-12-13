@@ -92,6 +92,17 @@ class AppContractCompilerTests(unittest.TestCase):
             netpol = by_kind["NetworkPolicy"][0]
             self.assertEqual(netpol["spec"]["policyTypes"], ["Ingress", "Egress"])
 
+            # Default namespace-pinned PrometheusRule alerts generated automatically
+            self.assertIn("PrometheusRule", by_kind)
+            pr = by_kind["PrometheusRule"][0]
+            rules = pr["spec"]["groups"][0]["rules"]
+            self.assertEqual(
+                ["AppPodsCrashLooping", "AppDeploymentReplicasUnavailable", "AppContainerHighMemory"],
+                [r["alert"] for r in rules],
+            )
+            for r in rules:
+                self.assertIn('namespace="apps-sample-shop-prod"', r["expr"])
+
             # Argo CD Applications: automated sync only on int, manual promotion on uat/prod
             argo_int = yaml.safe_load((out / "argocd/sample-shop-int.yaml").read_text(encoding="utf-8"))
             argo_prod = yaml.safe_load((out / "argocd/sample-shop-prod.yaml").read_text(encoding="utf-8"))

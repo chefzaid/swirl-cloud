@@ -474,6 +474,43 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
             },
         })
+    # Default namespace-pinned application alerts (TODO §52)
+    docs.append({
+        "apiVersion": "monitoring.coreos.com/v1",
+        "kind": "PrometheusRule",
+        "metadata": {"name": f"{name}-default-alerts", "namespace": ns, "labels": labels},
+        "spec": {
+            "groups": [{
+                "name": f"{ns}.{name}.defaults",
+                "rules": [
+                    {
+                        "alert": "AppPodsCrashLooping",
+                        "expr": f'rate(kube_pod_container_status_restarts_total{{namespace="{ns}",pod=~"{name}-.*"}}[15m]) > 0',
+                        "for": "10m",
+                        "labels": {"severity": "warning", "app": name, "environment": env},
+                        "annotations": {"summary": f"{name} ({env}) pods are restarting repeatedly"},
+                    },
+                    {
+                        "alert": "AppDeploymentReplicasUnavailable",
+                        "expr": f'kube_deployment_status_replicas_unavailable{{namespace="{ns}",deployment="{name}"}} > 0',
+                        "for": "5m",
+                        "labels": {"severity": "critical" if env == "prod" else "warning", "app": name, "environment": env},
+                        "annotations": {"summary": f"{name} ({env}) has unavailable deployment replicas"},
+                    },
+                    {
+                        "alert": "AppContainerHighMemory",
+                        "expr": (
+                            f'container_memory_working_set_bytes{{namespace="{ns}",pod=~"{name}-.*",container="{name}"}} / '
+                            f'kube_pod_container_resource_limits{{namespace="{ns}",pod=~"{name}-.*",container="{name}",resource="memory"}} > 0.90'
+                        ),
+                        "for": "10m",
+                        "labels": {"severity": "warning", "app": name, "environment": env},
+                        "annotations": {"summary": f"{name} ({env}) memory working set exceeds 90% of limit"},
+                    },
+                ],
+            }],
+        },
+    })
     return docs
 
 
