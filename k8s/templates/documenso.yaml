@@ -1,0 +1,261 @@
+{{- if and .Values.signing .Values.signing.enabled }}
+{{- $domain := required "publicDomain is required when signing.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.signing.subdomain | default "sign" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Documenso (AGPL-3.0) self-hosted document signing module (ADR 0072, TODO §40).
+# Provides eIDAS Simple Electronic Signatures (SES) with Vault-managed PKCS#12 PDF
+# sealing, Keycloak OIDC for senders, disabled public signup, and PostgreSQL storage.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: documenso-credentials
+  namespace: corp
+  labels:
+    app: documenso
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: documenso-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: NEXTAUTH_SECRET
+      remoteRef:
+        key: corp/documenso
+        property: nextauth_secret
+    - secretKey: NEXT_PRIVATE_ENCRYPTION_KEY
+      remoteRef:
+        key: corp/documenso
+        property: encryption_key
+    - secretKey: NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY
+      remoteRef:
+        key: corp/documenso
+        property: encryption_secondary_key
+    - secretKey: NEXT_PRIVATE_DATABASE_URL
+      remoteRef:
+        key: corp/documenso
+        property: database_url
+    - secretKey: NEXT_PRIVATE_DIRECT_DATABASE_URL
+      remoteRef:
+        key: corp/documenso
+        property: database_url
+    - secretKey: NEXT_PRIVATE_OIDC_CLIENT_SECRET
+      remoteRef:
+        key: corp/documenso
+        property: oidc_client_secret
+    - secretKey: NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS
+      remoteRef:
+        key: corp/documenso
+        property: signing_p12_base64
+    - secretKey: NEXT_PRIVATE_SIGNING_PASSPHRASE
+      remoteRef:
+        key: corp/documenso
+        property: signing_passphrase
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: documenso
+  namespace: corp
+  labels:
+    app: documenso
+spec:
+  type: ClusterIP
+  selector:
+    app: documenso
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: documenso
+  namespace: corp
+  labels:
+    app: documenso
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: documenso
+  template:
+    metadata:
+      labels:
+        app: documenso
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: documenso
+          image: docker.io/documenso/documenso:v2.22.0@sha256:f9976d2142d34ee89506e161b0a5ec859a0c327f3fe0a398b46d3941fc8dd35e
+          env:
+            - name: NEXT_PUBLIC_WEBAPP_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: NEXT_PUBLIC_DISABLE_SIGNUP
+              value: "true"
+            - name: NEXT_PRIVATE_SIGNING_TRANSPORT
+              value: "local"
+            - name: NEXT_PRIVATE_OIDC_WELL_KNOWN
+              value: {{ printf "https://keycloak.%s/auth/realms/%s/.well-known/openid-configuration" $domain $realm | quote }}
+            - name: NEXT_PRIVATE_OIDC_CLIENT_ID
+              value: "documenso"
+            - name: NEXT_PRIVATE_SMTP_TRANSPORT
+              value: "smtp-auth"
+            - name: NEXT_PRIVATE_SMTP_HOST
+              value: "mail-relay.infra.svc.cluster.local"
+            - name: NEXT_PRIVATE_SMTP_PORT
+              value: "25"
+          envFrom:
+            - secretRef:
+                name: documenso-credentials
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: documenso
+  namespace: corp
+  labels:
+    app: documenso
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: documenso
+                port:
+                  number: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: documenso-policy
+  namespace: corp
+  labels:
+    app: documenso
+spec:
+  podSelector:
+    matchLabels:
+      app: documenso
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: mail-relay
+      ports:
+        - protocol: TCP
+          port: 25
+    - to:
+        - podSelector:
+            matchLabels:
+              app: odoo
+      ports:
+        - protocol: TCP
+          port: 8069
+{{- end }}

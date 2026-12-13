@@ -373,3 +373,16 @@ bookstack:
   subdomain: wiki
   storageClassName: longhorn
   storageSize: 5Gi
+
+# Opt-in Paperless-ngx (GPL-3.0) local OCR document capture & Odoo invoice inbox (ADR 0076, TODO §45).
+paperless:
+  enabled: false
+  subdomain: docs
+  ocrLanguages: fra+eng
+  storageClassName: longhorn
+  storageSize: 20Gi
+
+# Opt-in Documenso (AGPL-3.0) eIDAS SES document signing module (ADR 0072, TODO §40).
+signing:
+  enabled: false
+  subdomain: sign
