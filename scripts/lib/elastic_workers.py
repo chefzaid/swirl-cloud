@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Elastic EU burst worker planner & cost-showback tracker (TODO §52).
+
+Fixed-cost bare-metal servers remain the default. When Capacity Planning shows
+no headroom for CI jobs or preview environments, this module plans ephemeral
+hourly-billed workers at an approved EU provider (Hetzner or OVHcloud, reusing
+`opentofu/providers/`) within strict worker-count and monthly budget caps,
+drains and removes idle burst workers automatically, and attributes exact burst
+costs to Cost Showback.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+APPROVED_EU_PROVIDERS: dict[str, dict[str, Any]] = {
+    "hetzner": {
+        "regions": ("fsn1", "nbg1", "hel1"),
+        "module": "opentofu/providers/hetzner",
+        "default_hourly_eur": 0.045,  # e.g. CPX41/CCX23 class EU worker
+    },
+    "ovhcloud": {
+        "regions": ("GRA11", "SBG5", "RBX", "DE1", "WAW1"),
+        "module": "opentofu/providers/ovhcloud",
+        "default_hourly_eur": 0.055,
+    },
+}
+
+
+@dataclass(frozen=True)
+class ElasticPolicy:
+    provider: str = "hetzner"
+    region: str = "fsn1"
+    max_burst_workers: int = 3
+    max_monthly_burst_budget_eur: float = 120.0
+    hourly_rate_eur: float = 0.045
+    scale_out_cpu_threshold: float = 0.85
+    scale_out_memory_threshold: float = 0.85
+    scale_out_ci_queue_depth: int = 3
+    idle_drain_minutes: int = 20
+
+    def validate(self) -> None:
+        spec = APPROVED_EU_PROVIDERS.get(self.provider)
+        if spec is None:
+            raise ValueError(
+                f"Provider {self.provider!r} is not an approved EU provider "
+                f"({sorted(APPROVED_EU_PROVIDERS)})"
+            )
+        if self.region not in spec["regions"]:
+            raise ValueError(
+                f"Region {self.region!r} is not an approved EU region for "
+                f"{self.provider} ({spec['regions']})"
+            )
+        if self.max_burst_workers < 0 or self.max_burst_workers > 20:
+            raise ValueError(f"max_burst_workers out of bounds (0..20): {self.max_burst_workers}")
+        if self.max_monthly_burst_budget_eur < 0:
+            raise ValueError("max_monthly_burst_budget_eur must be >= 0")
+        if self.hourly_rate_eur <= 0:
+            raise ValueError("hourly_rate_eur must be > 0")
+        if self.idle_drain_minutes < 5:
+            raise ValueError("idle_drain_minutes must be >= 5 to prevent thrashing")
+
+
+def plan_elastic_workers(
+    *,
+    policy: ElasticPolicy,
+    cluster_cpu_utilization: float,
+    cluster_memory_utilization: float,
+    ci_queue_depth: int,
+    pending_preview_pods: int,
+    nodes: list[dict[str, Any]],
+    month_to_date_burst_eur: float = 0.0,
+) -> dict[str, Any]:
+    """Compute scale-out / scale-in actions without ever touching fixed nodes.
+
+    Each entry in `nodes` has:
+      - name: str
+      - role: "fixed" | "burst"
+      - idle_minutes: int
+      - running_hours: float
+      - active_workloads: int
+    """
+    policy.validate()
+    burst_nodes = [n for n in nodes if n.get("role") == "burst"]
+    fixed_nodes = [n for n in nodes if n.get("role") != "burst"]
+
+    actions: list[dict[str, Any]] = []
+    budget_remaining = round(policy.max_monthly_burst_budget_eur - month_to_date_burst_eur, 4)
+
+    # 1. Scale-in idle burst nodes (never touch fixed nodes!)
+    drained_names: set[str] = set()
+    for node in burst_nodes:
+        if int(node.get("active_workloads", 0)) == 0 and int(node.get("idle_minutes", 0)) >= policy.idle_drain_minutes:
+            actions.append(
+                {
+                    "action": "drain-and-destroy",
+                    "node": node["name"],
+                    "provider": policy.provider,
+                    "region": policy.region,
+                    "reason": f"idle for {node['idle_minutes']}m >= {policy.idle_drain_minutes}m",
+                }
+            )
+            drained_names.add(node["name"])
+
+    # 2. Check headroom exhaustion for CI or preview environments
+    pressure_reasons: list[str] = []
+    if cluster_cpu_utilization >= policy.scale_out_cpu_threshold:
+        pressure_reasons.append(f"cpu={cluster_cpu_utilization:.2f}>={policy.scale_out_cpu_threshold:.2f}")
+    if cluster_memory_utilization >= policy.scale_out_memory_threshold:
+        pressure_reasons.append(f"mem={cluster_memory_utilization:.2f}>={policy.scale_out_memory_threshold:.2f}")
+    if ci_queue_depth >= policy.scale_out_ci_queue_depth:
+        pressure_reasons.append(f"ci_queue={ci_queue_depth}>={policy.scale_out_ci_queue_depth}")
+    if pending_preview_pods > 0:
+        pressure_reasons.append(f"pending_previews={pending_preview_pods}")
+
+    active_burst_count = len(burst_nodes) - len(drained_names)
+    scale_blocked_reason: str | None = None
+
+    if pressure_reasons and not drained_names:
+        if active_burst_count >= policy.max_burst_workers:
+            scale_blocked_reason = "max_burst_workers_reached"
+        elif budget_remaining < policy.hourly_rate_eur:
+            scale_blocked_reason = "monthly_burst_budget_exhausted"
+        else:
+            desired_add = 1
+            if ci_queue_depth >= policy.scale_out_ci_queue_depth * 2 or pending_preview_pods >= 3:
+                desired_add = 2
+            allowed_add = min(
+                desired_add,
+                policy.max_burst_workers - active_burst_count,
+                int(budget_remaining // policy.hourly_rate_eur),
+            )
+            for idx in range(allowed_add):
+                actions.append(
+                    {
+                        "action": "provision-eu-worker",
+                        "provider": policy.provider,
+                        "region": policy.region,
+                        "tofuModule": APPROVED_EU_PROVIDERS[policy.provider]["module"],
+                        "taint": "swirl-cloud.io/workload=burst:NoSchedule",
+                        "hourlyRateEur": policy.hourly_rate_eur,
+                        "workerIndex": active_burst_count + idx + 1,
+                        "reasons": list(pressure_reasons),
+                    }
+                )
+
+    # 3. Cost Showback attribution for burst spend
+    active_session_cost = round(
+        sum(float(n.get("running_hours", 0.0)) * policy.hourly_rate_eur for n in burst_nodes),
+        4,
+    )
+    total_month_burst_cost = round(month_to_date_burst_eur + active_session_cost, 4)
+
+    return {
+        "provider": policy.provider,
+        "region": policy.region,
+        "fixedNodes": len(fixed_nodes),
+        "activeBurstNodes": active_burst_count,
+        "pressureReasons": pressure_reasons,
+        "scaleBlockedReason": scale_blocked_reason,
+        "actions": actions,
+        "costShowback": {
+            "currency": "EUR",
+            "activeBurstSessionEur": active_session_cost,
+            "monthToDateBurstEur": total_month_burst_cost,
+            "monthlyBudgetCapEur": policy.max_monthly_burst_budget_eur,
+            "budgetRemainingEur": max(0.0, round(policy.max_monthly_burst_budget_eur - total_month_burst_cost, 4)),
+        },
+    }

@@ -327,3 +327,12 @@ mariadb:
   enabled: false
   storageClassName: longhorn
   storageSize: 10Gi
+
+# Opt-in GitLab Pages for project static sites & private docs (TODO §48).
+# When enabled, exposes GitLab Pages proxy listener (port 8090) via Traefik
+# with access_control enforced so private project docs refuse non-members.
+gitlabPages:
+  enabled: false
+  accessControl: true
+  pagesSubdomain: pages
+  listenPort: 8090
