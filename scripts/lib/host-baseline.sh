@@ -597,13 +597,14 @@ configure_file_integrity() {
 # cache, package lists and caches, systemd's timer stamps, device links and logs
 # shipped elsewhere. Configuration and programs stay watched.
 !/var/lib/iscsi(/|$)
-!/root/\.kube/cache(/|$)
+!/(root/)?\.kube/cache(/|$)
+!/root/\.cache/restic(/|$)
 !/var/lib/apt/(lists|periodic)(/|$)
-!/var/cache/(apt|man|apparmor|swcatalog)(/|$)
+!/var/cache/(apt|man|apparmor|swcatalog|apt-show-versions|snapd)(/|$)
 !/var/lib/systemd/timers(/|$)
 !/var/lib/(ubuntu-advantage|update-notifier|smartmontools)(/|$)
 !/var/log/(kubernetes|sysstat|unattended-upgrades)(/|$)
-!/dev/(disk|bsg)(/|$)
+!/dev/(disk|bsg|longhorn)(/|$)
 # Home directories: only ~/.ssh and login shell files are monitored.
 !/home/[^/]+/(?!\.ssh(/|$)|\.(bashrc|profile|bash_profile|bash_logout)$)
 EOF
@@ -674,24 +675,78 @@ if not until or not (clean or any(entries.values())):
     raise SystemExit(0)
 since = started(read(LOG + ".0")) or (datetime.datetime.strptime(until, "%Y-%m-%d %H:%M:%S")
                                       - datetime.timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
-packages = {fields[3] for path in DPKG_LOGS for fields in map(str.split, read(path))
-            if len(fields) >= 4 and fields[2] in ("install", "upgrade") and since <= f"{fields[0]} {fields[1]}" <= until}
+packages, removed_packages = set(), set()
+for path in DPKG_LOGS:
+    for fields in map(str.split, read(path)):
+        if len(fields) >= 4 and since <= f"{fields[0]} {fields[1]}" <= until:
+            if fields[2] in ("install", "upgrade"):
+                packages.add(fields[3])
+            elif fields[2] in ("remove", "purge"):
+                removed_packages.add(fields[3])
 owned = set()
 for package in sorted(packages):
     listing = subprocess.run(["dpkg", "-L", package], capture_output=True, text=True)
     if listing.returncode == 0:
         owned.update(path for path in listing.stdout.splitlines() if path)
-names = {package.split(":")[0] for package in packages}
+names = {package.split(":")[0] for package in (packages | removed_packages)}
+owned_py_dirs = {os.path.dirname(p) for p in owned if p.endswith(".py")}
+PYC = re.compile(r"^(.+)/__pycache__/([^/]+)\.cpython-\d+\.pyc$")
+KERNEL_PKG = re.compile(r"^linux-(headers|modules|image|tools|main-modules-[a-z0-9-]+)-([0-9][0-9A-Za-z.+-]+)$")
 
 
-def from_packages(path):
+def kernel_versions(pkg_set):
+    versions = set()
+    for pkg in pkg_set:
+        m = KERNEL_PKG.match(pkg.split(":")[0])
+        if m:
+            versions.add((m.group(1), m.group(2)))
+    return versions
+
+
+installed_kernels = kernel_versions(packages)
+removed_kernels = kernel_versions(removed_packages)
+
+
+def matches_kernel_path(path, change):
+    if change == "removed":
+        for kind, ver in removed_kernels:
+            if kind == "headers" and (path == f"/usr/src/linux-headers-{ver}" or path.startswith(f"/usr/src/linux-headers-{ver}/")):
+                return True
+            if kind in ("modules", "image") or kind.startswith("main-modules-"):
+                for root in (f"/usr/lib/modules/{ver}", f"/lib/modules/{ver}"):
+                    if path == root or path.startswith(root + "/"):
+                        return True
+            if kind == "image" and (path.startswith("/boot/") and path.endswith(f"-{ver}")):
+                return True
+            if kind == "tools" and (path == f"/usr/lib/linux-tools-{ver}" or path.startswith(f"/usr/lib/linux-tools-{ver}/")):
+                return True
+    else:
+        for kind, ver in installed_kernels:
+            if kind in ("image", "modules"):
+                if path == f"/boot/initrd.img-{ver}":
+                    return True
+                for root in (f"/usr/lib/modules/{ver}/modules.", f"/lib/modules/{ver}/modules."):
+                    if path.startswith(root):
+                        return True
+    return False
+
+
+def from_packages(path, change):
     """A file of a package dpkg changed in the window, or dpkg's record of that change."""
     if path in owned:
         return True
+    if path.endswith("/__pycache__") and os.path.dirname(path) in owned_py_dirs:
+        return True
+    pyc = PYC.match(path)
+    if pyc and f"{pyc.group(1)}/{pyc.group(2)}.py" in owned:
+        return True
+    if matches_kernel_path(path, change):
+        return True
     if path.startswith("/var/lib/dpkg/info/"):
-        return re.split(r"[.:]", path.rsplit("/", 1)[1], maxsplit=1)[0] in names
-    return bool(packages) and (path in ("/var/lib/dpkg/status", "/var/lib/dpkg/status-old", "/var/lib/dpkg/available")
-                               or path.startswith("/var/lib/dpkg/triggers/"))
+        return path.rsplit("/", 1)[1].rsplit(".", 1)[0].split(":", 1)[0] in names
+    return bool(packages or removed_packages) and (
+        path in ("/var/lib/dpkg/status", "/var/lib/dpkg/status-old", "/var/lib/dpkg/available")
+        or path.startswith("/var/lib/dpkg/triggers/"))
 
 
 recorded = {fields[4]: fields[:4] for fields in (line.split("\t", 4) for line in read(PLATFORM_FILES)) if len(fields) == 5}
@@ -729,7 +784,7 @@ def from_platform(path):
         return False
 
 
-kinds = {change: [("package" if from_packages(p) else "platform" if from_platform(p) else "finding") for p in paths]
+kinds = {change: [("package" if from_packages(p, change) else "platform" if from_platform(p) else "finding") for p in paths]
          for change, paths in entries.items()}
 rows = ["# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed, outside package updates "
         "and the platform's own recorded installs.",

@@ -178,4 +178,45 @@ PATH="$STATE/bin:$PATH" python3 "$AIDE"
 [[ "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_entries{change="changed"}')" == 3 ]] || \
     fail "Without a record the platform's files are not findings: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
 
+# Upgraded Python packages' recompiled __pycache__ bytecode, purged kernels'
+# removed trees, and newly installed kernels' initrd/depmod outputs count as
+# package changes; a planted .pyc or an added file under a purged kernel tree
+# stays a finding.
+cat > "$STATE/bin/dpkg" <<'STUB'
+#!/bin/sh
+case "$2" in
+  python3-foo:all) printf '/usr/lib/python3/dist-packages/foo/mod.py\n' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$STATE/bin/dpkg"
+printf '%s\n' \
+  '2026-12-11 06:00:00 upgrade python3-foo:all 1.0 1.1' \
+  '2026-12-11 06:00:01 install linux-image-7.0.0-48-generic:amd64 <none> 7.0.0-48' \
+  '2026-12-11 06:00:02 purge linux-headers-7.0.0-44:all 7.0.0-44 <none>' \
+  '2026-12-11 06:00:03 purge linux-modules-7.0.0-44-generic:amd64 7.0.0-44 <none>' > "$STATE/dpkg.log"
+printf '%s\n' 'Start timestamp: 2026-12-06 03:21:24 +0000 (AIDE 0.19.2)' > "$STATE/aide.log.0"
+printf '%s\n' 'Start timestamp: 2026-12-13 03:22:13 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+  "$rule" 'Added entries:' "$rule" '' \
+  'f++++++++++++++++: /boot/initrd.img-7.0.0-48-generic' \
+  'f++++++++++++++++: /usr/lib/modules/7.0.0-48-generic/modules.dep' \
+  'f++++++++++++++++: /usr/lib/modules/7.0.0-44-generic/evil.ko' '' \
+  "$rule" 'Removed entries:' "$rule" '' \
+  'f-----------------: /usr/src/linux-headers-7.0.0-44/include/linux/fs.h' \
+  'f-----------------: /usr/lib/modules/7.0.0-44-generic/kernel/fs/ext4.ko' \
+  'f-----------------: /var/lib/dpkg/info/linux-headers-7.0.0-44.list' \
+  'f-----------------: /etc/ssh/sshd_config' '' \
+  "$rule" 'Changed entries:' "$rule" '' \
+  'd   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__' \
+  'f   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__/mod.cpython-314.pyc' \
+  'f   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__/planted.cpython-314.pyc' '' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+for expected in 'entries added 1' 'entries removed 1' 'entries changed 1' \
+    'package_entries added 2' 'package_entries removed 3' 'package_entries changed 2'; do
+    read -r kind change value <<< "$expected"
+    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_${kind}{change=\"$change\"}")" == "$value" ]] || \
+        fail "AIDE kernel/pyc $kind $change should be $value: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+done
+check swirl_cloud_aide.prom
+
 printf '[PASS] Host metrics scripts\n'
