@@ -74,6 +74,7 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn("/ai/rag/simulate", js_txt)
             self.assertIn("/buckets/worm", js_txt)
             self.assertIn("/compliance/oscal", js_txt)
+            self.assertIn("/compliance/connector", js_txt)
             self.assertIn("/apps/import", js_txt)
             self.assertIn("/runners/parse-label", js_txt)
             self.assertIn("/me/ssh-ca/validate", js_txt)

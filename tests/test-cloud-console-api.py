@@ -916,6 +916,22 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, dl = self.req("DELETE", f"/v1/projects/acme/web/previews/{prv['preview']['id']}")
         self.assertEqual(200, code, dl)
 
+    def test_oscal_ssp_and_external_compliance_connectors(self):
+        code, pack = self.req("GET", "/v1/compliance/oscal")
+        self.assertEqual(200, code, pack)
+        self.assertIn("system-security-plan", pack)
+        self.assertGreaterEqual(len(pack["system-security-plan"]["control-implementation"]["implemented-requirements"]), 27)
+
+        for tgt in ("vanta", "drata", "copla"):
+            code, payload = self.req("GET", f"/v1/compliance/connector?target={tgt}")
+            self.assertEqual(200, code, payload)
+            self.assertEqual(tgt, payload["connector"])
+            self.assertEqual(64, len(payload["payloadSha256"]))
+            self.assertGreaterEqual(payload["total_controls"], 27)
+
+        code, bad = self.req("GET", "/v1/compliance/connector?target=invalid")
+        self.assertEqual(400, code, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

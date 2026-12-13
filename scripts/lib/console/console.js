@@ -3393,19 +3393,29 @@ async function renderAiHub(container) {
 }
 
 async function renderCompliance(container) {
+  const exportConnector = async (tgt) => {
+    try {
+      const p = await apiGet(`/compliance/connector?target=${encodeURIComponent(tgt)}`);
+      downloadFile(`swirl-cloud-${tgt}-evidence.json`, JSON.stringify(p, null, 2), "application/json");
+      toast(`Exported ${tgt.toUpperCase()} evidence (${p.passing_controls}/${p.total_controls} passing, SHA-256 ${String(p.payloadSha256 || "").slice(0, 12)}...)`, "ok");
+    } catch (e) { toast(e.message, "err"); }
+  };
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
     el("button", {
       class: "btn btn-primary btn-sm",
       type: "button",
-      text: "Download NIST OSCAL 1.2.3 Pack",
+      text: "OSCAL 1.2.3 (Catalog + SSP + Results)",
       onclick: async () => {
         try {
           const pack = await apiGet("/compliance/oscal");
           downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
-          toast(`Exported NIST OSCAL 1.2.3 pack (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
+          toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
         } catch (e) { toast(e.message, "err"); }
       },
     }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Vanta JSON", onclick: () => exportConnector("vanta") }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Drata JSON", onclick: () => exportConnector("drata") }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Copla JSON", onclick: () => exportConnector("copla") }),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);

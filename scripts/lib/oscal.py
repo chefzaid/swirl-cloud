@@ -108,3 +108,143 @@ def assessment_results(results, generated, version, platform=None):
         # No assessment plan document exists: the catalog's checks are the plan.
         "import-ap": {"href": "catalog.json"},
         "results": [result]}}
+
+
+PLATFORM_COMPONENTS = (
+    ("k3s", "software", "K3s Kubernetes Control Plane", "Hardened bare-metal Kubernetes control plane with audit logging, OIDC, and PSS admission."),
+    ("traefik", "software", "Traefik Edge Gateway", "TLS edge reverse proxy, ForwardAuth enforcement, rate limiting, and security headers."),
+    ("keycloak", "software", "Keycloak Identity Provider", "Central OIDC/SAML SSO with role-based access groups and MFA."),
+    ("vault", "software", "HashiCorp Vault / OpenBao Secrets Engine", "Encrypted secret storage, ExternalSecrets sync, and transit encryption."),
+    ("postgres", "software", "PostgreSQL / CloudNativePG", "Transactional platform and application relational datastore with WAL/base backups."),
+    ("prometheus", "software", "Prometheus & Alertmanager", "Continuous compliance control-proof evaluation, SLOs, and standing alerts."),
+    ("longhorn", "software", "Longhorn Distributed Block Storage", "Replicated volumes with encrypted off-node backup gateway."),
+)
+
+
+def system_security_plan(controls, generated, version, platform=None):
+    """Build a NIST OSCAL 1.2.3 System Security Plan (SSP) describing the installation and controls."""
+    platform = platform or {}
+    revision = str(platform.get("revision", version))
+    comp_uuids = {}
+    components = []
+    for cid, ctype, title, desc in PLATFORM_COMPONENTS:
+        cu = stable_uuid("component", cid)
+        comp_uuids[cid] = cu
+        components.append({
+            "uuid": cu,
+            "type": ctype,
+            "title": title,
+            "description": desc,
+            "status": {"state": "operational"},
+        })
+
+    implemented = []
+    for control in controls.get("controls") or []:
+        cid = control["id"]
+        checks = control.get("checks") or []
+        by_comp = [{
+            "component-uuid": comp_uuids["prometheus" if checks else "k3s"],
+            "uuid": stable_uuid("by-component", cid, "primary"),
+            "description": control.get("objective", cid),
+            "implementation-status": {"state": "implemented" if checks else "planned"},
+        }]
+        implemented.append({
+            "uuid": stable_uuid("implemented-requirement", cid),
+            "control-id": cid,
+            "by-components": by_comp,
+        })
+
+    return {
+        "system-security-plan": {
+            "uuid": stable_uuid("ssp", version),
+            "metadata": metadata("Swirl Cloud System Security Plan", generated, version),
+            "import-profile": {"href": "catalog.json"},
+            "system-characteristics": {
+                "system-ids": [{"identifier-type": "https://ietf.org/rfc/rfc4122", "id": stable_uuid("system", "swirl-cloud")}],
+                "system-name": "Swirl Cloud Sovereign Platform",
+                "description": f"Sovereign bare-metal K3s company cloud and compliance platform (revision {revision}).",
+                "security-sensitivity-level": "moderate",
+                "system-information": {
+                    "information-types": [{
+                        "uuid": stable_uuid("info-type", "platform-operations"),
+                        "title": "Platform Infrastructure and Compliance Evidence",
+                        "description": "Declarative infrastructure state, identity, and continuous compliance telemetry.",
+                        "confidentiality-impact": {"base": "fips-199-moderate"},
+                        "integrity-impact": {"base": "fips-199-moderate"},
+                        "availability-impact": {"base": "fips-199-moderate"},
+                    }],
+                },
+                "security-impact-level": {
+                    "security-objective-confidentiality": "moderate",
+                    "security-objective-integrity": "moderate",
+                    "security-objective-availability": "moderate",
+                },
+                "status": {"state": "operational"},
+                "authorization-boundary": {
+                    "description": "Bare-metal Kubernetes nodes, encrypted storage, Vault secrets boundary, and edge gateway.",
+                },
+            },
+            "system-implementation": {
+                "users": [{
+                    "uuid": stable_uuid("user", "platform-admin"),
+                    "title": "Platform Administrator",
+                    "role-ids": ["platform-admin"],
+                }],
+                "components": components,
+            },
+            "control-implementation": {
+                "description": "Automated Prometheus control checks and periodic operator duties mapped across 8 regulatory frameworks.",
+                "implemented-requirements": implemented,
+            },
+        }
+    }
+
+
+CONNECTOR_TARGETS = frozenset({"vanta", "drata", "copla"})
+
+
+def connector_payload(results, generated, target="vanta", platform=None):
+    """Format live compliance control results for Vanta, Drata, or Copla custom-evidence APIs."""
+    tgt = str(target or "vanta").strip().lower()
+    if tgt not in CONNECTOR_TARGETS:
+        raise ValueError(f"Unsupported connector target {tgt!r}; choose from {sorted(CONNECTOR_TARGETS)}")
+    ts = timestamp(generated)
+    platform = platform or {}
+    records = []
+    for item in results:
+        status = item.get("status", "NO EVIDENCE")
+        passed = status in ("PASS", "ATTESTED")
+        if tgt == "vanta":
+            records.append({
+                "uniqueId": f"swirl-cloud:{item['id']}",
+                "displayName": item.get("title", item["id"]),
+                "status": "PASSING" if passed else "FAILING",
+                "lastEvaluatedAt": ts,
+                "checksTotal": len(item.get("checks") or []),
+                "checksPassing": sum(1 for c in (item.get("checks") or []) if c.get("status") == "PASS"),
+            })
+        elif tgt == "drata":
+            records.append({
+                "externalId": f"swirl-cloud-{item['id']}",
+                "controlName": item.get("title", item["id"]),
+                "compliant": passed,
+                "collectedAt": ts,
+                "evidenceSummary": f"status={status}; checks={len(item.get('checks') or [])}",
+            })
+        else:  # copla (EU NIS2/DORA)
+            records.append({
+                "control_ref": item["id"],
+                "title": item.get("title", item["id"]),
+                "state": "compliant" if passed else "non_compliant",
+                "observed_at": ts,
+                "proof_mode": "automated" if (item.get("checks") or []) else "manual",
+            })
+    return {
+        "connector": tgt,
+        "schema_version": "1.0",
+        "generated_at": ts,
+        "platform_revision": str(platform.get("revision", "live")),
+        "total_controls": len(records),
+        "passing_controls": sum(1 for item in results if item.get("status") in ("PASS", "ATTESTED")),
+        "records": records,
+    }

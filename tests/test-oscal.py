@@ -96,13 +96,27 @@ class Oscal(unittest.TestCase):
         failing = next(o for o in result["observations"] if o["title"] == CONTROLS["controls"][0]["checks"][0]["id"])
         self.assertIn("node=n1", failing["remarks"])
 
-    def test_the_evidence_pack_carries_both(self):
+    def test_the_evidence_pack_carries_all_three_oscal_documents(self):
         results = evaluation()
         files = compliance.oscal_files((ROOT / "k8s/files/compliance-controls.yaml").read_text(), results, GENERATED,
                                        {"revision": "abc1234"})
-        self.assertEqual({"oscal/catalog.json", "oscal/assessment-results.json"}, set(files))
+        self.assertEqual({"oscal/catalog.json", "oscal/system-security-plan.json", "oscal/assessment-results.json"}, set(files))
         self.assertEqual([], errors(json.loads(files["oscal/catalog.json"]), "oscal_catalog_schema.json"))
         self.assertEqual([], errors(json.loads(files["oscal/assessment-results.json"]), "oscal_assessment-results_schema.json"))
+        ssp = json.loads(files["oscal/system-security-plan.json"])["system-security-plan"]
+        self.assertEqual(oscal.OSCAL_VERSION, ssp["metadata"]["oscal-version"])
+        self.assertEqual(len(CONTROLS["controls"]), len(ssp["control-implementation"]["implemented-requirements"]))
+        self.assertGreaterEqual(len(ssp["system-implementation"]["components"]), 7)
+
+    def test_external_compliance_connectors_format_vanta_drata_and_copla(self):
+        results = evaluation()
+        for tgt, key in (("vanta", "uniqueId"), ("drata", "externalId"), ("copla", "control_ref")):
+            payload = oscal.connector_payload(results, GENERATED, target=tgt, platform={"revision": "abc1234"})
+            self.assertEqual(tgt, payload["connector"])
+            self.assertEqual(len(results), payload["total_controls"])
+            self.assertIn(key, payload["records"][0])
+        with self.assertRaises(ValueError):
+            oscal.connector_payload(results, GENERATED, target="unknown-tool")
 
     def test_broken_documents_are_refused(self):
         catalog = oscal.catalog(CONTROLS, GENERATED, "abc1234")

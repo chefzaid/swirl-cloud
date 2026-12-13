@@ -142,7 +142,8 @@ def openapi_spec():
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
             "/v1/compliance/live": {"get": {"summary": "Live read-only Prometheus compliance proof scores and check statuses"}},
-            "/v1/compliance/oscal": {"get": {"summary": "Export NIST OSCAL 1.2.3 catalog and live assessment-results JSON bundle"}},
+            "/v1/compliance/oscal": {"get": {"summary": "Export NIST OSCAL 1.2.3 catalog, system-security-plan, and live assessment-results JSON bundle"}},
+            "/v1/compliance/connector": {"get": {"summary": "Export live compliance evidence payload for Vanta, Drata, or Copla custom-evidence APIs"}},
             "/v1/apps/import": {"post": {"summary": "Convert Procfile, Heroku app.json, or docker-compose snippet to swirl-app.yaml"}},
             "/v1/projects/{org}/{project}/runners/parse-label": {"post": {"summary": "Map GitHub Actions runs-on label to Swirl Cloud KubeVirt CI runner size & arch"}},
             "/v1/projects/{org}/{project}/runners/{id}/debug-ssh": {"post": {"summary": "Grant <=60m audited debug SSH session on a failed CI runner VM"}},
@@ -816,7 +817,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(200, compiled)
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
-                if parsed.path == "/v1/compliance/oscal" and method == "GET":
+                if parsed.path in ("/v1/compliance/oscal", "/v1/compliance/connector") and method == "GET":
                     raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
                     live = _fetch_live_compliance()
                     now_dt = datetime.now(timezone.utc)
@@ -836,14 +837,25 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         c_num = (live.get("controls") or {}).get(cid)
                         c_status = st_map.get(c_num, "MANUAL" if not chk_rows else "NO EVIDENCE")
                         eval_rows.append({"id": cid, "title": c.get("title", cid), "status": c_status, "checks": chk_rows})
-                    oscal_cat = oscal.catalog(raw_ctrl, now_dt, "v1.1")
-                    oscal_res = oscal.assessment_results(eval_rows, now_dt, "v1.1", platform={"revision": "live"})
                     import hashlib as _hl  # noqa: PLC0415
+                    if parsed.path == "/v1/compliance/connector":
+                        q = parse_qs(parsed.query)
+                        tgt = (q.get("target") or ["vanta"])[0]
+                        payload = oscal.connector_payload(eval_rows, now_dt, target=tgt, platform={"revision": "live"})
+                        payload["live_prometheus_used"] = bool(live.get("available"))
+                        payload["payloadSha256"] = _hl.sha256(
+                            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                        ).hexdigest()
+                        return self._send(200, payload)
+                    oscal_cat = oscal.catalog(raw_ctrl, now_dt, "v1.1")
+                    oscal_ssp = oscal.system_security_plan(raw_ctrl, now_dt, "v1.1", platform={"revision": "live"})
+                    oscal_res = oscal.assessment_results(eval_rows, now_dt, "v1.1", platform={"revision": "live"})
                     pack = {
                         "schema": f"OSCAL-{oscal.OSCAL_VERSION}",
                         "generated_at": cp.iso(None),
                         "live_prometheus_used": bool(live.get("available")),
                         "catalog": oscal_cat["catalog"],
+                        "system-security-plan": oscal_ssp["system-security-plan"],
                         "assessment-results": oscal_res["assessment-results"],
                     }
                     pack["packSha256"] = _hl.sha256(

@@ -285,12 +285,16 @@ def duty_records(now, duties=None):
 
 
 def oscal_files(catalog_text, results, generated, platform):
-    """oscal/catalog.json and oscal/assessment-results.json (scripts/lib/oscal.py)."""
+    """oscal/catalog.json, oscal/system-security-plan.json, and oscal/assessment-results.json."""
     sys.path.insert(0, str(ROOT / "scripts/lib"))
     import oscal
     version = platform.get("revision", "unknown")
-    return {"oscal/catalog.json": json.dumps(oscal.catalog(yaml.safe_load(catalog_text), generated, version), indent=2),
-            "oscal/assessment-results.json": json.dumps(oscal.assessment_results(results, generated, version, platform), indent=2)}
+    parsed = yaml.safe_load(catalog_text)
+    return {
+        "oscal/catalog.json": json.dumps(oscal.catalog(parsed, generated, version), indent=2),
+        "oscal/system-security-plan.json": json.dumps(oscal.system_security_plan(parsed, generated, version, platform), indent=2),
+        "oscal/assessment-results.json": json.dumps(oscal.assessment_results(results, generated, version, platform), indent=2),
+    }
 
 
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
