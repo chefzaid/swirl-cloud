@@ -51,12 +51,19 @@ spec:
               export RELAYHOST="[$PLATFORM_MAIL_HOST]:$PLATFORM_MAIL_PORT"
               export RELAYHOST_USERNAME="$PLATFORM_MAIL_USERNAME" RELAYHOST_PASSWORD="$PLATFORM_MAIL_PASSWORD"
               unset PLATFORM_MAIL_PASSWORD
+              # Postfix logs directly to stdout via postlogd (POSTFIX_maillog_file);
+              # disable supervisord's rsyslog so Ubuntu's host rsyslogd AppArmor
+              # profile (stacked onto /usr/sbin/rsyslogd) does not crash-loop it.
+              sed -i '/^\[program:rsyslog\]/,/^\[/{s/^autostart[[:space:]]*=.*/autostart = false/}' /etc/supervisord.conf
               exec /scripts/run.sh
           env:
             - name: ALLOWED_SENDER_DOMAINS
               value: __PUBLIC_DOMAIN__
             - name: POSTFIX_myhostname
               value: mail-relay.__INTERNAL_DNS_ZONE__
+            # Log directly to stdout via postlogd instead of rsyslogd.
+            - name: POSTFIX_maillog_file
+              value: /dev/stdout
             # Nothing is trusted by address: every client signs in.
             - name: POSTFIX_mynetworks
               value: 127.0.0.0/8

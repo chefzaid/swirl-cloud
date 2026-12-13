@@ -174,6 +174,11 @@ class Relay(unittest.TestCase):
         self.assertNotIn("SYS_ADMIN", context["capabilities"]["add"])
         self.assertIn("unset PLATFORM_MAIL_PASSWORD", self.container["command"][-1])
 
+    def test_logs_via_postfix_postlogd_without_rsyslog(self):
+        self.assertEqual("/dev/stdout", self.env.get("POSTFIX_maillog_file"))
+        self.assertIn(r"\[program:rsyslog\]", self.container["command"][-1])
+        self.assertIn("autostart = false", self.container["command"][-1])
+
 
 class Contract(unittest.TestCase):
     def test_mail_is_opt_in(self):
