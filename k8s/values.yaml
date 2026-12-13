@@ -458,3 +458,21 @@ internalTools:
     subdomain: tables
     storageClassName: longhorn
     storageSize: 5Gi
+
+# Opt-in Garage (AGPL-3.0, France EU) lightweight S3-compatible object storage (ADR 0048, TODO §54).
+objectStorage:
+  garage:
+    enabled: false
+    subdomain: s3
+    region: eu-west-1
+    replicationFactor: 1
+    storageClassName: longhorn
+    metaStorageSize: 2Gi
+    dataStorageSize: 20Gi
+
+# Opt-in Grist (Apache-2.0) collaborative sovereign spreadsheets with Keycloak OIDC (TODO §56).
+grist:
+  enabled: false
+  subdomain: grist
+  storageClassName: longhorn
+  storageSize: 5Gi

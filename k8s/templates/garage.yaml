@@ -1,0 +1,270 @@
+{{- if and .Values.objectStorage .Values.objectStorage.garage .Values.objectStorage.garage.enabled }}
+{{- $domain := required "publicDomain is required when objectStorage.garage.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.objectStorage.garage.subdomain | default "s3" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+{{- $region := .Values.objectStorage.garage.region | default "eu-west-1" }}
+{{- $rf := int (.Values.objectStorage.garage.replicationFactor | default 1) }}
+# Opt-in Garage (AGPL-3.0, France EU) sovereign S3 object storage (ADR 0048, TODO §54).
+# Runs PSS-restricted in infra with Vault-managed RPC/admin tokens, Prometheus
+# metrics on :3903, and zero external egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: garage-credentials
+  namespace: infra
+  labels:
+    app: garage
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: garage-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: GARAGE_RPC_SECRET
+      remoteRef:
+        key: platform/garage
+        property: rpc_secret
+    - secretKey: GARAGE_ADMIN_TOKEN
+      remoteRef:
+        key: platform/garage
+        property: admin_token
+    - secretKey: GARAGE_METRICS_TOKEN
+      remoteRef:
+        key: platform/garage
+        property: metrics_token
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config
+  namespace: infra
+  labels:
+    app: garage
+data:
+  garage.toml: |
+    metadata_dir = "/var/lib/garage/meta"
+    data_dir = "/var/lib/garage/data"
+    db_engine = "lmdb"
+    replication_factor = {{ $rf }}
+    rpc_bind_addr = "[::]:3901"
+
+    [s3_api]
+    s3_region = "{{ $region }}"
+    api_bind_addr = "[::]:3900"
+    root_domain = ".{{ $host }}"
+
+    [admin]
+    api_bind_addr = "[::]:3903"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+  namespace: infra
+  labels:
+    app: garage
+spec:
+  type: ClusterIP
+  selector:
+    app: garage
+  ports:
+    - name: s3
+      port: 3900
+      targetPort: s3
+    - name: rpc
+      port: 3901
+      targetPort: rpc
+    - name: admin
+      port: 3903
+      targetPort: admin
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: garage
+  namespace: infra
+  labels:
+    app: garage
+spec:
+  serviceName: garage
+  replicas: {{ $rf }}
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3903"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-critical
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: garage
+          image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+          args: ["-c", "/etc/garage/garage.toml", "server"]
+          envFrom:
+            - secretRef:
+                name: garage-credentials
+          ports:
+            - name: s3
+              containerPort: 3900
+            - name: rpc
+              containerPort: 3901
+            - name: admin
+              containerPort: 3903
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: admin
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garage/garage.toml
+              subPath: garage.toml
+              readOnly: true
+            - name: meta
+              mountPath: /var/lib/garage/meta
+            - name: data
+              mountPath: /var/lib/garage/data
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+  volumeClaimTemplates:
+    - metadata:
+        name: meta
+      spec:
+        storageClassName: {{ .Values.objectStorage.garage.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.objectStorage.garage.metaStorageSize | default "2Gi" }}
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.objectStorage.garage.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.objectStorage.garage.dataStorageSize | default "20Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: garage-s3
+  namespace: infra
+  labels:
+    app: garage
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: garage
+                port:
+                  number: 3900
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: garage-policy
+  namespace: infra
+  labels:
+    app: garage
+spec:
+  podSelector:
+    matchLabels:
+      app: garage
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/environment-tier: application
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
+      ports:
+        - protocol: TCP
+          port: 3900
+    - from:
+        - podSelector:
+            matchLabels:
+              app: garage
+      ports:
+        - protocol: TCP
+          port: 3901
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 3903
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: garage
+      ports:
+        - protocol: TCP
+          port: 3901
+{{- end }}

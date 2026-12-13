@@ -1,0 +1,223 @@
+{{- if and .Values.grist .Values.grist.enabled }}
+{{- $domain := required "publicDomain is required when grist.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.grist.subdomain | default "grist" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Grist (Apache-2.0) sovereign collaborative spreadsheets (TODO §56).
+# Uses native Keycloak OIDC, Pyodide formula sandboxing, disabled telemetry and
+# anonymous playground, PSS-restricted hardening, and scoped internal egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grist-credentials
+  namespace: corp
+  labels:
+    app: grist
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: grist-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: GRIST_SESSION_SECRET
+      remoteRef:
+        key: corp/grist
+        property: session_secret
+    - secretKey: GRIST_OIDC_IDP_CLIENT_SECRET
+      remoteRef:
+        key: corp/grist
+        property: oidc_client_secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grist
+  namespace: corp
+  labels:
+    app: grist
+spec:
+  type: ClusterIP
+  selector:
+    app: grist
+  ports:
+    - name: http
+      port: 8484
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: grist
+  namespace: corp
+  labels:
+    app: grist
+spec:
+  serviceName: grist
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grist
+  template:
+    metadata:
+      labels:
+        app: grist
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: grist
+          image: docker.io/gristlabs/grist:1.7.23@sha256:5a64d8ab13357582e7846a0fb12b18b23f3273416a62b524d73f174b4353d827
+          env:
+            - name: APP_HOME_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: GRIST_OIDC_SP_HOST
+              value: {{ printf "https://%s" $host | quote }}
+            - name: GRIST_OIDC_IDP_ISSUER
+              value: {{ printf "https://keycloak.%s/auth/realms/%s" $domain $realm | quote }}
+            - name: GRIST_OIDC_IDP_CLIENT_ID
+              value: "grist"
+            - name: GRIST_SANDBOX_FLAVOR
+              value: "pyodide"
+            - name: GRIST_TELEMETRY_LEVEL
+              value: "off"
+            - name: GRIST_ANON_PLAYGROUND
+              value: "false"
+            - name: GRIST_DATA_DIR
+              value: "/persist/docs"
+          envFrom:
+            - secretRef:
+                name: grist-credentials
+          ports:
+            - name: http
+              containerPort: 8484
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /persist
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.grist.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.grist.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grist
+  namespace: corp
+  labels:
+    app: grist
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grist
+                port:
+                  number: 8484
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grist-policy
+  namespace: corp
+  labels:
+    app: grist
+spec:
+  podSelector:
+    matchLabels:
+      app: grist
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8484
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

@@ -630,6 +630,26 @@ components:
     customer_use: allowed
     obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
     notes: Opt-in lightweight PostgreSQL data-grid & form builder behind Keycloak ForwardAuth (ADR 0075, TODO §45).
+  - name: docker.io/dxflrs/garage
+    licence: AGPL-3.0-only
+    source: https://git.deuxfleurs.fr/Deuxfleurs/garage
+    maintainer: Deuxfleurs Association
+    jurisdiction: France (European Union)
+    end_of_life: latest-only
+    support_source: https://garagehq.deuxfleurs.fr/
+    customer_use: allowed
+    obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
+    notes: Opt-in lightweight sovereign S3-compatible object storage (ADR 0048, TODO §54).
+  - name: docker.io/gristlabs/grist
+    licence: Apache-2.0
+    source: https://github.com/gristlabs/grist-core
+    maintainer: Grist Labs Inc.
+    jurisdiction: United States / France (DINUM La Suite contributor)
+    end_of_life: latest-only
+    support_source: https://github.com/gristlabs/grist-core/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in sovereign collaborative spreadsheet & relational tables module with Keycloak OIDC (TODO §56).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
