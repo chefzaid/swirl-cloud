@@ -218,6 +218,43 @@ class AppContractCompilerTests(unittest.TestCase):
             mod.validate_contract({**base, "env": {"DB_PASSWORD": "leaked"}})
         with self.assertRaises(mod.AppContractError):
             mod.validate_contract({**base, "data": ["oracle"]})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "customDomains": ["*.example.fr"]})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "customDomains": ["app.internal"]})
+
+    def test_custom_domains_emit_txt_challenge_acme_certificate_and_slo_probe(self):
+        mod = load_compiler()
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Path(tmp) / "swirl-app.yaml"
+            out = Path(tmp) / "out"
+            c.write_text(
+                "schemaVersion: 1\nname: boutique\n"
+                "image: registry.example.internal/team/boutique:1.0.0\n"
+                "port: 8080\nhealthPath: /healthz\nenvironments: [int, prod]\n"
+                "customDomains:\n  prod: [shop.client.example.fr]\n",
+                encoding="utf-8",
+            )
+            mod.compile_contract_to_dir(c, out, domain="apps.platform.example")
+            cd = json.loads((out / "infra/custom-domains.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(cd["customDomains"]), 1)
+            entry = cd["customDomains"][0]
+            self.assertEqual(entry["ownershipTxtRecord"], "_swirl-verify.shop.client.example.fr")
+            self.assertTrue(entry["ownershipTxtValue"].startswith("swirl-verify="))
+            self.assertEqual(entry["sloProbeUrl"], "https://shop.client.example.fr/healthz")
+
+            prod_docs = list(yaml.safe_load_all((out / "environments/prod/manifests.yaml").read_text(encoding="utf-8")))
+            by_kind = {}
+            for d in prod_docs:
+                by_kind.setdefault(d["kind"], []).append(d)
+            ing = by_kind["Ingress"][0]
+            self.assertEqual([r["host"] for r in ing["spec"]["rules"]], ["boutique.apps.platform.example", "shop.client.example.fr"])
+            self.assertEqual(ing["spec"]["tls"][0]["hosts"], ["shop.client.example.fr"])
+            cert = by_kind["Certificate"][0]
+            self.assertEqual(cert["spec"]["dnsNames"], ["shop.client.example.fr"])
+            self.assertEqual(cert["spec"]["issuerRef"]["name"], "swirl-acme-http01")
+            probe = by_kind["Probe"][0]
+            self.assertEqual(probe["spec"]["targets"]["staticConfig"]["static"], ["https://shop.client.example.fr/healthz"])
 
 
 if __name__ == "__main__":

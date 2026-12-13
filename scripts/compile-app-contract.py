@@ -9,6 +9,7 @@ HTTPRoute, Argo CD Applications, and a concise shared-CI include outside the app
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -26,6 +27,8 @@ except ImportError:
     yaml = None
 
 DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+CUSTOM_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+FORBIDDEN_CUSTOM_SUFFIXES = (".local", ".internal", ".localhost", ".cluster.local")
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 ALLOWED_DATA_SERVICES = ("postgres", "redis", "kafka", "valkey", "bucket")
 ONBOARDING_DATA_SERVICES = {"postgres", "redis", "kafka"}
@@ -309,6 +312,34 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
                 base_q[qk] = qvs
         quotas[env] = base_q
 
+    raw_custom = contract.get("customDomains")
+    custom_domains = {env: [] for env in environments}
+    if raw_custom is not None:
+        if isinstance(raw_custom, list):
+            prod_targets = [e for e in environments if env_meta[e]["kind"] == "production"]
+            target_env = prod_targets[0] if prod_targets else environments[-1]
+            raw_map = {target_env: raw_custom}
+        elif isinstance(raw_custom, dict):
+            raw_map = raw_custom
+        else:
+            raise AppContractError("customDomains must be a list of FQDNs or a {env: [fqdns]} mapping")
+        seen_domains = set()
+        for env_key, dom_list in raw_map.items():
+            if env_key not in custom_domains:
+                raise AppContractError(f"customDomains references undeclared environment {env_key!r}")
+            if not isinstance(dom_list, list):
+                raise AppContractError(f"customDomains.{env_key} must be a list of FQDNs")
+            for raw_d in dom_list:
+                d = str(raw_d or "").strip().lower()
+                if "*" in d:
+                    raise AppContractError(f"Wildcard custom domain {d!r} is refused")
+                if not CUSTOM_DOMAIN_RE.match(d) or len(d) > 253 or d.endswith(FORBIDDEN_CUSTOM_SUFFIXES):
+                    raise AppContractError(f"Invalid public custom domain {d!r}")
+                if d in seen_domains:
+                    raise AppContractError(f"Duplicate custom domain {d!r}")
+                seen_domains.add(d)
+                custom_domains[env_key].append(d)
+
     return {
         "schemaVersion": 1,
         "name": name,
@@ -321,6 +352,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         "replicas": replicas,
         "data": data_services,
         "hostPrefix": host_prefix,
+        "customDomains": custom_domains,
         "mail": bool(contract.get("mail", False)),
         "tracing": bool(contract.get("tracing", False)),
         "resources": resources,
@@ -329,6 +361,25 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         "env": env_vars,
         "lineCount": int(contract.get("_line_count", 0)),
     }
+
+
+def compile_custom_domains(cfg):
+    """Render DNS ownership TXT records, ACME Certificate refs, and SLO probe URLs for custom domains (TODO §35)."""
+    name = cfg["name"]
+    entries = []
+    for env in cfg["environments"]:
+        for idx, dom in enumerate(cfg.get("customDomains", {}).get(env, []), 1):
+            token = hashlib.sha256(f"{name}:{env}:{dom}".encode("utf-8")).hexdigest()[:32]
+            entries.append({
+                "environment": env,
+                "domain": dom,
+                "ownershipTxtRecord": f"_swirl-verify.{dom}",
+                "ownershipTxtValue": f"swirl-verify={token}",
+                "certificateIssuer": "swirl-acme-http01",
+                "tlsSecretName": f"{name}-{env}-custom-{idx}-tls",
+                "sloProbeUrl": f"https://{dom}{cfg['healthPath']}",
+            })
+    return {"version": 1, "application": name, "customDomains": entries}
 
 
 def compile_project_namespace(cfg, env):
@@ -724,6 +775,9 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         },
     }
 
+    env_custom_domains = list(cfg.get("customDomains", {}).get(env, []))
+    all_hosts = [host, *env_custom_domains]
+
     if use_gateway_api:
         route = {
             "apiVersion": "gateway.networking.k8s.io/v1",
@@ -731,7 +785,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "metadata": {"name": name, "namespace": ns, "labels": labels},
             "spec": {
                 "parentRefs": [{"name": "swirl-gateway", "namespace": "infra", "sectionName": "https"}],
-                "hostnames": [host],
+                "hostnames": all_hosts,
                 "rules": [
                     {
                         "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
@@ -741,6 +795,29 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             },
         }
     else:
+        ingress_spec = {
+            "ingressClassName": "traefik",
+            "rules": [
+                {
+                    "host": h,
+                    "http": {
+                        "paths": [
+                            {
+                                "path": "/",
+                                "pathType": "Prefix",
+                                "backend": {"service": {"name": name, "port": {"number": 80}}},
+                            }
+                        ]
+                    },
+                }
+                for h in all_hosts
+            ],
+        }
+        if env_custom_domains:
+            ingress_spec["tls"] = [
+                {"hosts": [dom], "secretName": f"{name}-{env}-custom-{idx}-tls"}
+                for idx, dom in enumerate(env_custom_domains, 1)
+            ]
         route = {
             "apiVersion": "networking.k8s.io/v1",
             "kind": "Ingress",
@@ -750,26 +827,41 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 "labels": labels,
                 "annotations": {"traefik.ingress.kubernetes.io/router.entrypoints": "websecure"},
             },
-            "spec": {
-                "ingressClassName": "traefik",
-                "rules": [
-                    {
-                        "host": host,
-                        "http": {
-                            "paths": [
-                                {
-                                    "path": "/",
-                                    "pathType": "Prefix",
-                                    "backend": {"service": {"name": name, "port": {"number": 80}}},
-                                }
-                            ]
-                        },
-                    }
-                ],
-            },
+            "spec": ingress_spec,
         }
 
-    docs = [sa, deployment, service, netpol, route] + external_secrets
+    custom_docs = []
+    if env_custom_domains:
+        for idx, dom in enumerate(env_custom_domains, 1):
+            sec = f"{name}-{env}-custom-{idx}-tls"
+            custom_docs.append({
+                "apiVersion": "cert-manager.io/v1",
+                "kind": "Certificate",
+                "metadata": {"name": sec, "namespace": ns, "labels": labels},
+                "spec": {
+                    "secretName": sec,
+                    "dnsNames": [dom],
+                    "issuerRef": {"kind": "ClusterIssuer", "name": "swirl-acme-http01"},
+                },
+            })
+        custom_docs.append({
+            "apiVersion": "monitoring.coreos.com/v1",
+            "kind": "Probe",
+            "metadata": {"name": f"{name}-{env}-custom-domains-slo", "namespace": ns, "labels": labels},
+            "spec": {
+                "jobName": "availability-probes",
+                "interval": "30s",
+                "module": "http_2xx",
+                "prober": {"url": "blackbox-exporter.infra.svc.cluster.local:9115"},
+                "targets": {
+                    "staticConfig": {
+                        "static": [f"https://{dom}{cfg['healthPath']}" for dom in env_custom_domains],
+                    }
+                },
+            },
+        })
+
+    docs = [sa, deployment, service, netpol, route] + custom_docs + external_secrets
     as_cfg = cfg.get("autoscaling")
     if as_cfg:
         docs.append({
@@ -930,6 +1022,13 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     promo_path.parent.mkdir(parents=True, exist_ok=True)
     promo_path.write_text(json.dumps(promo, indent=2) + "\n", encoding="utf-8")
     written.append(str(promo_path))
+
+    custom_info = compile_custom_domains(cfg)
+    if custom_info["customDomains"]:
+        cd_path = out / "infra/custom-domains.json"
+        cd_path.parent.mkdir(parents=True, exist_ok=True)
+        cd_path.write_text(json.dumps(custom_info, indent=2) + "\n", encoding="utf-8")
+        written.append(str(cd_path))
 
     access = compile_project_access(cfg)
     access_path = out / "infra/project-access.json"
