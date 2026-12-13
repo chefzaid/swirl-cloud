@@ -663,6 +663,47 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(403, code, s_prod_denied)
 
+    def test_console_ticket_observability_and_ai_gateway_policy(self):
+        # 1. VM Console Ticket Broker (single-use SHA-256 ticket on running VM)
+        code, vm = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "vm", "name": "cvm-01", "size": "vm-standard-2", "region": "eu-west-1",
+            "spec": {"confidentialVm": "amd-sev-snp"}, "reconcile": True,
+        })
+        self.assertEqual(202, code, vm)
+        vm_id = vm["resource"]["id"]
+
+        code, ticket = self.req("POST", f"/v1/projects/acme/web/resources/{vm_id}/console-session", {
+            "protocol": "serial", "ttl_seconds": 300,
+        })
+        self.assertEqual(201, code, ticket)
+        self.assertTrue(ticket["ticket"].startswith("swirl_con_"))
+        self.assertEqual("serial", ticket["session"]["protocol"])
+
+        # 2. Cluster Observability graceful fallback when Prometheus is unconfigured
+        code, obs = self.req("GET", "/v1/observability/cluster")
+        self.assertEqual(200, code, obs)
+        self.assertFalse(obs["available"])
+
+        # 3. AI Gateway Policy: local confidential OK, non-EU confidential refused (403), Annex III without owner refused (403)
+        code, models = self.req("GET", "/v1/catalog/ai-models", token=None)
+        local_id = models["models"][0]["id"]
+        code, ok_ai = self.req("POST", "/v1/ai/gateway/simulate", {
+            "project": "web", "model_id": local_id, "data_class": "confidential", "use_case": "code-assistant",
+        })
+        self.assertEqual(200, code, ok_ai)
+        self.assertFalse(ok_ai["log_entry"]["prompt_content_logged"])
+        self.assertEqual("true", ok_ai["response_headers"]["X-Swirl-AI-Generated"])
+
+        code, bad_geo = self.req("POST", "/v1/ai/gateway/simulate", {
+            "project": "web", "model_id": "external-non-eu-llm", "data_class": "confidential", "use_case": "summary",
+        })
+        self.assertEqual(403, code, bad_geo)
+
+        code, bad_annex = self.req("POST", "/v1/ai/gateway/simulate", {
+            "project": "web", "model_id": local_id, "data_class": "internal", "use_case": "recruitment",
+        })
+        self.assertEqual(403, code, bad_annex)
+
 
 if __name__ == "__main__":
     unittest.main()

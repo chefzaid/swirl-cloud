@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import ai_gateway_policy  # noqa: E402
 import api_gateway_service  # noqa: E402
 import app_edge_rules  # noqa: E402
 import app_exec_broker  # noqa: E402
@@ -32,6 +33,7 @@ import app_jobs_compiler  # noqa: E402
 import auditor_room  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
+import cloud_console_session  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_dev_workspace  # noqa: E402
 import cloud_firewall  # noqa: E402
@@ -117,6 +119,9 @@ def openapi_spec():
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
             "/v1/compliance/live": {"get": {"summary": "Live read-only Prometheus compliance proof scores and check statuses"}},
+            "/v1/observability/cluster": {"get": {"summary": "Live read-only cluster CPU/memory sparklines, scrape targets, and firing alerts"}},
+            "/v1/ai/gateway/simulate": {"post": {"summary": "Evaluate EU AI Act Art. 50/Annex III & data-classification gateway routing policy"}},
+            "/v1/projects/{org}/{project}/resources/{id}/console-session": {"post": {"summary": "Mint single-use SHA-256 serial/VNC console ticket for a running VM"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
             "/v1/finops/bill-quote": {"post": {"summary": "Offline hyperscaler bill CSV/JSON to Swirl Cloud fixed-EUR quote"}},
             "/v1/finops/office-hours/simulate": {"post": {"summary": "Simulate office-hours non-prod scale-to-zero and reclaimed capacity"}},
@@ -343,6 +348,53 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if payload.get("status") != "success":
                 return None
             return (payload.get("data") or {}).get("result") or []
+
+    def _query_prom_range(expr, minutes=60, step=300):
+        if not prom_base:
+            return []
+        end_ts = int(time.time())
+        start_ts = end_ts - int(minutes) * 60
+        url = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+        with urlopen(url, timeout=3) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            if payload.get("status") != "success":
+                return []
+            res = (payload.get("data") or {}).get("result") or []
+            if not res:
+                return []
+            return [round(float(v[1]), 2) for v in (res[0].get("values") or [])]
+
+    def _fetch_cluster_observability():
+        if not prom_base:
+            return {"available": False, "reason": "prometheus_url not configured"}
+        try:
+            def _scalar(expr):
+                rows = _query_prom_instant(expr) or []
+                return round(float(rows[0]["value"][1]), 2) if rows else None
+
+            cpu_q = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
+            mem_q = '(1 - (avg(node_memory_MemAvailable_bytes) / avg(node_memory_MemTotal_bytes))) * 100'
+            alert_rows = _query_prom_instant('ALERTS{alertstate="firing"}') or []
+            firing = [
+                {
+                    "name": (r.get("metric") or {}).get("alertname", "unknown"),
+                    "severity": (r.get("metric") or {}).get("severity", "info"),
+                }
+                for r in alert_rows
+            ]
+            return {
+                "available": True,
+                "checked_at": cp.iso(None),
+                "cpu_pct": _scalar(cpu_q),
+                "memory_pct": _scalar(mem_q),
+                "targets_up": int(_scalar("count(up == 1)") or 0),
+                "targets_down": int(_scalar("count(up == 0) or vector(0)") or 0),
+                "firing_alerts": firing,
+                "cpu_series": _query_prom_range(cpu_q, minutes=60, step=300),
+                "memory_series": _query_prom_range(mem_q, minutes=60, step=300),
+            }
+        except Exception as exc:
+            return {"available": False, "reason": str(exc)}
 
     def _fetch_live_compliance():
         if not prom_base:
@@ -658,6 +710,50 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(200, compiled)
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
+                if parsed.path == "/v1/observability/cluster" and method == "GET":
+                    return self._send(200, _fetch_cluster_observability())
+                if parsed.path == "/v1/ai/gateway/simulate" and method == "POST":
+                    body = self._read_json()
+                    cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")
+                    models = []
+                    for m in (cat_doc.get("models") or []):
+                        models.append(ai_gateway_policy.register_model(
+                            model_id=m["id"],
+                            provider=m.get("publisher", "Swirl Local"),
+                            hosting="local",
+                            region="eu-west-1",
+                            licence=m.get("licence", "Apache-2.0"),
+                            gpai_code_signatory=bool((m.get("aiAct") or {}).get("gpaiTransparencyReady")),
+                            eur_per_1m_input_tokens=0.20,
+                            eur_per_1m_output_tokens=0.60,
+                        ))
+                    models.append(ai_gateway_policy.register_model(
+                        model_id="external-non-eu-llm",
+                        provider="Non-EU Vendor",
+                        hosting="non-eu-external",
+                        region="us-east-1",
+                        licence="Proprietary",
+                        eur_per_1m_input_tokens=2.50,
+                        eur_per_1m_output_tokens=10.00,
+                    ))
+                    gw = ai_gateway_policy.SovereignAiGateway(models)
+                    try:
+                        res = gw.authorize_and_meter(
+                            project=body.get("project") or "core",
+                            actor=actor,
+                            model_id=body["model_id"],
+                            data_class=body.get("data_class", "internal"),
+                            use_case=body.get("use_case", "code-assistant"),
+                            prompt_tokens=int(body.get("prompt_tokens", 1200)),
+                            completion_tokens=int(body.get("completion_tokens", 400)),
+                            monthly_budget_eur=float(body.get("monthly_budget_eur", 50.0)),
+                            oversight_owner=body.get("oversight_owner") or None,
+                            risk_assessment_ref=body.get("risk_assessment_ref") or None,
+                            allow_non_eu_public=bool(body.get("allow_non_eu_public", False)),
+                        )
+                    except ai_gateway_policy.AiGatewayPolicyError as exc:
+                        raise cp.AuthorizationError(str(exc)) from exc
+                    return self._send(200, res)
                 if parsed.path == "/v1/finops/bill-quote" and method == "POST":
                     if cloud_bill_quote is None:
                         raise cp.NotFoundError("cloud-bill-quote module unavailable")
@@ -1082,6 +1178,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         docs = plane.render_resource_manifests(res_id)
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
                         return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": yaml_text})
+                    if section == "resources" and len(parts) == 7 and parts[6] == "console-session" and method == "POST":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        if res["org_id"] != org_id or res["project_id"] != project_id:
+                            raise cp.NotFoundError("Resource not in project")
+                        body = self._read_json()
+                        sess = cloud_console_session.open_console_session(
+                            plane, res_id,
+                            protocol=body.get("protocol", "serial"),
+                            ttl_seconds=int(body.get("ttl_seconds", 600)),
+                            actor=actor, role=role,
+                            tag_scope=tag_scope, allowed_actions=allowed_actions,
+                        )
+                        return self._send(201, sess)
                     if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
                         res_id = parts[5]
                         res = plane.get_resource(res_id, actor=actor, role=role)

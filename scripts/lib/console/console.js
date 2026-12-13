@@ -749,6 +749,27 @@ async function openResourceDrawer(res, tab = "overview") {
         actions.appendChild(el("button", { class: "btn btn-sm btn-ok", type: "button", text: t("start"), onclick: () => doLifecycle(res, "start", errSlot) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("stop"), onclick: () => doLifecycle(res, "stop", errSlot) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("rebuild"), onclick: () => openRebuildModal(res) }));
+        actions.appendChild(el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Console Ticket",
+          onclick: async () => {
+            errSlot.textContent = "";
+            try {
+              const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
+              const cmd = `swirl vm console --org ${state.org} --project ${state.project} --id ${res.id} --protocol serial --ticket ${s.ticket}`;
+              openModal(`Audited Serial Console Ticket — ${res.name}`, el("div", null,
+                el("div", { class: "secret-once" },
+                  el("strong", { text: "Single-use SHA-256 console ticket (expires " + formatDate(s.session.expires_at) + " · logged to audit_events):" }),
+                  el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
+                ),
+              ), [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy CLI Command", onclick: () => copyText(cmd, "Console ticket CLI") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+          },
+        }));
       }
       if ((state.sizes[res.kind] || []).length > 1) {
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("resize"), onclick: () => openResizeModal(res) }));
@@ -1177,6 +1198,48 @@ function renderOverview(container) {
     )),
   ));
 
+  // Live Cluster Telemetry & Zero-CDN SVG Sparklines
+  const obsSlot = el("div");
+  container.appendChild(obsSlot);
+  const drawSpark = (series, stroke) => {
+    const pts = (series && series.length >= 2) ? series : [0, 0];
+    const w = 160; const h = 34;
+    const minV = Math.min(...pts, 0);
+    const maxV = Math.max(...pts, 100);
+    const span = (maxV - minV) || 1;
+    const coords = pts.map((v, i) => `${((i / (pts.length - 1)) * w).toFixed(1)},${(h - ((v - minV) / span) * (h - 6) - 3).toFixed(1)}`).join(" ");
+    const s = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, style: "display:block;margin-top:6px" });
+    s.appendChild(svgEl("polyline", { fill: "none", stroke, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", points: coords }));
+    return s;
+  };
+  apiGet("/observability/cluster").then((obs) => {
+    if (!obs || !obs.available) return;
+    const alerts = obs.firing_alerts || [];
+    obsSlot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Live Cluster Health & 1h Telemetry Sparklines (Prometheus)" }),
+        el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` }),
+      ),
+      el("div", { class: "kpi-grid", style: "margin-bottom:0" },
+        el("div", { class: "kpi-card" },
+          el("div", { class: "kpi-label", text: "Cluster CPU Load" }),
+          el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }),
+          drawSpark(obs.cpu_series, "#b9a1de"),
+        ),
+        el("div", { class: "kpi-card" },
+          el("div", { class: "kpi-label", text: "Cluster Memory Used" }),
+          el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }),
+          drawSpark(obs.memory_series, "#e8650f"),
+        ),
+        el("div", { class: "kpi-card" },
+          el("div", { class: "kpi-label", text: "Firing Prometheus Alerts" }),
+          el("div", { class: "kpi-value", text: String(alerts.length) }),
+          el("div", { class: "kpi-meta", text: alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear" }),
+        ),
+      ),
+    ));
+  }).catch(() => {});
+
   apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
     actBody.textContent = "";
     const items = ev.items || [];
@@ -1259,6 +1322,8 @@ function renderCreatePanel(parent) {
     el("option", { value: "", text: state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)" }),
     ...state.sshKeys.map((k) => el("option", { value: k.public_key, text: `${k.name} (${k.fingerprint})` })),
   );
+  const sevSnpCb = el("input", { type: "checkbox" });
+  const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
 
   const formRow1 = el("div", { class: "form-row" },
     el("div", { class: "field" }, el("label", { text: "Resource Name" }), nameIn),
@@ -1274,6 +1339,10 @@ function renderCreatePanel(parent) {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Attach to Private VPC" }), vpcSel));
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Authorized SSH Key (ssh_pwauth: false)" }), sshSel));
   }
+  const vmExtra = state.createKind === "vm" ? el("div", { style: "margin-bottom:12px" },
+    el("label", { class: "check-row", style: "margin-bottom:8px" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+    el("div", { class: "field" }, el("label", { text: "Optional cloud-init snippet" }), cloudInitIn),
+  ) : null;
   if (state.createKind === "postgres") {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Barman WAL PITR S3 Destination (optional)" }), pitrIn));
   }
@@ -1312,6 +1381,8 @@ function renderCreatePanel(parent) {
         if (imgSel.value) spec.image = imgSel.value;
         if (vpcSel.value) spec.networkId = vpcSel.value;
         if (sshSel.value) spec.sshAuthorizedKeys = [sshSel.value];
+        if (sevSnpCb.checked) spec.confidentialVm = "amd-sev-snp";
+        if (cloudInitIn.value.trim()) spec.cloudInit = cloudInitIn.value.trim();
       }
       if (state.createKind === "postgres" && pitrIn.value.trim()) spec.backupDestinationPath = pitrIn.value.trim();
       const tags = {};
@@ -1335,6 +1406,7 @@ function renderCreatePanel(parent) {
   },
     formRow1,
     formRow2.childNodes.length ? formRow2 : null,
+    vmExtra,
     impact,
     el("div", { class: "page-actions", style: "margin-top:14px;justify-content:flex-end" },
       el("button", { class: "btn", type: "button", text: t("cancel"), onclick: () => { state.createOpen = false; renderView(); } }),
@@ -2548,6 +2620,59 @@ async function renderAiHub(container) {
           ])),
       );
     })));
+
+    // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
+    const gwModelSel = el("select", null,
+      ...models.map((m) => el("option", { value: m.id, text: `${m.displayName || m.id} (local EU)` })),
+      el("option", { value: "external-non-eu-llm", text: "external-non-eu-llm (non-EU external — blocked for confidential)" }),
+    );
+    const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => el("option", { value: c, text: c })));
+    const gwUseIn = el("input", { type: "text", value: "code-assistant", placeholder: "e.g. code-assistant or recruitment (Annex III)" });
+    const gwOwnerIn = el("input", { type: "text", placeholder: "Required for Annex III high-risk use cases" });
+    const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
+    const gwErr = el("div");
+    const gwOut = el("div");
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator" }),
+        el("span", { class: "pill pill-ok", text: "Zero Prompt Logging · Local-Only Confidential Routing" }),
+      ),
+      gwErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Target Model" }), gwModelSel),
+        el("div", { class: "field" }, el("label", { text: "Data Classification" }), gwClassSel),
+        el("div", { class: "field" }, el("label", { text: "Declared Use Case" }), gwUseIn),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Human Oversight Owner (Annex III)" }), gwOwnerIn),
+        el("div", { class: "field" }, el("label", { text: "Risk Assessment Reference" }), gwRefIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: "Evaluate AI Gateway Policy & Art. 50 Headers",
+        onclick: async () => {
+          gwErr.textContent = "";
+          gwOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", "/ai/gateway/simulate", {
+              project: state.project,
+              model_id: gwModelSel.value,
+              data_class: gwClassSel.value,
+              use_case: gwUseIn.value.trim(),
+              oversight_owner: gwOwnerIn.value.trim() || null,
+              risk_assessment_ref: gwRefIn.value.trim() || null,
+            });
+            gwOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("div", { class: "callout ok", text: `Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached` }),
+              el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
+            ));
+            toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
+          } catch (e) { gwErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      gwOut,
+    ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
