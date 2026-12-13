@@ -797,8 +797,8 @@ components:
     source: https://github.com/helm/helm
     maintainer: Helm project (CNCF)
     jurisdiction: United States (Linux Foundation)
-    end_of_life: "2027-02-10"
-    support_source: https://helm.sh/blog/helm-v3-end-of-life
+    end_of_life: latest-only
+    support_source: https://helm.sh/docs/topics/version_skew/
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
-    notes: Helm 3 gets security fixes only, until 2027-02-10; the installer must move to Helm 4 before then.
+    notes: Helm 4 maintains the latest minor release (compatible with n-3 Kubernetes minor versions); Helm 3 security fixes end on 2027-02-10.
