@@ -1,0 +1,149 @@
+{{- $pt := .Values.registryPullThrough | default dict -}}
+{{- if hasKey $pt "enabled" -}}
+  {{- if not (kindIs "bool" $pt.enabled) }}{{ fail "registryPullThrough.enabled must be a boolean" }}{{ end -}}
+{{- end -}}
+{{- if $pt.enabled }}
+{{- $storageSize := $pt.storageSize | default "20Gi" | toString -}}
+{{- $mirrors := list
+  (dict "name" "docker-io" "host" "docker.io" "remote" "https://registry-1.docker.io" "port" 5000 "clusterIP" "10.43.255.241")
+  (dict "name" "quay-io" "host" "quay.io" "remote" "https://quay.io" "port" 5000 "clusterIP" "10.43.255.242")
+  (dict "name" "ghcr-io" "host" "ghcr.io" "remote" "https://ghcr.io" "port" 5000 "clusterIP" "10.43.255.243")
+  (dict "name" "elastic-co" "host" "docker.elastic.co" "remote" "https://docker.elastic.co" "port" 5000 "clusterIP" "10.43.255.244")
+  (dict "name" "registry-k8s-io" "host" "registry.k8s.io" "remote" "https://registry.k8s.io" "port" 5000 "clusterIP" "10.43.255.245")
+-}}
+{{- range $m := $mirrors }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ printf "registry-mirror-%s" $m.name | quote }}
+  namespace: infra
+  labels:
+    app: {{ printf "registry-mirror-%s" $m.name | quote }}
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: {{ $storageSize | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "registry-mirror-%s" $m.name | quote }}
+  namespace: infra
+  labels:
+    app: {{ printf "registry-mirror-%s" $m.name | quote }}
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ printf "registry-mirror-%s" $m.name | quote }}
+  template:
+    metadata:
+      labels:
+        app: {{ printf "registry-mirror-%s" $m.name | quote }}
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      hostUsers: false
+      automountServiceAccountToken: false
+      priorityClassName: platform-background
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: docker.io/library/registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+          env:
+            - name: REGISTRY_PROXY_REMOTEURL
+              value: {{ $m.remote | quote }}
+            - name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY
+              value: /var/lib/registry
+            - name: REGISTRY_HTTP_ADDR
+              value: "0.0.0.0:5000"
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet: { path: /v2/, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /v2/, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 300m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: cache
+              mountPath: /var/lib/registry
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: {{ printf "registry-mirror-%s" $m.name | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "registry-mirror-%s" $m.name | quote }}
+  namespace: infra
+  labels:
+    app: {{ printf "registry-mirror-%s" $m.name | quote }}
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  clusterIP: {{ $m.clusterIP | quote }}
+  selector:
+    app: {{ printf "registry-mirror-%s" $m.name | quote }}
+  ports:
+    - name: http
+      port: {{ $m.port }}
+      targetPort: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "registry-mirror-%s-egress" $m.name | quote }}
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ printf "registry-mirror-%s" $m.name | quote }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

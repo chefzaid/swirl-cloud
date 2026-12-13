@@ -361,6 +361,15 @@ components:
     notes: Redis 8 is offered under a choice of three licences; electing AGPL-3.0-only would make it open
       source for this platform. Redis 7.2 and older are BSD-3-Clause.
       Decided by the owner on 2026-11-28, AGPL-3.0-only elected among the three offered licences.
+  - name: docker.io/library/registry
+    licence: Apache-2.0
+    source: https://github.com/distribution/distribution
+    maintainer: CNCF Distribution
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: no-date
+    support_source: https://github.com/distribution/distribution/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
   - name: docker.io/library/ruby
     licence: Ruby OR BSD-2-Clause
     source: https://github.com/ruby/ruby
