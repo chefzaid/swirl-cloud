@@ -73,6 +73,63 @@ data:
         check_interval: 1s
         limit_percentage: 80
         spike_limit_percentage: 20
+      # Enforce telemetry privacy at the gateway (TODO §53): drop request/response bodies,
+      # client IP addresses, query strings and any HTTP header outside the safe allowlist
+      # (cookies and Authorization headers are never stored in Elasticsearch).
+      transform/pii_scrub:
+        error_mode: ignore
+        trace_statements:
+          - context: span
+            statements:
+              - delete_matching_keys(attributes, "^http\\.(request|response)\\.body.*$")
+              - delete_key(attributes, "client.address")
+              - delete_key(attributes, "client.ip")
+              - delete_key(attributes, "http.client_ip")
+              - delete_key(attributes, "net.peer.ip")
+              - delete_key(attributes, "network.peer.address")
+              - delete_key(attributes, "source.ip")
+              - delete_key(attributes, "url.query")
+              - set(cache["h_req_ct"], attributes["http.request.header.content_type"]) where attributes["http.request.header.content_type"] != nil
+              - set(cache["h_req_cl"], attributes["http.request.header.content_length"]) where attributes["http.request.header.content_length"] != nil
+              - set(cache["h_req_acc"], attributes["http.request.header.accept"]) where attributes["http.request.header.accept"] != nil
+              - set(cache["h_req_ua"], attributes["http.request.header.user_agent"]) where attributes["http.request.header.user_agent"] != nil
+              - set(cache["h_req_id"], attributes["http.request.header.x_request_id"]) where attributes["http.request.header.x_request_id"] != nil
+              - set(cache["h_res_ct"], attributes["http.response.header.content_type"]) where attributes["http.response.header.content_type"] != nil
+              - set(cache["h_res_cl"], attributes["http.response.header.content_length"]) where attributes["http.response.header.content_length"] != nil
+              - delete_matching_keys(attributes, "^http\\.(request|response)\\.header\\..*$")
+              - set(attributes["http.request.header.content_type"], cache["h_req_ct"]) where cache["h_req_ct"] != nil
+              - set(attributes["http.request.header.content_length"], cache["h_req_cl"]) where cache["h_req_cl"] != nil
+              - set(attributes["http.request.header.accept"], cache["h_req_acc"]) where cache["h_req_acc"] != nil
+              - set(attributes["http.request.header.user_agent"], cache["h_req_ua"]) where cache["h_req_ua"] != nil
+              - set(attributes["http.request.header.x_request_id"], cache["h_req_id"]) where cache["h_req_id"] != nil
+              - set(attributes["http.response.header.content_type"], cache["h_res_ct"]) where cache["h_res_ct"] != nil
+              - set(attributes["http.response.header.content_length"], cache["h_res_cl"]) where cache["h_res_cl"] != nil
+        log_statements:
+          - context: log
+            statements:
+              - delete_matching_keys(attributes, "^http\\.(request|response)\\.body.*$")
+              - delete_key(attributes, "client.address")
+              - delete_key(attributes, "client.ip")
+              - delete_key(attributes, "http.client_ip")
+              - delete_key(attributes, "net.peer.ip")
+              - delete_key(attributes, "network.peer.address")
+              - delete_key(attributes, "source.ip")
+              - delete_key(attributes, "url.query")
+              - set(cache["h_req_ct"], attributes["http.request.header.content_type"]) where attributes["http.request.header.content_type"] != nil
+              - set(cache["h_req_cl"], attributes["http.request.header.content_length"]) where attributes["http.request.header.content_length"] != nil
+              - set(cache["h_req_acc"], attributes["http.request.header.accept"]) where attributes["http.request.header.accept"] != nil
+              - set(cache["h_req_ua"], attributes["http.request.header.user_agent"]) where attributes["http.request.header.user_agent"] != nil
+              - set(cache["h_req_id"], attributes["http.request.header.x_request_id"]) where attributes["http.request.header.x_request_id"] != nil
+              - set(cache["h_res_ct"], attributes["http.response.header.content_type"]) where attributes["http.response.header.content_type"] != nil
+              - set(cache["h_res_cl"], attributes["http.response.header.content_length"]) where attributes["http.response.header.content_length"] != nil
+              - delete_matching_keys(attributes, "^http\\.(request|response)\\.header\\..*$")
+              - set(attributes["http.request.header.content_type"], cache["h_req_ct"]) where cache["h_req_ct"] != nil
+              - set(attributes["http.request.header.content_length"], cache["h_req_cl"]) where cache["h_req_cl"] != nil
+              - set(attributes["http.request.header.accept"], cache["h_req_acc"]) where cache["h_req_acc"] != nil
+              - set(attributes["http.request.header.user_agent"], cache["h_req_ua"]) where cache["h_req_ua"] != nil
+              - set(attributes["http.request.header.x_request_id"], cache["h_req_id"]) where cache["h_req_id"] != nil
+              - set(attributes["http.response.header.content_type"], cache["h_res_ct"]) where cache["h_res_ct"] != nil
+              - set(attributes["http.response.header.content_length"], cache["h_res_cl"]) where cache["h_res_cl"] != nil
       elasticapm: {}
     exporters:
       # Batches by itself, so there is no batch processor.
@@ -93,11 +150,11 @@ data:
       pipelines:
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, elasticapm]
+          processors: [memory_limiter, transform/pii_scrub, elasticapm]
           exporters: [elasticapm, elasticsearch/otel]
         logs:
           receivers: [otlp]
-          processors: [memory_limiter]
+          processors: [memory_limiter, transform/pii_scrub]
           exporters: [elasticapm, elasticsearch/otel]
         metrics:
           receivers: [otlp]

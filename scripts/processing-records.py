@@ -22,6 +22,7 @@ import sys
 # Container logs and local archives depend on the installation (sizing profile,
 # backup disk), so retention() reads them from the running platform.
 RETENTION = [
+    ("Application traces and APM telemetry (Elasticsearch traces-*.otel-*)", "7 days after rollover (14 days in the large sizing profile; ILM policy swirl-cloud-apm)"),
     ("Kubernetes API audit log and Kubernetes events", "30 days"),
     ("Identity events (Keycloak database / identity-audit-*)", "90 days / at least 1 year"),
     ("Database sign-ins and schema and role changes (database-audit-*)", "at least 1 year"),

@@ -44,6 +44,19 @@ class ProcessingRecords(unittest.TestCase):
         self.assertIn("| Container logs | 1 day |", text)
         self.assertIn("for Example SAS", text)
 
+    def test_apm_trace_retention_and_gateway_pii_scrubbing_are_present(self):
+        import yaml
+        self.assertTrue(
+            any("traces-*.otel-*" in name and "swirl-cloud-apm" in period for name, period in records.RETENTION),
+            "APM trace retention missing from processing-records.py RETENTION",
+        )
+        docs = list(yaml.safe_load_all((ROOT / "k8s/platform/apm-gateway.yaml").read_text(encoding="utf-8")))
+        cm = next(d for d in docs if d and d.get("kind") == "ConfigMap")
+        cfg = yaml.safe_load(cm["data"]["config.yml"])
+        self.assertIn("transform/pii_scrub", cfg["processors"])
+        self.assertIn("transform/pii_scrub", cfg["service"]["pipelines"]["traces"]["processors"])
+        self.assertIn("transform/pii_scrub", cfg["service"]["pipelines"]["logs"]["processors"])
+
 
 if __name__ == "__main__":
     unittest.main()
