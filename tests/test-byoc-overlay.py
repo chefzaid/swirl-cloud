@@ -29,6 +29,16 @@ class ByocOverlayTests(unittest.TestCase):
                          ["payments", "orders"])
         nps = [d for d in docs if d["kind"] == "NetworkPolicy"]
         self.assertEqual({d["metadata"]["namespace"] for d in nps}, {"payments", "orders"})
+        cj = next(d for d in docs if d["kind"] == "CronJob")
+        self.assertEqual("Forbid", cj["spec"]["concurrencyPolicy"])
+        self.assertEqual(600, cj["spec"]["startingDeadlineSeconds"])
+        pod_spec = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        self.assertFalse(pod_spec["hostUsers"])
+        c0 = pod_spec["containers"][0]
+        self.assertIn("@sha256:", c0["image"])
+        self.assertTrue(c0["securityContext"]["readOnlyRootFilesystem"])
+        cr = next(d for d in docs if d["kind"] == "ClusterRole")
+        self.assertFalse(any("secrets" in r["resources"] for r in cr["rules"]))
 
         proc_enf = subprocess.run(
             [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"),

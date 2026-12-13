@@ -21,6 +21,10 @@ import yaml
 
 NS_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 MIN_K8S_MINOR = 30  # ValidatingAdmissionPolicy GA in Kubernetes 1.30
+EVIDENCE_COLLECTOR_IMAGE = (
+    "docker.io/library/python:3.14.10-alpine"
+    "@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+)
 
 
 def validate_namespaces(names):
@@ -117,6 +121,98 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
                 "ingress": [{"from": [{"podSelector": {}}]}],
             },
         })
+
+    # Least-privilege daily compliance evidence collector CronJob inside the PSS-restricted overlay namespace
+    evidence_sa = "swirl-cloud-byoc-evidence"
+    collector_py = (
+        "import datetime, hashlib, json, os, ssl, urllib.request\n"
+        "tok = open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip()\n"
+        "ctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\n"
+        "api = f\"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ['KUBERNETES_SERVICE_PORT']}\"\n"
+        "def get(p):\n"
+        "    req = urllib.request.Request(api + p, headers={'Authorization': 'Bearer ' + tok})\n"
+        "    return json.loads(urllib.request.urlopen(req, context=ctx, timeout=15).read())\n"
+        "targets = [n for n in os.environ.get('TARGET_NAMESPACES', '').split(',') if n]\n"
+        "report = {'generated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'namespaces': {}}\n"
+        "for ns in targets:\n"
+        "    pods = get(f'/api/v1/namespaces/{ns}/pods').get('items', [])\n"
+        "    nps = get(f'/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies').get('items', [])\n"
+        "    report['namespaces'][ns] = {'pods': len(pods), 'network_policies': len(nps)}\n"
+        "raw = json.dumps(report, sort_keys=True)\n"
+        "print(json.dumps({'sha256': hashlib.sha256(raw.encode()).hexdigest(), 'report': report}))\n"
+    )
+    docs.extend([
+        {
+            "apiVersion": "v1",
+            "kind": "ServiceAccount",
+            "metadata": {"name": evidence_sa, "namespace": overlay_namespace, "labels": labels},
+            "automountServiceAccountToken": False,
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRole",
+            "metadata": {"name": "swirl-cloud-byoc-evidence-reader", "labels": labels},
+            "rules": [
+                {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]},
+                {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"], "verbs": ["get", "list"]},
+                {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicies", "validatingadmissionpolicybindings"], "verbs": ["get", "list"]},
+            ],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {"name": "swirl-cloud-byoc-evidence-reader", "labels": labels},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "swirl-cloud-byoc-evidence-reader"},
+            "subjects": [{"kind": "ServiceAccount", "name": evidence_sa, "namespace": overlay_namespace}],
+        },
+        {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "swirl-cloud-byoc-evidence", "namespace": overlay_namespace, "labels": labels},
+            "spec": {
+                "schedule": "0 3 * * *",
+                "concurrencyPolicy": "Forbid",
+                "startingDeadlineSeconds": 600,
+                "successfulJobsHistoryLimit": 3,
+                "failedJobsHistoryLimit": 3,
+                "jobTemplate": {
+                    "spec": {
+                        "activeDeadlineSeconds": 300,
+                        "template": {
+                            "metadata": {"labels": {**labels, "app": "swirl-cloud-byoc-evidence"}},
+                            "spec": {
+                                "serviceAccountName": evidence_sa,
+                                "automountServiceAccountToken": True,
+                                "hostUsers": False,
+                                "restartPolicy": "OnFailure",
+                                "securityContext": {
+                                    "runAsNonRoot": True,
+                                    "runAsUser": 65532,
+                                    "runAsGroup": 65532,
+                                    "seccompProfile": {"type": "RuntimeDefault"},
+                                },
+                                "containers": [{
+                                    "name": "collector",
+                                    "image": EVIDENCE_COLLECTOR_IMAGE,
+                                    "command": ["python3", "-c", collector_py],
+                                    "env": [{"name": "TARGET_NAMESPACES", "value": ",".join(targets)}],
+                                    "resources": {
+                                        "requests": {"cpu": "25m", "memory": "48Mi"},
+                                        "limits": {"cpu": "200m", "memory": "128Mi"},
+                                    },
+                                    "securityContext": {
+                                        "allowPrivilegeEscalation": False,
+                                        "readOnlyRootFilesystem": True,
+                                        "capabilities": {"drop": ["ALL"]},
+                                    },
+                                }],
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    ])
     return docs
 
 
