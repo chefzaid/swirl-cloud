@@ -1,0 +1,53 @@
+# promtool unit test for per-team cost showback (TODO §48): two teams' monthly
+# allocated costs add up to the exact platform total (nodes + shared).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_node_monthly_cost{node="node-1",currency="EUR"}'
+        values: '80x10'
+      - series: 'swirl_cloud_shared_monthly_cost{item="offsite-backup",currency="EUR"}'
+        values: '20x10'
+      - series: 'kube_node_status_allocatable{node="node-1",resource="cpu"}'
+        values: '8x10'
+      - series: 'kube_node_status_allocatable{node="node-1",resource="memory"}'
+        values: '17179869184x10'
+      # Team alpha uses 3 CPU + 6 GiB (37.5% of node = 30 EUR direct)
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="apps-alpha",pod="billing-1",container="app",resource="cpu"}'
+        values: '3x10'
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="apps-alpha",pod="billing-1",container="app",resource="memory"}'
+        values: '6442450944x10'
+      - series: 'kube_pod_status_phase{namespace="apps-alpha",pod="billing-1",phase="Running"}'
+        values: '1x10'
+      - series: 'kube_pod_labels{namespace="apps-alpha",pod="billing-1",label_swirl_cloud_io_team="alpha"}'
+        values: '1x10'
+      - series: 'kube_namespace_labels{namespace="apps-alpha"}'
+        values: '1x10'
+      # Team beta uses 2 CPU + 4 GiB (25% of node = 20 EUR direct)
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="apps-beta",pod="portal-1",container="app",resource="cpu"}'
+        values: '2x10'
+      - series: 'kube_pod_container_resource_requests{node="node-1",namespace="apps-beta",pod="portal-1",container="app",resource="memory"}'
+        values: '4294967296x10'
+      - series: 'kube_pod_status_phase{namespace="apps-beta",pod="portal-1",phase="Running"}'
+        values: '1x10'
+      - series: 'kube_pod_labels{namespace="apps-beta",pod="portal-1"}'
+        values: '1x10'
+      - series: 'kube_namespace_labels{namespace="apps-beta",label_swirl_cloud_io_team="beta"}'
+        values: '1x10'
+    promql_expr_test:
+      # Platform total = 80 (node) + 20 (shared) = 100 EUR.
+      # Direct split is 30 (alpha) : 20 (beta) = 60% : 40% -> 60 EUR + 40 EUR = 100 EUR.
+      - expr: swirl_cloud_cost_team_monthly{currency="EUR"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'swirl_cloud_cost_team_monthly{currency="EUR",team="alpha"}'
+            value: 60
+          - labels: 'swirl_cloud_cost_team_monthly{currency="EUR",team="beta"}'
+            value: 40
+      - expr: sum by (currency) (swirl_cloud_cost_team_monthly{currency="EUR"})
+        eval_time: 5m
+        exp_samples:
+          - labels: '{currency="EUR"}'
+            value: 100

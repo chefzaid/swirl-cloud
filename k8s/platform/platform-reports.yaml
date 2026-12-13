@@ -25,6 +25,7 @@ data:
             "endpoint": {"type": "keyword"},
             "namespace": {"type": "keyword"},
             "workload": {"type": "keyword"},
+            "team": {"type": "keyword"},
             "control": {"type": "keyword"},
             "framework": {"type": "keyword"},
             "currency": {"type": "keyword"},
@@ -158,6 +159,10 @@ data:
     for (const { metric, value } of await query("swirl_cloud_cost_workload_monthly")) {
       add(`cost:workload:${metric.namespace}:${metric.workload}:${metric.currency}`,
         { kind: "cost", scope: "workload", namespace: metric.namespace, workload: metric.workload, currency: metric.currency, monthly_cost: value });
+    }
+    for (const { metric, value } of await query("swirl_cloud_cost_team_monthly")) {
+      add(`cost:team:${metric.team}:${metric.currency}`,
+        { kind: "cost", scope: "team", team: metric.team, currency: metric.currency, monthly_cost: value });
     }
     for (const [scope, expr] of [["idle", "sum by (currency) (swirl_cloud_cost_idle_monthly)"],
                                  ["shared", "sum by (currency) (swirl_cloud_cost_shared_monthly)"],

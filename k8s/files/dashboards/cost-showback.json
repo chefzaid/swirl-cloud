@@ -844,6 +844,57 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 12,
+      "type": "bargauge",
+      "title": "Monthly cost by team",
+      "description": "Monthly platform cost allocated to each owning team (swirl-cloud.io/team label on pod or namespace, else platform), including proportional idle and shared overhead so teams sum to the platform total.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 46
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort_desc(swirl_cloud_cost_team_monthly)",
+          "legendFormat": "{{team}} ({{currency}})",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "continuous-BlYlRd"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      }
     }
   ]
 }

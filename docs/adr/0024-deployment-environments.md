@@ -66,4 +66,4 @@ anonymous access until migrated.
   `ResourceQuota` (explicitly covering `production` environments), `LimitRange`,
   an isolated Argo CD `AppProject`, and per-application Keycloak groups
   (`project-<app>-owner`, `project-<app>-developer`, `project-<app>-viewer`),
-  implementing the recommended option of [ADR 0037](0037-multi-tenancy-isolation.md).
+  implementing the recommended option of [ADR 0037](0037-project-tenancy.md).

@@ -1324,6 +1324,43 @@ groups:
             + on (currency) sum by (currency) (swirl_cloud_cost_shared_monthly)
           )
           or sum by (currency) (swirl_cloud_cost_node_monthly)
+      # Cost per team (TODO §48): pod label swirl-cloud.io/team overrides namespace
+      # label swirl-cloud.io/team, else "platform". Idle and shared costs split in
+      # proportion to direct team cost so the teams sum to swirl_cloud_cost_total_monthly.
+      - record: swirl_cloud_cost_team_direct_monthly
+        expr: |
+          sum by (team, currency) (
+            label_replace(
+              label_replace(
+                label_replace(
+                  (
+                    swirl_cloud_cost_pod_monthly
+                    * on (namespace, pod) group_left (label_swirl_cloud_io_team)
+                      max by (namespace, pod, label_swirl_cloud_io_team) (kube_pod_labels)
+                  )
+                  * on (namespace) group_left (ns_team)
+                    label_replace(
+                      max by (namespace, label_swirl_cloud_io_team) (kube_namespace_labels),
+                      "ns_team", "$1", "label_swirl_cloud_io_team", "(.*)"
+                    ),
+                  "team", "$1", "ns_team", "(.+)"
+                ),
+                "team", "$1", "label_swirl_cloud_io_team", "(.+)"
+              ),
+              "team", "platform", "team", "^$"
+            )
+          )
+      - record: swirl_cloud_cost_team_monthly
+        expr: |
+          (
+            swirl_cloud_cost_team_direct_monthly
+            / on (currency) group_left() (sum by (currency) (swirl_cloud_cost_team_direct_monthly) > 0)
+            * on (currency) group_left() swirl_cloud_cost_total_monthly
+          )
+          or (
+            label_replace(swirl_cloud_cost_total_monthly, "team", "platform", "currency", ".+")
+            unless on (currency) (sum by (currency) (swirl_cloud_cost_team_direct_monthly) > 0)
+          )
       # The same CPU, memory and volume sizes at AWS on-demand list prices in
       # Paris: Linux, USD, 730 hours, no discounts, traffic or managed services.
       # Per vCPU and GiB from the c7i.2xlarge and r7i.2xlarge prices, volumes as

@@ -177,6 +177,18 @@ class Snapshot(unittest.TestCase):
         again = self.snapshot()
         self.assertEqual(sorted(a["index"]["_id"] for a, _ in documents), sorted(a["index"]["_id"] for a, _ in again))
 
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_team_cost_series_are_recorded_in_platform_report(self):
+        self.server.instant["swirl_cloud_cost_team_monthly"] = [
+            ({"team": "alpha", "currency": "EUR"}, 60.0),
+            ({"team": "beta", "currency": "EUR"}, 40.0),
+        ]
+        records = {doc["team"]: doc for _, doc in self.snapshot() if doc.get("kind") == "cost" and doc.get("scope") == "team"}
+        self.assertEqual(set(records), {"alpha", "beta"})
+        self.assertEqual(records["alpha"]["monthly_cost"], 60.0)
+        self.assertEqual(records["beta"]["monthly_cost"], 40.0)
+        self.assertEqual(records["alpha"]["monthly_cost"] + records["beta"]["monthly_cost"], 100.0)
+
 
 class Dashboard(unittest.TestCase):
     def test_the_report_shows_alert_noise(self):
