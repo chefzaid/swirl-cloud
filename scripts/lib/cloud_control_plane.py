@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 
@@ -295,6 +296,19 @@ CREATE TABLE IF NOT EXISTS peerings (
     status TEXT NOT NULL,
     created_at TEXT NOT NULL,
     approved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS projects_directory (
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    environment TEXT NOT NULL DEFAULT 'dev',
+    default_region TEXT NOT NULL DEFAULT 'eu-west-1',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -1908,3 +1922,245 @@ class CloudControlPlane:
             "orphaned_in_driver": sorted(live - desired),
             "in_sync": desired == live,
         }
+
+    def upsert_project(self, org_id, project_id, *, display_name=None, description="",
+                       environment="dev", default_region="eu-west-1",
+                       actor="system", role="owner", allowed_actions=None, now=None):
+        """Register or update an organization/project entry for console directory pickers."""
+        slug_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+        if not slug_re.match(str(org_id or "")) or not slug_re.match(str(project_id or "")):
+            raise ControlPlaneError("org_id and project_id must match ^[a-z0-9][a-z0-9-]{0,47}$")
+        if project_id == "platform":
+            raise ControlPlaneError("'platform' is a reserved internal project slug")
+        env_clean = str(environment or "dev").strip().lower()
+        if not slug_re.match(env_clean):
+            raise ControlPlaneError("environment must be a lowercase slug (e.g. int, uat, prod, dev)")
+        import cloud_regions
+        if default_region not in cloud_regions.EU_REGIONS:
+            raise ControlPlaneError(f"Unknown EU region: {default_region!r}")
+        self._enforce(actor, role, "resource.create", org_id, project_id,
+                      allowed_actions=allowed_actions, now=now)
+        ts = iso(now)
+        label = (display_name or project_id).strip()[:80]
+        desc = str(description or "").strip()[:300]
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing = self.conn.execute(
+                "SELECT * FROM projects_directory WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ).fetchone()
+            before = dict(existing) if existing else None
+            if existing:
+                self.conn.execute(
+                    """UPDATE projects_directory
+                       SET display_name=?, description=?, environment=?, default_region=?, updated_at=?
+                       WHERE org_id=? AND project_id=?""",
+                    (label, desc, env_clean, default_region, ts, org_id, project_id),
+                )
+            else:
+                self.conn.execute(
+                    """INSERT INTO projects_directory
+                       (org_id, project_id, display_name, description, environment, default_region,
+                        created_by, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (org_id, project_id, label, desc, env_clean, default_region, actor, ts, ts),
+                )
+            after = dict(self.conn.execute(
+                "SELECT * FROM projects_directory WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ).fetchone())
+            self._record_audit(actor, role, "project.upsert", org_id, project_id,
+                               f"{org_id}/{project_id}", before, after, "allowed",
+                               "project directory updated", now)
+            self.conn.execute("COMMIT")
+            return after
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def list_directory(self, *, org_id=None, project_id=None, actor="system", role="viewer",
+                       allowed_actions=None, now=None):
+        """Return known organizations and projects with resource counts and monthly spend."""
+        scope_org = org_id or "platform"
+        scope_proj = project_id or "platform"
+        self._enforce(actor, role, "resource.list", scope_org, scope_proj,
+                      allowed_actions=allowed_actions, now=now)
+        entries = {}
+        for row in self.conn.execute("SELECT * FROM projects_directory").fetchall():
+            rec = dict(row)
+            entries[(rec["org_id"], rec["project_id"])] = rec
+
+        discovered_queries = (
+            "SELECT DISTINCT org_id, project_id FROM resources",
+            "SELECT DISTINCT org_id, project_id FROM project_quotas",
+            "SELECT DISTINCT org_id, project_id FROM audit_events WHERE project_id != 'platform'",
+        )
+        for q in discovered_queries:
+            for row in self.conn.execute(q).fetchall():
+                key = (row["org_id"], row["project_id"])
+                if key[1] == "platform" or key in entries:
+                    continue
+                entries[key] = {
+                    "org_id": key[0],
+                    "project_id": key[1],
+                    "display_name": key[1],
+                    "description": "",
+                    "environment": "prod" if key[1] == "prod" else "dev",
+                    "default_region": "eu-west-1",
+                    "created_by": "discovered",
+                    "created_at": "",
+                    "updated_at": "",
+                }
+
+        suspended = {
+            row["org_id"]: dict(row)
+            for row in self.conn.execute("SELECT * FROM org_suspensions").fetchall()
+        }
+        stats = {}
+        for row in self.conn.execute(
+            """SELECT org_id, project_id,
+                      SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS active_count,
+                      SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deleted_count,
+                      COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN monthly_eur ELSE 0 END), 0.0) AS monthly_eur
+               FROM resources GROUP BY org_id, project_id"""
+        ).fetchall():
+            stats[(row["org_id"], row["project_id"])] = {
+                "active_resources": int(row["active_count"] or 0),
+                "deleted_resources": int(row["deleted_count"] or 0),
+                "monthly_eur": round(float(row["monthly_eur"] or 0.0), 2),
+            }
+
+        orgs = {}
+        for (o, p), meta in sorted(entries.items()):
+            if org_id and o != org_id:
+                continue
+            if project_id and p != project_id:
+                continue
+            st = stats.get((o, p), {"active_resources": 0, "deleted_resources": 0, "monthly_eur": 0.0})
+            proj_item = {**meta, **st}
+            org_rec = orgs.setdefault(o, {
+                "org_id": o,
+                "suspended": o in suspended,
+                "suspension_reason": suspended[o]["reason"] if o in suspended else None,
+                "projects": [],
+                "active_resources": 0,
+                "monthly_eur": 0.0,
+            })
+            org_rec["projects"].append(proj_item)
+            org_rec["active_resources"] += st["active_resources"]
+            org_rec["monthly_eur"] = round(org_rec["monthly_eur"] + st["monthly_eur"], 2)
+
+        return {"organizations": list(orgs.values())}
+
+    def list_peerings(self, org_id, project_id, *, actor="system", role="viewer",
+                      allowed_actions=None, now=None):
+        """List outgoing and incoming VPC peerings for a project."""
+        self._enforce(actor, role, "resource.list", org_id, project_id,
+                      allowed_actions=allowed_actions, now=now)
+        rows = self.conn.execute(
+            """SELECT * FROM peerings
+               WHERE (source_org_id=? AND source_project_id=?)
+                  OR (target_org_id=? AND target_project_id=?)
+               ORDER BY created_at DESC""",
+            (org_id, project_id, org_id, project_id),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            if d["source_org_id"] == org_id and d["source_project_id"] == project_id:
+                d["direction"] = "self" if (d["target_org_id"] == org_id and d["target_project_id"] == project_id) else "outgoing"
+            else:
+                d["direction"] = "incoming"
+            out.append(d)
+        return out
+
+    def restore_deleted_resource(self, resource_id, *, actor="system", role="developer",
+                                 tag_scope=None, allowed_actions=None, now=None):
+        """Restore a soft-deleted resource from the Recycle Bin before purge_after."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Resource {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        if not before.get("deleted_at"):
+            raise ControlPlaneError(f"Resource {resource_id!r} is not deleted")
+        current_dt = utcnow(now)
+        if before.get("purge_after") and parse_iso(before["purge_after"]) < current_dt:
+            raise ControlPlaneError(f"Resource {resource_id!r} passed its retention purge deadline")
+        self._check_not_suspended(before["org_id"])
+        self._enforce(actor, role, "resource.create", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"],
+                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+
+        size_entry = self._size_entry(before["kind"], before["size"])
+        fp = self._footprint(before["kind"], size_entry, before["spec"])
+        quota = self.get_quota(before["org_id"], before["project_id"])
+        for metric, limit_key in (
+            ("vcpu", "vcpu"), ("memory_mib", "memory_mib"),
+            ("volume_gib", "volume_gib"), ("bucket_gib", "bucket_gib"),
+            ("public_ips", "public_ips"), ("loadbalancers", "loadbalancers"),
+            ("gpus", "gpus"), ("resources", "resources"),
+        ):
+            if quota["used"][metric] + fp[metric] > quota["limits"][limit_key]:
+                raise QuotaExceededError(
+                    f"Restoring {resource_id!r} exceeds project quota '{limit_key}'"
+                )
+        if quota["used"]["monthly_eur"] + before["monthly_eur"] > quota["limits"]["monthly_ceiling_eur"]:
+            raise QuotaExceededError(f"Restoring {resource_id!r} exceeds project monthly EUR ceiling")
+
+        ts = iso(current_dt)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """UPDATE resources
+                   SET desired_state='running', actual_state='provisioning',
+                       deleted_at=NULL, purge_after=NULL, updated_at=?
+                   WHERE id=?""",
+                (ts, resource_id),
+            )
+            self.conn.execute(
+                """INSERT INTO metering_intervals
+                   (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
+                (new_id("mtr"), resource_id, before["org_id"], before["project_id"],
+                 before["kind"], before["size"], before["monthly_eur"], ts),
+            )
+            job_id = new_id("job")
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, 'create', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, json.dumps(["validate", "apply_driver", "mark_running"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(
+                self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
+            )
+            self._record_audit(actor, role, "resource.restore", before["org_id"], before["project_id"],
+                               resource_id, before, after, "allowed", "restored from recycle bin", now)
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued"}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def list_operations(self, org_id, project_id, *, limit=50, actor="system", role="viewer",
+                        allowed_actions=None, now=None):
+        """List recent durable provisioning jobs for a project."""
+        self._enforce(actor, role, "resource.list", org_id, project_id,
+                      allowed_actions=allowed_actions, now=now)
+        rows = self.conn.execute(
+            """SELECT j.*, r.name AS resource_name, r.kind AS resource_kind
+               FROM durable_jobs j
+               JOIN resources r ON r.id = j.resource_id
+               WHERE r.org_id=? AND r.project_id=?
+               ORDER BY j.updated_at DESC
+               LIMIT ?""",
+            (org_id, project_id, int(limit)),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["steps"] = json.loads(d.pop("steps_json", "[]"))
+            out.append(d)
+        return out

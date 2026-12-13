@@ -22,10 +22,12 @@ import api_gateway_service  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_fleet  # noqa: E402
+import cloud_images  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_regions  # noqa: E402
 import cloud_sizes  # noqa: E402
+import cloud_tofu  # noqa: E402
 import cozystack_driver  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import project_drains  # noqa: E402
@@ -70,8 +72,13 @@ def openapi_spec():
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/images": {"get": {"summary": "List official checksum-verified VM images"}},
             "/v1/regions": {"get": {"summary": "List sovereign EU regions and SecNumCloud partner zones"}},
             "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
+            "/v1/directory": {
+                "get": {"summary": "List known organizations and projects with resource counts and spend"},
+                "post": {"summary": "Create or update a project directory entry"},
+            },
             "/v1/fleet/heartbeats": {"post": {"summary": "Record a zero-PII partner installation heartbeat"}},
             "/v1/fleet/health": {"get": {"summary": "Partner-scoped fleet health & compliance rollup"}},
             "/v1/orgs/{org}/transparency-log": {
@@ -109,6 +116,24 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/resources/{id}/manifests": {
                 "get": {"summary": "Render declarative Cozystack/Kubernetes YAML for a resource"},
             },
+            "/v1/projects/{org}/{project}/resources/{id}/tofu": {
+                "get": {"summary": "Render OpenTofu HCL and equivalent swirl CLI command for a resource"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/restore": {
+                "post": {"summary": "Restore a soft-deleted resource from the Recycle Bin"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/rebuild": {
+                "post": {"summary": "Rebuild a VM from another checksum-verified image"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/pitr": {
+                "post": {"summary": "Clone a Managed PostgreSQL cluster to a chosen UTC point in time"},
+            },
+            "/v1/projects/{org}/{project}/operations": {
+                "get": {"summary": "List durable provisioning jobs and stuck jobs for a project"},
+            },
+            "/v1/projects/{org}/{project}/drift": {
+                "post": {"summary": "Compare desired DB resources against live driver state"},
+            },
             "/v1/projects/{org}/{project}/reconcile": {
                 "post": {"summary": "Run pending durable provisioning jobs for the control plane"},
             },
@@ -133,6 +158,7 @@ def openapi_spec():
                 "post": {"summary": "Restore a snapshot into a new cloned resource"},
             },
             "/v1/projects/{org}/{project}/peerings": {
+                "get": {"summary": "List outgoing and incoming VPC peerings for a project"},
                 "post": {"summary": "Request VPC peering or private service endpoint"},
             },
             "/v1/projects/{org}/{project}/peerings/{id}/approve": {
@@ -173,6 +199,9 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/approvals/{id}/approve": {
                 "post": {"summary": "Second-person approval and provisioning of a pending order"},
+            },
+            "/v1/projects/{org}/{project}/approvals/{id}/reject": {
+                "post": {"summary": "Reject a pending high-value order approval"},
             },
         },
     }
@@ -315,6 +344,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 query = parse_qs(parsed.query)
                 category = query.get("category", [None])[0]
                 return self._send(200, {"sizes": cloud_sizes.list_sizes(category, path=plane.catalog_path)})
+            if parsed.path == "/v1/images" and method == "GET":
+                sibling = Path(plane.catalog_path).with_name("vm-images.json")
+                img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
+                return self._send(200, {"images": cloud_images.load_and_validate_images(img_path)})
             if parsed.path == "/v1/regions" and method == "GET":
                 return self._send(200, {"regions": cloud_regions.EU_REGIONS})
             if parsed.path == "/v1/price-promise" and method == "GET":
@@ -342,13 +375,48 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
             try:
                 if parsed.path == "/v1/me" and method == "GET":
+                    driver_name = (
+                        "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+                    )
                     return self._send(200, {
                         "actor": actor,
                         "role": role,
                         "org_id": principal.get("org_id"),
                         "project_id": principal.get("project_id"),
                         "auth_mode": principal.get("auth_mode", "token"),
+                        "driver": driver_name,
+                        "api_version": "1.1.0",
+                        "capabilities": [
+                            "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
+                            "postgres-pitr", "snapshots", "peerings", "approvals",
+                            "freezes", "keys", "hosts", "drains", "transparency-log",
+                        ],
                     })
+                if parsed.path == "/v1/directory":
+                    if method == "GET":
+                        return self._send(200, plane.list_directory(
+                            org_id=principal.get("org_id"),
+                            project_id=principal.get("project_id"),
+                            actor=actor, role=role, allowed_actions=allowed_actions,
+                        ))
+                    if method == "POST":
+                        body = self._read_json()
+                        target_org = body["org_id"]
+                        target_proj = body["project_id"]
+                        if principal.get("org_id") and (
+                            principal["org_id"] != target_org
+                            or (principal.get("project_id") and principal["project_id"] != target_proj)
+                        ):
+                            raise cp.AuthorizationError("API key is scoped to another organization/project")
+                        proj = plane.upsert_project(
+                            target_org, target_proj,
+                            display_name=body.get("display_name"),
+                            description=body.get("description", ""),
+                            environment=body.get("environment", "dev"),
+                            default_region=body.get("default_region", "eu-west-1"),
+                            actor=actor, role=role, allowed_actions=allowed_actions,
+                        )
+                        return self._send(201, {"project": proj})
                 if len(parts) >= 2 and parts[0] == "v1" and parts[1] == "hosts":
                     if len(parts) == 2 and method == "GET":
                         query = parse_qs(parsed.query)
@@ -465,12 +533,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if method == "GET":
                             query = parse_qs(parsed.query)
                             kind = query.get("kind", [None])[0]
+                            include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
                             limit = int(query["limit"][0]) if "limit" in query else 50
                             offset = int(query["offset"][0]) if "offset" in query else 0
                             items = plane.list_resources(
-                                org_id, project_id, kind=kind, limit=limit, offset=offset, actor=actor, role=role
+                                org_id, project_id, kind=kind, include_deleted=include_deleted,
+                                limit=limit, offset=offset, actor=actor, role=role,
                             )
-                            total = plane.count_resources(org_id, project_id, kind=kind)
+                            total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
                             return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
                         if method == "POST":
                             body = self._read_json()
@@ -506,6 +576,26 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         docs = plane.render_resource_manifests(res_id)
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
                         return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": yaml_text})
+                    if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        if res["org_id"] != org_id or res["project_id"] != project_id:
+                            raise cp.NotFoundError("Resource not in project")
+                        hcl = cloud_tofu.render_opentofu(org_id, project_id, [res])
+                        cli = (
+                            f"python3 scripts/swirl-cli.py --org {org_id} --project {project_id} "
+                            f"create --kind {res['kind']} --name {res['name']} --size {res['size']} --region {res['region']}"
+                        )
+                        return self._send(200, {"resource_id": res_id, "hcl": hcl, "cli": cli})
+                    if section == "operations" and len(parts) == 5 and method == "GET":
+                        query = parse_qs(parsed.query)
+                        limit = int(query["limit"][0]) if "limit" in query else 50
+                        return self._send(200, {
+                            "items": plane.list_operations(org_id, project_id, limit=limit, actor=actor, role=role, allowed_actions=allowed_actions),
+                            "stuck": plane.list_stuck_jobs(),
+                        })
+                    if section == "drift" and len(parts) == 5 and method == "POST":
+                        return self._send(200, plane.reconcile_drift(actor=actor, role=role))
                     if section == "resources" and len(parts) == 6:
                         res_id = parts[5]
                         if method == "GET":
@@ -546,6 +636,33 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
+                        if action == "restore":
+                            after, job = plane.restore_deleted_resource(
+                                res_id, actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "rebuild":
+                            body = self._read_json()
+                            sibling = Path(plane.catalog_path).with_name("vm-images.json")
+                            img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
+                            after, job = plane.rebuild_vm(
+                                res_id, body["image"],
+                                ssh_public_key=body.get("ssh_public_key"),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                                catalog_path=img_path,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "pitr":
+                            body = self._read_json()
+                            after, job = plane.restore_postgres_pitr(
+                                res_id,
+                                new_name=body["name"],
+                                target_time=body["target_time"],
+                                actor=actor, role=role,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
                     if section == "snapshots" and len(parts) == 5:
                         if method == "GET":
                             return self._send(200, {"items": plane.list_snapshots(org_id, project_id, actor=actor, role=role)})
@@ -568,18 +685,23 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body = self._read_json()
                         res, job = plane.restore_snapshot(snap_id, new_name=body["name"], actor=actor, role=role)
                         return self._send(202, {"resource": res, "operation": job})
-                    if section == "peerings" and len(parts) == 5 and method == "POST":
-                        body = self._read_json()
-                        src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
-                        if src["org_id"] != org_id or src["project_id"] != project_id:
-                            raise cp.NotFoundError("Source network not in project")
-                        peer = plane.request_peering(
-                            body["source_network_id"], body["target_network_id"],
-                            endpoint_resource_id=body.get("endpoint_resource_id"),
-                            endpoint_port=body.get("endpoint_port"),
-                            actor=actor, role=role,
-                        )
-                        return self._send(201, {"peering": peer})
+                    if section == "peerings" and len(parts) == 5:
+                        if method == "GET":
+                            return self._send(200, {
+                                "items": plane.list_peerings(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions),
+                            })
+                        if method == "POST":
+                            body = self._read_json()
+                            src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
+                            if src["org_id"] != org_id or src["project_id"] != project_id:
+                                raise cp.NotFoundError("Source network not in project")
+                            peer = plane.request_peering(
+                                body["source_network_id"], body["target_network_id"],
+                                endpoint_resource_id=body.get("endpoint_resource_id"),
+                                endpoint_port=body.get("endpoint_port"),
+                                actor=actor, role=role,
+                            )
+                            return self._send(201, {"peering": peer})
                     if section == "peerings" and len(parts) == 7 and parts[6] == "approve" and method == "POST":
                         approved = plane.approve_peering(
                             parts[5], actor=actor, role=role,
@@ -603,6 +725,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role
                         )
                         return self._send(202, approved)
+                    if section == "approvals" and len(parts) == 7 and parts[6] == "reject" and method == "POST":
+                        body = self._read_json()
+                        rejected = plane.reject_order(
+                            parts[5], reason=body.get("reason", "rejected"),
+                            org_id=org_id, project_id=project_id, actor=actor, role=role,
+                        )
+                        return self._send(200, {"approval": rejected})
                     if section == "manifests" and len(parts) == 6 and method == "GET":
                         res = plane.get_resource(parts[5], actor=actor, role=role)
                         if res["org_id"] != org_id or res["project_id"] != project_id:

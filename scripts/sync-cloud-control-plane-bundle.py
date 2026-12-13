@@ -31,6 +31,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cloud_placement.py",
     "scripts/lib/cloud_regions.py",
     "scripts/lib/cloud_sizes.py",
+    "scripts/lib/cloud_tofu.py",
     "scripts/lib/cloud_validation.py",
     "scripts/lib/cozystack_driver.py",
     "scripts/lib/operator_transparency_log.py",

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Tests for the extended /v1 Console API endpoints (TODO §67):
+/v1/me driver metadata, /v1/images, /v1/directory, ?include_deleted=true Recycle Bin
+restore, /tofu HCL+CLI parity, /rebuild, /pitr, GET /peerings, /approvals/reject,
+/operations, and /drift."""
+
+from __future__ import annotations
+
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import cloud_control_plane as cp  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("cloud_api", ROOT / "scripts/cloud-api.py")
+cloud_api = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cloud_api)
+
+
+class CloudConsoleApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self.tmp.name) / "cloud.db"
+        self.plane = cp.CloudControlPlane(self.db)
+        self.tokens = {
+            "admin-tok": {"actor": "alice@example.com", "role": "admin", "org_id": None, "project_id": None},
+            "viewer-tok": {"actor": "bob@example.com", "role": "viewer", "org_id": "acme", "project_id": "web"},
+        }
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), cloud_api.make_handler(self.plane, self.tokens))
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.plane.close()
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, token="admin-tok"):
+        headers = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        r = Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
+        try:
+            with urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    def test_me_images_directory_and_recycle_bin(self):
+        code, me = self.req("GET", "/v1/me")
+        self.assertEqual(200, code)
+        self.assertEqual("memory", me["driver"])
+        self.assertIn("recycle-bin", me["capabilities"])
+
+        code, imgs = self.req("GET", "/v1/images", token=None)
+        self.assertEqual(200, code)
+        self.assertIn("ubuntu-24.04-lts", imgs["images"])
+
+        code, created_proj = self.req("POST", "/v1/directory", {
+            "org_id": "acme",
+            "project_id": "web",
+            "display_name": "Acme Web",
+            "description": "Public storefront",
+            "environment": "prod",
+            "default_region": "eu-west-1",
+        })
+        self.assertEqual(201, code, created_proj)
+        self.assertEqual("Acme Web", created_proj["project"]["display_name"])
+
+        code, created_vm = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "vm", "name": "web-01", "size": "vm-standard-2", "region": "eu-west-1", "reconcile": True,
+        })
+        self.assertEqual(202, code, created_vm)
+        vm_id = created_vm["resource"]["id"]
+
+        # OpenTofu HCL + CLI parity
+        code, tofu = self.req("GET", f"/v1/projects/acme/web/resources/{vm_id}/tofu")
+        self.assertEqual(200, code, tofu)
+        self.assertIn('resource "swirlcloud_vm"', tofu["hcl"])
+        self.assertIn("swirl-cli.py", tofu["cli"])
+
+        # VM rebuild
+        code, rebuilt = self.req("POST", f"/v1/projects/acme/web/resources/{vm_id}/rebuild", {
+            "image": "debian-13",
+        })
+        self.assertEqual(202, code, rebuilt)
+        self.assertEqual("debian-13", rebuilt["resource"]["spec"]["image"])
+
+        # Operations & drift
+        code, ops = self.req("GET", "/v1/projects/acme/web/operations")
+        self.assertEqual(200, code)
+        self.assertGreaterEqual(len(ops["items"]), 2)
+        code, drift = self.req("POST", "/v1/projects/acme/web/drift", {})
+        self.assertEqual(200, code)
+        self.assertIn("in_sync", drift)
+
+        # Soft-delete -> visible only with include_deleted=true -> restore from Recycle Bin
+        code, _ = self.req("DELETE", f"/v1/projects/acme/web/resources/{vm_id}")
+        self.assertEqual(202, code)
+        code, active_list = self.req("GET", "/v1/projects/acme/web/resources")
+        self.assertEqual(0, len(active_list["items"]))
+        code, all_list = self.req("GET", "/v1/projects/acme/web/resources?include_deleted=true")
+        self.assertEqual(1, len(all_list["items"]))
+        self.assertIsNotNone(all_list["items"][0]["deleted_at"])
+
+        code, restored = self.req("POST", f"/v1/projects/acme/web/resources/{vm_id}/restore", {})
+        self.assertEqual(202, code, restored)
+        self.assertIsNone(restored["resource"]["deleted_at"])
+
+        # Directory lists acme/web with active resource count and respects viewer scope
+        code, directory = self.req("GET", "/v1/directory", token="viewer-tok")
+        self.assertEqual(200, code)
+        self.assertEqual(1, len(directory["organizations"]))
+        self.assertEqual(1, directory["organizations"][0]["projects"][0]["active_resources"])
+
+        # Viewer cannot upsert project in another org
+        code, _ = self.req("POST", "/v1/directory", {
+            "org_id": "other", "project_id": "p1",
+        }, token="viewer-tok")
+        self.assertEqual(403, code)
+
+    def test_pitr_peerings_and_approval_reject(self):
+        # PostgreSQL PITR clone
+        code, pg = self.req("POST", "/v1/projects/acme/data/resources", {
+            "kind": "postgres", "name": "orders-db", "size": "pg-standard-2",
+            "region": "eu-west-1", "spec": {"backupDestinationPath": "s3://backups/orders-db"}, "reconcile": True,
+        })
+        self.assertEqual(202, code, pg)
+        pg_id = pg["resource"]["id"]
+        code, cloned = self.req("POST", f"/v1/projects/acme/data/resources/{pg_id}/pitr", {
+            "name": "orders-db-pitr", "target_time": "2026-12-13T12:00:00Z",
+        })
+        self.assertEqual(202, code, cloned)
+        self.assertEqual("orders-db-pitr", cloned["resource"]["name"])
+
+        # Peerings list
+        _, n1 = self.req("POST", "/v1/projects/acme/net1/resources", {
+            "kind": "network", "name": "vpc-a", "region": "eu-west-1", "spec": {"cidr": "10.60.0.0/24"}, "reconcile": True,
+        })
+        _, n2 = self.req("POST", "/v1/projects/acme/net2/resources", {
+            "kind": "network", "name": "vpc-b", "region": "eu-west-1", "spec": {"cidr": "10.61.0.0/24"}, "reconcile": True,
+        })
+        code, pr = self.req("POST", "/v1/projects/acme/net1/peerings", {
+            "source_network_id": n1["resource"]["id"], "target_network_id": n2["resource"]["id"],
+        })
+        self.assertEqual(201, code, pr)
+        code, incoming = self.req("GET", "/v1/projects/acme/net2/peerings")
+        self.assertEqual(200, code)
+        self.assertEqual(1, len(incoming["items"]))
+        self.assertEqual("incoming", incoming["items"][0]["direction"])
+
+        # Approval reject
+        code, appr = self.req("POST", "/v1/projects/acme/web/approvals", {
+            "kind": "vm", "name": "big-vm", "size": "vm-standard-8", "region": "eu-west-1",
+        })
+        self.assertEqual(201, code, appr)
+        code, rej = self.req("POST", f"/v1/projects/acme/web/approvals/{appr['approval']['id']}/reject", {
+            "reason": "budget review",
+        })
+        self.assertEqual(200, code, rej)
+        self.assertEqual("rejected", rej["approval"]["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()
