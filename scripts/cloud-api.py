@@ -44,6 +44,7 @@ import cloud_images  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_regions  # noqa: E402
+import cloud_runner_cache  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cloud_vpn  # noqa: E402
@@ -53,6 +54,7 @@ import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
+import oscal  # noqa: E402
 import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
 import rag_acl_index  # noqa: E402
@@ -123,6 +125,10 @@ def openapi_spec():
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
             "/v1/compliance/live": {"get": {"summary": "Live read-only Prometheus compliance proof scores and check statuses"}},
+            "/v1/compliance/oscal": {"get": {"summary": "Export NIST OSCAL 1.2.3 catalog and live assessment-results JSON bundle"}},
+            "/v1/apps/import": {"post": {"summary": "Convert Procfile, Heroku app.json, or docker-compose snippet to swirl-app.yaml"}},
+            "/v1/projects/{org}/{project}/runners/parse-label": {"post": {"summary": "Map GitHub Actions runs-on label to Swirl Cloud KubeVirt CI runner size & arch"}},
+            "/v1/projects/{org}/{project}/runners/{id}/debug-ssh": {"post": {"summary": "Grant <=60m audited debug SSH session on a failed CI runner VM"}},
             "/v1/observability/cluster": {"get": {"summary": "Live read-only cluster CPU/memory sparklines, scrape targets, and firing alerts"}},
             "/v1/ai/gateway/simulate": {"post": {"summary": "Evaluate EU AI Act Art. 50/Annex III & data-classification gateway routing policy"}},
             "/v1/projects/{org}/{project}/resources/{id}/console-session": {"post": {"summary": "Mint single-use SHA-256 serial/VNC console ticket for a running VM"}},
@@ -726,6 +732,115 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(200, compiled)
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
+                if parsed.path == "/v1/compliance/oscal" and method == "GET":
+                    raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                    live = _fetch_live_compliance()
+                    now_dt = datetime.now(timezone.utc)
+                    st_map = {2: "PASS", 1: "NO EVIDENCE", 0: "FAIL"}
+                    eval_rows = []
+                    for c in (raw_ctrl.get("controls") or []):
+                        cid = c["id"]
+                        chk_rows = []
+                        for chk in (c.get("checks") or []):
+                            cv_num = (live.get("checks") or {}).get(f"{cid}:{chk['id']}")
+                            chk_rows.append({
+                                "id": chk["id"],
+                                "description": chk.get("description", ""),
+                                "proves": chk.get("proves", "control"),
+                                "status": st_map.get(cv_num, "NO EVIDENCE" if live.get("available") else "MANUAL"),
+                            })
+                        c_num = (live.get("controls") or {}).get(cid)
+                        c_status = st_map.get(c_num, "MANUAL" if not chk_rows else "NO EVIDENCE")
+                        eval_rows.append({"id": cid, "title": c.get("title", cid), "status": c_status, "checks": chk_rows})
+                    oscal_cat = oscal.catalog(raw_ctrl, now_dt, "v1.1")
+                    oscal_res = oscal.assessment_results(eval_rows, now_dt, "v1.1", platform={"revision": "live"})
+                    import hashlib as _hl  # noqa: PLC0415
+                    pack = {
+                        "schema": f"OSCAL-{oscal.OSCAL_VERSION}",
+                        "generated_at": cp.iso(None),
+                        "live_prometheus_used": bool(live.get("available")),
+                        "catalog": oscal_cat["catalog"],
+                        "assessment-results": oscal_res["assessment-results"],
+                    }
+                    pack["packSha256"] = _hl.sha256(
+                        json.dumps(pack, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest()
+                    return self._send(200, pack)
+                if parsed.path == "/v1/apps/import" and method == "POST":
+                    import re as _re  # noqa: PLC0415
+                    body = self._read_json()
+                    fmt = str(body.get("format") or "procfile").lower()
+                    content = str(body.get("content") or "").strip()
+                    if not content:
+                        raise ValueError("Manifest 'content' is required")
+                    app_name = _re.sub(r"[^a-z0-9-]+", "-", str(body.get("name") or "imported-app").lower()).strip("-") or "imported-app"
+                    addons = []
+                    secret_keys = []
+                    processes = {}
+                    port = 8080
+                    secret_toks = ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY", "API_KEY", "DATABASE_URL", "REDIS_URL")
+                    addon_aliases = {"postgres": "postgres", "postgresql": "postgres", "redis": "valkey", "valkey": "valkey", "s3": "bucket", "minio": "bucket", "garage": "bucket", "kafka": "kafka", "clickhouse": "clickhouse"}
+                    if fmt == "app-json":
+                        doc = json.loads(content)
+                        app_name = _re.sub(r"[^a-z0-9-]+", "-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
+                        for a in (doc.get("addons") or []):
+                            an = str(a.get("plan") if isinstance(a, dict) else a).lower()
+                            for k, v in addon_aliases.items():
+                                if k in an and v not in addons:
+                                    addons.append(v)
+                        for ek in (doc.get("env") or {}).keys():
+                            if any(tok in ek.upper() for tok in secret_toks):
+                                secret_keys.append(ek.upper())
+                    elif fmt == "compose":
+                        for line in content.splitlines():
+                            low = line.strip().lower()
+                            if low.startswith("image:"):
+                                for k, v in addon_aliases.items():
+                                    if k in low and v not in addons:
+                                        addons.append(v)
+                            m_port = _re.search(r"(\d{2,5}):(\d{2,5})", low)
+                            if m_port:
+                                port = int(m_port.group(2))
+                            for tok in secret_toks:
+                                m_env = _re.search(r"\b([A-Z][A-Z0-9_]*)\b", line)
+                                if m_env and tok in m_env.group(1) and m_env.group(1) not in secret_keys:
+                                    secret_keys.append(m_env.group(1))
+                    else:
+                        for line in content.splitlines():
+                            s = line.strip()
+                            if not s or s.startswith("#") or ":" not in s:
+                                continue
+                            pname, pcmd = s.split(":", 1)
+                            processes[pname.strip()] = pcmd.strip()
+                    contract_lines = [
+                        "schemaVersion: 1",
+                        f"name: {app_name}",
+                        f"port: {port}",
+                        "exposure: public",
+                        "environments: [int, uat, prod]",
+                    ]
+                    if addons:
+                        contract_lines.append(f"addons: [{', '.join(sorted(addons))}]")
+                    if processes:
+                        contract_lines.append("processes:")
+                        for pk, pv in processes.items():
+                            contract_lines.append(f"  {pk}: \"{pv}\"")
+                    copy_hints = {
+                        "postgres": 'pg_dump --format=custom "$SOURCE_DATABASE_URL" | pg_restore --no-owner --dbname "$TARGET_DATABASE_URL"',
+                        "valkey": 'valkey-cli --rdb dump.rdb && valkey-cli -u "$TARGET_VALKEY_URL" --pipe < dump.rdb',
+                        "bucket": "rclone sync source-s3:$SOURCE_BUCKET swirl-s3:$TARGET_BUCKET --checksum",
+                        "kafka": "kafka-mirror-maker --consumer.config source.properties --producer.config target.properties",
+                        "clickhouse": "clickhouse-client --query \"BACKUP DATABASE app TO S3('$TARGET_S3_URI')\"",
+                    }
+                    return self._send(200, {
+                        "name": app_name,
+                        "source_format": fmt,
+                        "mapped_addons": sorted(addons),
+                        "vault_secret_keys": sorted(set(secret_keys)),
+                        "processes": processes,
+                        "swirl_app_yaml": "\n".join(contract_lines) + "\n",
+                        "data_migration_commands": {a: copy_hints[a] for a in sorted(addons) if a in copy_hints},
+                    })
                 if parsed.path == "/v1/observability/cluster" and method == "GET":
                     return self._send(200, _fetch_cluster_observability())
                 if parsed.path == "/v1/ai/gateway/simulate" and method == "POST":
@@ -1866,6 +1981,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, f"exec.{sess['action']}", org_id, project_id, sess["session_id"], None, sess, "allowed", f"{sess['env']}/{sess['target']}", None)
                         cli_cmd = f"swirl {sess['action']} --org {org_id} --project {project_id} --env {sess['env']} --target {sess['target']} --session {sess['session_id']}"
                         return self._send(200, {"session": sess, "cli": cli_cmd})
+                    if section == "runners" and len(parts) == 6 and parts[5] == "parse-label" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        mapped = cloud_runner_cache.parse_github_runs_on(body.get("label", ""), catalog_path=plane.catalog_path)
+                        return self._send(200, mapped)
+                    if section == "runners" and len(parts) == 7 and parts[6] == "debug-ssh" and method == "POST":
+                        body = self._read_json()
+                        grant = cloud_runner_cache.grant_failed_job_ssh(
+                            plane, org_id=org_id, project_id=project_id,
+                            runner_id=parts[5], ttl_minutes=int(body.get("ttl_minutes", 30)),
+                            actor=actor, role=role,
+                        )
+                        return self._send(201, {"grant": grant})
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

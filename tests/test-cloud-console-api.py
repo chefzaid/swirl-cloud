@@ -742,6 +742,41 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertTrue(all(h["doc_id"] != "hr-handbook" for h in rag["hits"]))
         self.assertIn("CREATE EXTENSION IF NOT EXISTS vector", rag["pgvector_ddl"])
 
+    def test_oscal_export_app_importer_and_ci_runner_debug_ssh(self):
+        # 1. NIST OSCAL 1.2.3 export
+        code, osc = self.req("GET", "/v1/compliance/oscal")
+        self.assertEqual(200, code, osc)
+        self.assertEqual("OSCAL-1.2.3", osc["schema"])
+        self.assertEqual(64, len(osc["packSha256"]))
+        self.assertIn("controls", osc["catalog"])
+        self.assertIn("results", osc["assessment-results"])
+
+        # 2. App Importer (docker-compose -> swirl-app.yaml + Vault secrets + add-ons)
+        code, imp = self.req("POST", "/v1/apps/import", {
+            "format": "compose",
+            "name": "shop",
+            "content": "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://x\n  db:\n    image: postgres:17\n",
+        })
+        self.assertEqual(200, code, imp)
+        self.assertIn("postgres", imp["mapped_addons"])
+        self.assertIn("DATABASE_URL", imp["vault_secret_keys"])
+        self.assertIn("name: shop", imp["swirl_app_yaml"])
+
+        # 3. CI Runner runs-on label parser + audited debug SSH grant
+        code, sizes = self.req("GET", "/v1/sizes", token=None)
+        runner_size = sizes["sizes"]["runner"][0]["name"]
+        code, parsed = self.req("POST", "/v1/projects/acme/web/runners/parse-label", {"label": f"{runner_size}-arm64"})
+        self.assertEqual(200, code, parsed)
+        self.assertEqual("arm64", parsed["arch"])
+
+        code, rn = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "runner", "name": "ci-01", "size": runner_size, "region": "eu-west-1", "reconcile": True,
+        })
+        self.assertEqual(202, code, rn)
+        code, dbg = self.req("POST", f"/v1/projects/acme/web/runners/{rn['resource']['id']}/debug-ssh", {"ttl_minutes": 30})
+        self.assertEqual(201, code, dbg)
+        self.assertTrue(dbg["grant"]["session_id"].startswith("ssh_"))
+
 
 if __name__ == "__main__":
     unittest.main()

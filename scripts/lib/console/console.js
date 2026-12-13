@@ -2456,6 +2456,51 @@ async function renderDocs(container) {
 
 async function renderAppsMarketplace(container) {
   container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)" }),
+      el("span", { class: "pill pill-info", text: "Auto-Maps Add-Ons & Vault Secrets" }),
+    ),
+    (() => {
+      const wrap = el("div");
+      const fmtSel = el("select", null,
+        el("option", { value: "compose", text: "docker-compose.yml" }),
+        el("option", { value: "procfile", text: "Heroku / Scalingo Procfile" }),
+        el("option", { value: "app-json", text: "Heroku app.json" }),
+      );
+      const nameIn = el("input", { type: "text", value: "migrated-shop" });
+      const srcIn = el("textarea", { rows: "5" });
+      srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
+      const out = el("div");
+      wrap.appendChild(el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Source Format" }), fmtSel),
+        el("div", { class: "field" }, el("label", { text: "Target App Name" }), nameIn),
+      ));
+      wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
+      wrap.appendChild(el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Convert to swirl-app.yaml & Vault Secret Checklist",
+        onclick: async () => {
+          out.textContent = "";
+          try {
+            const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
+            out.appendChild(el("div", { style: "margin-top:10px" },
+              el("div", { class: "page-actions", style: "margin-bottom:8px" },
+                el("span", { class: "pill pill-ok", text: `Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}` }),
+                el("span", { class: "pill pill-warn", text: `Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy swirl-app.yaml", onclick: () => copyText(r.swirl_app_yaml, "swirl-app.yaml") }),
+              ),
+              el("pre", { class: "code-box", text: r.swirl_app_yaml }),
+            ));
+            toast("Converted manifest to swirl-app.yaml", "ok");
+          } catch (e) { out.appendChild(renderActionableError(e)); }
+        },
+      }));
+      wrap.appendChild(out);
+      return wrap;
+    })(),
+  ));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -2768,7 +2813,20 @@ async function renderAiHub(container) {
 }
 
 async function renderCompliance(container) {
-  container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", []));
+  container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
+    el("button", {
+      class: "btn btn-primary btn-sm",
+      type: "button",
+      text: "Download NIST OSCAL 1.2.3 Pack",
+      onclick: async () => {
+        try {
+          const pack = await apiGet("/compliance/oscal");
+          downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
+          toast(`Exported NIST OSCAL 1.2.3 pack (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
+        } catch (e) { toast(e.message, "err"); }
+      },
+    }),
+  ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -4088,6 +4146,7 @@ function renderDevStudio(container) {
     ["jobs", "Scheduled CronJobs & Alerts"],
     ["clones", "GDPR Env Clone Planner"],
     ["exec", "Audited Pod Shell / Logs & Prod JIT"],
+    ["runners", "Disposable CI Runners & Debug SSH"],
   ];
   container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
     el("button", {
@@ -4339,6 +4398,63 @@ function renderDevStudio(container) {
         },
       }),
     ), outSlot);
+    return;
+  }
+
+  // Tab 6: Disposable KubeVirt CI Runners & Audited Debug SSH
+  if (state.devTab === "runners") {
+    const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
+    const runners = state.resources.filter((r) => r.kind === "runner");
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver` }),
+        el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }),
+      ),
+      errSlot,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)" }), lblIn),
+        el("div", { class: "field", style: "justify-content:flex-end" },
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Resolve Runner Size & Arch",
+            onclick: async () => {
+              errSlot.textContent = "";
+              outSlot.textContent = "";
+              try {
+                const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
+                outSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM` }));
+              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+            },
+          }),
+        ),
+      ),
+      outSlot,
+      runners.length ? el("div", { style: "margin-top:12px" }, buildTable(["Runner", "Size", "Region", "State", "Debug SSH"],
+        runners.map((rn) => [
+          el("strong", { text: rn.name }),
+          el("span", { class: "mono", text: rn.size }),
+          rn.region,
+          statusPill(rn.actual_state),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Grant 30m Debug SSH",
+            onclick: async () => {
+              try {
+                const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
+                openModal(`Audited CI Runner Debug SSH — ${rn.name}`, el("div", null,
+                  el("div", { class: "callout ok", text: `Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)` }),
+                  el("pre", { class: "code-box", text: g.grant.command_hint }),
+                ), [
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy SSH Command", onclick: () => copyText(g.grant.command_hint, "SSH debug command") }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No disposable CI runners provisioned in this project yet." }),
+    ));
     return;
   }
 
