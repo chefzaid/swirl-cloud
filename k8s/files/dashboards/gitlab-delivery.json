@@ -67,6 +67,46 @@
       "targets": [{"refId": "A", "expr": "sum by (namespace, pod) (container_memory_working_set_bytes{namespace=~\"infra|gitlab-runners(-[0-9]+)?\",pod=~\"gitlab.*\",container!=\"\"})", "legendFormat": "{{namespace}} / {{pod}}"}],
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "options": {"legend": {"displayMode": "table", "placement": "bottom"}}
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Registry Metrics Target",
+      "gridPos": {"x": 0, "y": 12, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "max(up{job=\"gitlab-registry\"})", "instant": true}],
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"color": "green", "value": 1}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "values": false}, "colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Registry GC Errors (24h)",
+      "gridPos": {"x": 6, "y": 12, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(increase(registry_gc_runs_total{error=\"true\"}[24h])) or vector(0)", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"color": "red", "value": 1}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "values": false}, "colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Registry Online GC Runs (1h)",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (worker, noop, error) (increase(registry_gc_runs_total[1h]))", "legendFormat": "{{worker}} (noop={{noop}}, error={{error}})"}],
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom"}}
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Registry GC Reclaimed (24h)",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(increase(registry_gc_storage_deleted_bytes_total[24h])) or vector(0)", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "values": false}, "colorMode": "value", "graphMode": "none"}
     }
   ]
 }

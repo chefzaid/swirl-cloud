@@ -19,17 +19,59 @@ spec:
 
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitlab-registry-retention
+  namespace: infra
+
+---
+# Read-only workload image discovery across namespaces so container tag pruning
+# never deletes an image tag or digest still deployed or kept for rollback.
+# Grants no access to Secrets, ConfigMaps or writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gitlab-registry-retention
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gitlab-registry-retention
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gitlab-registry-retention
+subjects:
+  - kind: ServiceAccount
+    name: gitlab-registry-retention
+    namespace: infra
+
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: gitlab-registry-retention
   namespace: infra
 data:
   cleanup.rb: |
-    #!/opt/gitlab/embedded/bin/ruby
+    #!/usr/bin/env ruby
     # frozen_string_literal: true
 
     require 'json'
     require 'net/http'
+    require 'openssl'
+    require 'set'
     require 'time'
     require 'uri'
 
@@ -102,15 +144,210 @@ data:
       end
     end
 
+    class KubeApi
+      def initialize(root:, token:, ca_file: nil)
+        @root = URI(root.end_with?('/') ? root : "#{root}/")
+        @token = token
+        @ca_file = ca_file
+      end
+
+      def self.in_cluster
+        root = ENV['KUBE_API_URL']
+        if root.nil? || root.empty?
+          host = ENV.fetch('KUBERNETES_SERVICE_HOST')
+          port = ENV.fetch('KUBERNETES_SERVICE_PORT', '443')
+          host = "[#{host}]" if host.include?(':') && !host.start_with?('[')
+          root = "https://#{host}:#{port}"
+        end
+        token_file = ENV.fetch('KUBE_TOKEN_FILE', '/var/run/secrets/kubernetes.io/serviceaccount/token')
+        ca_file = ENV.fetch('KUBE_CA_FILE', '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')
+        token = File.read(token_file).strip
+        new(root: root, token: token, ca_file: File.exist?(ca_file) ? ca_file : nil)
+      end
+
+      def list_all(path)
+        items = []
+        continue_token = nil
+
+        loop do
+          uri = @root.dup
+          uri.path = "#{@root.path.sub(%r{/+\z}, '')}/#{path.sub(%r{\A/+}, '')}"
+          query = { limit: 500 }
+          query[:continue] = continue_token if continue_token && !continue_token.empty?
+          uri.query = URI.encode_www_form(query)
+
+          req = Net::HTTP::Get.new(uri)
+          req['Authorization'] = "Bearer #{@token}"
+          req['Accept'] = 'application/json'
+
+          http_options = {
+            use_ssl: uri.scheme == 'https',
+            open_timeout: 15,
+            read_timeout: 60
+          }
+          if http_options[:use_ssl]
+            http_options[:verify_mode] = OpenSSL::SSL::VERIFY_PEER
+            http_options[:ca_file] = @ca_file if @ca_file
+          end
+
+          response = Net::HTTP.start(uri.host, uri.port, **http_options) { |http| http.request(req) }
+          unless response.code.to_i == 200
+            message = response.body.to_s.gsub(/\s+/, ' ')[0, 500]
+            raise "Kubernetes GET #{uri.path} failed with HTTP #{response.code}: #{message}"
+          end
+
+          payload = JSON.parse(response.body)
+          page_items = payload['items']
+          raise "Kubernetes GET #{uri.path} did not return an items array" unless page_items.is_a?(Array)
+
+          items.concat(page_items)
+          continue_token = payload.dig('metadata', 'continue')
+          break if continue_token.nil? || continue_token.empty?
+        end
+
+        items
+      end
+    end
+
+    def parse_registry_image(raw_ref, registry_host)
+      return nil if raw_ref.nil? || raw_ref.empty?
+
+      ref = raw_ref.strip.sub(%r{\A[a-z0-9+.-]+://}i, '')
+      host, remainder = ref.split('/', 2)
+      return nil unless host && remainder
+      return nil unless host.casecmp(registry_host).zero?
+
+      digest = nil
+      if remainder.include?('@')
+        remainder, digest_part = remainder.split('@', 2)
+        digest = digest_part.downcase if digest_part&.match?(/\Asha256:[0-9a-f]{64}\z/i)
+      end
+
+      tag = nil
+      last_slash = remainder.rindex('/') || -1
+      last_colon = remainder.rindex(':')
+      if last_colon && last_colon > last_slash
+        tag = remainder[(last_colon + 1)..]
+        remainder = remainder[0...last_colon]
+      end
+
+      repo_path = remainder.downcase
+      return nil if repo_path.empty?
+
+      [repo_path, (tag && !tag.empty?) ? tag : nil, digest]
+    end
+
+    def collect_protected_references(kube, registry_host, rollback_revisions)
+      protected_tags = Hash.new { |h, k| h[k] = Set.new }
+      protected_digests = Hash.new { |h, k| h[k] = Set.new }
+
+      record_image = lambda do |raw_ref|
+        parsed = parse_registry_image(raw_ref, registry_host)
+        next unless parsed
+
+        repo_path, tag, digest = parsed
+        protected_tags[repo_path] << tag if tag
+        protected_digests[repo_path] << digest if digest
+      end
+
+      record_pod_spec = lambda do |spec|
+        next unless spec.is_a?(Hash)
+
+        %w[containers initContainers ephemeralContainers].each do |key|
+          Array(spec[key]).each { |container| record_image.call(container['image']) if container.is_a?(Hash) }
+        end
+      end
+
+      # Running and recent pods (spec images plus containerd-resolved digests in imageID).
+      kube.list_all('/api/v1/pods').each do |pod|
+        record_pod_spec.call(pod['spec'])
+        status = pod['status']
+        next unless status.is_a?(Hash)
+
+        %w[containerStatuses initContainerStatuses ephemeralContainerStatuses].each do |key|
+          Array(status[key]).each do |cs|
+            next unless cs.is_a?(Hash)
+
+            record_image.call(cs['image'])
+            record_image.call(cs['imageID'])
+          end
+        end
+      end
+
+      # Active workload controllers across all namespaces.
+      %w[
+        /apis/apps/v1/deployments
+        /apis/apps/v1/statefulsets
+        /apis/apps/v1/daemonsets
+      ].each do |path|
+        kube.list_all(path).each do |workload|
+          record_pod_spec.call(workload.dig('spec', 'template', 'spec'))
+        end
+      end
+
+      kube.list_all('/apis/batch/v1/cronjobs').each do |cronjob|
+        record_pod_spec.call(cronjob.dig('spec', 'jobTemplate', 'spec', 'template', 'spec'))
+      end
+
+      # ReplicaSets: protect every active ReplicaSet and the newest N revisions per
+      # owner so `kubectl rollout undo` and Argo CD rollbacks always remain pullable.
+      by_owner = Hash.new { |h, k| h[k] = [] }
+      kube.list_all('/apis/apps/v1/replicasets').each do |rs|
+        ns = rs.dig('metadata', 'namespace').to_s
+        owners = Array(rs.dig('metadata', 'ownerReferences'))
+        owner_key = if !owners.empty?
+                      "#{ns}/#{owners[0]['kind']}/#{owners[0]['name']}"
+                    else
+                      "#{ns}/ReplicaSet/#{rs.dig('metadata', 'name')}"
+                    end
+        by_owner[owner_key] << rs
+      end
+
+      by_owner.each_value do |rs_list|
+        # Sort descending by revision, then descending by creationTimestamp.
+        ordered = rs_list.sort do |a, b|
+          rev_a = Integer(a.dig('metadata', 'annotations', 'deployment.kubernetes.io/revision').to_s, 10, exception: false) || 0
+          rev_b = Integer(b.dig('metadata', 'annotations', 'deployment.kubernetes.io/revision').to_s, 10, exception: false) || 0
+          cmp = rev_b <=> rev_a
+          cmp.zero? ? (b.dig('metadata', 'creationTimestamp').to_s <=> a.dig('metadata', 'creationTimestamp').to_s) : cmp
+        end
+
+        ordered.each_with_index do |rs, index|
+          active = (rs.dig('spec', 'replicas').to_i > 0) || (rs.dig('status', 'replicas').to_i > 0)
+          next unless active || index < rollback_revisions
+
+          record_pod_spec.call(rs.dig('spec', 'template', 'spec'))
+        end
+      end
+
+      [protected_tags, protected_digests]
+    end
+
     api = GitLabApi.new(
       root: ENV.fetch('GITLAB_API_URL'),
       token: ENV.fetch('GITLAB_TOKEN')
     )
+    kube = KubeApi.in_cluster
     group_path = ENV.fetch('GITLAB_GROUP_PATH')
-    retention_days = Integer(ENV.fetch('RETENTION_DAYS', '1095'), 10)
+    registry_host = ENV.fetch('REGISTRY_HOST')
+    package_retention_days = Integer(ENV.fetch('PACKAGE_RETENTION_DAYS', ENV.fetch('RETENTION_DAYS', '1095')), 10)
+    image_retention_days = Integer(ENV.fetch('IMAGE_RETENTION_DAYS', '60'), 10)
+    keep_recent_tags = Integer(ENV.fetch('KEEP_RECENT_TAGS', '5'), 10)
+    cache_keep_recent_tags = Integer(ENV.fetch('CACHE_KEEP_RECENT_TAGS', '1'), 10)
+    rollback_revisions = Integer(ENV.fetch('ROLLBACK_REVISIONS', '3'), 10)
     dry_run = ENV.fetch('DRY_RUN', 'false').casecmp('true').zero?
-    cutoff = Time.now.utc - (retention_days * 86_400)
+
+    now = Time.now.utc
+    package_cutoff = now - (package_retention_days * 86_400)
+    image_cutoff = now - (image_retention_days * 86_400)
     encoded_group_path = URI.encode_www_form_component(group_path)
+
+    # Fail closed: discover every deployed and rollback image before touching GitLab.
+    protected_tags, protected_digests = collect_protected_references(kube, registry_host, rollback_revisions)
+    protected_repos = (protected_tags.keys + protected_digests.keys).uniq
+    puts "Discovered protected registry references for #{registry_host}: repos=#{protected_repos.length} " \
+         "tags=#{protected_tags.values.sum(&:size)} digests=#{protected_digests.values.sum(&:size)} " \
+         "rollback_revisions=#{rollback_revisions}"
 
     api.until_answering
     projects = api.all_pages(
@@ -119,22 +356,28 @@ data:
     )
     raise "No projects are visible in GitLab group #{group_path}" if projects.empty?
 
+    deleted_tags = 0
+    kept_protected_tags = 0
     deleted_packages = 0
-    puts "Enforcing #{retention_days}-day GitLab registry retention for #{projects.length} projects; cutoff=#{cutoff.iso8601} dry_run=#{dry_run}"
+    puts "Enforcing GitLab retention for #{projects.length} projects: " \
+         "images=#{image_retention_days}d (keep_recent=#{keep_recent_tags}, cache_keep=#{cache_keep_recent_tags}, cutoff=#{image_cutoff.iso8601}) " \
+         "packages=#{package_retention_days}d (cutoff=#{package_cutoff.iso8601}) dry_run=#{dry_run}"
 
     projects.each do |project|
       project_id = Integer(project.fetch('id'))
       project_path = project.fetch('path_with_namespace')
 
+      # Disable GitLab's built-in tag-only expiration policy so it cannot delete a
+      # deployed or rollback digest behind this digest-aware job's back.
       unless dry_run
         api.request(
           'PUT',
           "projects/#{project_id}",
           body: {
             container_expiration_policy_attributes: {
-              enabled: true,
+              enabled: false,
               cadence: '1d',
-              older_than: "#{retention_days}d",
+              older_than: '1095d',
               keep_n: nil,
               name_regex: '.*',
               name_regex_keep: nil
@@ -142,7 +385,78 @@ data:
           }
         )
       end
-      puts "#{project_path}: container image policy=#{retention_days}d"
+
+      if project['container_registry_enabled'] == false
+        puts "#{project_path}: container registry disabled; skipping repositories"
+      else
+        repos = api.all_pages("projects/#{project_id}/registry/repositories")
+        repos.each do |repo|
+          repo_id = Integer(repo.fetch('id'))
+          repo_path = repo.fetch('path').downcase
+          repo_protected_tags = protected_tags[repo_path]
+          repo_protected_digests = protected_digests[repo_path]
+          repo_keep_recent = repo_path.end_with?('/cache', '/snapshot-cache') ? cache_keep_recent_tags : keep_recent_tags
+
+          tags = api.all_pages("projects/#{project_id}/registry/repositories/#{repo_id}/tags")
+          detailed = []
+          skipped_undated = 0
+          tags.each do |tag|
+            tag_name = tag.fetch('name')
+            encoded_tag = URI.encode_www_form_component(tag_name)
+            resp = api.request(
+              'GET',
+              "projects/#{project_id}/registry/repositories/#{repo_id}/tags/#{encoded_tag}",
+              expected: [200, 404]
+            )
+            next if resp.code.to_i == 404
+
+            info = JSON.parse(resp.body)
+            created_raw = info['created_at']
+            created_at = begin
+              created_raw ? Time.iso8601(created_raw) : nil
+            rescue ArgumentError
+              nil
+            end
+            unless created_at
+              skipped_undated += 1
+              next
+            end
+
+            digest = info['digest']&.downcase
+            detailed << { name: tag_name, digest: digest, created_at: created_at }
+          end
+
+          detailed.sort_by! { |entry| -entry[:created_at].to_f }
+          repo_deleted = 0
+          repo_protected = 0
+
+          detailed.each_with_index do |entry, idx|
+            if repo_protected_tags.include?(entry[:name]) ||
+               (entry[:digest] && repo_protected_digests.include?(entry[:digest]))
+              repo_protected += 1
+              kept_protected_tags += 1
+              next
+            end
+            next if idx < repo_keep_recent
+            next if entry[:created_at] >= image_cutoff
+
+            if dry_run
+              puts "#{repo_path}: would delete tag #{entry[:name]} (digest=#{entry[:digest]}, created_at=#{entry[:created_at].iso8601})"
+            else
+              encoded_tag = URI.encode_www_form_component(entry[:name])
+              api.request(
+                'DELETE',
+                "projects/#{project_id}/registry/repositories/#{repo_id}/tags/#{encoded_tag}",
+                expected: [200, 202, 204]
+              )
+              repo_deleted += 1
+              deleted_tags += 1
+            end
+          end
+
+          puts "#{repo_path}: tags=#{tags.length} protected=#{repo_protected} deleted=#{repo_deleted} undated_kept=#{skipped_undated}"
+        end
+      end
 
       if project['packages_enabled'] == false
         puts "#{project_path}: package registry disabled; skipping packages"
@@ -156,7 +470,7 @@ data:
           warn "#{project_path}: skipping package #{package['id']} because created_at is missing"
           next
         end
-        next unless Time.iso8601(created_at) < cutoff
+        next unless Time.iso8601(created_at) < package_cutoff
 
         package_description = "#{package['package_type']}/#{package['name']}@#{package['version']} (id=#{package['id']}, created_at=#{created_at})"
         if dry_run
@@ -169,7 +483,8 @@ data:
       end
     end
 
-    puts "GitLab registry retention complete: projects=#{projects.length} deleted_packages=#{deleted_packages}"
+    puts "GitLab registry retention complete: projects=#{projects.length} " \
+         "protected_tags=#{kept_protected_tags} deleted_tags=#{deleted_tags} deleted_packages=#{deleted_packages}"
 
 ---
 apiVersion: batch/v1
@@ -195,7 +510,8 @@ spec:
             app: gitlab-registry-retention
         spec:
           priorityClassName: platform-background
-          automountServiceAccountToken: false
+          serviceAccountName: gitlab-registry-retention
+          automountServiceAccountToken: true
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
@@ -213,6 +529,16 @@ spec:
                   value: http://gitlab.__INTERNAL_DNS_ZONE__/api/v4
                 - name: GITLAB_GROUP_PATH
                   value: __GITLAB_GROUP_PATH__
+                - name: REGISTRY_HOST
+                  value: registry.__PUBLIC_DOMAIN__
+                - name: IMAGE_RETENTION_DAYS
+                  value: "60"
+                - name: KEEP_RECENT_TAGS
+                  value: "5"
+                - name: CACHE_KEEP_RECENT_TAGS
+                  value: "1"
+                - name: ROLLBACK_REVISIONS
+                  value: "3"
                 - name: RETENTION_DAYS
                   value: "1095"
                 - name: GITLAB_TOKEN
@@ -248,9 +574,10 @@ spec:
                 sizeLimit: 16Mi
 
 ---
-# Outbound traffic: DNS and GitLab's API, nothing else (TODO §6, default-deny egress in
-# infra, staged per service). tests/test-infra-egress.py keeps it in step with the
-# job's *_URL settings.
+# Outbound traffic: DNS, the Kubernetes API (read-only workload image discovery)
+# and GitLab's API, nothing else (TODO §6, default-deny egress in infra, staged
+# per service). tests/test-infra-egress.py keeps it in step with the job's *_URL
+# settings and service account token mount.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -275,6 +602,13 @@ spec:
       ports:
         - {port: 53, protocol: UDP}
         - {port: 53, protocol: TCP}
+    # The Kubernetes API, at the control planes' own addresses: read-only Pod and
+    # workload discovery for deployed/rollback image protection.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
     - to:
         - podSelector:
             matchLabels:

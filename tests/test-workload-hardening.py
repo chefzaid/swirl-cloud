@@ -23,7 +23,8 @@ EXCEPTIONS = {
 TOKEN_USERS = {
     ("k8s/corp/postgres-bootstrap.yaml", "corp-postgres-bootstrap"),
     ("k8s/platform/checkpoint-expiry.yaml", "checkpoint-expiry"), ("k8s/platform/elk.yaml", "elasticsearch-security-bootstrap"),
-    ("k8s/platform/elk.yaml", "kibana-keycloak-user-sync"), ("k8s/platform/gitlab-runner.yaml", "gitlab-runner"),
+    ("k8s/platform/elk.yaml", "kibana-keycloak-user-sync"), ("k8s/platform/gitlab-registry-retention.yaml", "gitlab-registry-retention"),
+    ("k8s/platform/gitlab-runner.yaml", "gitlab-runner"),
     ("k8s/platform/homepage.yaml", "homepage"), ("k8s/platform/logging-agent.yaml", "fluent-bit"),
     ("k8s/platform/logging-agent.yaml", "kubernetes-events"), ("k8s/platform/monitoring.yaml", "kube-state-metrics"),
     ("k8s/platform/monitoring.yaml", "prometheus"), ("k8s/platform/monitoring.yaml", "grafana"),

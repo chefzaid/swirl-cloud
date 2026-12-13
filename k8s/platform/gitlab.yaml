@@ -358,6 +358,10 @@ spec:
               'X-Forwarded-Proto' => 'https',
               'X-Forwarded-Ssl' => 'on'
             }
+            # Expose Container Registry Prometheus metrics (/metrics, including
+            # online garbage collection counters) to infra/prometheus only;
+            # gitlab-clients limits cross-namespace callers to ports 80 and 5050.
+            registry['debug_addr'] = '0.0.0.0:5001'
             # Platform mail relay (ADR 0029), read when GitLab starts. Invalid
             # or missing settings leave mail off instead of stopping GitLab.
             mail_port = Integer(ENV.fetch('PLATFORM_MAIL_PORT', ''), exception: false)
@@ -390,6 +394,8 @@ spec:
           containerPort: 22
         - name: registry
           containerPort: 5050
+        - name: reg-metrics
+          containerPort: 5001
         resources:
           requests:
             # GitLab used 4.7 GiB on 2026-10-23. Requesting what it uses keeps the
