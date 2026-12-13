@@ -56,6 +56,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
 
 # Tables ordered so foreign-key parents are always inserted before children.
 TABLE_EXPORT_ORDER: tuple[str, ...] = (
+    "projects_directory",
     "project_quotas",
     "org_suspensions",
     "org_order_policies",
