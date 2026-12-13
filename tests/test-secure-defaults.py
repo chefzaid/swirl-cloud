@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Tests for secure-by-default product baseline and recorded decisions (TODO §63 / §32)."""
+
+from datetime import date
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import secure_defaults as sd  # noqa: E402
+
+CLI = ROOT / "scripts/check-secure-defaults.py"
+
+
+class SecureDefaultsTests(unittest.TestCase):
+    def test_default_product_profile_passes_all_controls_with_zero_exceptions(self):
+        result = sd.evaluate_secure_defaults(sd.default_product_config(), today=date(2026, 12, 13))
+        self.assertTrue(result["compliant"])
+        self.assertTrue(result["zero_exception_default"])
+        self.assertEqual(result["counts"]["enforced"], 7)
+        self.assertEqual(result["counts"]["accepted_exception"], 0)
+        self.assertEqual(result["counts"]["unrecorded_deviation"], 0)
+
+        proc = subprocess.run([sys.executable, str(CLI), "--default-profile", "--json"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["zero_exception_default"])
+
+    def test_relaxing_controls_requires_valid_non_expired_recorded_decision(self):
+        observed = dict(sd.default_product_config())
+        observed["alert-notifications"] = False
+        observed["admin-mfa"] = False
+
+        # Without recorded decisions -> unrecorded_deviation (fails audit)
+        unrecorded = sd.evaluate_secure_defaults(observed, today=date(2026, 12, 13))
+        self.assertFalse(unrecorded["compliant"])
+        self.assertEqual(unrecorded["counts"]["unrecorded_deviation"], 2)
+
+        # With valid recorded decisions -> accepted_exception (passes & surfaces in evidence pack)
+        decisions = {
+            "decisions": [
+                {
+                    "control": "alert-notifications",
+                    "owner": "platform-owner",
+                    "reason": "Owner keeps notifications paused during initial single-node evaluation.",
+                    "decided_at": "2026-12-06",
+                    "review_by": "2027-03-06",
+                },
+                {
+                    "control": "admin-mfa",
+                    "owner": "platform-owner",
+                    "reason": "Single-node lab keeps admin MFA optional until hardware keys arrive.",
+                    "decided_at": "2026-12-06",
+                    "review_by": "2027-03-06",
+                },
+            ]
+        }
+        accepted = sd.evaluate_secure_defaults(observed, decisions, today=date(2026, 12, 13))
+        self.assertTrue(accepted["compliant"])
+        self.assertFalse(accepted["zero_exception_default"])
+        self.assertEqual(accepted["counts"]["accepted_exception"], 2)
+        md = sd.render_evidence_markdown(accepted)
+        self.assertIn("accepted_exception", md)
+        self.assertIn("platform-owner", md)
+        self.assertIn("2027-03-06", md)
+
+        # Past review_by -> expired_exception (fails audit via CLI with exit code 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_p = Path(tmp) / "obs.yaml"
+            dec_p = Path(tmp) / "dec.yaml"
+            cfg_p.write_text(yaml.safe_dump(observed), encoding="utf-8")
+            dec_p.write_text(yaml.safe_dump(decisions), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(CLI), "--config", str(cfg_p), "--decisions", str(dec_p), "--date", "2027-04-01", "--json"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            expired = json.loads(proc.stdout)
+            self.assertEqual(expired["counts"]["expired_exception"], 2)
+
+    def test_every_control_maps_to_real_compliance_catalog_id(self):
+        catalog = yaml.safe_load((ROOT / "k8s/files/compliance-controls.yaml").read_text(encoding="utf-8"))
+        catalog_ids = {c["id"] for c in catalog["controls"]}
+        for spec in sd.SECURE_BY_DEFAULT_CONTROLS:
+            self.assertIn(spec["compliance_control"], catalog_ids)
+
+
+if __name__ == "__main__":
+    unittest.main()
