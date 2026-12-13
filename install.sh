@@ -32,6 +32,7 @@
 #   ./install.sh --wipe [--plan]          erase the installation (platform data and K3s) after typing its domain
 #   ./install.sh --restore --only database NAME [--list] [--from TIME] [--in-place]  one PostgreSQL database from a dump
 #   ./install.sh --restore --only volume NAMESPACE/CLAIM [--list] [--from TIME]  one volume from its backup, beside the live one
+#   ./install.sh --restore --only application APP [--database DB] [--from TIME] [--in-place --confirm APP] [--apply]  one application's DBs & PVCs
 #   ./install.sh --game-day [--namespace apps-int] [--record]  pod-loss drill outside prod
 #   ./install.sh --admin-mfa status|require  administrator second factor (optional by default)
 #   ./install.sh --duty list|done ID     periodic duties: access reviews, drills, reviews (control calendar)
@@ -377,8 +378,9 @@ case "${1:-}" in
         case "${1:-} ${2:-}" in
             "--only database") shift 2; ensure_packages engine; exec sudo "$ROOT/scripts/restore-database.sh" "$@" ;;
             "--only volume") shift 2; ensure_packages engine; exec python3 "$ROOT/scripts/restore-volume.py" "$@" ;;
+            "--only application") shift 2; ensure_packages engine; exec python3 "$ROOT/scripts/restore-application.py" "$@" ;;
         esac
-        echo "[ERROR] --restore --only database NAME or --only volume NAMESPACE/CLAIM (whole installations: RESTORE.txt in the archive)." >&2
+        echo "[ERROR] --restore --only database|volume|application ... (whole installations: RESTORE.txt in the archive)." >&2
         exit 1
         ;;
     -h|--help)

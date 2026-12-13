@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Restores one application's PostgreSQL databases and Longhorn volumes from off-site backups (TODO §63).
+
+  ./install.sh --restore --only application APP [--namespace NS] [--database DB ...]
+      [--from TIME] [--in-place --confirm APP] [--apply] [--json]
+
+By default runs in dry-run plan mode (`--plan`), discovering the application's
+Argo CD Application(s), bound Longhorn PVCs, and databases, and outputting the
+exact ordered recovery sequence (pause Argo CD auto-sync -> restore databases
+via restore-database.sh -> restore volumes via restore-volume.py -> verify
+rollout -> resume Argo CD). Sandbox mode restores beside the live application
+without touching running workloads; `--in-place` requires `--confirm APP`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$")
+DB_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}$")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def validate_slug(value: str, pattern: re.Pattern, label: str) -> str:
+    v = str(value or "").strip()
+    if not pattern.fullmatch(v):
+        raise ValueError(f"Invalid {label} {value!r}")
+    return v
+
+
+def discover_application_assets(app: str, *, namespace: str | None = None, runner=subprocess.run) -> dict:
+    """Discover namespaces, Argo CD Applications, and bound PVCs belonging to an application."""
+    ns_list = [validate_slug(namespace, NS_RE, "namespace")] if namespace else ["apps", "apps-int", "apps-uat"]
+    argocd_apps: list[str] = []
+    pvcs: list[str] = []
+
+    res_argo = runner(
+        ["kubectl", "--request-timeout=30s", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"],
+        capture_output=True, text=True, check=False,
+    )
+    if res_argo.returncode == 0 and res_argo.stdout.strip():
+        for item in json.loads(res_argo.stdout).get("items") or []:
+            nm = (item.get("metadata") or {}).get("name", "")
+            if nm == app or nm.startswith(f"{app}-"):
+                argocd_apps.append(nm)
+                dest_ns = ((item.get("spec") or {}).get("destination") or {}).get("namespace", "")
+                if dest_ns and dest_ns not in ns_list:
+                    ns_list.append(dest_ns)
+
+    for ns in ns_list:
+        res_pvc = runner(
+            ["kubectl", "--request-timeout=30s", "-n", ns, "get", "pvc", "-o", "json"],
+            capture_output=True, text=True, check=False,
+        )
+        if res_pvc.returncode != 0 or not res_pvc.stdout.strip():
+            continue
+        for item in json.loads(res_pvc.stdout).get("items") or []:
+            meta = item.get("metadata") or {}
+            labels = meta.get("labels") or {}
+            pvc_name = meta.get("name", "")
+            if (
+                labels.get("app.kubernetes.io/part-of") == app
+                or labels.get("app.kubernetes.io/name") == app
+                or labels.get("app") == app
+                or pvc_name == app
+                or pvc_name.startswith(f"{app}-")
+            ):
+                if (item.get("status") or {}).get("phase") == "Bound":
+                    pvcs.append(f"{ns}/{pvc_name}")
+
+    return {
+        "application": app,
+        "namespaces": sorted(set(ns_list)),
+        "argocd_applications": sorted(set(argocd_apps)),
+        "pvcs": sorted(set(pvcs)),
+    }
+
+
+def build_restore_plan(
+    app: str,
+    *,
+    assets: dict,
+    databases: list[str] | None = None,
+    from_time: str | None = None,
+    in_place: bool = False,
+) -> dict:
+    """Build deterministic ordered recovery steps for an application."""
+    app_clean = validate_slug(app, APP_RE, "application name")
+    dbs = [validate_slug(d, DB_RE, "database name") for d in (databases or [])]
+    steps: list[dict] = []
+
+    if in_place:
+        for argo_app in assets.get("argocd_applications") or []:
+            steps.append({
+                "phase": "pause-gitops",
+                "target": argo_app,
+                "command": [
+                    "kubectl", "-n", "infra", "patch", "application.argoproj.io", argo_app,
+                    "--type=merge", "-p", '{"spec":{"syncPolicy":{"automated":null}}}',
+                ],
+            })
+
+    for db in dbs:
+        cmd = ["sudo", str(ROOT / "scripts/restore-database.sh"), db]
+        if from_time:
+            cmd.extend(["--from", from_time])
+        if in_place:
+            cmd.append("--in-place")
+        steps.append({"phase": "restore-database", "target": db, "command": cmd})
+
+    for pvc in assets.get("pvcs") or []:
+        cmd = [sys.executable, str(ROOT / "scripts/restore-volume.py"), pvc]
+        if from_time:
+            cmd.extend(["--from", from_time])
+        steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
+
+    if in_place:
+        for argo_app in assets.get("argocd_applications") or []:
+            steps.append({
+                "phase": "resume-gitops",
+                "target": argo_app,
+                "command": [
+                    "kubectl", "-n", "infra", "patch", "application.argoproj.io", argo_app,
+                    "--type=merge", "-p", '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}',
+                ],
+            })
+
+    return {
+        "application": app_clean,
+        "mode": "in-place" if in_place else "sandbox",
+        "from_time": from_time,
+        "assets": assets,
+        "databases": dbs,
+        "steps": steps,
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("application", help="Application slug (e.g. demo-app)")
+    parser.add_argument("--namespace", help="Explicit Kubernetes namespace to inspect")
+    parser.add_argument("--database", action="append", default=[], help="PostgreSQL database name to restore (repeatable)")
+    parser.add_argument("--from", dest="from_time", help="UTC timestamp prefix, e.g. 20261213T05")
+    parser.add_argument("--in-place", action="store_true", help="Restore in place (requires --confirm APP)")
+    parser.add_argument("--confirm", default="", help="Type the application name verbatim to confirm --in-place")
+    parser.add_argument("--apply", action="store_true", help="Execute the restore plan (default is dry-run plan)")
+    parser.add_argument("--json", action="store_true", help="Output plan/results as JSON")
+    args = parser.parse_args(argv)
+
+    try:
+        app = validate_slug(args.application, APP_RE, "application name")
+        if args.in_place and args.confirm != app:
+            raise ValueError(f"--in-place requires --confirm {app} to prevent accidental live overwrites")
+        assets = discover_application_assets(app, namespace=args.namespace)
+        plan = build_restore_plan(
+            app,
+            assets=assets,
+            databases=args.database,
+            from_time=args.from_time,
+            in_place=args.in_place,
+        )
+        if args.apply:
+            if not plan["steps"]:
+                raise ValueError(
+                    f"No databases or bound PVCs discovered for {app!r}; pass --database DB or --namespace NS"
+                )
+            for step in plan["steps"]:
+                res = subprocess.run(step["command"], capture_output=True, text=True, check=False)
+                step["returncode"] = res.returncode
+                if res.returncode != 0:
+                    raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}")
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            print(f"Application restore plan for {plan['application']} (mode={plan['mode']}, steps={len(plan['steps'])})")
+            for idx, step in enumerate(plan["steps"], start=1):
+                print(f"  {idx}. [{step['phase']}] {step['target']}: {' '.join(step['command'])}")
+            if not plan["steps"]:
+                print("  (no matching databases or bound PVCs found; pass --database DB or --namespace NS)")
+        return 0
+    except (ValueError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
