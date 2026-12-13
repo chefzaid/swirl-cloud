@@ -103,11 +103,86 @@ class AppContractCompilerTests(unittest.TestCase):
             for r in rules:
                 self.assertIn('namespace="apps-sample-shop-prod"', r["expr"])
 
-            # Argo CD Applications: automated sync only on int, manual promotion on uat/prod
+            # Argo CD Applications: automated sync only on int, manual promotion on uat/prod, isolated AppProject
             argo_int = yaml.safe_load((out / "argocd/sample-shop-int.yaml").read_text(encoding="utf-8"))
             argo_prod = yaml.safe_load((out / "argocd/sample-shop-prod.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(argo_int["spec"]["project"], "project-sample-shop")
+            self.assertEqual(argo_prod["spec"]["project"], "project-sample-shop")
             self.assertIsNotNone(argo_int["spec"]["syncPolicy"]["automated"])
             self.assertIsNone(argo_prod["spec"]["syncPolicy"]["automated"])
+
+            # Per-app isolated Namespace (PSS restricted) + ResourceQuota (including prod!) + LimitRange
+            prod_ns_docs = list(yaml.safe_load_all((out / "platform/namespaces/sample-shop-prod.yaml").read_text(encoding="utf-8")))
+            ns_by_kind = {d["kind"]: d for d in prod_ns_docs}
+            self.assertEqual(set(ns_by_kind), {"Namespace", "ResourceQuota", "LimitRange"})
+            self.assertEqual(ns_by_kind["Namespace"]["metadata"]["name"], "apps-sample-shop-prod")
+            self.assertEqual(ns_by_kind["Namespace"]["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
+            self.assertEqual(ns_by_kind["ResourceQuota"]["spec"]["hard"]["requests.cpu"], "8")
+            self.assertEqual(ns_by_kind["ResourceQuota"]["spec"]["hard"]["pods"], "50")
+            self.assertEqual(ns_by_kind["LimitRange"]["spec"]["limits"][0]["default"]["memory"], "512Mi")
+
+            # Three Keycloak groups (owner, developer, viewer) mapped to GitLab, Argo CD, Grafana and Kibana
+            access = json.loads((out / "infra/project-access.json").read_text(encoding="utf-8"))
+            self.assertEqual(access["namespaces"], ["apps-sample-shop-int", "apps-sample-shop-uat", "apps-sample-shop-prod"])
+            by_role = {g["role"]: g for g in access["keycloakGroups"]}
+            self.assertEqual(set(by_role), {"owner", "developer", "viewer"})
+            self.assertEqual(by_role["viewer"]["name"], "project-sample-shop-viewer")
+            self.assertEqual(by_role["viewer"]["gitlab"]["accessLevel"], "Reporter")
+            self.assertEqual(by_role["viewer"]["grafana"], {"folder": "app-sample-shop", "permission": "Viewer"})
+            self.assertEqual(by_role["viewer"]["kibana"]["space"], "app-sample-shop")
+            self.assertEqual(by_role["viewer"]["kibana"]["privilege"], "read")
+
+            # Isolated Argo CD AppProject prevents cross-app access and blocks tenant ResourceQuota tampering
+            argo_proj = yaml.safe_load((out / "argocd/project-sample-shop.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(argo_proj["kind"], "AppProject")
+            self.assertEqual(argo_proj["spec"]["clusterResourceWhitelist"], [])
+            dest_ns = [d["namespace"] for d in argo_proj["spec"]["destinations"]]
+            self.assertEqual(dest_ns, ["apps-sample-shop-int", "apps-sample-shop-uat", "apps-sample-shop-prod"])
+            roles = {r["name"]: r for r in argo_proj["spec"]["roles"]}
+            self.assertEqual(roles["viewer"]["groups"], ["project-sample-shop-viewer"])
+            self.assertFalse(any("sync" in p for p in roles["viewer"]["policies"]))
+            self.assertFalse(any("sample-shop-prod" in p and "sync" in p for p in roles["developer"]["policies"]))
+            self.assertTrue(any("sample-shop-int" in p and "sync" in p for p in roles["developer"]["policies"]))
+
+    def test_two_prod_apps_have_disjoint_namespaces_secrets_and_viewer_scopes(self):
+        mod = load_compiler()
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = {}
+            for app in ("alpha-billing", "beta-portal"):
+                c = Path(tmp) / f"{app}.yaml"
+                c.write_text(
+                    f"schemaVersion: 1\nname: {app}\n"
+                    f"image: registry.example.internal/team/{app}:1.0.0\n"
+                    f"port: 8080\nenvironments: [int, prod]\ndata: [postgres]\n"
+                    f"quotas:\n  prod:\n    requests.cpu: '4'\n    pods: '20'\n",
+                    encoding="utf-8",
+                )
+                out = Path(tmp) / app
+                mod.compile_contract_to_dir(c, out)
+                outs[app] = out
+
+            a_access = json.loads((outs["alpha-billing"] / "infra/project-access.json").read_text(encoding="utf-8"))
+            b_access = json.loads((outs["beta-portal"] / "infra/project-access.json").read_text(encoding="utf-8"))
+            self.assertTrue(set(a_access["namespaces"]).isdisjoint(set(b_access["namespaces"])))
+            self.assertNotEqual(
+                a_access["keycloakGroups"][2]["grafana"]["folder"],
+                b_access["keycloakGroups"][2]["grafana"]["folder"],
+            )
+            a_quota = list(yaml.safe_load_all((outs["alpha-billing"] / "platform/namespaces/alpha-billing-prod.yaml").read_text(encoding="utf-8")))[1]
+            self.assertEqual(a_quota["spec"]["hard"]["requests.cpu"], "4")
+            self.assertEqual(a_quota["spec"]["hard"]["pods"], "20")
+
+            # Reject bad quota overrides
+            with self.assertRaises(mod.AppContractError):
+                mod.validate_contract({
+                    "schemaVersion": 1, "name": "bad-q", "image": "reg/app:1.0.0", "port": 8080,
+                    "quotas": {"prod": {"pods": "0"}},
+                })
+            with self.assertRaises(mod.AppContractError):
+                mod.validate_contract({
+                    "schemaVersion": 1, "name": "bad-q2", "image": "reg/app:1.0.0", "port": 8080,
+                    "quotas": {"prod": {"requests.cpu": "unlimited"}},
+                })
 
     def test_gateway_api_mode_emits_httproute(self):
         with tempfile.TemporaryDirectory() as tmp:

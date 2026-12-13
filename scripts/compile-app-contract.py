@@ -28,6 +28,41 @@ ENV_PRIORITIES = {
     "uat": "preproduction",
     "prod": "production",
 }
+DEFAULT_ENV_QUOTAS = {
+    "int": {
+        "requests.cpu": "2",
+        "limits.cpu": "4",
+        "requests.memory": "2Gi",
+        "limits.memory": "4Gi",
+        "pods": "15",
+        "persistentvolumeclaims": "5",
+    },
+    "uat": {
+        "requests.cpu": "4",
+        "limits.cpu": "8",
+        "requests.memory": "4Gi",
+        "limits.memory": "8Gi",
+        "pods": "25",
+        "persistentvolumeclaims": "10",
+    },
+    "prod": {
+        "requests.cpu": "8",
+        "limits.cpu": "16",
+        "requests.memory": "8Gi",
+        "limits.memory": "16Gi",
+        "pods": "50",
+        "persistentvolumeclaims": "20",
+    },
+}
+DEFAULT_CUSTOM_ENV_QUOTA = {
+    "requests.cpu": "2",
+    "limits.cpu": "4",
+    "requests.memory": "2Gi",
+    "limits.memory": "4Gi",
+    "pods": "15",
+    "persistentvolumeclaims": "5",
+}
+K8S_QUANTITY_RE = re.compile(r"^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$")
 DATA_SECRET_KEYS = {
     "postgres": ("database", "DATABASE_URL"),
     "redis": ("redis", "REDIS_URL"),
@@ -172,6 +207,28 @@ def validate_contract(contract, *, allow_mutable_tag=False):
             "inPlaceResize": bool(raw_as.get("inPlaceResize", True)),
         }
 
+    raw_quotas = contract.get("quotas") or {}
+    if not isinstance(raw_quotas, dict):
+        raise AppContractError("quotas must be a mapping keyed by environment name")
+    quotas = {}
+    for env in environments:
+        base_q = dict(DEFAULT_ENV_QUOTAS.get(env, DEFAULT_CUSTOM_ENV_QUOTA))
+        override = raw_quotas.get(env)
+        if override is not None:
+            if not isinstance(override, dict):
+                raise AppContractError(f"quotas.{env} must be a mapping")
+            for qk, qv in override.items():
+                if qk not in base_q:
+                    raise AppContractError(f"Unsupported quota key {qk!r} for environment {env!r}")
+                qvs = str(qv).strip()
+                if qk in ("pods", "persistentvolumeclaims"):
+                    if not qvs.isdigit() or int(qvs) < 1:
+                        raise AppContractError(f"Quota {qk} for {env} must be a positive integer")
+                elif not K8S_QUANTITY_RE.match(qvs):
+                    raise AppContractError(f"Invalid Kubernetes quantity {qvs!r} for quota {qk} in {env}")
+                base_q[qk] = qvs
+        quotas[env] = base_q
+
     return {
         "schemaVersion": 1,
         "name": name,
@@ -186,9 +243,168 @@ def validate_contract(contract, *, allow_mutable_tag=False):
         "mail": bool(contract.get("mail", False)),
         "tracing": bool(contract.get("tracing", False)),
         "resources": resources,
+        "quotas": quotas,
         "autoscaling": autoscaling,
         "env": env_vars,
         "lineCount": int(contract.get("_line_count", 0)),
+    }
+
+
+def compile_project_namespace(cfg, env):
+    """Render per-application isolated Namespace (PSS-restricted), ResourceQuota (including prod), and LimitRange (TODO §64)."""
+    name = cfg["name"]
+    ns = f"apps-{name}-{env}"
+    labels = {
+        "app.kubernetes.io/name": name,
+        "app.kubernetes.io/managed-by": "swirl-app-contract",
+        "swirl.cloud/application": name,
+        "swirl.cloud/environment": env,
+        "swirl.cloud/isolation": "per-app-namespace",
+    }
+    ns_labels = {
+        **labels,
+        "pod-security.kubernetes.io/enforce": "restricted",
+        "pod-security.kubernetes.io/audit": "restricted",
+        "pod-security.kubernetes.io/warn": "restricted",
+    }
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {"name": ns, "labels": ns_labels},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "ResourceQuota",
+            "metadata": {"name": f"{name}-{env}-quota", "namespace": ns, "labels": labels},
+            "spec": {"hard": dict(cfg["quotas"][env])},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "LimitRange",
+            "metadata": {"name": f"{name}-{env}-defaults", "namespace": ns, "labels": labels},
+            "spec": {
+                "limits": [
+                    {
+                        "type": "Container",
+                        "defaultRequest": dict(cfg["resources"]["requests"]),
+                        "default": dict(cfg["resources"]["limits"]),
+                    }
+                ]
+            },
+        },
+    ]
+
+
+def compile_project_access(cfg):
+    """Render per-application Keycloak groups (owner, developer, viewer) mapped to GitLab, Argo CD, Grafana and Kibana (TODO §64)."""
+    name = cfg["name"]
+    namespaces = [f"apps-{name}-{env}" for env in cfg["environments"]]
+    return {
+        "version": 1,
+        "application": name,
+        "isolation": "per-app-namespace",
+        "namespaces": namespaces,
+        "keycloakGroups": [
+            {
+                "role": "owner",
+                "name": f"project-{name}-owner",
+                "gitlab": {"project": name, "accessLevel": "Owner", "accessLevelId": 50},
+                "argocd": {"project": f"project-{name}", "role": f"proj:project-{name}:owner"},
+                "grafana": {"folder": f"app-{name}", "permission": "Admin"},
+                "kibana": {
+                    "space": f"app-{name}",
+                    "namespaceFilter": namespaces,
+                    "privilege": "all",
+                },
+            },
+            {
+                "role": "developer",
+                "name": f"project-{name}-developer",
+                "gitlab": {"project": name, "accessLevel": "Developer", "accessLevelId": 30},
+                "argocd": {"project": f"project-{name}", "role": f"proj:project-{name}:developer"},
+                "grafana": {"folder": f"app-{name}", "permission": "Editor"},
+                "kibana": {
+                    "space": f"app-{name}",
+                    "namespaceFilter": namespaces,
+                    "privilege": "all",
+                },
+            },
+            {
+                "role": "viewer",
+                "name": f"project-{name}-viewer",
+                "gitlab": {"project": name, "accessLevel": "Reporter", "accessLevelId": 20},
+                "argocd": {"project": f"project-{name}", "role": f"proj:project-{name}:viewer"},
+                "grafana": {"folder": f"app-{name}", "permission": "Viewer"},
+                "kibana": {
+                    "space": f"app-{name}",
+                    "namespaceFilter": namespaces,
+                    "privilege": "read",
+                },
+            },
+        ],
+    }
+
+
+def compile_argocd_project(cfg, *, repo_url):
+    """Render an isolated Argo CD AppProject scoped strictly to this application's namespaces and Keycloak groups."""
+    name = cfg["name"]
+    proj = f"project-{name}"
+    non_prod_envs = [e for e in cfg["environments"] if e != "prod"]
+    dev_policies = [f"p, proj:{proj}:developer, applications, get, {proj}/*, allow"]
+    for env in non_prod_envs:
+        dev_policies.append(f"p, proj:{proj}:developer, applications, sync, {proj}/{name}-{env}, allow")
+        dev_policies.append(f"p, proj:{proj}:developer, applications, action/*, {proj}/{name}-{env}, allow")
+    return {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "AppProject",
+        "metadata": {
+            "name": proj,
+            "namespace": "argocd",
+            "labels": {"swirl.cloud/application": name, "swirl.cloud/isolation": "per-app-namespace"},
+        },
+        "spec": {
+            "description": f"Isolated project for {name} (TODO §64 / ADR 0037)",
+            "sourceRepos": [repo_url],
+            "destinations": [
+                {"name": "in-cluster", "namespace": f"apps-{name}-{env}"}
+                for env in cfg["environments"]
+            ],
+            "clusterResourceWhitelist": [],
+            "namespaceResourceBlacklist": [
+                {"group": "", "kind": "ResourceQuota"},
+                {"group": "", "kind": "LimitRange"},
+                {"group": "rbac.authorization.k8s.io", "kind": "Role"},
+                {"group": "rbac.authorization.k8s.io", "kind": "RoleBinding"},
+            ],
+            "roles": [
+                {
+                    "name": "owner",
+                    "description": f"Owners of {name}",
+                    "groups": [f"project-{name}-owner"],
+                    "policies": [
+                        f"p, proj:{proj}:owner, applications, get, {proj}/*, allow",
+                        f"p, proj:{proj}:owner, applications, sync, {proj}/*, allow",
+                        f"p, proj:{proj}:owner, applications, action/*, {proj}/*, allow",
+                        f"p, proj:{proj}:owner, applications, override, {proj}/*, allow",
+                    ],
+                },
+                {
+                    "name": "developer",
+                    "description": f"Developers of {name} (non-prod sync, read-only prod)",
+                    "groups": [f"project-{name}-developer"],
+                    "policies": dev_policies,
+                },
+                {
+                    "name": "viewer",
+                    "description": f"Read-only viewers of {name} (sees no other application)",
+                    "groups": [f"project-{name}-viewer"],
+                    "policies": [
+                        f"p, proj:{proj}:viewer, applications, get, {proj}/*, allow",
+                    ],
+                },
+            ],
+        },
     }
 
 
@@ -526,7 +742,7 @@ def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
             "labels": {"swirl.cloud/application": name, "swirl.cloud/environment": env},
         },
         "spec": {
-            "project": f"applications-{env}",
+            "project": f"project-{name}",
             "source": {
                 "repoURL": repo_url,
                 "targetRevision": target_revision,
@@ -582,7 +798,25 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     ob_path.write_text(json.dumps(onboarding, indent=2) + "\n", encoding="utf-8")
     written.append(str(ob_path))
 
+    access = compile_project_access(cfg)
+    access_path = out / "infra/project-access.json"
+    access_path.parent.mkdir(parents=True, exist_ok=True)
+    access_path.write_text(json.dumps(access, indent=2) + "\n", encoding="utf-8")
+    written.append(str(access_path))
+
+    argo_proj = compile_argocd_project(cfg, repo_url=repo_url)
+    argo_proj_path = out / f"argocd/project-{cfg['name']}.yaml"
+    argo_proj_path.parent.mkdir(parents=True, exist_ok=True)
+    argo_proj_path.write_text(_dump_yaml(argo_proj), encoding="utf-8")
+    written.append(str(argo_proj_path))
+
     for env in cfg["environments"]:
+        ns_docs = compile_project_namespace(cfg, env)
+        ns_path = out / f"platform/namespaces/{cfg['name']}-{env}.yaml"
+        ns_path.parent.mkdir(parents=True, exist_ok=True)
+        ns_path.write_text(_dump_yaml(ns_docs), encoding="utf-8")
+        written.append(str(ns_path))
+
         docs = compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)
         env_path = out / f"environments/{env}/manifests.yaml"
         env_path.parent.mkdir(parents=True, exist_ok=True)
@@ -604,6 +838,8 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
         "lineCount": cfg["lineCount"],
         "compactUnder30Lines": cfg["lineCount"] <= 30,
         "environments": cfg["environments"],
+        "namespaces": [f"apps-{cfg['name']}-{e}" for e in cfg["environments"]],
+        "accessGroups": [g["name"] for g in access["keycloakGroups"]],
         "dataServices": cfg["data"],
         "gatewayApi": use_gateway_api,
         "files": written,
