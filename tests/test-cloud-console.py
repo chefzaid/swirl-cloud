@@ -40,13 +40,19 @@ class CloudConsoleTests(unittest.TestCase):
             # HTML-escaped brand, strict CSP, zero external CDNs, zero innerHTML
             self.assertIn("Nordic &lt;EU&gt; Cloud", html_txt)
             self.assertIn("Content-Security-Policy", html_txt)
+            self.assertIn('id="sidebar-nav"', html_txt)
+            self.assertIn('id="org-select"', html_txt)
+            self.assertIn('id="cmd-trigger"', html_txt)
             self.assertNotIn("https://", html_txt)
             self.assertNotIn("http://cdn", html_txt.lower())
             self.assertNotIn("innerHTML", js_txt)
             self.assertIn("events?role=agent", js_txt)
             self.assertIn("/transparency-log", js_txt)
             self.assertIn("/price-promise", js_txt)
+            self.assertIn("registerLocale", js_txt)
+            self.assertIn("/directory", js_txt)
             self.assertIn("#1B4332", css_txt)
+            self.assertIn("#e8650f", css_txt)
 
             # Verify valid JS syntax with node --check if node is installed
             node = shutil.which("node")

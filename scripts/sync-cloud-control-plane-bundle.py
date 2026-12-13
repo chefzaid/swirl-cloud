@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SCRIPTS = (
     "scripts/cloud-api.py",
     "scripts/render-cloud-console.py",
+    "scripts/lib/console/console.css",
+    "scripts/lib/console/console.js",
     "scripts/lib/api_gateway_service.py",
     "scripts/lib/cloud_billing.py",
     "scripts/lib/cloud_control_plane.py",
