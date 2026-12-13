@@ -1,0 +1,284 @@
+# Corporate database bootstrap (TODO › Bugs to fix, 2026-12-13): provisions the
+# unprivileged PostgreSQL roles and databases for Odoo and Zammad from infra so
+# workloads in corp never mount PostgreSQL superuser credentials (infra/postgres).
+# Mirrors elasticsearch-bootstrap-zammad: a minimal Role in corp grants get only
+# on the two corporate database-credential Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: corp-postgres-bootstrap
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: corp-postgres-bootstrap
+  namespace: corp
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["odoo-secret", "zammad-database-credentials"]
+    verbs: ["get"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: corp-postgres-bootstrap
+  namespace: corp
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+subjects:
+  - kind: ServiceAccount
+    name: corp-postgres-bootstrap
+    namespace: infra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: corp-postgres-bootstrap
+
+---
+# Outbound traffic: cluster DNS, the platform PostgreSQL service, and the
+# Kubernetes API (to read the two corporate credential Secrets).
+# tests/test-infra-egress.py keeps it in step with the Job's settings.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: corp-postgres-bootstrap-egress
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: corp-postgres-bootstrap
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS; *.__INTERNAL_DNS_ZONE__ names resolve to infra Services (coredns-custom).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # With CloudNativePG serving, the cluster's instances (templates/resources.yaml).
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {port: 5432, protocol: TCP}
+    # Kubernetes API server, to fetch corp/odoo-secret and corp/zammad-database-credentials.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {port: 6443, protocol: TCP}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: corp-postgres-bootstrap
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: corp-postgres-bootstrap
+    spec:
+      priorityClassName: platform-standard
+      restartPolicy: OnFailure
+      serviceAccountName: corp-postgres-bootstrap
+      # Reads corp/odoo-secret and corp/zammad-database-credentials through the API.
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-corp-credentials
+          image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              umask 077
+              sa=/var/run/secrets/kubernetes.io/serviceaccount
+              trap 'rm -f /tmp/odoo-secret.json /tmp/zammad-secret.json' EXIT
+              kubernetes_curl() {
+                curl -H @/dev/fd/4 "$@" 4<<SA_TOKEN
+              Authorization: Bearer $(cat "$sa/token")
+              SA_TOKEN
+              }
+              fetch_secret() {
+                name="$1"
+                dest="$2"
+                for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+                  code="$(kubernetes_curl -sS -o "$dest" -w '%{http_code}' --cacert "$sa/ca.crt" \
+                    "https://kubernetes.default.svc/api/v1/namespaces/corp/secrets/${name}" || true)"
+                  if [ "$code" = 200 ]; then
+                    return 0
+                  fi
+                  echo "Waiting for corp/${name} (HTTP ${code:-err}, attempt ${attempt})..."
+                  sleep 5
+                done
+                echo "Timed out waiting for corp/${name}" >&2
+                return 1
+              }
+              extract_field() {
+                file="$1"
+                key="$2"
+                sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$file" | head -n 1 | base64 -d
+              }
+
+              fetch_secret odoo-secret /tmp/odoo-secret.json
+              fetch_secret zammad-database-credentials /tmp/zammad-secret.json
+
+              extract_field /tmp/odoo-secret.json ODOO_DB_USER > /run/corp-db/odoo_user
+              extract_field /tmp/odoo-secret.json ODOO_DB_PASSWORD > /run/corp-db/odoo_password
+              extract_field /tmp/zammad-secret.json POSTGRESQL_PASS > /run/corp-db/zammad_password
+
+              for f in odoo_user odoo_password zammad_password; do
+                [ -s "/run/corp-db/$f" ] || { echo "Missing required credential: $f" >&2; exit 1; }
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: corp-db
+              mountPath: /run/corp-db
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: provision-corp-databases
+          image: docker.io/library/postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          env:
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              trap 'rm -f /run/corp-db/odoo_user /run/corp-db/odoo_password /run/corp-db/zammad_password' EXIT
+              ODOO_DB_USER="$(cat /run/corp-db/odoo_user)"
+              ODOO_DB_PASSWORD="$(cat /run/corp-db/odoo_password)"
+              ZAMMAD_DB_PASSWORD="$(cat /run/corp-db/zammad_password)"
+              export ODOO_DB_USER ODOO_DB_PASSWORD ZAMMAD_DB_PASSWORD
+              rm -f /run/corp-db/odoo_user /run/corp-db/odoo_password /run/corp-db/zammad_password
+
+              until psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 --no-password --tuples-only --command='SELECT 1' >/dev/null 2>&1; do
+                echo "Waiting for PostgreSQL..."
+                sleep 3
+              done
+
+              psql --host=postgres.__INTERNAL_DNS_ZONE__ --port=5432 --no-password --set=ON_ERROR_STOP=1 \
+                --set=odoo_user="$ODOO_DB_USER" \
+                --set=zammad_user=zammad <<'SQL'
+              -- Passwords come from the environment, never from psql's arguments.
+              \getenv odoo_password ODOO_DB_PASSWORD
+              \getenv zammad_password ZAMMAD_DB_PASSWORD
+              -- Keep passwords out of the database audit log.
+              SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;
+
+              -- Odoo role and database.
+              SELECT format(
+                'CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION',
+                :'odoo_user', :'odoo_password'
+              )
+              WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'odoo_user')
+              \gexec
+              SELECT format(
+                'ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION',
+                :'odoo_user', :'odoo_password'
+              )
+              \gexec
+              SELECT format('CREATE DATABASE %I OWNER %I', 'odoo', :'odoo_user')
+              WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'odoo')
+              \gexec
+              SELECT format('ALTER DATABASE %I OWNER TO %I', 'odoo', :'odoo_user')
+              \gexec
+
+              -- Zammad role and database (capped at 40 connections across its three processes).
+              SELECT format(
+                'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION',
+                :'zammad_user'
+              )
+              WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'zammad_user')
+              \gexec
+              SELECT format(
+                'ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 40',
+                :'zammad_user', :'zammad_password'
+              )
+              \gexec
+              SELECT format('CREATE DATABASE %I OWNER %I', 'zammad', :'zammad_user')
+              WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'zammad')
+              \gexec
+              SQL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: corp-db
+              mountPath: /run/corp-db
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: corp-db
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

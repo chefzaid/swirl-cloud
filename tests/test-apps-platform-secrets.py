@@ -25,6 +25,8 @@ def find(kind, name, namespace=None):
 
 POLICY = find("ValidatingAdmissionPolicy", "swirl-cloud-apps-platform-secrets")
 BINDING = find("ValidatingAdmissionPolicyBinding", "swirl-cloud-apps-platform-secrets")
+CORP_POLICY = find("ValidatingAdmissionPolicy", "swirl-cloud-corp-platform-secrets")
+CORP_BINDING = find("ValidatingAdmissionPolicyBinding", "swirl-cloud-corp-platform-secrets")
 STORE = {"name": "vault-backend", "kind": "ClusterSecretStore"}
 
 
@@ -162,6 +164,55 @@ class Policy(unittest.TestCase):
                         and document["metadata"].get("namespace") == "apps"):
                     with self.subTest(f"{path.name}: {document['metadata']['name']}"):
                         self.assertAdmitted(document)
+
+
+class CorpPolicy(unittest.TestCase):
+    def assertAdmitted(self, obj):
+        allowed, message = admit(CORP_POLICY, obj)
+        self.assertTrue(allowed, message)
+
+    def assertRefused(self, obj, says=""):
+        allowed, message = admit(CORP_POLICY, obj)
+        self.assertFalse(allowed, "admitted")
+        self.assertIn(says, message)
+
+    def corp_secret(self, data=None, data_from=None, store=STORE, name="corp-test"):
+        obj = external_secret(data=data, data_from=data_from, store=store, name=name, owner=None, annotations={})
+        obj["metadata"]["namespace"] = "corp"
+        return obj
+
+    def test_it_is_enforced_in_corp(self):
+        self.assertEqual(CORP_BINDING["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(CORP_BINDING["spec"]["matchResources"], {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "corp"}}})
+        self.assertEqual(CORP_POLICY["spec"]["failurePolicy"], "Fail")
+        self.assertEqual(CORP_POLICY["spec"]["matchConditions"],
+                         [{"name": "not-being-deleted", "expression": "!has(object.metadata.deletionTimestamp)"}])
+
+    def test_corp_external_secrets_in_repo_are_admitted_and_never_read_postgres(self):
+        found = 0
+        for path in sorted((ROOT / "k8s/corp").glob("*.yaml")):
+            for document in yaml.safe_load_all(path.read_text().replace("{{", "").replace("}}", "")):
+                if (isinstance(document, dict) and document.get("kind") == "ExternalSecret"
+                        and document["metadata"].get("namespace") == "corp"):
+                    found += 1
+                    with self.subTest(f"{path.name}: {document['metadata']['name']}"):
+                        self.assertAdmitted(document)
+                        for item in document.get("spec", {}).get("data", []):
+                            self.assertNotEqual(item.get("remoteRef", {}).get("key"), "infra/postgres")
+        self.assertGreaterEqual(found, 4)
+
+    def test_postgres_and_unlisted_platform_secrets_are_refused_in_corp(self):
+        for key, prop in (("infra/postgres", "username"), ("infra/postgres", "password"),
+                          ("infra/keycloak", "admin_password"), ("infra/gitlab", "root_password"),
+                          ("infra/mongodb", "root_password"), ("apps/shop/prod/database", "password")):
+            with self.subTest(key=key, prop=prop):
+                self.assertRefused(self.corp_secret([entry(key, prop)]), "infra/postgres")
+        self.assertRefused(self.corp_secret(data_from=[{"extract": {"key": "infra/odoo"}}]), "infra/postgres")
+        rerouted = {"storeRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}}
+        self.assertRefused(self.corp_secret([entry("infra/postgres", sourceRef=rerouted)], store=None), "route an entry")
+        deleting = self.corp_secret([entry("infra/postgres")])
+        deleting["metadata"]["deletionTimestamp"] = "2026-12-13T00:00:00Z"
+        self.assertFalse(matches(CORP_POLICY, deleting))
 
 
 if __name__ == "__main__":

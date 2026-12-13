@@ -3,6 +3,8 @@ kind: ExternalSecret
 metadata:
   name: odoo-secret
   namespace: corp
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -33,14 +35,6 @@ spec:
       remoteRef:
         key: infra/keycloak
         property: odoo_client_secret
-    - secretKey: POSTGRES_ADMIN_USER
-      remoteRef:
-        key: infra/postgres
-        property: username
-    - secretKey: POSTGRES_ADMIN_PASSWORD
-      remoteRef:
-        key: infra/postgres
-        property: password
     - secretKey: SSO_PRIMARY_EMAIL
       remoteRef:
         key: infra/keycloak
@@ -129,6 +123,8 @@ metadata:
   namespace: corp
   labels:
     app: odoo
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: 1
   strategy:
@@ -227,46 +223,19 @@ spec:
             readOnlyRootFilesystem: true
           args:
             - |
-              until PGPASSWORD="$POSTGRES_ADMIN_PASSWORD" psql \
+              # infra/corp-postgres-bootstrap provisions the unprivileged odoo
+              # role and database so corp never mounts PostgreSQL superuser credentials.
+              until PGPASSWORD="$ODOO_DB_PASSWORD" psql \
                 --host="$ODOO_DB_HOST" \
                 --port="$ODOO_DB_PORT" \
-                --username="$POSTGRES_ADMIN_USER" \
-                --dbname=postgres \
+                --username="$ODOO_DB_USER" \
+                --dbname=odoo \
                 --no-password \
                 --tuples-only \
                 --command='SELECT 1' >/dev/null 2>&1; do
-                echo "Waiting for PostgreSQL..."
+                echo "Waiting for Odoo PostgreSQL database..."
                 sleep 2
               done
-
-              PGPASSWORD="$POSTGRES_ADMIN_PASSWORD" psql \
-                --host="$ODOO_DB_HOST" \
-                --port="$ODOO_DB_PORT" \
-                --username="$POSTGRES_ADMIN_USER" \
-                --dbname=postgres \
-                --no-password \
-                --set=db_user="$ODOO_DB_USER" <<'SQL'
-              -- The password comes from the environment, never from psql's arguments.
-              \getenv db_password ODOO_DB_PASSWORD
-              -- Keep the password out of the database audit log.
-              SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;
-              SELECT format(
-                'CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION',
-                :'db_user', :'db_password'
-              )
-              WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db_user')
-              \gexec
-              SELECT format(
-                'ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION',
-                :'db_user', :'db_password'
-              )
-              \gexec
-              SELECT format('CREATE DATABASE %I OWNER %I', 'odoo', :'db_user')
-              WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'odoo')
-              \gexec
-              SELECT format('ALTER DATABASE %I OWNER TO %I', 'odoo', :'db_user')
-              \gexec
-              SQL
 
               schema_ready="$(PGPASSWORD="$ODOO_DB_PASSWORD" psql \
                 --host="$ODOO_DB_HOST" \
@@ -436,16 +405,6 @@ spec:
               value: postgres.__INTERNAL_DNS_ZONE__
             - name: ODOO_DB_PORT
               value: "5432"
-            - name: POSTGRES_ADMIN_USER
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-secret
-                  key: POSTGRES_ADMIN_USER
-            - name: POSTGRES_ADMIN_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-secret
-                  key: POSTGRES_ADMIN_PASSWORD
             - name: ODOO_DB_USER
               valueFrom:
                 secretKeyRef:

@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example"
+BASE = "publicDomain=example.com,internalDnsZone=internal.example.com,gitopsRepositoryURL=https://example.com/repo.git,cloudflareAccessTeamName=example,appsEnabled=true"
 # Workloads whose outbound traffic is limited, by their pods' app label.
 LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "gitlab-registry-retention",
            "kibana-keycloak-user-sync", "sonar-apps-discovery", "checkpoint-expiry",
@@ -32,6 +32,7 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "homepage", "mailpit", "dbgate", "clamav", "vaultwarden", "keycloak", "sonarqube",
            "prometheus", "alertmanager", "grafana", "blackbox-exporter", "page-probe", "elasticsearch", "gitlab",
            "mail-relay", "vault-ui-theme", "keycloak-sso-reconcile", "sonarqube-sso-admin-bootstrap",
+           "corp-postgres-bootstrap",
            "argocd-application-controller", "argocd-repo-server", "argocd-server", "argocd-applicationset-controller",
            "argocd-notifications-controller", "argocd-redis",
            "external-secrets", "external-secrets-webhook", "external-secrets-cert-controller"}

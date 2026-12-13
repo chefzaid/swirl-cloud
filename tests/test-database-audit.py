@@ -106,7 +106,7 @@ class DatabaseAudit(unittest.TestCase):
         self.assertIn('log_min_duration_statement: "5s"', ha)
 
     def test_password_writers_turn_statement_logging_off(self):
-        writers = ["k8s/platform/sonarqube.yaml", "k8s/corp/odoo.yaml", "k8s/files/zammad/database.sh",
+        writers = ["k8s/platform/sonarqube.yaml", "k8s/corp/postgres-bootstrap.yaml",
                    "scripts/rotate-local-admin-passwords.sh",
                    "scripts/configure-postgres-ha.py", "k8s/platform/vaultwarden.yaml"]
         found = set()

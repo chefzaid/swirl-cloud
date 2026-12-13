@@ -184,6 +184,64 @@ spec:
         kubernetes.io/metadata.name: apps
 
 ---
+# Corporate workloads in corp share vault-backend only for Odoo, platform mail
+# and their two Keycloak properties: never infra/postgres or other infra secrets.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-corp-platform-secrets
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["external-secrets.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["externalsecrets"]
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: data
+      expression: "has(object.spec.data) ? object.spec.data : []"
+    - name: dataFrom
+      expression: "has(object.spec.dataFrom) ? object.spec.dataFrom : []"
+    - name: onPlatformStore
+      expression: "has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == 'vault-backend'"
+  validations:
+    - expression: >-
+        variables.data.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend') &&
+        variables.dataFrom.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend')
+      message: "ExternalSecrets in corp may not route an entry to the platform store vault-backend"
+      reason: Forbidden
+    - expression: >-
+        !variables.onPlatformStore ||
+        (variables.dataFrom.all(d, has(d.sourceRef)) &&
+         variables.data.all(d, has(d.sourceRef) ||
+           (has(d.remoteRef) && (
+             d.remoteRef.key == 'infra/odoo' ||
+             d.remoteRef.key == 'infra/smtp' ||
+             (d.remoteRef.key == 'infra/keycloak' && has(d.remoteRef.property) &&
+              d.remoteRef.property in ['odoo_client_secret', 'sso_primary_email'])))))
+      message: >-
+        ExternalSecrets in corp on vault-backend may only read infra/odoo, infra/smtp,
+        or infra/keycloak (odoo_client_secret, sso_primary_email): infra/postgres and
+        other platform credentials are refused
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-corp-platform-secrets
+spec:
+  policyName: swirl-cloud-corp-platform-secrets
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: corp
+
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
