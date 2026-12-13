@@ -1457,9 +1457,10 @@ function renderOverview(container) {
   apiGet("/observability/cluster").then((obs) => {
     if (!obs || !obs.available) return;
     const alerts = obs.firing_alerts || [];
+    const argoApps = obs.argocd_apps || [];
     obsSlot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Live Cluster Health & 1h Telemetry Sparklines (Prometheus)" }),
+        el("h3", { class: "card-title", text: "Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)" }),
         el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` }),
       ),
       el("div", { class: "kpi-grid", style: "margin-bottom:0" },
@@ -1479,6 +1480,18 @@ function renderOverview(container) {
           el("div", { class: "kpi-meta", text: alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear" }),
         ),
       ),
+      argoApps.length ? el("div", { style: "margin-top:14px;padding-top:12px;border-top:1px solid var(--border)" },
+        el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
+        el("div", { class: "page-actions" }, argoApps.map((app) => {
+          const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
+          const warn = app.health_status === "Progressing";
+          return el("span", {
+            class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`,
+            title: `${app.sync_status} / ${app.health_status}`,
+            text: `${app.name}: ${app.sync_status} · ${app.health_status}`,
+          });
+        })),
+      ) : null,
     ));
   }).catch(() => {});
 

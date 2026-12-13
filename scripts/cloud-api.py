@@ -456,6 +456,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 }
                 for r in alert_rows
             ]
+            argo_rows = _query_prom_instant("argocd_app_info") or []
+            argocd_apps = sorted(
+                [
+                    {
+                        "name": (r.get("metric") or {}).get("name", "unknown"),
+                        "sync_status": (r.get("metric") or {}).get("sync_status", "Unknown"),
+                        "health_status": (r.get("metric") or {}).get("health_status", "Unknown"),
+                        "dest_namespace": (r.get("metric") or {}).get("dest_namespace", ""),
+                    }
+                    for r in argo_rows
+                ],
+                key=lambda x: x["name"],
+            )
             return {
                 "available": True,
                 "checked_at": cp.iso(None),
@@ -464,6 +477,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 "targets_up": int(_scalar("count(up == 1)") or 0),
                 "targets_down": int(_scalar("count(up == 0) or vector(0)") or 0),
                 "firing_alerts": firing,
+                "argocd_apps": argocd_apps,
                 "cpu_series": _query_prom_range(cpu_q, minutes=60, step=300),
                 "memory_series": _query_prom_range(mem_q, minutes=60, step=300),
             }
