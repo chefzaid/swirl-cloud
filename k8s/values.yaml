@@ -476,3 +476,15 @@ grist:
   subdomain: grist
   storageClassName: longhorn
   storageSize: 5Gi
+
+# Opt-in ClickHouse (Apache-2.0) OLAP analytical database (ADR 0074, TODO §56).
+clickhouse:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 20Gi
+
+# Opt-in NATS JetStream (Apache-2.0) lightweight message queue (TODO §56).
+nats:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 5Gi

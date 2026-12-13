@@ -650,6 +650,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in sovereign collaborative spreadsheet & relational tables module with Keycloak OIDC (TODO §56).
+  - name: docker.io/clickhouse/clickhouse-server
+    licence: Apache-2.0
+    source: https://github.com/ClickHouse/ClickHouse
+    maintainer: ClickHouse Inc.
+    jurisdiction: Netherlands / United States
+    end_of_life: latest-only
+    support_source: https://clickhouse.com/docs/whats-new/security-changelog
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in Apache-2.0 OLAP analytical data store (ADR 0074, TODO §56).
+  - name: docker.io/library/nats
+    licence: Apache-2.0
+    source: https://github.com/nats-io/nats-server
+    maintainer: NATS project (CNCF)
+    jurisdiction: United States (Linux Foundation / CNCF)
+    end_of_life: latest-only
+    support_source: https://github.com/nats-io/nats-server/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in lightweight JetStream message broker for applications not needing Kafka (TODO §56).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
