@@ -69,6 +69,17 @@ class Reloader(unittest.TestCase):
         for kind in ("Deployment", "StatefulSet", "DaemonSet"):
             self.assertIn((kind, (MARKER,)), ignored)
 
+    def test_compiled_onboarded_applications_keep_reloader_restarts(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("compile_app", ROOT / "scripts/compile-app-contract.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        app_spec = mod.compile_argocd_application({"name": "shop"}, "prod", repo_url="https://git.example.com/shop.git")["spec"]
+        self.assertIn("RespectIgnoreDifferences=true", app_spec["syncPolicy"]["syncOptions"])
+        ignored = {(rule["kind"], tuple(rule["jqPathExpressions"])) for rule in app_spec["ignoreDifferences"]}
+        for kind in ("Deployment", "StatefulSet", "DaemonSet"):
+            self.assertIn((kind, (MARKER,)), ignored)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -501,8 +501,16 @@ def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
             },
             "syncPolicy": {
                 "automated": {"prune": True, "selfHeal": True} if env == "int" else None,
-                "syncOptions": ["CreateNamespace=false"],
+                "syncOptions": ["CreateNamespace=false", "RespectIgnoreDifferences=true"],
             },
+            "ignoreDifferences": [
+                {
+                    "group": "apps",
+                    "kind": kind,
+                    "jqPathExpressions": ['.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"'],
+                }
+                for kind in ("Deployment", "StatefulSet", "DaemonSet")
+            ],
         },
     }
 

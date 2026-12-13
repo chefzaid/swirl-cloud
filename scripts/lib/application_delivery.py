@@ -198,9 +198,20 @@ class ApplicationDelivery:
             expected, source = self.application_specs(env, target)
             if existing[env]:
                 continue
+            sync_policy = {key: value for key, value in template["spec"].get("syncPolicy", {}).items() if key != "automated"}
+            sync_opts = list(sync_policy.get("syncOptions") or [])
+            if "RespectIgnoreDifferences=true" not in sync_opts:
+                sync_opts.append("RespectIgnoreDifferences=true")
+            sync_policy["syncOptions"] = sync_opts
+            reloader_expr = '.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"'
+            ignore_diffs = list(template["spec"].get("ignoreDifferences") or [])
+            for rkind in ("Deployment", "StatefulSet", "DaemonSet"):
+                rule = {"group": "apps", "kind": rkind, "jqPathExpressions": [reloader_expr]}
+                if rule not in ignore_diffs:
+                    ignore_diffs.append(rule)
             app = resource("Application", name, "infra", api="argoproj.io/v1alpha1",
                 spec={**expected, "source": {**source, "targetRevision": revision},
-                      "syncPolicy": {key: value for key, value in template["spec"].get("syncPolicy", {}).items() if key != "automated"}})
+                      "syncPolicy": sync_policy, "ignoreDifferences": ignore_diffs})
             # No automated sync: the first CI publication supplies runtime files
             # and enables reconciliation. Jobs never receive Application create.
             self.apply(app)
