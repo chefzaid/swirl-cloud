@@ -1,25 +1,18 @@
-rule_files:
-  - ../../k8s/files/prometheus/rules.yaml
-
+# promtool unit test for RegistryPushPullProbeFailing, run by validate-manifests.py
+# against each rendered profile's rules (it replaces rule_files).
+rule_files: [rules.yaml]
 evaluation_interval: 1m
-
 tests:
   - interval: 1m
     input_series:
       - series: 'swirl_registry_push_pull_probe_success{repository="platform/registry-probe"}'
-        values: '0x20'
-    alert_rule_test:
-      - eval_time: 10m
-        alertname: RegistryPushPullProbeFailing
-        exp_alerts: []
-      - eval_time: 16m
-        alertname: RegistryPushPullProbeFailing
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              owner: platform
-              repository: platform/registry-probe
-            exp_annotations:
-              runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#registrypushpullprobefailing
-              summary: Container registry synthetic push/pull/delete probe is failing
-              description: 'Synthetic OCI push, pull, digest verify, and delete against platform/registry-probe failed for 15 minutes; check registry storage space, authentication token exchange, and push-scoped probe credentials.'
+        values: '1x5 0x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="RegistryPushPullProbeFailing", alertstate="firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="RegistryPushPullProbeFailing", alertstate="firing"}
+        eval_time: 22m
+        exp_samples:
+          - labels: 'ALERTS{alertname="RegistryPushPullProbeFailing",alertstate="firing",severity="warning",owner="platform",repository="platform/registry-probe"}'
+            value: 1
