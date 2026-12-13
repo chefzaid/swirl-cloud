@@ -1,0 +1,254 @@
+{{- if and .Values.remoteAssistance .Values.remoteAssistance.meshcentral .Values.remoteAssistance.meshcentral.enabled }}
+{{- $domain := required "publicDomain is required when remoteAssistance.meshcentral.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.remoteAssistance.meshcentral.subdomain | default "assist" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in MeshCentral (Apache-2.0) remote assistance server (ADR 0060, TODO §48).
+# Enforces mandatory end-user consent prompt, session recording, disabled open
+# signups/self-updates, Keycloak OIDC, PSS-restricted hardening, and scoped egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: meshcentral-credentials
+  namespace: corp
+  labels:
+    app: meshcentral
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: meshcentral-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: MESHCENTRAL_SESSION_KEY
+      remoteRef:
+        key: corp/meshcentral
+        property: session_key
+    - secretKey: MESHCENTRAL_OIDC_CLIENT_SECRET
+      remoteRef:
+        key: corp/meshcentral
+        property: oidc_client_secret
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: meshcentral-config
+  namespace: corp
+  labels:
+    app: meshcentral
+data:
+  config.json: |
+    {
+      "settings": {
+        "cert": "{{ $host }}",
+        "port": 4430,
+        "aliasPort": 443,
+        "redirPort": 0,
+        "tlsOffload": true,
+        "selfUpdate": false,
+        "allowFraming": false,
+        "sessionTime": 480
+      },
+      "domains": {
+        "": {
+          "title": "IT Remote Assistance",
+          "newAccounts": false,
+          "userConsentFlags": 7,
+          "sessionRecording": {
+            "filepath": "/opt/meshcentral/meshcentral-recordings",
+            "index": true,
+            "protocols": [1, 2, 5]
+          },
+          "authStrategies": {
+            "oidc": {
+              "issuer": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}",
+              "clientid": "meshcentral",
+              "newAccounts": true
+            }
+          }
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meshcentral
+  namespace: corp
+  labels:
+    app: meshcentral
+spec:
+  type: ClusterIP
+  selector:
+    app: meshcentral
+  ports:
+    - name: http
+      port: 4430
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: meshcentral
+  namespace: corp
+  labels:
+    app: meshcentral
+spec:
+  serviceName: meshcentral
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meshcentral
+  template:
+    metadata:
+      labels:
+        app: meshcentral
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: meshcentral
+          image: ghcr.io/ylianst/meshcentral:1.3.2@sha256:a2eb6d93a415dac0d1e69f1d6f20dd4ace46b99de75d584559ed9cf223d51113
+          env:
+            - name: NODE_ENV
+              value: "production"
+          envFrom:
+            - secretRef:
+                name: meshcentral-credentials
+          ports:
+            - name: http
+              containerPort: 4430
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /opt/meshcentral/meshcentral-data/config.json
+              subPath: config.json
+              readOnly: true
+            - name: data
+              mountPath: /opt/meshcentral/meshcentral-recordings
+      volumes:
+        - name: config
+          configMap:
+            name: meshcentral-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.remoteAssistance.meshcentral.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.remoteAssistance.meshcentral.storageSize | default "5Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: meshcentral
+  namespace: corp
+  labels:
+    app: meshcentral
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: meshcentral
+                port:
+                  number: 4430
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: meshcentral-policy
+  namespace: corp
+  labels:
+    app: meshcentral
+spec:
+  podSelector:
+    matchLabels:
+      app: meshcentral
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 4430
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: zammad
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

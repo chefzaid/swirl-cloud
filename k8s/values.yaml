@@ -410,3 +410,17 @@ staffBackup:
   subdomain: device-backup
   storageClassName: longhorn
   storageSize: 5Gi
+
+# Opt-in Fleet + osquery (MIT) staff laptop posture server (ADR 0064, TODO §37).
+devicePosture:
+  fleet:
+    enabled: false
+    subdomain: fleet
+
+# Opt-in MeshCentral (Apache-2.0) consent-gated remote assistance behind VPN (ADR 0060, TODO §48).
+remoteAssistance:
+  meshcentral:
+    enabled: false
+    subdomain: assist
+    storageClassName: longhorn
+    storageSize: 5Gi

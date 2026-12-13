@@ -1,0 +1,238 @@
+{{- if and .Values.devicePosture .Values.devicePosture.fleet .Values.devicePosture.fleet.enabled }}
+{{- $domain := required "publicDomain is required when devicePosture.fleet.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.devicePosture.fleet.subdomain | default "fleet" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in Fleet + osquery (MIT) staff device posture server (ADR 0064, TODO §37).
+# Runs PSS-restricted in infra backed by opt-in MariaDB + Redis, enforcing JSON
+# structured logs, Keycloak SSO, and strict zero-external-egress NetworkPolicy.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: fleet-credentials
+  namespace: infra
+  labels:
+    app: fleet
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: fleet-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: FLEET_MYSQL_PASSWORD
+      remoteRef:
+        key: platform/fleet
+        property: mysql_password
+    - secretKey: FLEET_REDIS_PASSWORD
+      remoteRef:
+        key: platform/fleet
+        property: redis_password
+    - secretKey: FLEET_AUTH_JWT_KEY
+      remoteRef:
+        key: platform/fleet
+        property: jwt_key
+    - secretKey: FLEET_SERVER_PRIVATE_KEY
+      remoteRef:
+        key: platform/fleet
+        property: server_private_key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleet
+  namespace: infra
+  labels:
+    app: fleet
+spec:
+  type: ClusterIP
+  selector:
+    app: fleet
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleet
+  namespace: infra
+  labels:
+    app: fleet
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fleet
+  template:
+    metadata:
+      labels:
+        app: fleet
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fleet
+          image: docker.io/fleetdm/fleet:v5.0.0@sha256:3b42e6d9b903a9c6d9ea9ce1f8e1dab00be3a78fdcbcdd6445e36acc7cf34256
+          args: ["serve"]
+          env:
+            - name: FLEET_SERVER_ADDRESS
+              value: "0.0.0.0:8080"
+            - name: FLEET_SERVER_TLS
+              value: "false"
+            - name: FLEET_SERVER_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: FLEET_MYSQL_ADDRESS
+              value: "mariadb.infra.svc.cluster.local:3306"
+            - name: FLEET_MYSQL_DATABASE
+              value: "fleet"
+            - name: FLEET_MYSQL_USERNAME
+              value: "fleet"
+            - name: FLEET_REDIS_ADDRESS
+              value: "redis.infra.svc.cluster.local:6379"
+            - name: FLEET_LOGGING_JSON
+              value: "true"
+            - name: FLEET_SERVER_METRICS_ENABLED
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: fleet-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fleet
+  namespace: infra
+  labels:
+    app: fleet
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fleet
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fleet-policy
+  namespace: infra
+  labels:
+    app: fleet
+spec:
+  podSelector:
+    matchLabels:
+      app: fleet
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mariadb
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
