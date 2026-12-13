@@ -105,6 +105,10 @@ class CloudConsoleTests(unittest.TestCase):
             missing_views = sorted(used_views - defined_views)
             self.assertEqual([], missing_views, f"Undefined navigate() routes: {missing_views}")
 
+            # Verify core runtime helper functions exist (prevents ReferenceError regressions)
+            for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl"):
+                self.assertRegex(js_txt, rf"(?:async\s+)?function\s+{fn}\s*\(", f"Missing helper function {fn}()")
+
             # Verify valid JS syntax with node --check if node is installed
             node = shutil.which("node")
             if node:

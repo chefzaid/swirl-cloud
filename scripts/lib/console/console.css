@@ -644,6 +644,10 @@ tbody tr.clickable:hover { background: var(--card-hover); }
 .topo-node:hover rect { stroke: var(--highlight); stroke-width: 2; }
 .rule-row { display: grid; grid-template-columns: 95px 95px 95px minmax(150px, 1fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .secret-once { background: var(--highlight-soft); border: 1px solid var(--highlight); border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 12px; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--primary-ink); }
+.bulk-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 14px; margin-bottom: 12px; border-radius: var(--radius-sm); background: var(--primary-soft); border: 1px solid var(--primary-border); }
+.nav-icon svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
 /* Responsive mobile */
 @media (max-width: 900px) {

@@ -224,6 +224,8 @@ const state = {
   finopsTab: "quotas",
   devTab: "workspaces",
   sshKeys: [],
+  selectedIds: new Set(),
+  gPrefixAt: 0,
 };
 
 function t(key) {
@@ -367,20 +369,62 @@ function renderActionableError(err, contextPayload) {
 }
 
 function buildTable(headers, rows, { onRowClick } = {}) {
-  const thead = el("thead", null, el("tr", null, headers.map((h) => el("th", { text: h }))));
-  const tbody = el("tbody", null, rows.map((rowObj) => {
-    const cells = Array.isArray(rowObj) ? rowObj : rowObj.cells;
-    const raw = Array.isArray(rowObj) ? null : rowObj.raw;
-    const tr = el("tr", {
-      class: onRowClick && raw ? "clickable" : "",
-      onclick: onRowClick && raw ? (ev) => {
-        if (ev.target.closest("button, a, input, select")) return;
-        onRowClick(raw);
-      } : null,
-    }, cells.map((c) => el("td", null, c instanceof Node ? c : document.createTextNode(String(c ?? "")))));
-    return tr;
-  }));
-  return el("div", { class: "table-wrap" }, el("table", null, thead, tbody));
+  const wrap = el("div", { class: "table-wrap" });
+  let sortCol = -1;
+  let sortDir = 1;
+  const rawRows = rows.slice();
+
+  const cellText = (c) => {
+    if (c instanceof Node) return (c.textContent || "").trim();
+    return String(c ?? "").trim();
+  };
+
+  const renderInner = () => {
+    wrap.textContent = "";
+    const ordered = rawRows.slice();
+    if (sortCol >= 0) {
+      ordered.sort((a, b) => {
+        const ca = Array.isArray(a) ? a[sortCol] : a.cells[sortCol];
+        const cb = Array.isArray(b) ? b[sortCol] : b.cells[sortCol];
+        const ta = cellText(ca);
+        const tb = cellText(cb);
+        const na = parseFloat(ta.replace(/[^0-9.-]/g, ""));
+        const nb = parseFloat(tb.replace(/[^0-9.-]/g, ""));
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && /^[-+]?[0-9]/.test(ta) && /^[-+]?[0-9]/.test(tb)) {
+          return (na - nb) * sortDir;
+        }
+        return ta.localeCompare(tb) * sortDir;
+      });
+    }
+    const thead = el("thead", null, el("tr", null, headers.map((h, idx) => {
+      if (h instanceof Node) return el("th", null, h);
+      const isSortable = h && h !== "Actions" && h !== "Action" && h !== "";
+      const arrow = sortCol === idx ? (sortDir > 0 ? " ▲" : " ▼") : "";
+      return el("th", {
+        class: isSortable ? "sortable" : "",
+        text: `${h}${arrow}`,
+        onclick: isSortable ? () => {
+          if (sortCol === idx) sortDir = -sortDir;
+          else { sortCol = idx; sortDir = 1; }
+          renderInner();
+        } : null,
+      });
+    })));
+    const tbody = el("tbody", null, ordered.map((rowObj) => {
+      const cells = Array.isArray(rowObj) ? rowObj : rowObj.cells;
+      const raw = Array.isArray(rowObj) ? null : rowObj.raw;
+      return el("tr", {
+        class: onRowClick && raw ? "clickable" : "",
+        onclick: onRowClick && raw ? (ev) => {
+          if (ev.target.closest("button, a, input, select")) return;
+          onRowClick(raw);
+        } : null,
+      }, cells.map((c) => el("td", null, c instanceof Node ? c : document.createTextNode(String(c ?? "")))));
+    }));
+    wrap.appendChild(el("table", null, thead, tbody));
+  };
+  renderInner();
+  return wrap;
 }
 
 function downloadBlob(filename, content, mime) {
@@ -391,6 +435,90 @@ function downloadBlob(filename, content, mime) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+function downloadFile(filename, content, mime) {
+  return downloadBlob(filename, content, mime || "text/plain");
+}
+
+function formatDate(isoStr) {
+  if (!isoStr) return "—";
+  const s = String(isoStr);
+  if (s.length >= 16 && s.includes("T")) return `${s.slice(0, 10)} ${s.slice(11, 16)} UTC`;
+  return s;
+}
+
+function openConfirmModal(title, message, expectedText, onConfirm) {
+  const errSlot = el("div");
+  const confirmIn = el("input", { type: "text", placeholder: expectedText, autofocus: true });
+  const confirmBtn = el("button", {
+    class: "btn btn-danger",
+    type: "button",
+    text: t("confirm"),
+    disabled: true,
+    onclick: async () => {
+      errSlot.textContent = "";
+      try {
+        await onConfirm();
+        closeModal();
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    },
+  });
+  confirmIn.addEventListener("input", () => {
+    confirmBtn.disabled = confirmIn.value.trim() !== String(expectedText);
+  });
+  openModal(title, el("div", null,
+    errSlot,
+    el("p", { style: "margin-top:0;color:var(--text-soft)", text: message }),
+    el("div", { class: "field" }, el("label", { text: `Type "${expectedText}" to confirm` }), confirmIn),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    confirmBtn,
+  ]);
+  setTimeout(() => confirmIn.focus(), 20);
+}
+
+const NAV_ICON_PATHS = {
+  overview: ["M3 13h8V3H3z", "M13 21h8v-6h-8z", "M13 3h8v8h-8z", "M3 21h8v-4H3z"],
+  directory: ["M3 7h6l2 2h10v10H3z"],
+  resources: ["M4 6h16v4H4z", "M4 14h16v4H4z", "M8 8h.01", "M8 16h.01"],
+  topology: ["M12 4v4", "M6 16h12", "M6 12v4", "M18 12v4", "M12 8l-6 4", "M12 8l6 4", "M9 4h6v4H9z"],
+  firewalls: ["M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"],
+  vpn: ["M7 11V7a5 5 0 0 1 10 0v4", "M5 11h14v10H5z"],
+  peerings: ["M7 12h10", "M4 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0", "M14 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"],
+  "storage-drains": ["M4 7c0 1.7 3.6 3 8 3s8-1.3 8-3-3.6-3-8-3-8 1.3-8 3z", "M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7", "M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"],
+  vmware: ["M4 4h7v7H4z", "M13 13h7v7h-7z", "M11 7h4v4", "M13 17H9v-4"],
+  snapshots: ["M4 7h4l2-2h4l2 2h4v12H4z", "M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+  hosts: ["M4 4h16v5H4z", "M4 11h16v5H4z", "M8 18h8", "M12 16v4"],
+  apps: ["M12 2l9 5-9 5-9-5 9-5z", "M3 12l9 5 9-5", "M3 17l9 5 9-5"],
+  "config-webhooks": ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3"],
+  "dev-studio": ["M8 9l-4 3 4 3", "M16 9l4 3-4 3", "M13 6l-2 12"],
+  "ai-hub": ["M12 3v3", "M12 18v3", "M3 12h3", "M18 12h3", "M7 7h10v10H7z"],
+  finops: ["M17 7a6 6 0 1 0 0 10", "M5 10h8", "M5 14h8"],
+  approvals: ["M9 12l2 2 4-4", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"],
+  "org-exit": ["M10 17l5-5-5-5", "M15 12H3", "M21 4v16"],
+  keys: ["M8 15a4 4 0 1 1 3.5-6H21v4h-3v2h-3v-2h-3.5A4 4 0 0 1 8 15z"],
+  compliance: ["M9 11l3 3 7-7", "M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"],
+  "security-trust": ["M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z", "M9 12l2 2 4-4"],
+  partner: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
+  audit: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  transparency: ["M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+  regions: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20", "M12 2a15 15 0 0 0 0 20"],
+  docs: ["M4 19.5A2.5 2.5 0 0 1 6.5 17H20", "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"],
+  recycle: ["M3 6h18", "M8 6V4h8v2", "M6 6l1 14h10l1-14"],
+};
+
+function navIconSvg(id) {
+  const paths = NAV_ICON_PATHS[id] || NAV_ICON_PATHS.overview;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  paths.forEach((d) => {
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  });
+  return svg;
 }
 
 /* ---------- Modal & Drawer Helpers ---------- */
@@ -428,6 +556,8 @@ function openHelpDrawer(topicKey) {
       text: "Open Full Offline Help Center →",
       onclick: () => { root.textContent = ""; navigate("docs"); },
     }),
+    el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
+    el("div", { class: "card-sub", style: "margin-bottom:12px", text: "Ctrl/Cmd+K: Command Palette · ?: Contextual Help · g then o/r/t/f/c/d: Overview / Resources / Topology / FinOps / Compliance / Docs · Esc: Close" }),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
     el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
       el("button", {
@@ -571,7 +701,7 @@ function renderSidebar() {
         dataset: { view: item.id },
         onclick: () => navigate(item.id),
       },
-        el("span", { class: "nav-icon", text: item.icon }),
+        el("span", { class: "nav-icon" }, navIconSvg(item.id)),
         el("span", { class: "nav-label", text: item.label }),
         item.badge ? el("span", { class: `nav-badge${item.warn ? " warn" : ""}`, text: String(item.badge) }) : null,
       ));
@@ -1480,25 +1610,68 @@ function renderResources(container) {
       el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => { state.createOpen = true; renderView(); } }),
     ));
   } else {
+    const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
+    if (selectedList.length) {
+      const bulkLifecycle = async (action) => {
+        let okCount = 0;
+        for (const r of selectedList) {
+          if (r.kind !== "vm") continue;
+          try {
+            await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {});
+            okCount += 1;
+          } catch (_) { /* skip individual failures */ }
+        }
+        if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
+        toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
+        state.selectedIds.clear();
+        await refreshCoreData();
+        renderView();
+      };
+      card.appendChild(el("div", { class: "bulk-bar" },
+        el("strong", { text: `${selectedList.length} resource(s) selected` }),
+        el("div", { class: "page-actions" },
+          el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Start Selected VMs", onclick: () => bulkLifecycle("start") }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Stop Selected VMs", onclick: () => bulkLifecycle("stop") }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Export Selected JSON", onclick: () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json") }),
+          el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Clear", onclick: () => { state.selectedIds.clear(); renderView(); } }),
+        ),
+      ));
+    }
+    const allChecked = filtered.every((r) => state.selectedIds.has(r.id));
+    const selAllCb = el("input", { type: "checkbox", checked: allChecked, "aria-label": "Select all visible resources" });
+    selAllCb.addEventListener("change", () => {
+      if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id));
+      else filtered.forEach((r) => state.selectedIds.delete(r.id));
+      renderView();
+    });
     card.appendChild(buildTable(
-      ["Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"],
-      filtered.map((r) => ({
-        raw: r,
-        cells: [
-          el("strong", { text: r.name }),
-          el("span", { class: "mono", text: r.id }),
-          el("span", { class: "pill pill-info", text: r.kind }),
-          el("span", { class: "mono", text: r.size }),
-          r.region,
-          statusPill(r.actual_state),
-          formatEur(r.monthly_eur),
-          el("div", { class: "page-actions" },
-            el("button", { class: "btn btn-sm", type: "button", text: "Details", onclick: () => openResourceDrawer(r, "overview") }),
-            el("button", { class: "btn btn-sm", type: "button", text: "YAML", onclick: () => openResourceDrawer(r, "yaml") }),
-            el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(r) }),
-          ),
-        ],
-      })),
+      [selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"],
+      filtered.map((r) => {
+        const cb = el("input", { type: "checkbox", checked: state.selectedIds.has(r.id), "aria-label": `Select ${r.name}` });
+        cb.addEventListener("change", () => {
+          if (cb.checked) state.selectedIds.add(r.id);
+          else state.selectedIds.delete(r.id);
+          renderView();
+        });
+        return {
+          raw: r,
+          cells: [
+            cb,
+            el("strong", { text: r.name }),
+            el("span", { class: "mono", text: r.id }),
+            el("span", { class: "pill pill-info", text: r.kind }),
+            el("span", { class: "mono", text: r.size }),
+            r.region,
+            statusPill(r.actual_state),
+            formatEur(r.monthly_eur),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Details", onclick: () => openResourceDrawer(r, "overview") }),
+              el("button", { class: "btn btn-sm", type: "button", text: "YAML", onclick: () => openResourceDrawer(r, "yaml") }),
+              el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(r) }),
+            ),
+          ],
+        };
+      }),
       { onRowClick: (r) => openResourceDrawer(r, "overview") },
     ));
   }
@@ -4958,6 +5131,19 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "Escape") {
     closeModal();
     document.getElementById("drawer-root").textContent = "";
+  } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement && document.activeElement.tagName) || "")) {
+    const k = e.key.toLowerCase();
+    const now = Date.now();
+    if (e.key === "?") {
+      e.preventDefault();
+      openHelpDrawer(state.view);
+    } else if (k === "g") {
+      state.gPrefixAt = now;
+    } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
+      state.gPrefixAt = 0;
+      const gMap = { o: "overview", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
+      if (gMap[k]) navigate(gMap[k]);
+    }
   }
 });
 
