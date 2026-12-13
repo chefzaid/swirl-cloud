@@ -526,3 +526,15 @@ vpn:
   netbird:
     enabled: false
     subdomain: vpn
+
+# Opt-in KEDA 2.x (Apache-2.0, CNCF graduated) event-driven & scale-to-zero autoscaler (TODO §49).
+autoscaling:
+  keda:
+    enabled: false
+
+# Opt-in Pulp 3 (GPL-2.0-or-later) caching build package proxy for PyPI/npm/Maven/APT (ADR 0058, TODO §48).
+packageProxy:
+  pulp:
+    enabled: false
+    storageClassName: longhorn
+    storageSize: 20Gi

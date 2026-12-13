@@ -1,0 +1,235 @@
+{{- if and .Values.packageProxy .Values.packageProxy.pulp .Values.packageProxy.pulp.enabled }}
+{{- $storageClass := default "longhorn" .Values.packageProxy.pulp.storageClassName }}
+{{- $storageSize := default "20Gi" .Values.packageProxy.pulp.storageSize }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pulp-credentials
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: pulp-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: db-password
+      remoteRef:
+        key: infra/pulp
+        property: db_password
+    - secretKey: admin-password
+      remoteRef:
+        key: infra/pulp
+        property: admin_password
+    - secretKey: db-encryption-key
+      remoteRef:
+        key: infra/pulp
+        property: db_encryption_key
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pulp-artifacts
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ $storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $storageSize }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pulp
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pulp
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pulp
+  template:
+    metadata:
+      labels:
+        app: pulp
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: pulp
+      hostUsers: false
+      priorityClassName: platform-standard
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 700
+        runAsGroup: 700
+        fsGroup: 700
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pulp
+          image: docker.io/pulp/pulp-minimal:3.118.10@sha256:97aab4088dd471195e1cc3851ecc73d86c26e332df5725ec0b911a76f36892dd
+          env:
+            - name: PULP_ANALYTICS
+              value: "false"
+            - name: PULP_CONTENT_ORIGIN
+              value: "http://pulp.infra.svc.cluster.local:8080"
+            - name: PULP_DATABASES__default__ENGINE
+              value: "django.db.backends.postgresql"
+            - name: PULP_DATABASES__default__HOST
+              value: "postgres.infra.svc.cluster.local"
+            - name: PULP_DATABASES__default__PORT
+              value: "5432"
+            - name: PULP_DATABASES__default__NAME
+              value: "pulp"
+            - name: PULP_DATABASES__default__USER
+              value: "pulp"
+            - name: PULP_DATABASES__default__PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pulp-credentials
+                  key: db-password
+            - name: PULP_REDIS_URL
+              value: "redis://valkey.infra.svc.cluster.local:6379/2"
+            - name: PULP_CACHE_ENABLED
+              value: "true"
+            - name: PULP_MEDIA_ROOT
+              value: "/var/lib/pulp/media"
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /pulp/api/v3/status/
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /pulp/api/v3/status/
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: artifacts
+              mountPath: /var/lib/pulp
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: pulp-artifacts
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pulp
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: pulp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pulp-policy
+  namespace: infra
+  labels:
+    app: pulp
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: pulp
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gitlab-runner
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["redis", "valkey"]
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

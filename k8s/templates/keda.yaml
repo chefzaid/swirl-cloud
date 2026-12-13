@@ -1,0 +1,309 @@
+{{- if and .Values.autoscaling .Values.autoscaling.keda .Values.autoscaling.keda.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keda-operator
+  namespace: infra
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: swirl-cloud-keda-operator
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects", "scaledobjects/status", "scaledjobs", "scaledjobs/status", "triggerauthentications", "clustertriggerauthentications"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale", "statefulsets", "statefulsets/scale"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: swirl-cloud-keda-operator
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: swirl-cloud-keda-operator
+subjects:
+  - kind: ServiceAccount
+    name: keda-operator
+    namespace: infra
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keda-operator
+  namespace: infra
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keda-operator
+  template:
+    metadata:
+      labels:
+        app: keda-operator
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: keda-operator
+      hostUsers: false
+      priorityClassName: platform-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keda-operator
+          image: ghcr.io/kedacore/keda:2.21.1@sha256:d09d92c0a310e3057a3c54df387b99abf2bf31352218dbe1adcb00e807886488
+          args:
+            - --leader-elect
+            - --zap-log-level=info
+            - --zap-encoder=json
+            - --enable-prometheus-metrics=true
+          env:
+            - name: WATCH_NAMESPACE
+              value: ""
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OPERATOR_NAME
+              value: keda-operator
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keda-metrics-apiserver
+  namespace: infra
+  labels:
+    app: keda-metrics-apiserver
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keda-metrics-apiserver
+  template:
+    metadata:
+      labels:
+        app: keda-metrics-apiserver
+        app.kubernetes.io/part-of: swirl-cloud
+    spec:
+      serviceAccountName: keda-operator
+      hostUsers: false
+      priorityClassName: platform-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keda-metrics-apiserver
+          image: ghcr.io/kedacore/keda-metrics-apiserver:2.21.1@sha256:747e376b3e80dc4f72bf4f7043f47cc4cdb56f34b1aed9531789f474996e1c84
+          args:
+            - --secure-port=6443
+            - --logtostderr=true
+            - --metrics-service-address=keda-operator.infra.svc.cluster.local:9666
+            - --client-ca-file=/certs/ca.crt
+          ports:
+            - name: https
+              containerPort: 6443
+            - name: metrics
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: certs
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keda-operator
+  namespace: infra
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: keda-operator
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+    - name: grpc
+      port: 9666
+      targetPort: 9666
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keda-metrics-apiserver
+  namespace: infra
+  labels:
+    app: keda-metrics-apiserver
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  selector:
+    app: keda-metrics-apiserver
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keda-policy
+  namespace: infra
+  labels:
+    app: keda-operator
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: ["keda-operator", "keda-metrics-apiserver"]
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["keda-operator", "keda-metrics-apiserver"]
+      ports:
+        - protocol: TCP
+          port: 9666
+        - protocol: TCP
+          port: 6443
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["kafka", "apache-kafka", "keda-operator"]
+      ports:
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 9666
+{{- end }}

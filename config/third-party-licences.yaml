@@ -730,6 +730,36 @@ components:
     customer_use: allowed
     obligations: Keep the BSD-3-Clause copyright notice and disclaimer in copies.
     notes: Opt-in self-hosted sovereign staff VPN management server with Keycloak OIDC (ADR 0073, TODO §33, §45).
+  - name: ghcr.io/kedacore/keda
+    licence: Apache-2.0
+    source: https://github.com/kedacore/keda
+    maintainer: KEDA maintainers (CNCF graduated)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://github.com/kedacore/keda/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in event-driven and scale-to-zero Kubernetes autoscaler operator (TODO §49).
+  - name: ghcr.io/kedacore/keda-metrics-apiserver
+    licence: Apache-2.0
+    source: https://github.com/kedacore/keda
+    maintainer: KEDA maintainers (CNCF graduated)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://github.com/kedacore/keda/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in KEDA external metrics API server paired with keda-operator (TODO §49).
+  - name: docker.io/pulp/pulp-minimal
+    licence: GPL-2.0-or-later
+    source: https://github.com/pulp/pulpcore
+    maintainer: Pulp project (Red Hat & community)
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://pulpproject.org/
+    customer_use: allowed
+    obligations: Preserve GPL-2.0-or-later notices and provide corresponding source when redistributed.
+    notes: Opt-in build package caching proxy for PyPI, npm, Maven and APT (ADR 0058, TODO §48).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
