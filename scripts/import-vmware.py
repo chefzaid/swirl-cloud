@@ -18,7 +18,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
@@ -298,10 +301,12 @@ def plan_vmware_migration(
     *,
     namespace: str = "tenant-migration-prod",
     output_dir: str | pathlib.Path | None = None,
+    catalog_path: str | pathlib.Path = cloud_sizes.DEFAULT_CATALOG_PATH,
+    include_manifests: bool = False,
 ) -> dict:
     """Produce sizing, fixed-price quote, blocker audit, and KubeVirt manifests for a vSphere estate."""
-    vm_sizes = cloud_sizes.list_sizes("vm")
-    vol_sizes = cloud_sizes.list_sizes("volume")
+    vm_sizes = cloud_sizes.list_sizes("vm", path=catalog_path)
+    vol_sizes = cloud_sizes.list_sizes("volume", path=catalog_path)
 
     planned_vms: list[dict] = []
     blockers: list[str] = []
@@ -363,6 +368,8 @@ def plan_vmware_migration(
         "warnings": warnings,
         "vms": planned_vms,
     }
+    if include_manifests:
+        report["manifests"] = all_manifests
 
     if output_dir is not None:
         out = pathlib.Path(output_dir)

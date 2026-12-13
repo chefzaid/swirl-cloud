@@ -25,6 +25,8 @@ const I18N = {
     navVpn: "WireGuard VPN",
     navPeerings: "VPC Peerings",
     navStorageDrains: "S3 & Telemetry Drains",
+    navVmware: "VMware Migration",
+    navOrgExit: "Org Policy & Exit",
     navHosts: "Hypervisor Hosts",
     navApps: "Apps & Marketplace",
     navAiHub: "AI Model Hub",
@@ -79,6 +81,8 @@ const I18N = {
     firewallsDesc: "Build stateful Kube-OVN NetworkPolicy security groups with default-deny inbound, SMTP port-25 abuse blocking, and explicit justification guardrails on world-open admin/DB ports.",
     vpnDesc: "Compile Vault-backed WireGuard site-to-site VPN gateways with automatic CIDR overlap detection, zero plaintext keys in YAML, and ready-to-use office peer configuration.",
     storageDrainsDesc: "Manage sovereign S3 object buckets, project-scoped hashed access keys, TLS-only bucket & lifecycle policies, and namespace-isolated TLS telemetry drains.",
+    vmwareDesc: "Upload or paste a VMware vSphere / RVTools CSV inventory to map Linux and Windows VMs to fixed-price Swirl Cloud sizes, surface RDM/snapshot blockers, and export KubeVirt + CDI manifests.",
+    orgExitDesc: "Configure organization-wide EUR spending ceilings, dual-approval thresholds, abuse kill-switch suspension, and generate your zero-fee EU Data Act (Reg. EU 2023/2854) switching schedule & OpenTofu export.",
     peeringsDesc: "Connect private VPCs across projects using mutual dual-owner approval. Kube-OVN routes and scoped NetworkPolicies reconcile only after target approval.",
     hostsDesc: "Enrolled KVM/Cozystack hypervisor nodes, live CPU/RAM/disk/GPU capacity, maintenance drains, and retirement.",
     finopsDesc: "Real-time project quotas, fixed EUR monthly commitment, relational resource-hour metering, live invoice preview, and the published Price Promise.",
@@ -157,6 +161,12 @@ const HELP_TOPICS = {
   "storage-drains": {
     en: { title: "S3 Object Storage & Telemetry Drains", body: "S3 access keys are strictly scoped to one org/project/bucket and stored only as SHA-256 hashes (shown once at creation). Bucket policies enforce TLS-only access (DenyInsecureTransport). Telemetry drains forward logs, metrics, or traces over TLS only to allowlisted destinations with Vault-backed credentials." },
   },
+  vmware: {
+    en: { title: "VMware vSphere / RVTools Exit Planner", body: "Maps Linux and Windows guests onto canonical fixed-EUR sizes, highlights Raw Device Mapping (RDM) blockers and active vSphere snapshots, enables VirtIO + UEFI SecureBoot + TPM 2.0 + Hyper-V enlightenments for Windows VMs, and quotes a fixed migration fee (150 EUR Linux / 250 EUR Windows)." },
+  },
+  "org-exit": {
+    en: { title: "Org Governance & EU Data Act Exit", body: "Organization spending ceilings and dual-approval thresholds apply across all projects in your org. Under Regulation (EU) 2023/2854 (EU Data Act Art. 25-30), switching and data egress fees are guaranteed EUR 0.00 with <=60d notice, >=30d transition, and full OpenTofu HCL + JSON export." },
+  },
 };
 
 const state = {
@@ -195,6 +205,9 @@ const state = {
   complianceFw: "all",
   complianceSearch: "",
   appContractPreview: null,
+  sseConnected: false,
+  sseSource: null,
+  finopsTab: "quotas",
 };
 
 function t(key) {
@@ -431,6 +444,8 @@ function openCommandPalette() {
     { label: `${t("navFirewalls")} — Stateful Cloud Firewall Builder`, key: "firewalls", run: () => navigate("firewalls") },
     { label: `${t("navVpn")} — WireGuard Site-to-Site VPN Wizard`, key: "vpn", run: () => navigate("vpn") },
     { label: `${t("navStorageDrains")} — S3 Buckets, Keys, Policies & Drains`, key: "storage-drains", run: () => navigate("storage-drains") },
+    { label: `${t("navVmware")} — VMware vSphere / RVTools Migration`, key: "vmware", run: () => navigate("vmware") },
+    { label: `${t("navOrgExit")} — Org Ceilings, Kill-Switch & Data Act Exit`, key: "org-exit", run: () => navigate("org-exit") },
     { label: `${t("navSnapshots")} — Snapshots & Backups`, key: "snapshots", run: () => navigate("snapshots") },
     { label: `${t("navPeerings")} — VPC Peerings`, key: "peerings", run: () => navigate("peerings") },
     { label: `${t("navHosts")} — Hypervisor Hosts`, key: "hosts", run: () => navigate("hosts") },
@@ -490,6 +505,7 @@ function renderSidebar() {
         { id: "vpn", icon: "WG", label: t("navVpn") },
         { id: "peerings", icon: "VP", label: t("navPeerings") },
         { id: "storage-drains", icon: "S3", label: t("navStorageDrains") },
+        { id: "vmware", icon: "VW", label: t("navVmware") },
         { id: "snapshots", icon: "SN", label: t("navSnapshots") },
         { id: "hosts", icon: "HV", label: t("navHosts") },
       ],
@@ -506,6 +522,7 @@ function renderSidebar() {
       items: [
         { id: "finops", icon: "EU", label: t("navFinops") },
         { id: "approvals", icon: "OK", label: t("navApprovals"), badge: pendingAppr || null, warn: pendingAppr > 0 },
+        { id: "org-exit", icon: "EX", label: t("navOrgExit") },
         { id: "keys", icon: "KY", label: t("navKeys") },
       ],
     },
@@ -1082,6 +1099,39 @@ function renderOverview(container) {
   twoCol.appendChild(actCard);
   container.appendChild(twoCol);
 
+  // Guided 10-Minute First Steps Checklist
+  const hasVpc = state.resources.some((r) => r.kind === "network");
+  const hasWorkload = state.resources.some((r) => ["vm", "postgres", "kubernetes", "valkey", "clickhouse"].includes(r.kind));
+  const hasStorage = state.resources.some((r) => ["bucket", "volume"].includes(r.kind));
+  const hasCustomCeil = Boolean(state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur);
+  const steps = [
+    { done: hasVpc, label: "Create an isolated Private VPC (Kube-OVN)", action: "Launch VPC", run: () => openCreateView("network") },
+    { done: hasWorkload, label: "Provision a VM, Managed PostgreSQL, or Kamaji K8s cluster", action: "Launch Workload", run: () => openCreateView("vm") },
+    { done: hasStorage, label: "Attach encrypted Block Storage or S3 Object Bucket", action: "Open S3 Studio", run: () => navigate("storage-drains") },
+    { done: hasCustomCeil, label: "Verify fixed EUR quotas, FOCUS 1.0 export & Office-Hours savings", action: "Open FinOps", run: () => navigate("finops") },
+    { done: false, label: "Review live cluster compliance proof (NIS2 / ISO 27001 / DORA)", action: "Open Compliance", run: () => navigate("compliance") },
+  ];
+  const doneCnt = steps.filter((s) => s.done).length;
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: `Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)` }),
+        el("div", { class: "card-sub", text: "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log." }),
+      ),
+      el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" }),
+    ),
+    meter(doneCnt, steps.length),
+    el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
+      el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
+        el("div", { class: "check-row" },
+          el("span", { class: `pill ${s.done ? "pill-ok" : "pill-muted"}`, text: s.done ? "Done" : "Next" }),
+          el("span", { text: s.label }),
+        ),
+        el("button", { class: "btn btn-sm", type: "button", text: s.action, onclick: s.run }),
+      )
+    )),
+  ));
+
   apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
     actBody.textContent = "";
     const items = ev.items || [];
@@ -1564,7 +1614,163 @@ async function renderHosts(container) {
 }
 
 async function renderFinops(container) {
-  container.appendChild(pageHeader(t("navFinops"), t("finopsDesc"), "finops", []));
+  container.appendChild(pageHeader(t("navFinops"), t("finopsDesc"), "finops", [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Download FOCUS 1.0 CSV",
+      onclick: async () => {
+        try {
+          const f = await apiGet(`${scopeBase()}/focus`);
+          downloadFile(`${state.org}-${state.project}-focus-1.0.csv`, f.csv || "", "text/csv");
+          toast(`Exported ${(f.records || []).length} FOCUS 1.0 metering records`, "ok");
+        } catch (e) { toast(e.message, "err"); }
+      },
+    }),
+  ]));
+
+  const tabs = [
+    ["quotas", "Quotas, Invoice & Price Promise"],
+    ["quote", "Hyperscaler Bill-to-Swirl Quote"],
+    ["office-hours", "Office-Hours Non-Prod Scheduler"],
+  ];
+  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
+    el("button", {
+      class: `filter-pill${state.finopsTab === id ? " active" : ""}`,
+      type: "button",
+      text: lbl,
+      onclick: () => { state.finopsTab = id; renderView(); },
+    })
+  )));
+
+  if (state.finopsTab === "quote") {
+    const sampleCsv = [
+      "ServiceName,ResourceId,vCPU,MemoryGiB,StorageGiB,HA,BilledCost,BillingCurrency",
+      "Amazon EC2,web-01,4,8,80,false,118.00,USD",
+      "Amazon EC2,api-02,8,16,120,false,236.00,USD",
+      "Amazon RDS PostgreSQL,orders-db,4,16,200,true,420.00,USD",
+      "Amazon S3,media-bucket,0,0,1000,false,55.00,USD",
+      "Amazon ElastiCache Redis,session-cache,2,4,20,false,95.00,USD",
+      "AWS Lambda,cron-fn,0,0,0,false,18.00,USD",
+    ].join("\n");
+    const csvIn = el("textarea", { rows: "7", placeholder: "Paste AWS/GCP/Azure CSV bill rows..." });
+    csvIn.value = sampleCsv;
+    const fxIn = el("input", { type: "number", value: "0.90", step: "0.01" });
+    const qErr = el("div");
+    const qOut = el("div");
+
+    async function runQuote() {
+      qErr.textContent = "";
+      qOut.textContent = "";
+      try {
+        const res = await apiRequest("POST", "/finops/bill-quote", {
+          csv_text: csvIn.value,
+          usd_to_eur: Number(fxIn.value) || 0.90,
+        });
+        qOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Current Mapped Bill" }), el("div", { class: "kpi-value", text: formatEur(res.current_mapped_monthly_eur) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Fixed Price" }), el("div", { class: "kpi-value", text: formatEur(res.swirl_fixed_monthly_eur) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Estimated Monthly Savings" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.estimated_monthly_savings_eur) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Bare-Metal Footprint" }), el("div", { class: "kpi-value", text: `${res.estimated_servers_16c_128g}x 16c/128G` })),
+        ));
+        qOut.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Mapped Services (${(res.mapped || []).length})` })),
+          buildTable(["Source Service", "Resource", "Current EUR", "Swirl Target", "Swirl EUR", "Savings"],
+            (res.mapped || []).map((m) => [
+              m.source_service,
+              el("span", { class: "mono", text: m.source_resource }),
+              formatEur(m.current_monthly_eur),
+              el("span", { class: "mono", text: `${m.swirl_kind}/${m.swirl_size}` }),
+              formatEur(m.swirl_monthly_eur),
+              el("span", { class: `pill ${m.monthly_savings_eur >= 0 ? "pill-ok" : "pill-warn"}`, text: formatEur(m.monthly_savings_eur) }),
+            ])),
+        ));
+        if ((res.unmapped || []).length) {
+          qOut.appendChild(el("div", { class: "card" },
+            el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Unmapped Proprietary Services (${res.unmapped.length})` })),
+            buildTable(["Service", "Resource", "Current EUR", "Note"],
+              res.unmapped.map((u) => [u.service, u.resource, formatEur(u.current_monthly_eur), u.reason])),
+          ));
+        }
+        toast("Hyperscaler bill mapped to fixed Swirl Cloud prices", "ok");
+      } catch (e) { qErr.appendChild(renderActionableError(e)); }
+    }
+
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote" }),
+        el("span", { class: "pill pill-ok", text: "100% Local · Zero External Calls" }),
+      ),
+      qErr,
+      el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)" }), csvIn),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "USD -> EUR Exchange Rate" }), fxIn),
+        el("div", { class: "field", style: "justify-content:flex-end" },
+          el("button", { class: "btn btn-primary", type: "button", text: "Calculate Fixed-Price Quote", onclick: runQuote }),
+        ),
+      ),
+    ), qOut);
+    return;
+  }
+
+  if (state.finopsTab === "office-hours") {
+    const tzIn = el("input", { type: "text", value: "Europe/Paris" });
+    const startIn = el("input", { type: "number", value: "8", min: "0", max: "23" });
+    const endIn = el("input", { type: "number", value: "19", min: "1", max: "24" });
+    const atIn = el("input", { type: "text", value: "2026-12-13T21:00:00Z" });
+    const ohErr = el("div");
+    const ohOut = el("div");
+
+    async function runSim() {
+      ohErr.textContent = "";
+      ohOut.textContent = "";
+      try {
+        const res = await apiRequest("POST", "/finops/office-hours/simulate", {
+          name: "eu-office-hours",
+          timezone: tzIn.value.trim() || "Europe/Paris",
+          start_hour: Number(startIn.value),
+          end_hour: Number(endIn.value),
+          at_utc: atIn.value.trim() || undefined,
+        });
+        const rec = res.reclaimed_monthly || {};
+        ohOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Schedule State" }), el("div", { class: "kpi-value", text: res.within_office_hours ? "Active" : "Off-Hours" })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Off-Hours / Month" }), el("div", { class: "kpi-value", text: `${rec.off_hours_per_month ?? 0}h` })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed vCPU-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_vcpu_hours ?? 0) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed RAM GiB-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_gib_hours ?? 0) })),
+        ));
+        ohOut.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "Per-Workload Scaling Decisions (Prod Strictly Protected)" })),
+          buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
+            (res.decisions || []).map((d) => [
+              el("strong", { text: d.name }),
+              el("span", { class: "mono", text: d.env }),
+              String(d.base_replicas),
+              String(d.target_replicas),
+              el("span", { class: `pill ${d.action === "keep_prod_running" ? "pill-ok" : (d.action === "scale_to_zero" ? "pill-info" : "pill-warn")}`, text: d.action }),
+            ])),
+        ));
+      } catch (e) { ohErr.appendChild(renderActionableError(e)); }
+    }
+
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Office-Hours Non-Prod Auto-Stop Simulator" }),
+        el("span", { class: "pill pill-ok", text: "Prod Always Protected" }),
+      ),
+      ohErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "IANA Timezone" }), tzIn),
+        el("div", { class: "field" }, el("label", { text: "Start Hour (0-23)" }), startIn),
+        el("div", { class: "field" }, el("label", { text: "End Hour (1-24)" }), endIn),
+        el("div", { class: "field" }, el("label", { text: "Simulate At (UTC ISO)" }), atIn),
+      ),
+      el("button", { class: "btn btn-primary", type: "button", text: "Simulate Reclaimed Capacity", onclick: runSim }),
+    ), ohOut);
+    runSim();
+    return;
+  }
+
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -2913,6 +3119,241 @@ async function renderStorageDrains(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+/* ---------- VMware vSphere / RVTools Migration Studio ---------- */
+function renderVmwareMigration(container) {
+  container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
+  const sampleCsv = [
+    "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm",
+    "erp-app-01,Ubuntu 24.04 LTS,4,8192,80;200,efi,corp-vlan,false,false",
+    "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
+    "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
+  ].join("\n");
+  const csvIn = el("textarea", { rows: "7" });
+  csvIn.value = sampleCsv;
+  const nsIn = el("input", { type: "text", value: `tenant-${state.org}-${state.project}` });
+  const errSlot = el("div");
+  const outSlot = el("div");
+
+  async function runPlan() {
+    errSlot.textContent = "";
+    outSlot.textContent = "";
+    try {
+      const res = await apiRequest("POST", "/migrations/vmware/plan", {
+        csv_text: csvIn.value,
+        namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`,
+      });
+      outSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Total VMs" }), el("div", { class: "kpi-value", text: String(res.vm_count) }), el("div", { class: "kpi-meta", text: `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows` })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Migration Quote" }), el("div", { class: "kpi-value", text: formatEur(res.fixed_migration_fee_eur) }), el("div", { class: "kpi-meta", text: "150 EUR Linux / 250 EUR Windows" })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Blockers / Warnings" }), el("div", { class: "kpi-value", text: `${(res.blockers || []).length} / ${(res.warnings || []).length}` })),
+      ));
+      if ((res.blockers || []).length || (res.warnings || []).length) {
+        outSlot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "Pre-Migration Audit Findings" })),
+          ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))),
+          ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, el("strong", { text: "Warning: " }), el("span", { text: w }))),
+        ));
+      }
+      outSlot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "VM Size Mapping & Fixed Quote" })),
+        buildTable(["VM", "Guest OS", "Source", "Swirl Size", "Hosting EUR/mo", "Migration Fee"],
+          (res.vms || []).map((v) => [
+            el("strong", { text: v.name }),
+            el("span", { class: `pill ${v.os_family === "windows" ? "pill-warn" : "pill-info"}`, text: `${v.os_family}: ${v.guest_os}` }),
+            `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
+            el("span", { class: "mono", text: v.target_size }),
+            formatEur(v.monthly_hosting_eur),
+            formatEur(v.fixed_migration_fee_eur),
+          ])),
+      ));
+      outSlot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: "Generated KubeVirt VirtualMachine & CDI DataVolume YAML" }),
+          el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml || "", "KubeVirt migration YAML") }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Download YAML", onclick: () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml") }),
+          ),
+        ),
+        el("pre", { class: "code-box", text: res.yaml || "" }),
+      ));
+      toast(`Planned migration for ${res.vm_count} VMware VMs`, "ok");
+    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+  }
+
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "RVTools / vSphere Inventory Input (CSV)" }),
+      el("span", { class: "pill pill-info", text: "Linux + Windows VirtIO/UEFI/TPM 2.0" }),
+    ),
+    errSlot,
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Target Kubernetes Namespace" }), nsIn),
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn),
+    el("button", { class: "btn btn-primary", type: "button", text: "Analyze Estate & Generate KubeVirt Manifests", onclick: runPlan }),
+  ), outSlot);
+}
+
+/* ---------- Organization Governance & EU Data Act Zero-Fee Exit Hub ---------- */
+async function renderOrgExit(container) {
+  container.appendChild(pageHeader(t("navOrgExit"), t("orgExitDesc"), "org-exit", []));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const [orgQuotas, orgPolicy] = await Promise.all([
+      apiGet(`/orgs/${encodeURIComponent(state.org)}/quotas`).catch(() => null),
+      apiGet(`/orgs/${encodeURIComponent(state.org)}/policy`).catch(() => null),
+    ]);
+    slot.textContent = "";
+
+    if (orgQuotas) {
+      const u = orgQuotas.used || {};
+      slot.appendChild(el("div", { class: "kpi-grid" },
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: `Org ${state.org} Active Spend` }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total vCPU" }), el("div", { class: "kpi-value", text: String(u.vcpu ?? 0) })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total RAM (MiB)" }), el("div", { class: "kpi-value", text: String(u.memory_mib ?? 0) })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Storage (GiB)" }), el("div", { class: "kpi-value", text: String(u.volume_gib ?? 0) })),
+      ));
+    }
+
+    // Org Policy & Kill-Switch Card
+    const polErr = el("div");
+    const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
+    const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Organization Order Policy & Kill-Switch (${state.org})` }),
+        el("div", { class: "page-actions" },
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Suspend Org",
+            onclick: () => openConfirmModal(
+              `Suspend Organization ${state.org}`,
+              `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
+              state.org,
+              async () => {
+                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/suspend`, { reason: "console operator kill-switch" });
+                toast(`Organization ${state.org} SUSPENDED`, "warn");
+                renderView();
+              },
+            ),
+          }),
+          el("button", {
+            class: "btn btn-sm btn-ok",
+            type: "button",
+            text: "Unsuspend Org",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/unsuspend`, { reason: "console operator lift" });
+                toast(`Organization ${state.org} unsuspended`, "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ),
+      ),
+      polErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Org Monthly Spending Ceiling (EUR)" }), orgCeilIn),
+        el("div", { class: "field" }, el("label", { text: "Dual-Approval Order Threshold (EUR)" }), dualIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: "Save Org Policy",
+        onclick: async () => {
+          polErr.textContent = "";
+          try {
+            await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/policy`, {
+              monthly_ceiling_eur: Number(orgCeilIn.value),
+              dual_approval_threshold_eur: Number(dualIn.value),
+            });
+            toast("Organization policy updated", "ok");
+          } catch (e) { polErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ));
+
+    // EU Data Act Zero-Fee Exit Generator
+    const noticeIn = el("input", { type: "number", value: "30", min: "1", max: "60" });
+    const transIn = el("input", { type: "number", value: "30", min: "30", max: "210" });
+    const retIn = el("input", { type: "number", value: "30", min: "30" });
+    const exitErr = el("div");
+    const exitOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)" }),
+        el("span", { class: "pill pill-ok", text: "EUR 0.00 Switching & Egress Fee" }),
+      ),
+      exitErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Notice Period (<=60d)" }), noticeIn),
+        el("div", { class: "field" }, el("label", { text: "Transition Window (>=30d)" }), transIn),
+        el("div", { class: "field" }, el("label", { text: "Post-Exit Retrieval (>=30d)" }), retIn),
+      ),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Generate SHA-256 Exit Schedule & OpenTofu Export",
+        onclick: async () => {
+          exitErr.textContent = "";
+          exitOut.textContent = "";
+          try {
+            const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, {
+              notice_days: Number(noticeIn.value),
+              transition_days: Number(transIn.value),
+              post_exit_retrieval_days: Number(retIn.value),
+              switching_fee_eur: 0.0,
+              egress_fee_eur: 0.0,
+              project_id: state.project,
+            });
+            const sch = res.schedule;
+            exitOut.appendChild(el("div", { style: "margin-top:12px" },
+              el("div", { class: "page-actions", style: "margin-bottom:10px" },
+                el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Download Exit Schedule JSON", onclick: () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json") }),
+                res.opentofu_hcl ? el("button", { class: "btn btn-sm", type: "button", text: "Download Full Org OpenTofu (.tf)", onclick: () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain") }) : null,
+                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
+              ),
+              el("div", { class: "card-sub", text: `Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources` }),
+              buildTable(["Data Class", "Open Standard Format"],
+                (sch.exportableDataInventory || []).map((d) => [el("span", { class: "mono", text: d.id }), d.format])),
+            ));
+            toast("EU Data Act zero-fee exit package generated", "ok");
+          } catch (e) { exitErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      exitOut,
+    ));
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
+/* ---------- Real-Time SSE Project Event Stream ---------- */
+function connectProjectStream() {
+  if (state.sseSource) {
+    try { state.sseSource.close(); } catch (_) { /* ignore */ }
+    state.sseSource = null;
+  }
+  state.sseConnected = false;
+  if (typeof EventSource === "undefined" || state.token) return;
+  try {
+    const src = new EventSource(`${API_BASE}${scopeBase()}/stream`);
+    state.sseSource = src;
+    src.addEventListener("snapshot", () => {
+      state.sseConnected = true;
+    });
+    src.addEventListener("update", async (ev) => {
+      state.sseConnected = true;
+      try {
+        const d = JSON.parse(ev.data || "{}");
+        toast(`Live update (${d.latest_action || "state changed"})`, "ok");
+      } catch (_) { /* ignore */ }
+      await refreshCoreData();
+      if (["overview", "resources", "topology"].includes(state.view)) renderView();
+    });
+    src.onerror = () => { state.sseConnected = false; };
+  } catch (_) { state.sseConnected = false; }
+}
+
 /* ---------- Navigation & Data Bootstrap ---------- */
 function renderView() {
   renderSidebar();
@@ -2928,6 +3369,8 @@ function renderView() {
     firewalls: renderFirewalls,
     vpn: renderVpn,
     "storage-drains": renderStorageDrains,
+    vmware: renderVmwareMigration,
+    "org-exit": renderOrgExit,
     snapshots: renderSnapshots,
     peerings: renderPeerings,
     hosts: renderHosts,
@@ -2998,6 +3441,7 @@ async function boot() {
   state.docsSections = docsMeta.sections || [];
   state.docsArticles = docsMeta.articles || [];
   await refreshCoreData();
+  connectProjectStream();
   if (state.view === "docs" && state.docsActiveId) {
     await openDocArticle(state.docsActiveId);
     return;
@@ -3020,12 +3464,14 @@ document.getElementById("org-select").addEventListener("change", async (e) => {
   localStorage.setItem("swirl_console_org", state.org);
   localStorage.setItem("swirl_console_project", state.project);
   await refreshCoreData();
+  connectProjectStream();
   renderView();
 });
 document.getElementById("project-select").addEventListener("change", async (e) => {
   state.project = e.target.value;
   localStorage.setItem("swirl_console_project", state.project);
   await refreshCoreData();
+  connectProjectStream();
   renderView();
 });
 document.getElementById("btn-new-proj").addEventListener("click", openNewProjectModal);

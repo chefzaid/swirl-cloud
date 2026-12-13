@@ -389,6 +389,97 @@ class CloudConsoleApiTests(unittest.TestCase):
             prom_srv.shutdown()
             prom_srv.server_close()
 
+    def test_sse_stream_focus_bill_quote_office_hours_vmware_and_data_act_exit(self):
+        # Create one VM so FOCUS, SSE, and Data Act Exit have live resources
+        code, vm = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "vm", "name": "app-01", "size": "vm-standard-2", "region": "eu-west-1", "reconcile": True,
+        })
+        self.assertEqual(202, code, vm)
+
+        # 1. Real-time SSE stream snapshot (?once=true)
+        req = Request(
+            f"http://127.0.0.1:{self.port}/v1/projects/acme/web/stream?once=true",
+            headers={"Authorization": "Bearer admin-tok"},
+            method="GET",
+        )
+        with urlopen(req, timeout=5) as resp:
+            self.assertEqual(200, resp.status)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+            sse_body = resp.read().decode("utf-8")
+        self.assertIn("event: snapshot", sse_body)
+        self.assertIn('"resource_count": 1', sse_body)
+
+        # 2. FinOps FOCUS 1.0 export
+        code, focus = self.req("GET", "/v1/projects/acme/web/focus")
+        self.assertEqual(200, code, focus)
+        self.assertEqual("FOCUS-1.0", focus["schema"])
+        self.assertIn("BillingPeriodStart", focus["csv"])
+
+        # 3. Hyperscaler Bill-to-Swirl Fixed-Price Quote
+        code, quote = self.req("POST", "/v1/finops/bill-quote", {
+            "csv_text": (
+                "ServiceName,ResourceId,vCPU,MemoryGiB,StorageGiB,HA,BilledCost,BillingCurrency\n"
+                "Amazon EC2,web-01,4,8,80,false,120.00,USD\n"
+                "AWS Lambda,cron-fn,0,0,0,false,15.00,USD\n"
+            ),
+            "usd_to_eur": 0.90,
+        })
+        self.assertEqual(200, code, quote)
+        self.assertEqual(1, len(quote["mapped"]))
+        self.assertEqual(1, len(quote["unmapped"]))
+        self.assertGreater(quote["swirl_fixed_monthly_eur"], 0)
+
+        # 4. Office-Hours Non-Prod Scheduler simulation (prod protected!)
+        code, oh = self.req("POST", "/v1/finops/office-hours/simulate", {
+            "timezone": "Europe/Paris",
+            "start_hour": 8,
+            "end_hour": 19,
+            "at_utc": "2026-12-13T21:00:00Z",
+        })
+        self.assertEqual(200, code, oh)
+        self.assertFalse(oh["within_office_hours"])
+        actions = {d["env"]: d["action"] for d in oh["decisions"]}
+        self.assertEqual("keep_prod_running", actions["prod"])
+        self.assertEqual("scale_to_zero", actions["int"])
+        self.assertGreater(oh["reclaimed_monthly"]["monthly_reclaimed_vcpu_hours"], 0)
+
+        # 5. VMware vSphere / RVTools migration planner
+        code, vmw = self.req("POST", "/v1/migrations/vmware/plan", {
+            "csv_text": (
+                "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm\n"
+                "web-lnx,Ubuntu 24.04,2,4096,60,efi,corp,false,false\n"
+                "dc-win,Windows Server 2022,4,16384,120,efi,corp,true,true\n"
+            ),
+            "namespace": "tenant-acme-web",
+        })
+        self.assertEqual(200, code, vmw)
+        self.assertEqual(2, vmw["vm_count"])
+        self.assertAlmostEqual(400.0, vmw["fixed_migration_fee_eur"])
+        self.assertEqual(1, len(vmw["blockers"]))
+        self.assertEqual(1, len(vmw["warnings"]))
+        self.assertIn("kind: VirtualMachine", vmw["yaml"])
+        self.assertIn("kind: DataVolume", vmw["yaml"])
+
+        # 6. EU Data Act Zero-Fee Exit Schedule & OpenTofu bundle
+        code, ex = self.req("POST", "/v1/orgs/acme/data-act/exit", {
+            "notice_days": 30,
+            "transition_days": 30,
+            "post_exit_retrieval_days": 30,
+            "switching_fee_eur": 0.0,
+            "egress_fee_eur": 0.0,
+            "project_id": "web",
+        })
+        self.assertEqual(200, code, ex)
+        self.assertTrue(ex["schedule"]["zeroSwitchingChargesGuaranteed"])
+        self.assertEqual(1, ex["resource_count"])
+        self.assertIn('resource "swirlcloud_vm"', ex["opentofu_hcl"])
+
+        # Notice > 60 days violates Data Act Art. 25(2)(d) -> 400
+        code, bad_ex = self.req("POST", "/v1/orgs/acme/data-act/exit", {
+            "notice_days": 90, "transition_days": 30, "post_exit_retrieval_days": 30,
+        })
+        self.assertEqual(400, code, bad_ex)
+
 
 if __name__ == "__main__":
     unittest.main()

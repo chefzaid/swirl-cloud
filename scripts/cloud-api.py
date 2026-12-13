@@ -7,7 +7,11 @@ supports Idempotency-Key headers, and publishes its OpenAPI 3.1 document at /v1/
 """
 
 import argparse
+import csv
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import io
 import json
 from pathlib import Path
 import signal
@@ -18,7 +22,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
 import cloud_billing  # noqa: E402
@@ -34,8 +39,25 @@ import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cloud_vpn  # noqa: E402
 import cozystack_driver  # noqa: E402
+import data_act_exit  # noqa: E402
+import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import project_drains  # noqa: E402
+
+
+def _load_sibling_script(module_name: str, filename: str):
+    for cand in (HERE / filename, ROOT / "scripts" / filename):
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location(module_name, cand)
+            mod = importlib.util.module_from_spec(spec)
+            assert spec.loader is not None
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+cloud_bill_quote = _load_sibling_script("_cloud_bill_quote", "cloud-bill-quote.py")
+import_vmware = _load_sibling_script("_import_vmware", "import-vmware.py")
 
 
 class RateLimiter:
@@ -88,6 +110,12 @@ def openapi_spec():
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
             "/v1/compliance/live": {"get": {"summary": "Live read-only Prometheus compliance proof scores and check statuses"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
+            "/v1/finops/bill-quote": {"post": {"summary": "Offline hyperscaler bill CSV/JSON to Swirl Cloud fixed-EUR quote"}},
+            "/v1/finops/office-hours/simulate": {"post": {"summary": "Simulate office-hours non-prod scale-to-zero and reclaimed capacity"}},
+            "/v1/migrations/vmware/plan": {"post": {"summary": "Plan VMware vSphere/RVTools exit with fixed quote and KubeVirt/CDI YAML"}},
+            "/v1/orgs/{org}/data-act/exit": {"post": {"summary": "Generate EU Data Act Art. 25-30 zero-fee exit schedule and OpenTofu/JSON bundle"}},
+            "/v1/projects/{org}/{project}/stream": {"get": {"summary": "Real-time Server-Sent Events (SSE) stream for project state updates"}},
+            "/v1/projects/{org}/{project}/focus": {"get": {"summary": "Export project metering in FinOps FOCUS 1.0 JSON and CSV"}},
             "/v1/directory": {
                 "get": {"summary": "List known organizations and projects with resource counts and spend"},
                 "post": {"summary": "Create or update a project directory entry"},
@@ -573,6 +601,66 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     })
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
+                if parsed.path == "/v1/finops/bill-quote" and method == "POST":
+                    if cloud_bill_quote is None:
+                        raise cp.NotFoundError("cloud-bill-quote module unavailable")
+                    body = self._read_json()
+                    rows = body.get("rows")
+                    if rows is None:
+                        csv_text = str(body.get("csv_text") or "").strip()
+                        if not csv_text:
+                            raise ValueError("Provide either 'csv_text' or 'rows' list")
+                        rows = list(csv.DictReader(io.StringIO(csv_text)))
+                    usd_rate = float(body.get("usd_to_eur") or 0.90)
+                    return self._send(200, cloud_bill_quote.quote_bill_rows(
+                        rows, usd_to_eur=usd_rate, catalog_path=plane.catalog_path,
+                    ))
+                if parsed.path == "/v1/finops/office-hours/simulate" and method == "POST":
+                    body = self._read_json()
+                    sched = office_hours.define_schedule(
+                        name=body.get("name") or "eu-office-hours",
+                        timezone_name=body.get("timezone") or "Europe/Paris",
+                        weekdays=tuple(int(d) for d in (body.get("weekdays") or [0, 1, 2, 3, 4])),
+                        start_hour=int(body.get("start_hour", 8)),
+                        end_hour=int(body.get("end_hour", 19)),
+                        holidays=body.get("holidays") or [],
+                    )
+                    workloads = body.get("workloads") or [
+                        {"name": "storefront-int", "env": "int", "base_replicas": 2, "vcpu_per_replica": 1.0, "memory_mib_per_replica": 2048},
+                        {"name": "storefront-uat", "env": "uat", "base_replicas": 2, "vcpu_per_replica": 2.0, "memory_mib_per_replica": 4096},
+                        {"name": "storefront-prod", "env": "prod", "base_replicas": 3, "vcpu_per_replica": 2.0, "memory_mib_per_replica": 4096},
+                    ]
+                    at_raw = body.get("at_utc")
+                    at_dt = datetime.fromisoformat(str(at_raw).replace("Z", "+00:00")) if at_raw else datetime.now(timezone.utc)
+                    decisions = office_hours.evaluate_workload_scaling(workloads, sched, at_utc=at_dt)
+                    reclaim = office_hours.estimate_monthly_reclaimed_capacity(workloads, sched)
+                    return self._send(200, {
+                        "schedule": sched,
+                        "evaluated_at_utc": at_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "within_office_hours": office_hours.is_within_office_hours(sched, at_dt),
+                        "decisions": decisions,
+                        "reclaimed_monthly": reclaim,
+                    })
+                if parsed.path == "/v1/migrations/vmware/plan" and method == "POST":
+                    if import_vmware is None:
+                        raise cp.NotFoundError("import-vmware module unavailable")
+                    body = self._read_json()
+                    raw_vms = body.get("vms")
+                    if raw_vms is None:
+                        csv_text = str(body.get("csv_text") or "").strip()
+                        if not csv_text:
+                            raise ValueError("Provide either 'csv_text' or 'vms' list")
+                        raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
+                    norm_vms = [import_vmware._normalize_vm(v) for v in raw_vms]
+                    ns = str(body.get("namespace") or f"tenant-{principal.get('org_id') or 'migration'}-prod")
+                    plan = import_vmware.plan_vmware_migration(
+                        norm_vms, namespace=ns, catalog_path=plane.catalog_path, include_manifests=True,
+                    )
+                    all_docs = []
+                    for docs in (plan.pop("manifests", {}) or {}).values():
+                        all_docs.extend(docs)
+                    plan["yaml"] = "---\n".join(cozystack_driver._dump_doc(d) for d in all_docs)
+                    return self._send(200, plan)
                 if parsed.path == "/v1/apps/preview-contract" and method == "POST":
                     body = self._read_json()
                     app_name = str(body.get("name") or "").strip().lower()
@@ -687,6 +775,45 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if not partner_id:
                             raise ValueError("partner_id query parameter is required")
                         return self._send(200, cloud_fleet.fleet_health_report(plane, partner_id=partner_id))
+                if len(parts) == 5 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] == "data-act" and parts[4] == "exit" and method == "POST":
+                    target_org = parts[2]
+                    if principal.get("org_id") and principal["org_id"] != target_org:
+                        raise cp.AuthorizationError("API key is scoped to another organization")
+                    plane._enforce(actor, role, "resource.list", target_org, "platform", allowed_actions=allowed_actions)
+                    body = self._read_json()
+                    eff_raw = body.get("effective_date")
+                    eff_date = date.fromisoformat(str(eff_raw)) if eff_raw else datetime.now(timezone.utc).date()
+                    schedule = data_act_exit.validate_and_render_switching_schedule(
+                        org_id=target_org,
+                        notice_days=int(body.get("notice_days", 30)),
+                        transition_days=int(body.get("transition_days", 30)),
+                        extended_transition_reason=body.get("extended_transition_reason"),
+                        post_exit_retrieval_days=int(body.get("post_exit_retrieval_days", 30)),
+                        switching_fee_eur=float(body.get("switching_fee_eur", 0.0)),
+                        egress_fee_eur=float(body.get("egress_fee_eur", 0.0)),
+                        effective_date=eff_date,
+                    )
+                    proj_filter = body.get("project_id")
+                    directory = plane.list_directory(org_id=target_org, actor=actor, role=role)
+                    projects = []
+                    for o in directory.get("organizations") or []:
+                        if o["org_id"] == target_org:
+                            projects = [p["project_id"] for p in o.get("projects") or []]
+                    if proj_filter and proj_filter not in projects:
+                        projects.append(proj_filter)
+                    exported_resources = []
+                    hcl_blocks = []
+                    for pid in projects:
+                        res_list = plane.list_resources(target_org, pid, actor=actor, role=role)
+                        exported_resources.extend(res_list)
+                        if res_list:
+                            hcl_blocks.append(f"# --- Project: {target_org}/{pid} ---\n" + cloud_tofu.render_opentofu(target_org, pid, res_list))
+                    return self._send(200, {
+                        "schedule": schedule,
+                        "resource_count": len(exported_resources),
+                        "resources": exported_resources,
+                        "opentofu_hcl": "\n\n".join(hcl_blocks),
+                    })
                 if len(parts) == 4 and parts[0] == "v1" and parts[1] == "orgs":
                     target_org, action = parts[2], parts[3]
                     if principal.get("org_id") and principal["org_id"] != target_org:
@@ -978,6 +1105,67 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
                     if section == "metering" and len(parts) == 5 and method == "GET":
                         return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role))
+                    if section == "focus" and len(parts) == 5 and method == "GET":
+                        if cloud_bill_quote is None:
+                            raise cp.NotFoundError("cloud-bill-quote module unavailable")
+                        plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
+                        records = cloud_bill_quote.export_focus_records(plane, org_id, project_id)
+                        buf = io.StringIO()
+                        writer = csv.DictWriter(buf, fieldnames=cloud_bill_quote.FOCUS_COLUMNS)
+                        writer.writeheader()
+                        writer.writerows(records)
+                        return self._send(200, {
+                            "schema": "FOCUS-1.0",
+                            "columns": cloud_bill_quote.FOCUS_COLUMNS,
+                            "records": records,
+                            "csv": buf.getvalue(),
+                        })
+                    if section == "stream" and len(parts) == 5 and method == "GET":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        query = parse_qs(parsed.query)
+                        once = query.get("once", ["false"])[0].lower() == "true"
+
+                        def _snap():
+                            items = plane.list_resources(org_id, project_id, actor=actor, role=role)
+                            evts = plane.list_audit_events(org_id, project_id, limit=1, actor=actor, role=role)
+                            return {
+                                "org_id": org_id,
+                                "project_id": project_id,
+                                "resource_count": len(items),
+                                "running_count": sum(1 for r in items if r.get("actual_state") == "running"),
+                                "latest_event_id": evts[0]["id"] if evts else None,
+                                "latest_action": evts[0]["action"] if evts else None,
+                                "timestamp": cp.iso(None),
+                            }
+
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.send_header("X-Accel-Buffering", "no")
+                        self.end_headers()
+                        try:
+                            last = _snap()
+                            self.wfile.write(f"event: snapshot\ndata: {json.dumps(last)}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                            if once:
+                                return
+                            deadline = time.monotonic() + 45.0
+                            while time.monotonic() < deadline:
+                                time.sleep(2.5)
+                                cur = _snap()
+                                if (
+                                    cur["latest_event_id"] != last["latest_event_id"]
+                                    or cur["resource_count"] != last["resource_count"]
+                                    or cur["running_count"] != last["running_count"]
+                                ):
+                                    last = cur
+                                    self.wfile.write(f"event: update\ndata: {json.dumps(cur)}\n\n".encode("utf-8"))
+                                else:
+                                    self.wfile.write(b": heartbeat\n\n")
+                                self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
+                        return
                     if section == "invoice" and len(parts) == 5 and method == "GET":
                         plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
                         query = parse_qs(parsed.query)
