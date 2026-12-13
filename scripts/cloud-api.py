@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
 import app_edge_rules  # noqa: E402
+import app_exec_broker  # noqa: E402
 import app_jobs_compiler  # noqa: E402
 import auditor_room  # noqa: E402
 import cloud_billing  # noqa: E402
@@ -45,6 +46,7 @@ import cloud_vpn  # noqa: E402
 import console_governance  # noqa: E402
 import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
+import env_clone  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import partner_branding  # noqa: E402
@@ -128,6 +130,9 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/edge-rules/compile": {"post": {"summary": "Compile Traefik Middleware and Chain YAML for app edge rules"}},
             "/v1/projects/{org}/{project}/jobs/compile": {"post": {"summary": "Compile PSS-restricted CronJob and missed-run PrometheusRule YAML"}},
             "/v1/projects/{org}/{project}/workspaces/compile": {"post": {"summary": "Compile hardened code-server Cloud Dev Workspace manifests"}},
+            "/v1/projects/{org}/{project}/clones/plan": {"post": {"summary": "Plan GDPR-safe temporary environment clone (enforces SQL anonymization from prod)"}},
+            "/v1/projects/{org}/{project}/exec/jit-grant": {"post": {"summary": "Issue <=240m production JIT break-glass grant (no self-approval)"}},
+            "/v1/projects/{org}/{project}/exec/session": {"post": {"summary": "Authorize audited pod logs/shell/port-forward session without standing kubectl"}},
             "/v1/orgs/{org}/data-act/exit": {"post": {"summary": "Generate EU Data Act Art. 25-30 zero-fee exit schedule and OpenTofu/JSON bundle"}},
             "/v1/orgs/{org}/support-access": {
                 "get": {"summary": "List customer-approved time-limited support access grants"},
@@ -1594,6 +1599,65 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
                         return self._send(200, {"manifests": docs, "yaml": yaml_text})
+                    if section == "clones" and len(parts) == 6 and parts[5] == "plan" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        services = body.get("services") or [
+                            {"name": "db-migrate", "stage": "jobs", "depends_on": []},
+                            {"name": "api", "stage": "backends", "depends_on": ["db-migrate"]},
+                            {"name": "web", "stage": "frontends", "depends_on": ["api"]},
+                        ]
+                        plan = env_clone.plan_environment_clone(
+                            project=project_id,
+                            source_env=body.get("source_env", "uat"),
+                            clone_name=body.get("clone_name", "mr-42"),
+                            base_domain=body.get("base_domain", "apps.example.eu"),
+                            services=services,
+                            volumes=body.get("volumes") or ["uploads"],
+                            databases=body.get("databases") or ["appdb"],
+                            source_custom_domains=body.get("source_custom_domains") or ["shop.example.eu"],
+                            anonymize_sql_path=body.get("anonymize_sql_path") or None,
+                            ttl_days=int(body.get("ttl_days", 7)),
+                        )
+                        return self._send(200, plan)
+                    if section == "exec" and len(parts) == 6 and parts[5] == "jit-grant" and method == "POST":
+                        if role not in ("admin", "owner", "operator"):
+                            raise cp.AuthorizationError("Only admins/owners/operators may issue production JIT grants")
+                        body = self._read_json()
+                        try:
+                            grant = app_exec_broker.issue_prod_jit_grant(
+                                grantee=body["grantee"],
+                                approver=actor,
+                                project=project_id,
+                                reason=body.get("reason", ""),
+                                ttl_minutes=int(body.get("ttl_minutes", 60)),
+                            )
+                        except app_exec_broker.ExecBrokerAuthError as exc:
+                            raise cp.AuthorizationError(str(exc)) from exc
+                        plane._record_audit(actor, role, "exec.jit_grant", org_id, project_id, grant["grant_id"], None, grant, "allowed", grant["reason"], None)
+                        return self._send(201, {"grant": grant})
+                    if section == "exec" and len(parts) == 6 and parts[5] == "session" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        broker = app_exec_broker.AppExecBroker()
+                        try:
+                            sess = broker.start_session(
+                                actor=actor,
+                                role=role,
+                                caller_projects=[project_id],
+                                action=body.get("action", "logs"),
+                                project=project_id,
+                                env=body.get("env", "int"),
+                                target=body.get("target", f"{project_id}-web"),
+                                target_kind="database" if body.get("is_database") else "pod",
+                                personal_ephemeral_login=bool(body.get("personal_db_login", False)),
+                                jit_grant=body.get("jit_grant"),
+                            )
+                        except app_exec_broker.ExecBrokerAuthError as exc:
+                            raise cp.AuthorizationError(str(exc)) from exc
+                        plane._record_audit(actor, role, f"exec.{sess['action']}", org_id, project_id, sess["session_id"], None, sess, "allowed", f"{sess['env']}/{sess['target']}", None)
+                        cli_cmd = f"swirl {sess['action']} --org {org_id} --project {project_id} --env {sess['env']} --target {sess['target']} --session {sess['session_id']}"
+                        return self._send(200, {"session": sess, "cli": cli_cmd})
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

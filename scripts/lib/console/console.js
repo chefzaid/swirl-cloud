@@ -223,6 +223,7 @@ const state = {
   sseSource: null,
   finopsTab: "quotas",
   devTab: "workspaces",
+  sshKeys: [],
 };
 
 function t(key) {
@@ -936,12 +937,33 @@ function openRebuildModal(res) {
 
 function openPitrModal(res) {
   const nameIn = el("input", { type: "text", value: `${res.name}-pitr` });
-  const nowIso = new Date(Date.now() - 300_000).toISOString().replace(/\.\d+Z$/, "Z");
-  const timeIn = el("input", { type: "text", value: nowIso });
+  const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
+  const timeIn = el("input", { type: "text", value: fmtAgo(5) });
+  const sliderLbl = el("span", { class: "mono", style: "color:var(--primary-ink)", text: "5 min ago" });
+  const slider = el("input", { type: "range", min: "1", max: "1440", value: "5" });
+  slider.addEventListener("input", () => {
+    const m = Number(slider.value);
+    timeIn.value = fmtAgo(m);
+    sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
+  });
+  const setPreset = (m) => {
+    slider.value = String(m);
+    timeIn.value = fmtAgo(m);
+    sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
+  };
   const errSlot = el("div");
   openModal(`PostgreSQL PITR Clone — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "callout ok", text: "Clones this database to any chosen UTC timestamp into a brand-new cluster without interrupting the live primary." }),
+    el("div", { class: "callout ok", text: "Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary." }),
+    el("div", { class: "field", style: "margin-bottom:10px" },
+      el("label", null, el("span", { text: "Recovery Timeline Slider (last 24h):" }), sliderLbl),
+      slider,
+      el("div", { class: "filter-pills", style: "margin-top:6px" },
+        ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
+          el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => setPreset(m) })
+        ),
+      ),
+    ),
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "New Cloned Cluster Name" }), nameIn),
       el("div", { class: "field" }, el("label", { text: "Target UTC Timestamp (ISO-8601)" }), timeIn),
@@ -1233,6 +1255,10 @@ function renderCreatePanel(parent) {
     el("option", { value: "", text: "(None / default)" }),
     ...vpcs.map((v) => el("option", { value: v.id, text: `${v.name} (${(v.spec && v.spec.cidr) || v.id})` })),
   );
+  const sshSel = el("select", null,
+    el("option", { value: "", text: state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)" }),
+    ...state.sshKeys.map((k) => el("option", { value: k.public_key, text: `${k.name} (${k.fingerprint})` })),
+  );
 
   const formRow1 = el("div", { class: "form-row" },
     el("div", { class: "field" }, el("label", { text: "Resource Name" }), nameIn),
@@ -1246,6 +1272,7 @@ function renderCreatePanel(parent) {
   if (state.createKind === "vm") {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Verified OS Image" }), imgSel));
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Attach to Private VPC" }), vpcSel));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Authorized SSH Key (ssh_pwauth: false)" }), sshSel));
   }
   if (state.createKind === "postgres") {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Barman WAL PITR S3 Destination (optional)" }), pitrIn));
@@ -1284,6 +1311,7 @@ function renderCreatePanel(parent) {
       if (state.createKind === "vm") {
         if (imgSel.value) spec.image = imgSel.value;
         if (vpcSel.value) spec.networkId = vpcSel.value;
+        if (sshSel.value) spec.sshAuthorizedKeys = [sshSel.value];
       }
       if (state.createKind === "postgres" && pitrIn.value.trim()) spec.backupDestinationPath = pitrIn.value.trim();
       const tags = {};
@@ -3802,6 +3830,8 @@ function renderDevStudio(container) {
     ["workspaces", "Cloud Dev Workspaces (code-server)"],
     ["edge", "Gateway Edge Rules (Traefik)"],
     ["jobs", "Scheduled CronJobs & Alerts"],
+    ["clones", "GDPR Env Clone Planner"],
+    ["exec", "Audited Pod Shell / Logs & Prod JIT"],
   ];
   container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
     el("button", {
@@ -3912,6 +3942,143 @@ function renderDevStudio(container) {
               el("pre", { class: "code-box", text: r.yaml || JSON.stringify(r, null, 2) }),
             ));
             toast("Gateway edge rules compiled", "ok");
+          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ), outSlot);
+    return;
+  }
+
+  // Tab 4: GDPR-Safe Temporary Environment Clone Planner
+  if (state.devTab === "clones") {
+    const srcSel = el("select", null, ...["uat", "int", "prod"].map((x) => el("option", { value: x, text: x })));
+    const cnameIn = el("input", { type: "text", value: "mr-42" });
+    const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
+    const anonIn = el("input", { type: "text", placeholder: "Required if cloning from prod (e.g. sql/anonymize-pii.sql)" });
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "GDPR-Safe Expiring Environment Clone Planner" }),
+        el("span", { class: "pill pill-ok", text: "Strips Prod Domains & Secrets · PII Anonymization Guard" }),
+      ),
+      errSlot,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Source Environment" }), srcSel),
+        el("div", { class: "field" }, el("label", { text: "Clone Name" }), cnameIn),
+        el("div", { class: "field" }, el("label", { text: "TTL Days (1-30)" }), ttlIn),
+      ),
+      el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)" }), anonIn),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Build Environment Clone Plan",
+        onclick: async () => {
+          errSlot.textContent = "";
+          outSlot.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/clones/plan`, {
+              source_env: srcSel.value,
+              clone_name: cnameIn.value.trim(),
+              ttl_days: Number(ttlIn.value) || 7,
+              anonymize_sql_path: anonIn.value.trim() || null,
+            });
+            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+              el("div", { class: "card-header" },
+                el("h3", { class: "card-title", text: `Clone Plan: ${r.target_namespace} (expires ${r.expires_at})` }),
+                el("span", { class: "pill pill-info", text: r.clone_hostname }),
+              ),
+              el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
+            ));
+            toast("Environment clone plan generated", "ok");
+          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ), outSlot);
+    return;
+  }
+
+  // Tab 5: Audited Pod Logs / Shell / Port-Forward & Production JIT Broker
+  if (state.devTab === "exec") {
+    const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => el("option", { value: x, text: x })));
+    const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => el("option", { value: x, text: x })));
+    const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
+    const dbCb = el("input", { type: "checkbox" });
+    const persCb = el("input", { type: "checkbox" });
+    const granteeIn = el("input", { type: "text", placeholder: "developer@example.eu (must differ from approver)" });
+    const reasonIn = el("input", { type: "text", value: "Investigate prod latency spike (INC-402)" });
+    const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
+    let lastJitGrant = null;
+    const jitOut = el("div");
+
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "1. Issue Production JIT Break-Glass Grant (<=240 min)" }),
+        el("span", { class: "pill pill-warn", text: "No Self-Approval · Audited" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Grantee Identity" }), granteeIn),
+        el("div", { class: "field" }, el("label", { text: "Reason / Incident ID" }), reasonIn),
+        el("div", { class: "field" }, el("label", { text: "TTL Minutes (5-240)" }), jitTtlIn),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Issue Prod JIT Grant",
+        onclick: async () => {
+          jitOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, {
+              grantee: granteeIn.value.trim(),
+              reason: reasonIn.value.trim(),
+              ttl_minutes: Number(jitTtlIn.value) || 60,
+            });
+            lastJitGrant = r.grant;
+            jitOut.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}` }));
+            toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
+          } catch (e) { jitOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      jitOut,
+    ));
+
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "2. Open Audited Pod Session (Zero Standing kubectl)" }),
+        el("span", { class: "pill pill-ok", text: "Every Session Logged to audit_events" }),
+      ),
+      errSlot,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Action" }), actSel),
+        el("div", { class: "field" }, el("label", { text: "Environment" }), envSel),
+        el("div", { class: "field" }, el("label", { text: "Target App / DB" }), tgtIn),
+      ),
+      el("div", { class: "check-row", style: "margin-bottom:10px" },
+        el("label", { class: "check-row" }, dbCb, el("span", { text: "Target is a database" })),
+        el("label", { class: "check-row" }, persCb, el("span", { text: "Using personal short-lived DB login" })),
+      ),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Authorize Session & Generate CLI Command",
+        onclick: async () => {
+          errSlot.textContent = "";
+          outSlot.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/exec/session`, {
+              action: actSel.value,
+              env: envSel.value,
+              target: tgtIn.value.trim(),
+              is_database: dbCb.checked,
+              personal_db_login: persCb.checked,
+              jit_grant: envSel.value === "prod" ? lastJitGrant : null,
+            });
+            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+              el("div", { class: "card-header" },
+                el("h3", { class: "card-title", text: `Session Authorized: ${r.session.session_id}` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy Command", onclick: () => copyText(r.cli, "Session CLI") }),
+              ),
+              el("pre", { class: "code-box", text: r.cli }),
+            ));
+            toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
           } catch (e) { errSlot.appendChild(renderActionableError(e)); }
         },
       }),
@@ -4167,12 +4334,13 @@ async function boot() {
     const sub = window.location.pathname.split("/console/docs/")[1] || "";
     if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
   }
-  const [sz, rg, im, me, docsMeta] = await Promise.all([
+  const [sz, rg, im, me, docsMeta, sshMeta] = await Promise.all([
     apiGet("/sizes").catch(() => ({ sizes: {} })),
     apiGet("/regions").catch(() => ({ regions: {} })),
     apiGet("/images").catch(() => ({ images: {} })),
     apiGet("/me").catch(() => null),
     apiGet("/docs").catch(() => ({ sections: [], articles: [] })),
+    apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
   ]);
   state.sizes = sz.sizes || {};
   state.regions = rg.regions || {};
@@ -4180,6 +4348,7 @@ async function boot() {
   state.me = me;
   state.docsSections = docsMeta.sections || [];
   state.docsArticles = docsMeta.articles || [];
+  state.sshKeys = sshMeta.items || [];
   await refreshCoreData();
   connectProjectStream();
   if (state.view === "docs" && state.docsActiveId) {

@@ -36,6 +36,8 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("runtime-support.json", docs_cm["data"])
         self.assertIn("compliance-controls.json", docs_cm["data"])
         self.assertIn("help-docs.json", docs_cm["data"])
+        docs_parsed = json.loads(docs_cm["data"]["help-docs.json"])
+        self.assertTrue(any(a["id"] == "reference/cloud-catalogue-api" for a in docs_parsed["articles"]))
 
         # Guard Kubernetes 1 MiB ConfigMap ceiling on BOTH split ConfigMaps (< 750 KiB each)
         bundle_bytes = len(json.dumps(cm, separators=(",", ":")).encode("utf-8"))

@@ -25,7 +25,9 @@ BUNDLE_SCRIPTS = (
     "scripts/import-vmware.py",
     "scripts/render-cloud-console.py",
     "scripts/lib/api_gateway_service.py",
+    "scripts/lib/app_deployment_order.py",
     "scripts/lib/app_edge_rules.py",
+    "scripts/lib/app_exec_broker.py",
     "scripts/lib/app_jobs_compiler.py",
     "scripts/lib/auditor_room.py",
     "scripts/lib/cloud_billing.py",
@@ -46,6 +48,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cozystack_driver.py",
     "scripts/lib/data_act_exit.py",
     "scripts/lib/deployment_webhooks.py",
+    "scripts/lib/env_clone.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/operator_transparency_log.py",
     "scripts/lib/partner_branding.py",
@@ -113,6 +116,63 @@ def compile_help_docs(root: Path = ROOT) -> dict:
             "count": len(sec_articles),
         })
         articles.extend(sec_articles)
+
+    # Append auto-generated installed-release Cloud Reference page into the 'reference' section
+    ref_lines = [
+        "This reference page is compiled directly from this installation's declarative catalogues (`config/cloud-sizes.yaml`, `config/runtime-support.yaml`, `config/addon-catalogue.yaml`, `config/ai-models.yaml`) with zero external dependencies.",
+        "",
+        "## Fixed-EUR Cloud Sizes",
+        "",
+    ]
+    sizes_path = root / "config/cloud-sizes.yaml"
+    if sizes_path.is_file():
+        sz_doc = yaml.safe_load(sizes_path.read_text(encoding="utf-8")) or {}
+        for cat, rows in (sz_doc.get("catalog") or {}).items():
+            ref_lines.append(f"### {cat.upper()}")
+            for r in rows:
+                specs = []
+                if r.get("vcpu"):
+                    specs.append(f"{r['vcpu']} vCPU")
+                if r.get("memoryMiB"):
+                    specs.append(f"{round(r['memoryMiB'] / 1024, 1)} GiB RAM")
+                if r.get("storageGiB"):
+                    specs.append(f"{r['storageGiB']} GiB storage")
+                if r.get("sizeGiB"):
+                    specs.append(f"{r['sizeGiB']} GiB")
+                if r.get("quotaGiB"):
+                    specs.append(f"{r['quotaGiB']} GiB quota")
+                ref_lines.append(f"- `{r['name']}` — **{r.get('monthlyEur', 0)} EUR/mo** ({', '.join(specs) or 'standard'})")
+            ref_lines.append("")
+    rt_path = root / "config/runtime-support.yaml"
+    if rt_path.is_file():
+        rt_doc = yaml.safe_load(rt_path.read_text(encoding="utf-8")) or {}
+        ref_lines.append("## Supported PaaS Runtimes & EOL Policy")
+        ref_lines.append("")
+        for rname, rmeta in (rt_doc.get("runtimes") or {}).items():
+            raw_vers = rmeta.get("versions") or {}
+            if isinstance(raw_vers, dict):
+                vers = ", ".join(f"`{vk}` (EOL {vv.get('eol', '?') if isinstance(vv, dict) else vv})" for vk, vv in raw_vers.items())
+            else:
+                vers = ", ".join(f"`{v.get('version', v)}`" if isinstance(v, dict) else f"`{v}`" for v in raw_vers)
+            ref_lines.append(f"- **{rmeta.get('displayName', rname)}**: {vers}")
+        ref_lines.append("")
+
+    ref_entry = {
+        "id": "reference/cloud-catalogue-api",
+        "section": "reference",
+        "slug": "cloud-catalogue-api",
+        "title": "Cloud Sizes, Fixed EUR Pricing & Runtime Reference",
+        "description": "Auto-generated reference of this installation's fixed-EUR cloud sizes and supported PaaS runtimes.",
+        "order": 1,
+        "updated": "auto-generated",
+        "body": "\n".join(ref_lines).strip(),
+    }
+    articles.append(ref_entry)
+    for sec in sections:
+        if sec["id"] == "reference":
+            sec["count"] += 1
+            break
+
     return {"schemaVersion": 1, "sections": sections, "articles": articles}
 
 

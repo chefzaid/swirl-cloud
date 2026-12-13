@@ -625,6 +625,44 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertGreaterEqual(brand["contrast"]["primary"]["ratio"], 4.5)
         self.assertIn("#1B4332", brand["portalCss"])
 
+    def test_env_clone_prod_guard_and_exec_jit_broker(self):
+        # 1. GDPR-safe Env Clone: prod without anonymization SQL must fail with 400
+        code, bad_clone = self.req("POST", "/v1/projects/acme/web/clones/plan", {
+            "source_env": "prod", "clone_name": "bugfix-1", "ttl_days": 5,
+        })
+        self.assertEqual(400, code, bad_clone)
+
+        code, ok_clone = self.req("POST", "/v1/projects/acme/web/clones/plan", {
+            "source_env": "prod", "clone_name": "bugfix-1", "ttl_days": 5,
+            "anonymize_sql_path": "sql/mask-pii.sql",
+        })
+        self.assertEqual(200, code, ok_clone)
+        self.assertIn("apps-clone-web-bugfix-1", ok_clone["target_namespace"])
+
+        # 2. Prod JIT Grant: self-approval refused (403); distinct grantee succeeds (201)
+        code, self_jit = self.req("POST", "/v1/projects/acme/web/exec/jit-grant", {
+            "grantee": "alice@example.com", "reason": "self test", "ttl_minutes": 30,
+        })
+        self.assertEqual(403, code, self_jit)
+
+        code, jit = self.req("POST", "/v1/projects/acme/web/exec/jit-grant", {
+            "grantee": "dev@example.com", "reason": "INC-99 debug", "ttl_minutes": 30,
+        })
+        self.assertEqual(201, code, jit)
+        self.assertTrue(jit["grant"]["grant_id"].startswith("jit_"))
+
+        # 3. Audited Exec Session: non-prod shell succeeds; prod shell without JIT refused (403)
+        code, s_int = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell", "env": "int", "target": "web-api",
+        })
+        self.assertEqual(200, code, s_int)
+        self.assertIn("swirl shell", s_int["cli"])
+
+        code, s_prod_denied = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell", "env": "prod", "target": "web-api",
+        })
+        self.assertEqual(403, code, s_prod_denied)
+
 
 if __name__ == "__main__":
     unittest.main()
