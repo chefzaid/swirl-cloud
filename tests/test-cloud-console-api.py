@@ -175,6 +175,63 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(200, code, rej)
         self.assertEqual("rejected", rej["approval"]["status"])
 
+    def test_docs_catalogs_compliance_and_app_contract_preview(self):
+        # Built-in offline Help Center listing, search, section filter, and article read
+        code, docs = self.req("GET", "/v1/docs", token=None)
+        self.assertEqual(200, code, docs)
+        self.assertGreaterEqual(len(docs["sections"]), 4)
+        self.assertGreaterEqual(len(docs["articles"]), 15)
+        first = docs["articles"][0]
+        code, art = self.req("GET", f"/v1/docs/{first['section']}/{first['slug']}", token=None)
+        self.assertEqual(200, code, art)
+        self.assertIn("body", art["article"])
+        self.assertGreater(len(art["article"]["body"]), 40)
+
+        code, filtered = self.req("GET", f"/v1/docs?section={first['section']}&q={first['title'].split()[0]}", token=None)
+        self.assertEqual(200, code)
+        self.assertTrue(any(a["id"] == first["id"] for a in filtered["articles"]))
+
+        code, missing = self.req("GET", "/v1/docs/nonexistent/nope", token=None)
+        self.assertEqual(404, code, missing)
+
+        # Catalogues (Marketplace add-ons, Sovereign AI models, PaaS runtimes) and Compliance Controls
+        code, addons = self.req("GET", "/v1/catalog/addons", token=None)
+        self.assertEqual(200, code, addons)
+        self.assertGreaterEqual(len(addons["addons"]), 5)
+
+        code, models = self.req("GET", "/v1/catalog/ai-models", token=None)
+        self.assertEqual(200, code, models)
+        self.assertGreaterEqual(len(models["models"]), 3)
+
+        code, runtimes = self.req("GET", "/v1/catalog/runtimes", token=None)
+        self.assertEqual(200, code, runtimes)
+        self.assertGreaterEqual(len(runtimes["runtimes"]), 5)
+
+        code, comp = self.req("GET", "/v1/compliance/controls", token=None)
+        self.assertEqual(200, code, comp)
+        self.assertGreaterEqual(len(comp["controls"]), 5)
+
+        # App contract preview (<30-line swirl-app.yaml + CI include)
+        code, preview = self.req("POST", "/v1/apps/preview-contract", {
+            "name": "storefront",
+            "repo": "https://git.example.eu/acme/storefront.git",
+            "runtime": "nodejs",
+            "version": "24",
+            "port": 3000,
+            "exposure": "public",
+            "environments": ["int", "uat", "prod"],
+            "addons": ["postgres", "valkey"],
+        })
+        self.assertEqual(200, code, preview)
+        self.assertIn("name: storefront", preview["swirl_app_yaml"])
+        self.assertIn("addons: [postgres, valkey]", preview["swirl_app_yaml"])
+        self.assertIn("SWIRL_APP_NAME", preview["gitlab_ci_yaml"])
+        self.assertLessEqual(len(preview["swirl_app_yaml"].splitlines()), 30)
+
+        # Viewer cannot call authenticated preview-contract without auth
+        code, _ = self.req("POST", "/v1/apps/preview-contract", {"name": "x"}, token=None)
+        self.assertEqual(401, code)
+
 
 if __name__ == "__main__":
     unittest.main()

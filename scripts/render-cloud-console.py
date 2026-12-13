@@ -65,7 +65,7 @@ def render_console_bundle(
         '  <meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '  <meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\'; connect-src \'self\' http://127.0.0.1:* http://localhost:*; object-src \'none\'; base-uri \'none\'">\n'
         f'  <title>{safe_brand} Console</title>\n'
-        '  <link rel="stylesheet" href="./console.css">\n'
+        '  <link rel="stylesheet" href="/console/console.css">\n'
         '</head>\n'
         '<body>\n'
         '  <div id="app-shell" class="app-shell">\n'
@@ -113,7 +113,7 @@ def render_console_bundle(
         '  <div id="drawer-root"></div>\n'
         '  <div id="modal-root"></div>\n'
         '  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>\n'
-        '  <script src="./console.js"></script>\n'
+        '  <script src="/console/console.js"></script>\n'
         '</body>\n'
         '</html>\n'
     )

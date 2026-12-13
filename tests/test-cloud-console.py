@@ -51,6 +51,12 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn("/price-promise", js_txt)
             self.assertIn("registerLocale", js_txt)
             self.assertIn("/directory", js_txt)
+            self.assertIn("/catalog/addons", js_txt)
+            self.assertIn("/catalog/ai-models", js_txt)
+            self.assertIn("/compliance/controls", js_txt)
+            self.assertIn("/apps/preview-contract", js_txt)
+            self.assertIn('href="/console/console.css"', html_txt)
+            self.assertIn('src="/console/console.js"', html_txt)
             self.assertIn("#1B4332", css_txt)
             self.assertIn("#e8650f", css_txt)
 

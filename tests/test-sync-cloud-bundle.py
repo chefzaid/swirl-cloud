@@ -27,6 +27,15 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("render-cloud-console.py", cm["data"])
         self.assertIn("cloud-sizes.json", cm["data"])
         self.assertIn("price-history.json", cm["data"])
+        self.assertIn("addon-catalogue.json", cm["data"])
+        self.assertIn("ai-models.json", cm["data"])
+        self.assertIn("runtime-support.json", cm["data"])
+        self.assertIn("compliance-controls.json", cm["data"])
+        self.assertIn("help-docs.json", cm["data"])
+
+        # Guard Kubernetes 1 MiB ConfigMap ceiling (keep comfortable headroom under 950 KiB)
+        total_bytes = len(json.dumps(cm, separators=(",", ":")).encode("utf-8"))
+        self.assertLess(total_bytes, 950_000, f"ConfigMap bundle too close to 1 MiB ceiling: {total_bytes} bytes")
 
         # Every ConfigMap key must be a valid flat Kubernetes key (no slashes)
         for key in cm["data"]:

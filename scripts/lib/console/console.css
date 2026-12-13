@@ -625,8 +625,21 @@ tbody tr.clickable:hover { background: var(--card-hover); }
 
 .hidden { display: none !important; }
 
+/* Built-in Offline Help Center Markdown Reader */
+.docs-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; align-items: start; }
+.docs-list { display: flex; flex-direction: column; gap: 4px; max-height: 70vh; overflow-y: auto; }
+.docs-article { line-height: 1.7; color: var(--text-soft); }
+.docs-article h2 { margin: 22px 0 8px; font-size: 18px; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+.docs-article h3 { margin: 16px 0 6px; font-size: 15px; color: var(--text); }
+.docs-article p { margin: 8px 0; }
+.docs-article ul { margin: 8px 0 12px 20px; padding: 0; }
+.docs-article li { margin-bottom: 4px; }
+.docs-article code.inline-code { font-family: var(--font-mono); font-size: 12px; padding: 1px 5px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); color: var(--primary-ink); }
+.check-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
 /* Responsive mobile */
 @media (max-width: 900px) {
+  .docs-layout { grid-template-columns: 1fr; }
   .app-shell { grid-template-columns: 1fr; }
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: var(--sidebar-w); transform: translateX(-100%); transition: transform 0.2s ease; }
   .app-shell.mobile-nav-open .sidebar { transform: translateX(0); }

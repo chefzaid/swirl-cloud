@@ -13,20 +13,25 @@ const I18N = {
     subtitle: "Sovereign Cloud Console",
     grpPlatform: "Platform",
     grpInfra: "Infrastructure",
+    grpApps: "Apps & AI",
     grpFinops: "FinOps & Governance",
-    grpSecurity: "Security & Sovereignty",
+    grpSecurity: "Security & Docs",
     navOverview: "Overview",
     navDirectory: "Projects & Orgs",
     navResources: "Resources",
     navSnapshots: "Snapshots",
     navPeerings: "VPC Peerings",
     navHosts: "Hypervisor Hosts",
+    navApps: "Apps & Marketplace",
+    navAiHub: "AI Model Hub",
     navFinops: "FinOps & Quotas",
     navApprovals: "Approvals & Freezes",
     navKeys: "API Keys & Access",
+    navCompliance: "Compliance & Controls",
     navAudit: "Audit & AI Agents",
     navTransparency: "Transparency Log",
     navRegions: "EU Regions",
+    navDocs: "Help Center",
     navRecycle: "Recycle Bin",
     cmdPlaceholder: "Search views, create resources, jump to guide...",
     cmdTrigger: "Quick actions",
@@ -74,6 +79,10 @@ const I18N = {
     auditDesc: "Append-only record of every human and AI Agent (MCP) action, including denied requests, before/after state, and justifications.",
     transparencyDesc: "Hash-chained Operator Transparency Log recording every platform-operator action on your organization's infrastructure.",
     regionsDesc: "Sovereign EU regions and SecNumCloud-qualified partner zones where workloads and backups stay strictly inside EU jurisdiction.",
+    appsDesc: "Generate a declarative <30-line swirl-app.yaml contract for any of the 9 supported runtimes with live EOL checks, and browse the Sovereign Add-On Marketplace.",
+    aiHubDesc: "Curated open-weight AI models with EU jurisdiction provenance, commercial-licence verification, VRAM sizing, SHA-256 mirror checksums, and EU AI Act GPAI readiness.",
+    complianceDesc: "All 27 platform controls mapped across NIS2, ISO 27001, DORA, GDPR, CIS, SOC 2, HDS, and BSI C5 — clearly distinguishing real control proofs from tool-only checks.",
+    docsDesc: "Built-in offline Help Center compiled directly from this installation's documentation — zero external CDN, full-text search, and exact version parity.",
     recycleDesc: "Soft-deleted resources retained before permanent purge. Restore any resource with one click while within its retention window.",
     errBlockedTitle: "Action blocked by platform guardrail",
     errQuotaHint: "This operation exceeds a project quota or monthly EUR spending ceiling. Adjust quotas under FinOps & Quotas or submit a Dual-Approval request.",
@@ -157,6 +166,15 @@ const state = {
   createSize: "",
   selectedResource: null,
   drawerTab: "overview",
+  docsSections: [],
+  docsArticles: [],
+  docsQuery: "",
+  docsSection: "",
+  docsActiveId: "",
+  docsActiveArticle: null,
+  complianceFw: "all",
+  complianceSearch: "",
+  appContractPreview: null,
 };
 
 function t(key) {
@@ -354,6 +372,13 @@ function openHelpDrawer(topicKey) {
     el("h3", { style: "margin-top:0", text: entry.title }),
     ...entry.body.split("\n\n").map((p) => el("p", { style: "color:var(--text-soft)", text: p })),
     el("hr", { style: "border:none;border-top:1px solid var(--border);margin:16px 0" }),
+    el("button", {
+      class: "btn btn-primary btn-sm",
+      type: "button",
+      style: "margin-bottom:14px",
+      text: "Open Full Offline Help Center →",
+      onclick: () => { root.textContent = ""; navigate("docs"); },
+    }),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
     el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
       el("button", {
@@ -391,7 +416,12 @@ function openCommandPalette() {
     { label: `${t("navAudit")} — Human & AI Agent (MCP) Audit`, key: "audit", run: () => navigate("audit") },
     { label: `${t("navTransparency")} — Operator Transparency Log`, key: "transparency", run: () => navigate("transparency") },
     { label: `${t("navRegions")} — Sovereign EU Regions`, key: "regions", run: () => navigate("regions") },
+    { label: `${t("navApps")} — One-Click App Contract & Marketplace`, key: "apps", run: () => navigate("apps") },
+    { label: `${t("navAiHub")} — Sovereign Open-Weight AI Model Hub`, key: "ai-hub", run: () => navigate("ai-hub") },
+    { label: `${t("navCompliance")} — NIS2 / ISO 27001 / DORA / BSI C5 Controls`, key: "compliance", run: () => navigate("compliance") },
+    { label: `${t("navDocs")} — Built-in Offline Help Center`, key: "docs", run: () => navigate("docs") },
     { label: `${t("navRecycle")} — Soft-Delete Recycle Bin`, key: "recycle", run: () => navigate("recycle") },
+    ...state.docsArticles.map((a) => ({ label: `Docs: ${a.title}`, key: a.id, run: () => openDocArticle(a.id) })),
     { label: "Toggle Dark / Light Theme", key: "theme", run: () => toggleTheme() },
     { label: t("helpTitle"), key: "help", run: () => openHelpDrawer(state.view) },
   ];
@@ -437,19 +467,28 @@ function renderSidebar() {
       ],
     },
     {
+      label: t("grpApps"),
+      items: [
+        { id: "apps", icon: "AP", label: t("navApps") },
+        { id: "ai-hub", icon: "AI", label: t("navAiHub") },
+      ],
+    },
+    {
       label: t("grpFinops"),
       items: [
         { id: "finops", icon: "EU", label: t("navFinops") },
-        { id: "approvals", icon: "AP", label: t("navApprovals"), badge: pendingAppr || null, warn: pendingAppr > 0 },
+        { id: "approvals", icon: "OK", label: t("navApprovals"), badge: pendingAppr || null, warn: pendingAppr > 0 },
         { id: "keys", icon: "KY", label: t("navKeys") },
       ],
     },
     {
       label: t("grpSecurity"),
       items: [
+        { id: "compliance", icon: "CM", label: t("navCompliance") },
         { id: "audit", icon: "AU", label: t("navAudit") },
         { id: "transparency", icon: "TL", label: t("navTransparency") },
         { id: "regions", icon: "RG", label: t("navRegions") },
+        { id: "docs", icon: "DC", label: t("navDocs"), badge: state.docsArticles.length || null },
         { id: "recycle", icon: "RB", label: t("navRecycle"), badge: state.deletedResources.length || null },
       ],
     },
@@ -1837,6 +1876,420 @@ function renderRecycleBin(container) {
   container.appendChild(card);
 }
 
+function renderInlineMarkdown(text) {
+  const frag = document.createDocumentFragment();
+  const parts = String(text || "").split(/(`[^`]+`)/g);
+  parts.forEach((p) => {
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
+      frag.appendChild(el("code", { class: "inline-code", text: p.slice(1, -1) }));
+    } else if (p) {
+      frag.appendChild(document.createTextNode(p.replace(/\*\*([^*]+)\*\*/g, "$1")));
+    }
+  });
+  return frag;
+}
+
+function renderSafeMarkdown(md) {
+  const wrap = el("div", { class: "docs-article" });
+  const lines = String(md || "").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      const buf = [];
+      i += 1;
+      while (i < lines.length && !lines[i].startsWith("```")) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      const codeTxt = buf.join("\n");
+      wrap.appendChild(el("div", { class: "code-header" },
+        el("span", { class: "mono", style: "color:var(--muted)", text: "snippet" }),
+        el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(codeTxt) }),
+      ));
+      wrap.appendChild(el("pre", { class: "code-box", text: codeTxt }));
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("### ")) {
+      wrap.appendChild(el("h3", { text: line.slice(4) }));
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      wrap.appendChild(el("h2", { text: line.slice(3) }));
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("| ") && i + 1 < lines.length && lines[i + 1].startsWith("| ---")) {
+      const headers = line.split("|").slice(1, -1).map((s) => s.trim());
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) {
+        rows.push(lines[i].split("|").slice(1, -1).map((s) => renderInlineMarkdown(s.trim())));
+        i += 1;
+      }
+      wrap.appendChild(buildTable(headers, rows));
+      continue;
+    }
+    if (line.startsWith("- ") || line.startsWith("* ")) {
+      const ul = el("ul");
+      while (i < lines.length && (lines[i].startsWith("- ") || lines[i].startsWith("* "))) {
+        ul.appendChild(el("li", null, renderInlineMarkdown(lines[i].slice(2))));
+        i += 1;
+      }
+      wrap.appendChild(ul);
+      continue;
+    }
+    if (line.trim()) {
+      const p = el("p");
+      p.appendChild(renderInlineMarkdown(line));
+      wrap.appendChild(p);
+    }
+    i += 1;
+  }
+  return wrap;
+}
+
+async function openDocArticle(articleId) {
+  state.docsActiveId = articleId;
+  state.view = "docs";
+  try {
+    const res = await apiGet(`/docs/${articleId}`);
+    state.docsActiveArticle = res.article;
+  } catch (e) {
+    state.docsActiveArticle = { title: "Error", description: e.message, body: "" };
+  }
+  renderView();
+}
+
+async function renderDocs(container) {
+  container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
+  if (!state.docsArticles.length) {
+    const d = await apiGet("/docs").catch(() => ({ sections: [], articles: [] }));
+    state.docsSections = d.sections || [];
+    state.docsArticles = d.articles || [];
+  }
+
+  const searchIn = el("input", { class: "search-input", type: "text", value: state.docsQuery, placeholder: "Search all 26 help pages..." });
+  searchIn.addEventListener("input", async () => {
+    state.docsQuery = searchIn.value;
+    const q = state.docsQuery.trim();
+    const res = await apiGet(`/docs?q=${encodeURIComponent(q)}&section=${encodeURIComponent(state.docsSection)}`).catch(() => ({ articles: [] }));
+    state.docsArticles = res.articles || [];
+    renderView();
+  });
+
+  const secPills = el("div", { class: "filter-pills" },
+    el("button", {
+      class: `filter-pill${!state.docsSection ? " active" : ""}`,
+      type: "button",
+      text: "All Sections",
+      onclick: async () => {
+        state.docsSection = "";
+        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}`).catch(() => ({ articles: [] }));
+        state.docsArticles = res.articles || [];
+        renderView();
+      },
+    }),
+    ...state.docsSections.map((s) => el("button", {
+      class: `filter-pill${state.docsSection === s.id ? " active" : ""}`,
+      type: "button",
+      text: `${s.title} (${s.count})`,
+      onclick: async () => {
+        state.docsSection = s.id;
+        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`).catch(() => ({ articles: [] }));
+        state.docsArticles = res.articles || [];
+        renderView();
+      },
+    })),
+  );
+  container.appendChild(el("div", { class: "toolbar" }, secPills, searchIn));
+
+  const listCard = el("div", { class: "card" },
+    el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` }),
+    el("div", { class: "docs-list" }, state.docsArticles.map((a) =>
+      el("button", {
+        class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`,
+        type: "button",
+        onclick: () => openDocArticle(a.id),
+      }, el("div", null,
+        el("div", { style: "font-weight:600", text: a.title }),
+        el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section }),
+      ))
+    )),
+  );
+
+  const readerCard = el("div", { class: "card" });
+  if (!state.docsActiveArticle && state.docsArticles.length) {
+    openDocArticle(state.docsArticles[0].id);
+    return;
+  }
+  if (state.docsActiveArticle) {
+    const art = state.docsActiveArticle;
+    readerCard.appendChild(el("div", { class: "card-header" },
+      el("div", null,
+        el("h2", { style: "margin:0;font-size:20px", text: art.title }),
+        el("div", { class: "card-sub", text: art.description || "" }),
+      ),
+      art.updated ? el("span", { class: "pill pill-info", text: `Updated ${art.updated}` }) : null,
+    ));
+    readerCard.appendChild(renderSafeMarkdown(art.body));
+  } else {
+    readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
+  }
+
+  container.appendChild(el("div", { class: "docs-layout" }, listCard, readerCard));
+}
+
+async function renderAppsMarketplace(container) {
+  container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const [rtData, addonData] = await Promise.all([
+      apiGet("/catalog/runtimes"),
+      apiGet("/catalog/addons"),
+    ]);
+    slot.textContent = "";
+    const runtimes = rtData.runtimes || {};
+    const rtKeys = Object.keys(runtimes);
+
+    // Part 1: One-click <30-line swirl-app.yaml Contract Studio
+    const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
+    const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
+    const rtSel = el("select", null, ...rtKeys.map((k) => el("option", { value: k, text: `${k} (${runtimes[k].buildpack || "buildpack"})` })));
+    const verSel = el("select");
+    const portIn = el("input", { type: "number", value: "8080" });
+    const healthIn = el("input", { type: "text", value: "/healthz" });
+    const addonChecks = {};
+    ["postgres", "valkey", "s3", "keycloak-sso"].forEach((a) => {
+      addonChecks[a] = el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" });
+    });
+
+    function syncRuntimeVersions() {
+      const rt = runtimes[rtSel.value] || {};
+      verSel.textContent = "";
+      Object.entries(rt.versions || {}).forEach(([v, meta]) => {
+        const opt = el("option", { value: v, text: `${v} (EOL ${meta.eolDate || "n/a"})` });
+        if (v === String(rt.defaultVersion)) opt.selected = true;
+        verSel.appendChild(opt);
+      });
+      if (rt.defaultPort) portIn.value = String(rt.defaultPort);
+      if (rt.defaultHealthPath) healthIn.value = String(rt.defaultHealthPath);
+    }
+    rtSel.addEventListener("change", syncRuntimeVersions);
+    syncRuntimeVersions();
+
+    const previewSlot = el("div");
+    const studioCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "One-Click Application Contract Builder (swirl-app.yaml)" }),
+          el("div", { class: "card-sub", text: "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include." }),
+        ),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Application Slug" }), appNameIn),
+        el("div", { class: "field" }, el("label", { text: "Git Repository URL" }), repoIn),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Runtime" }), rtSel),
+        el("div", { class: "field" }, el("label", { text: "Version (EOL checked)" }), verSel),
+        el("div", { class: "field" }, el("label", { text: "HTTP Port" }), portIn),
+        el("div", { class: "field" }, el("label", { text: "Health Path" }), healthIn),
+      ),
+      el("div", { class: "check-row", style: "margin-bottom:12px" },
+        el("span", { style: "font-size:12px;font-weight:600;color:var(--text-soft)", text: "Attach Add-Ons:" }),
+        ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
+      ),
+      el("div", { class: "page-actions" },
+        el("button", {
+          class: "btn btn-primary",
+          type: "button",
+          text: "Generate swirl-app.yaml & CI Include",
+          onclick: async () => {
+            previewSlot.textContent = "";
+            try {
+              const selectedAddons = Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k);
+              const res = await apiRequest("POST", "/apps/preview-contract", {
+                name: appNameIn.value.trim(),
+                repository: repoIn.value.trim(),
+                runtime: rtSel.value,
+                version: verSel.value,
+                port: Number(portIn.value),
+                health_path: healthIn.value.trim(),
+                addons: selectedAddons,
+              });
+              previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
+                el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
+              ));
+              previewSlot.appendChild(el("div", { class: "grid-2" },
+                el("div", null,
+                  el("div", { class: "code-header" }, el("strong", { text: "swirl-app.yaml" }), el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(res.swirl_app_yaml) })),
+                  el("pre", { class: "code-box", text: res.swirl_app_yaml }),
+                ),
+                el("div", null,
+                  el("div", { class: "code-header" }, el("strong", { text: ".gitlab-ci.yml" }), el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(res.gitlab_ci_yaml) })),
+                  el("pre", { class: "code-box", text: res.gitlab_ci_yaml }),
+                ),
+              ));
+            } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+      previewSlot,
+    );
+    slot.appendChild(studioCard);
+
+    // Part 2: Sovereign Add-On Marketplace
+    const addons = addonData.addons || [];
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Sovereign Add-On Marketplace (${addons.length})` }),
+          el("div", { class: "card-sub", text: "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format." }),
+        ),
+      ),
+      el("div", { class: "grid-3" }, addons.map((a) =>
+        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+          el("div", { class: "card-header", style: "margin-bottom:6px" },
+            el("strong", { text: a.displayName || a.name }),
+            el("span", { class: "pill pill-info", text: a.licence || "OSS" }),
+          ),
+          el("div", { class: "page-actions", style: "margin-bottom:8px" },
+            statusPill(a.status || "active"),
+            el("span", { class: `pill ${a.hostedMultiTenant ? "pill-ok" : "pill-muted"}`, text: a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only" }),
+          ),
+          el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
+          el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
+          a.catalogCategory ? el("button", {
+            class: "btn btn-primary btn-sm",
+            type: "button",
+            style: "margin-top:10px",
+            text: `Provision ${a.name} in ${state.project}`,
+            onclick: () => openCreateView(a.catalogCategory),
+          }) : null,
+        )
+      )),
+    ));
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
+async function renderAiHub(container) {
+  container.appendChild(pageHeader(t("navAiHub"), t("aiHubDesc"), "overview", []));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const data = await apiGet("/catalog/ai-models");
+    const models = data.models || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "grid-2" }, models.map((m) => {
+      const quants = Object.entries(m.quantizations || {});
+      return el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: m.displayName || m.id }),
+            el("div", { class: "card-sub", text: `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params` }),
+          ),
+          el("span", { class: "pill pill-ok", text: m.licence || "Open-Weight" }),
+        ),
+        el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
+        el("div", { class: "page-actions", style: "margin-bottom:10px" },
+          el("span", { class: "pill pill-info", text: `EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}` }),
+          (m.aiAct && m.aiAct.gpaiTransparencyReady) ? el("span", { class: "pill pill-ok", text: "GPAI Transparency Ready" }) : null,
+          m.commercialUseAllowed ? el("span", { class: "pill pill-ok", text: "Commercial OK" }) : null,
+        ),
+        buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"],
+          quants.map(([q, qm]) => [
+            el("span", { class: "mono", text: q }),
+            `${qm.vramGiB} GiB VRAM`,
+            el("span", { class: "mono", text: String(qm.sha256 || "").slice(0, 16) + "..." }),
+          ])),
+      );
+    })));
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
+async function renderCompliance(container) {
+  container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", []));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const data = await apiGet("/compliance/controls");
+    const frameworks = data.frameworks || {};
+    const counts = data.framework_counts || {};
+    const controls = data.controls || [];
+    slot.textContent = "";
+
+    const fwKeys = Object.keys(frameworks);
+    slot.appendChild(el("div", { class: "kpi-grid" }, fwKeys.map((fk) =>
+      el("button", {
+        class: `choice-card${state.complianceFw === fk ? " selected" : ""}`,
+        type: "button",
+        onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
+      },
+        el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), el("span", { class: "pill pill-info", text: fk.toUpperCase() })),
+        el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: `${counts[fk] || 0} controls` }),
+      )
+    )));
+
+    const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
+    searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
+
+    const term = state.complianceSearch.trim().toLowerCase();
+    const filtered = controls.filter((c) => {
+      if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
+      if (term && !`${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term)) return false;
+      return true;
+    });
+
+    const tblCard = el("div", { class: "card" },
+      el("div", { class: "toolbar" },
+        el("div", { class: "filter-pills" },
+          el("button", { class: `filter-pill${state.complianceFw === "all" ? " active" : ""}`, type: "button", text: `All Controls (${controls.length})`, onclick: () => { state.complianceFw = "all"; renderView(); } }),
+          state.complianceFw !== "all" ? el("span", { class: "pill pill-warn", text: `Filtered: ${frameworks[state.complianceFw]}` }) : null,
+        ),
+        searchIn,
+      ),
+      buildTable(["Control", "Automated Checks", "Proof Depth", "Frameworks"],
+        filtered.map((c) => {
+          const toolOnly = (c.checks || []).length > 0 && (c.checks || []).every((k) => k.proves === "tool");
+          const noChecks = (c.checks || []).length === 0;
+          const proofBadge = noChecks
+            ? el("span", { class: "pill pill-muted", text: "Manual / Duty" })
+            : toolOnly
+              ? el("span", { class: "pill pill-warn", text: "Tool Proof Only" })
+              : el("span", { class: "pill pill-ok", text: "Control Verified" });
+          return {
+            raw: c,
+            cells: [
+              el("div", null, el("strong", { text: c.title }), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
+              String((c.checks || []).length),
+              proofBadge,
+              Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
+            ],
+          };
+        }),
+        {
+          onRowClick: (c) => {
+            openModal(`${c.title} (${c.id})`, el("div", null,
+              el("p", { style: "margin-top:0;color:var(--text-soft)", text: c.objective }),
+              el("strong", { text: "Regulatory Framework Mappings" }),
+              el("pre", { class: "code-box", text: JSON.stringify(c.frameworks, null, 2) }),
+              el("strong", { style: "display:block;margin-top:12px", text: `Automated Checks (${(c.checks || []).length})` }),
+              (c.checks || []).length ? buildTable(["Check ID", "Proves", "Description"],
+                c.checks.map((chk) => [el("span", { class: "mono", text: chk.id }), el("span", { class: `pill ${chk.proves === "tool" ? "pill-warn" : "pill-ok"}`, text: chk.proves }), chk.description]))
+                : el("div", { class: "card-sub", text: "Manual attestation / control-calendar duty." }),
+            ), [el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal })]);
+          },
+        },
+      ),
+    );
+    slot.appendChild(tblCard);
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
 /* ---------- Navigation & Data Bootstrap ---------- */
 function renderView() {
   renderSidebar();
@@ -1851,12 +2304,16 @@ function renderView() {
     snapshots: renderSnapshots,
     peerings: renderPeerings,
     hosts: renderHosts,
+    apps: renderAppsMarketplace,
+    "ai-hub": renderAiHub,
     finops: renderFinops,
     approvals: renderApprovals,
     keys: renderKeys,
+    compliance: renderCompliance,
     audit: renderAudit,
     transparency: renderTransparency,
     regions: renderRegions,
+    docs: renderDocs,
     recycle: renderRecycleBin,
   };
   (views[state.view] || renderOverview)(content);
@@ -1895,17 +2352,29 @@ async function refreshCoreData() {
 async function boot() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.lang = state.lang;
-  const [sz, rg, im, me] = await Promise.all([
+  if (window.location.pathname.includes("/console/docs")) {
+    state.view = "docs";
+    const sub = window.location.pathname.split("/console/docs/")[1] || "";
+    if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
+  }
+  const [sz, rg, im, me, docsMeta] = await Promise.all([
     apiGet("/sizes").catch(() => ({ sizes: {} })),
     apiGet("/regions").catch(() => ({ regions: {} })),
     apiGet("/images").catch(() => ({ images: {} })),
     apiGet("/me").catch(() => null),
+    apiGet("/docs").catch(() => ({ sections: [], articles: [] })),
   ]);
   state.sizes = sz.sizes || {};
   state.regions = rg.regions || {};
   state.images = im.images || {};
   state.me = me;
+  state.docsSections = docsMeta.sections || [];
+  state.docsArticles = docsMeta.articles || [];
   await refreshCoreData();
+  if (state.view === "docs" && state.docsActiveId) {
+    await openDocArticle(state.docsActiveId);
+    return;
+  }
   renderView();
 }
 

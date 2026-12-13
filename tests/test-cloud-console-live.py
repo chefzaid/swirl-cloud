@@ -58,6 +58,12 @@ class CloudConsoleLiveTests(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertIn("application/javascript", resp.headers.get("Content-Type", ""))
 
+                with urlopen(f"{base}/console/docs/getting-started/overview", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    docs_html = resp.read().decode("utf-8")
+                    self.assertIn('href="/console/console.css"', docs_html)
+                    self.assertIn('src="/console/console.js"', docs_html)
+
                 # Path traversal & arbitrary file access MUST return 404
                 for bad in ("/console/../keys.json", "/console/../../etc/passwd", "/console/nonexistent.txt"):
                     with self.assertRaises(HTTPError) as ctx:

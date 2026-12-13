@@ -44,7 +44,54 @@ YAML_TO_JSON_CONFIGS = (
     ("config/cloud-sizes.yaml", "cloud-sizes.json"),
     ("config/price-history.yaml", "price-history.json"),
     ("config/vm-images.yaml", "vm-images.json"),
+    ("config/addon-catalogue.yaml", "addon-catalogue.json"),
+    ("config/ai-models.yaml", "ai-models.json"),
+    ("config/runtime-support.yaml", "runtime-support.json"),
+    ("k8s/files/compliance-controls.yaml", "compliance-controls.json"),
 )
+
+
+def compile_help_docs(root: Path = ROOT) -> dict:
+    """Compile help/sections.yaml and all help/<section>/*.md pages into offline JSON."""
+    help_root = root / "help"
+    sections_raw = yaml.safe_load((help_root / "sections.yaml").read_text(encoding="utf-8")) or []
+    sections = []
+    articles = []
+    for sec in sections_raw:
+        sec_id = sec["id"]
+        sec_dir = help_root / sec_id
+        sec_articles = []
+        if sec_dir.is_dir():
+            for md_path in sorted(sec_dir.glob("*.md")):
+                raw = md_path.read_text(encoding="utf-8")
+                meta = {}
+                body = raw
+                if raw.startswith("---\n"):
+                    parts = raw.split("\n---\n", 1)
+                    if len(parts) == 2:
+                        meta = yaml.safe_load(parts[0][4:]) or {}
+                        body = parts[1].strip()
+                slug = md_path.stem
+                entry = {
+                    "id": f"{sec_id}/{slug}",
+                    "section": sec_id,
+                    "slug": slug,
+                    "title": str(meta.get("title") or slug.replace("-", " ").title()),
+                    "description": str(meta.get("description") or ""),
+                    "order": int(meta.get("order") or 99),
+                    "updated": str(meta.get("updated") or ""),
+                    "body": body,
+                }
+                sec_articles.append(entry)
+        sec_articles.sort(key=lambda a: (a["order"], a["slug"]))
+        sections.append({
+            "id": sec_id,
+            "title": str(sec.get("title") or sec_id),
+            "description": str(sec.get("description") or ""),
+            "count": len(sec_articles),
+        })
+        articles.extend(sec_articles)
+    return {"schemaVersion": 1, "sections": sections, "articles": articles}
 
 
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
@@ -61,7 +108,11 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle catalogue: {src}")
         parsed = yaml.safe_load(src.read_text(encoding="utf-8"))
-        data[json_name] = json.dumps(parsed, indent=2, sort_keys=True) + "\n"
+        data[json_name] = json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n"
+
+    if (root / "help/sections.yaml").is_file():
+        docs_payload = compile_help_docs(root)
+        data["help-docs.json"] = json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n"
 
     digest = hashlib.sha256(
         json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")

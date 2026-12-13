@@ -75,6 +75,13 @@ def openapi_spec():
             "/v1/images": {"get": {"summary": "List official checksum-verified VM images"}},
             "/v1/regions": {"get": {"summary": "List sovereign EU regions and SecNumCloud partner zones"}},
             "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
+            "/v1/docs": {"get": {"summary": "List and search built-in offline Console Help Center articles"}},
+            "/v1/docs/{section}/{slug}": {"get": {"summary": "Read a built-in offline Console Help Center article"}},
+            "/v1/catalog/addons": {"get": {"summary": "List Sovereign Add-On Marketplace catalogue"}},
+            "/v1/catalog/ai-models": {"get": {"summary": "List Sovereign Open-Weight AI Model Hub catalogue"}},
+            "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
+            "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
+            "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
             "/v1/directory": {
                 "get": {"summary": "List known organizations and projects with resource counts and spend"},
                 "post": {"summary": "Create or update a project directory entry"},
@@ -224,6 +231,35 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         "console.js": "application/javascript; charset=utf-8",
     }
 
+    def _load_bundle_json(json_name, fallback_yaml_rel=None):
+        sibling = Path(plane.catalog_path).with_name(json_name)
+        if sibling.is_file():
+            return json.loads(sibling.read_text(encoding="utf-8"))
+        if fallback_yaml_rel:
+            fb = ROOT / fallback_yaml_rel
+            if fb.is_file():
+                try:
+                    import yaml as _yaml  # noqa: PLC0415
+                    return _yaml.safe_load(fb.read_text(encoding="utf-8"))
+                except ImportError:
+                    pass
+        return {}
+
+    def _load_help_docs():
+        sibling = Path(plane.catalog_path).with_name("help-docs.json")
+        if sibling.is_file():
+            return json.loads(sibling.read_text(encoding="utf-8"))
+        if (ROOT / "help/sections.yaml").is_file():
+            try:
+                import importlib.util as _ilu  # noqa: PLC0415
+                s = _ilu.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
+                m = _ilu.module_from_spec(s)
+                s.loader.exec_module(m)
+                return m.compile_help_docs(ROOT)
+            except Exception:
+                return {"sections": [], "articles": []}
+        return {"sections": [], "articles": []}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -329,7 +365,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             parsed = urlparse(self.path)
             parts = [p for p in parsed.path.split("/") if p]
             if console_root is not None and method == "GET":
-                if parsed.path in ("/console", "/console/"):
+                if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/"):
+                    return self._send_console_asset("index.html")
+                if parsed.path.startswith("/console/docs/"):
                     return self._send_console_asset("index.html")
                 if parsed.path.startswith("/console/"):
                     rel = parsed.path[len("/console/"):]
@@ -350,6 +388,60 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(200, {"images": cloud_images.load_and_validate_images(img_path)})
             if parsed.path == "/v1/regions" and method == "GET":
                 return self._send(200, {"regions": cloud_regions.EU_REGIONS})
+            if parsed.path == "/v1/docs" and method == "GET":
+                docs = _load_help_docs()
+                query = parse_qs(parsed.query)
+                term = (query.get("q", [""])[0] or "").strip().lower()
+                sec_filter = (query.get("section", [""])[0] or "").strip()
+                arts = []
+                for a in docs.get("articles") or []:
+                    if sec_filter and a.get("section") != sec_filter:
+                        continue
+                    if term and term not in f"{a.get('title', '')} {a.get('description', '')} {a.get('body', '')}".lower():
+                        continue
+                    arts.append({k: a[k] for k in ("id", "section", "slug", "title", "description", "order", "updated") if k in a})
+                return self._send(200, {"sections": docs.get("sections") or [], "articles": arts, "total": len(arts)})
+            if len(parts) == 4 and parts[0] == "v1" and parts[1] == "docs" and method == "GET":
+                docs = _load_help_docs()
+                target_id = f"{parts[2]}/{parts[3]}"
+                match = next((a for a in (docs.get("articles") or []) if a.get("id") == target_id), None)
+                if not match:
+                    return self._send(404, {"error": f"Help article {target_id!r} not found"})
+                return self._send(200, {"article": match})
+            if parsed.path == "/v1/catalog/addons" and method == "GET":
+                return self._send(200, _load_bundle_json("addon-catalogue.json", "config/addon-catalogue.yaml"))
+            if parsed.path == "/v1/catalog/ai-models" and method == "GET":
+                return self._send(200, _load_bundle_json("ai-models.json", "config/ai-models.yaml"))
+            if parsed.path == "/v1/catalog/runtimes" and method == "GET":
+                return self._send(200, _load_bundle_json("runtime-support.json", "config/runtime-support.yaml"))
+            if parsed.path == "/v1/compliance/controls" and method == "GET":
+                raw = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                frameworks = raw.get("frameworks") or {}
+                controls = []
+                fw_counts = {fk: 0 for fk in frameworks}
+                for c in raw.get("controls") or []:
+                    c_fws = c.get("frameworks") or {}
+                    for fk in c_fws:
+                        if fk in fw_counts:
+                            fw_counts[fk] += 1
+                    checks = [
+                        {
+                            "id": chk.get("id"),
+                            "description": chk.get("description", ""),
+                            "proves": chk.get("proves", "control"),
+                        }
+                        for chk in (c.get("checks") or [])
+                    ]
+                    controls.append({
+                        "id": c.get("id"),
+                        "title": c.get("title", ""),
+                        "objective": c.get("objective", ""),
+                        "frameworks": c_fws,
+                        "checks": checks,
+                        "manual_evidence": c.get("manual_evidence") or [],
+                        "duties": c.get("duties") or [],
+                    })
+                return self._send(200, {"frameworks": frameworks, "framework_counts": fw_counts, "controls": controls})
             if parsed.path == "/v1/price-promise" and method == "GET":
                 hist = price_history_path
                 if hist is None:
@@ -391,6 +483,64 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "postgres-pitr", "snapshots", "peerings", "approvals",
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                         ],
+                    })
+                if parsed.path == "/v1/apps/preview-contract" and method == "POST":
+                    body = self._read_json()
+                    app_name = str(body.get("name") or "").strip().lower()
+                    if not app_name or not all(ch.isalnum() or ch == "-" for ch in app_name):
+                        raise ValueError("Application name must be a lowercase slug (letters, digits, hyphens)")
+                    rt_cat = _load_bundle_json("runtime-support.json", "config/runtime-support.yaml")
+                    runtimes = rt_cat.get("runtimes") or {}
+                    runtime_key = str(body.get("runtime") or "nodejs")
+                    if runtime_key not in runtimes:
+                        raise ValueError(f"Unsupported runtime {runtime_key!r}")
+                    rt = runtimes[runtime_key]
+                    version = str(body.get("version") or rt.get("defaultVersion") or "")
+                    ver_meta = (rt.get("versions") or {}).get(version) or {}
+                    eol_date = str(ver_meta.get("eolDate") or "")
+                    today_str = cp.utcnow().strftime("%Y-%m-%d")
+                    eol_status = "supported"
+                    if eol_date and eol_date < today_str:
+                        eol_status = "eol"
+                    port = int(body.get("port") or rt.get("defaultPort") or 8080)
+                    health_path = str(body.get("health_path") or rt.get("defaultHealthPath") or "/healthz")
+                    repo_url = str(body.get("repository") or f"https://gitlab.example.com/{app_name}/{app_name}.git")
+                    addons = [str(a) for a in (body.get("addons") or []) if a in ("postgres", "valkey", "s3", "keycloak-sso")]
+                    envs = [str(e) for e in (body.get("environments") or ["int", "uat", "prod"]) if e]
+                    contract_lines = [
+                        "# Declarative Swirl Cloud application contract (swirl-app.yaml)",
+                        "schemaVersion: 2",
+                        f"name: {app_name}",
+                        f"repository: {repo_url}",
+                        "runtime:",
+                        f"  name: {runtime_key}",
+                        f"  version: \"{version}\"",
+                        f"  buildpack: {rt.get('buildpack', '')}",
+                        "service:",
+                        f"  port: {port}",
+                        f"  healthPath: {health_path}",
+                        f"environments: [{', '.join(envs)}]",
+                    ]
+                    if addons:
+                        contract_lines.append(f"addons: [{', '.join(addons)}]")
+                    ci_yaml = "\n".join([
+                        "include:",
+                        "  - project: platform/swirl-cloud",
+                        "    file:",
+                        "      - ci/swirl-app-v2.gitlab-ci.yml",
+                        "      - ci/security.gitlab-ci.yml",
+                        "variables:",
+                        f"  SWIRL_APP_NAME: \"{app_name}\"",
+                        f"  SWIRL_RUNTIME: \"{runtime_key}:{version}\"",
+                    ])
+                    return self._send(200, {
+                        "name": app_name,
+                        "runtime": runtime_key,
+                        "version": version,
+                        "eol_date": eol_date,
+                        "eol_status": eol_status,
+                        "swirl_app_yaml": "\n".join(contract_lines) + "\n",
+                        "gitlab_ci_yaml": ci_yaml + "\n",
                     })
                 if parsed.path == "/v1/directory":
                     if method == "GET":
