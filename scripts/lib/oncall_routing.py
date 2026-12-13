@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Alertmanager multi-tier on-call escalation compiler and paging-drill evaluator (TODO §38).
+
+Compiles validated Alertmanager `route`, `receivers`, `mute_time_intervals`, and
+`inhibit_rules` configurations enforcing:
+  - Distinct primary and secondary/partner responders (no single point of human failure)
+  - Strictly HTTPS webhook receivers (credentials referenced via Vault-mounted files)
+  - 24x7 paging for `critical` alerts and business-hours muting for `warning`/`info`
+  - Paging-drill acknowledgement SLA validation
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+
+class OnCallRoutingError(ValueError):
+    """Raised when an on-call routing policy or paging drill is invalid."""
+
+
+def _validate_https_webhook(url: str, label: str) -> str:
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise OnCallRoutingError(f"{label} must be a credential-free HTTPS URL, got {url!r}")
+    return str(url).strip()
+
+
+def compile_alertmanager_oncall(
+    *,
+    primary_name: str,
+    primary_webhook_url: str,
+    secondary_name: str,
+    secondary_webhook_url: str,
+    warning_email: str,
+    escalation_delay_minutes: int = 15,
+    timezone_name: str = "Europe/Paris",
+) -> dict:
+    """Compile a validated multi-tier Alertmanager routing configuration."""
+    p_name = str(primary_name or "").strip()
+    s_name = str(secondary_name or "").strip()
+    if not p_name or not s_name:
+        raise OnCallRoutingError("Both primary_name and secondary_name responders are required")
+    if p_name.lower() == s_name.lower():
+        raise OnCallRoutingError("Primary and secondary on-call responders must be distinct people or teams")
+
+    p_url = _validate_https_webhook(primary_webhook_url, "primary_webhook_url")
+    s_url = _validate_https_webhook(secondary_webhook_url, "secondary_webhook_url")
+    if p_url == s_url:
+        raise OnCallRoutingError("Primary and secondary paging webhook URLs must be distinct")
+
+    if "@" not in str(warning_email or "") or "." not in str(warning_email or "").split("@", 1)[-1]:
+        raise OnCallRoutingError(f"Invalid warning_email {warning_email!r}")
+
+    delay = int(escalation_delay_minutes)
+    if delay < 5 or delay > 60:
+        raise OnCallRoutingError(f"escalation_delay_minutes must be in 5..60, got {delay}")
+
+    return {
+        "global": {"resolve_timeout": "5m"},
+        "time_intervals": [
+            {
+                "name": "outside-business-hours",
+                "time_intervals": [
+                    {"weekdays": ["saturday:sunday"], "location": timezone_name},
+                    {"times": [{"start_time": "00:00", "end_time": "08:00"}, {"start_time": "19:00", "end_time": "24:00"}], "location": timezone_name},
+                ],
+            }
+        ],
+        "route": {
+            "receiver": "platform-email-digest",
+            "group_by": ["alertname", "namespace", "owner"],
+            "group_wait": "30s",
+            "group_interval": "5m",
+            "repeat_interval": "4h",
+            "routes": [
+                {
+                    "matchers": ['severity="critical"'],
+                    "receiver": "oncall-primary",
+                    "group_wait": "15s",
+                    "repeat_interval": f"{delay}m",
+                    "continue": True,
+                },
+                {
+                    "matchers": ['severity="critical"'],
+                    "receiver": "oncall-secondary-escalation",
+                    "group_wait": f"{delay}m",
+                    "repeat_interval": "30m",
+                },
+                {
+                    "matchers": ['severity=~"warning|info"'],
+                    "receiver": "platform-email-digest",
+                    "mute_time_intervals": ["outside-business-hours"],
+                },
+            ],
+        },
+        "inhibit_rules": [
+            {
+                "source_matchers": ['alertname="DatastoreDown"'],
+                "target_matchers": ['severity="warning"'],
+                "equal": ["namespace"],
+            }
+        ],
+        "receivers": [
+            {
+                "name": "oncall-primary",
+                "webhook_configs": [
+                    {
+                        "url": p_url,
+                        "send_resolved": True,
+                        "http_config": {"bearer_token_file": "/etc/alertmanager/secrets/oncall-primary-token"},
+                    }
+                ],
+            },
+            {
+                "name": "oncall-secondary-escalation",
+                "webhook_configs": [
+                    {
+                        "url": s_url,
+                        "send_resolved": True,
+                        "http_config": {"bearer_token_file": "/etc/alertmanager/secrets/oncall-secondary-token"},
+                    }
+                ],
+            },
+            {
+                "name": "platform-email-digest",
+                "email_configs": [{"to": warning_email.strip(), "send_resolved": True}],
+            },
+        ],
+        "metadata": {
+            "primary_responder": p_name,
+            "secondary_responder": s_name,
+            "escalation_delay_minutes": delay,
+            "timezone": timezone_name,
+        },
+    }
+
+
+def _parse_iso(ts: str) -> datetime:
+    raw = str(ts or "").strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    dt = datetime.fromisoformat(raw)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def evaluate_paging_drill(
+    *,
+    fired_at: str,
+    acked_at: str,
+    acked_by: str,
+    escalated: bool = False,
+    sla_seconds: int = 900,
+) -> dict:
+    """Evaluate a dated end-to-end on-call paging drill against the P1 response SLA."""
+    t0 = _parse_iso(fired_at)
+    t1 = _parse_iso(acked_at)
+    if t1 < t0:
+        raise OnCallRoutingError("acked_at cannot precede fired_at")
+    if not str(acked_by or "").strip():
+        raise OnCallRoutingError("acked_by responder identity is required")
+    elapsed = round((t1 - t0).total_seconds(), 2)
+    return {
+        "fired_at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "acked_at": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "acked_by": str(acked_by).strip(),
+        "escalated": bool(escalated),
+        "ack_seconds": elapsed,
+        "sla_seconds": int(sla_seconds),
+        "passed": elapsed <= int(sla_seconds),
+    }
