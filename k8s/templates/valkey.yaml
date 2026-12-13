@@ -1,0 +1,155 @@
+{{- if and .Values.valkey .Values.valkey.enabled }}
+# Opt-in Valkey 8.1 (BSD-3-Clause) wire-compatible Redis drop-in (TODO §32).
+# Runs PSS-restricted in infra with Vault-backed auth, bounded maxmemory, and
+# zero external egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: valkey-credentials
+  namespace: infra
+  labels:
+    app: valkey
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: valkey-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: VALKEY_PASSWORD
+      remoteRef:
+        key: platform/valkey
+        property: password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: infra
+  labels:
+    app: valkey
+spec:
+  type: ClusterIP
+  selector:
+    app: valkey
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey
+  namespace: infra
+  labels:
+    app: valkey
+spec:
+  serviceName: valkey
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+    spec:
+      priorityClassName: platform-critical
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: docker.io/valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+          command:
+            - sh
+            - -ec
+            - |
+              exec valkey-server \
+                --dir /data \
+                --appendonly yes \
+                --maxmemory {{ .Values.valkey.maxmemory | default "256mb" }} \
+                --maxmemory-policy noeviction \
+                --requirepass "$VALKEY_PASSWORD"
+          envFrom:
+            - secretRef:
+                name: valkey-credentials
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-ec", "REDISCLI_AUTH=\"$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-ec", "REDISCLI_AUTH=\"$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.valkey.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.valkey.storageSize | default "2Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey-policy
+  namespace: infra
+  labels:
+    app: valkey
+spec:
+  podSelector:
+    matchLabels:
+      app: valkey
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/environment-tier: application
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
+      ports:
+        - protocol: TCP
+          port: 6379
+  egress: []
+{{- end }}

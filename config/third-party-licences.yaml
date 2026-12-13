@@ -470,6 +470,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in lightweight log store for the 16 GiB light profile and multi-tenant managed tiers (ADR 0049).
+  - name: docker.io/binwiederhier/ntfy
+    licence: Apache-2.0
+    source: https://github.com/binwiederhier/ntfy
+    maintainer: Philipp C. Heckel
+    jurisdiction: Germany / European Union
+    end_of_life: latest-only
+    support_source: https://github.com/binwiederhier/ntfy/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in self-hosted sovereign mobile push notification service (ADR 0079, TODO §45).
+  - name: docker.io/valkey/valkey
+    licence: BSD-3-Clause
+    source: https://github.com/valkey-io/valkey
+    maintainer: Valkey Project (Linux Foundation)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: "2029-09-16"
+    support_source: https://valkey.io/topics/releases/
+    customer_use: allowed
+    obligations: Keep the BSD-3-Clause copyright notice and disclaimer in copies.
+    notes: Opt-in BSD-3-Clause wire-compatible Redis drop-in for commercial and partner installations (TODO §32).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

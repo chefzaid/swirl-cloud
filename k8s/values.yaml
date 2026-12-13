@@ -344,3 +344,18 @@ victoriaLogs:
   storageClassName: longhorn
   storageSize: 10Gi
   retentionPeriod: 30d
+
+# Opt-in self-hosted ntfy (Apache-2.0) sovereign mobile push service (ADR 0079, TODO §45).
+notifications:
+  ntfy:
+    enabled: false
+    subdomain: notify
+    storageClassName: longhorn
+    storageSize: 2Gi
+
+# Opt-in Valkey 8.1 (BSD-3-Clause) wire-compatible Redis drop-in (TODO §32).
+valkey:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 2Gi
+  maxmemory: 256mb
