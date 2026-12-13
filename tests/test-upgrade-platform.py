@@ -61,6 +61,31 @@ class UpgradePlatformTests(unittest.TestCase):
             self.assertIn("48.0h old", r_pf.stderr)
             self.assertIn("Deprecated Kubernetes APIs", r_pf.stderr)
 
+    def test_release_tag_pinning_refuses_main_branch_and_supports_rc_to_ga(self) -> None:
+        # Mutable branch target 'main' is strictly refused
+        r_main = self._run("main", "--current-version", "v1.0.0", "--plan-only")
+        self.assertNotEqual(r_main.returncode, 0)
+        self.assertIn("Mutable branch", r_main.stderr)
+
+        # RC -> GA transition emits exact Argo CD release-tag pin patch targeting local GitLab mirror
+        r_ga = self._run(
+            "v1.0.0",
+            "--current-version",
+            "v1.0.0-rc.1",
+            "--mirror-repo-url",
+            "https://gitlab.corp.example/platform/swirl-cloud.git",
+            "--plan-only",
+        )
+        self.assertEqual(r_ga.returncode, 0, r_ga.stderr)
+        plan = json.loads(r_ga.stdout)
+        self.assertEqual(plan["path"]["upgradeKind"], "rc-to-ga")
+        self.assertEqual(plan["argocdReleasePin"]["targetRevision"], "v1.0.0")
+        self.assertEqual(
+            plan["argocdReleasePin"]["patch"]["spec"]["source"]["repoURL"],
+            "https://gitlab.corp.example/platform/swirl-cloud.git",
+        )
+        self.assertEqual(plan["rollback"]["argocdRollbackPatch"]["targetRevision"], "v1.0.0-rc.1")
+
 
 if __name__ == "__main__":
     unittest.main()

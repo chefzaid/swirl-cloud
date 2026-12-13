@@ -8,28 +8,46 @@ import json
 import re
 import sys
 
-SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(rc)\.(\d+))?$")
+MUTABLE_BRANCHES = frozenset({"main", "master", "head", "develop", "dev"})
 
 
 class UpgradePolicyError(ValueError):
     """Raised when an upgrade violates N-1 -> N rules or preflight safety checks."""
 
 
-def parse_semver(ver: str) -> tuple[int, int, int]:
-    m = SEMVER_RE.match(str(ver).strip())
+def parse_semver(ver: str) -> tuple[int, int, int, int, int]:
+    """Parse semver (including release candidates like v1.0.0-rc.1) into a sortable 5-tuple."""
+    raw = str(ver).strip()
+    if raw.lower() in MUTABLE_BRANCHES:
+        raise UpgradePolicyError(
+            f"Mutable branch {raw!r} is forbidden for release-pinned installations; pass a signed semver tag like v1.0.0"
+        )
+    m = SEMVER_RE.match(raw)
     if not m:
-        raise UpgradePolicyError(f"Invalid version {ver!r}; expected semver like v1.4.0")
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+        raise UpgradePolicyError(f"Invalid version {ver!r}; expected semver like v1.4.0 or v1.0.0-rc.1")
+    maj, mn, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    # Final release sorts strictly after any RC of the same X.Y.Z: (1, 0) > (0, rc_num)
+    if m.group(4) == "rc":
+        return maj, mn, pat, 0, int(m.group(5))
+    return maj, mn, pat, 1, 0
+
+
+def format_semver(parsed: tuple[int, int, int, int, int]) -> str:
+    maj, mn, pat, is_final, rc_num = parsed
+    return f"v{maj}.{mn}.{pat}" if is_final else f"v{maj}.{mn}.{pat}-rc.{rc_num}"
 
 
 def validate_upgrade_path(current_version: str, target_version: str) -> dict:
-    """Enforce strictly supported N-1 -> N upgrade steps (patch or +1 minor; no skips or downgrades)."""
-    c_maj, c_min, c_pat = parse_semver(current_version)
-    t_maj, t_min, t_pat = parse_semver(target_version)
+    """Enforce strictly supported N-1 -> N upgrade steps (patch, RC->GA, or +1 minor; no skips or downgrades)."""
+    cur = parse_semver(current_version)
+    tgt = parse_semver(target_version)
+    c_maj, c_min, c_pat, c_final, _ = cur
+    t_maj, t_min, t_pat, t_final, _ = tgt
 
-    if (t_maj, t_min, t_pat) == (c_maj, c_min, c_pat):
+    if tgt == cur:
         raise UpgradePolicyError(f"Target version {target_version!r} equals current version {current_version!r}")
-    if (t_maj, t_min, t_pat) < (c_maj, c_min, c_pat):
+    if tgt < cur:
         raise UpgradePolicyError(f"Downgrade from {current_version!r} to {target_version!r} is refused; use checkpoint rollback")
     if t_maj != c_maj:
         raise UpgradePolicyError(
@@ -40,11 +58,45 @@ def validate_upgrade_path(current_version: str, target_version: str) -> dict:
             f"Skipped minor release ({current_version!r} -> {target_version!r}): "
             f"upgrade step-by-step through v{c_maj}.{c_min + 1}.x first (N-1 -> N only)"
         )
-    kind = "patch" if t_min == c_min else "minor"
+    if (c_maj, c_min, c_pat) == (t_maj, t_min, t_pat) and not c_final:
+        kind = "rc-to-ga" if t_final else "rc"
+    else:
+        kind = "patch" if t_min == c_min else "minor"
     return {
-        "current": f"v{c_maj}.{c_min}.{c_pat}",
-        "target": f"v{t_maj}.{t_min}.{t_pat}",
+        "current": format_semver(cur),
+        "target": format_semver(tgt),
         "upgradeKind": kind,
+    }
+
+
+def build_argocd_release_pin_patch(target_tag: str, *, mirror_repo_url: str | None = None) -> dict:
+    """Build the Argo CD Application/swirl-cloud merge patch pinning an immutable release tag (never `main`, TODO §63)."""
+    parsed = parse_semver(target_tag)
+    norm_tag = format_semver(parsed)
+    source: dict[str, str] = {"targetRevision": norm_tag}
+    if mirror_repo_url:
+        url = str(mirror_repo_url).strip()
+        if not url.startswith("https://"):
+            raise UpgradePolicyError(f"GitOps mirror repoURL must use HTTPS, got {url!r}")
+        source["repoURL"] = url
+    patch_body = {"spec": {"source": source}}
+    return {
+        "namespace": "infra",
+        "application": "swirl-cloud",
+        "targetRevision": norm_tag,
+        "patch": patch_body,
+        "kubectlCommand": [
+            "kubectl",
+            "-n",
+            "infra",
+            "patch",
+            "application",
+            "swirl-cloud",
+            "--type",
+            "merge",
+            "-p",
+            json.dumps(patch_body, separators=(",", ":")),
+        ],
     }
 
 
@@ -74,8 +126,9 @@ def build_upgrade_plan(
     preflight_state: dict,
     control_planes: list[str] | None = None,
     workers: list[str] | None = None,
+    mirror_repo_url: str | None = None,
 ) -> dict:
-    """Validate N-1 -> N path + preflight, then emit ordered stages and rollback point."""
+    """Validate N-1 -> N path + preflight, then emit ordered stages, Argo CD tag pin patch, and rollback point."""
     path = validate_upgrade_path(current_version, target_version)
     ok, failures = evaluate_preflight(preflight_state)
     if not ok:
@@ -84,6 +137,8 @@ def build_upgrade_plan(
     cps = list(control_planes or ["swirl-node-01"])
     wrks = list(workers or [])
     checkpoint_name = f"pre-upgrade-{path['target']}"
+    pin_patch = build_argocd_release_pin_patch(path["target"], mirror_repo_url=mirror_repo_url)
+    rollback_patch = build_argocd_release_pin_patch(path["current"], mirror_repo_url=mirror_repo_url)
 
     stages = [
         {
@@ -98,8 +153,9 @@ def build_upgrade_plan(
         },
         {
             "stage": "platform-manifests",
-            "description": "Reconcile GitOps release tag and wait for datastores + platform pods",
+            "description": "Pin root Argo CD Application/swirl-cloud to signed release tag and wait for datastores + platform pods",
             "targetTag": path["target"],
+            "argocdPinPatch": pin_patch,
         },
     ]
     for node in cps:
@@ -121,14 +177,16 @@ def build_upgrade_plan(
     })
 
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "path": path,
         "checkpoint": checkpoint_name,
         "preflightPassed": True,
+        "argocdReleasePin": pin_patch,
         "stages": stages,
         "rollback": {
             "checkpoint": checkpoint_name,
             "restoreTag": path["current"],
+            "argocdRollbackPatch": rollback_patch,
             "command": f"./install.sh --checkpoint show {checkpoint_name}",
         },
     }
@@ -136,8 +194,9 @@ def build_upgrade_plan(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target_version", help="Target Swirl Cloud release version (e.g. v1.4.0)")
+    parser.add_argument("target_version", help="Target Swirl Cloud release version (e.g. v1.4.0 or v1.0.0-rc.1)")
     parser.add_argument("--current-version", required=True, help="Currently installed release version")
+    parser.add_argument("--mirror-repo-url", help="Local GitLab mirror HTTPS repoURL for root Argo CD Application")
     parser.add_argument("--preflight-json", help="Optional JSON file with live preflight measurements")
     parser.add_argument("--control-plane", action="append", default=[])
     parser.add_argument("--worker", action="append", default=[])
@@ -157,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             preflight_state=state,
             control_planes=args.control_plane or ["swirl-node-01"],
             workers=args.worker,
+            mirror_repo_url=args.mirror_repo_url,
         )
     except UpgradePolicyError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
