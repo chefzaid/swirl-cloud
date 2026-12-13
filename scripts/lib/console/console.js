@@ -2706,7 +2706,9 @@ function renderSafeMarkdown(md) {
       continue;
     }
     if (line.startsWith("## ")) {
-      wrap.appendChild(el("h2", { text: line.slice(3) }));
+      const heading = line.slice(3).trim();
+      const slug = "doc-h-" + heading.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      wrap.appendChild(el("h2", { id: slug, text: heading }));
       i += 1;
       continue;
     }
@@ -2816,13 +2818,32 @@ async function renderDocs(container) {
   }
   if (state.docsActiveArticle) {
     const art = state.docsActiveArticle;
+    const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
     readerCard.appendChild(el("div", { class: "card-header" },
       el("div", null,
         el("h2", { style: "margin:0;font-size:20px", text: art.title }),
         el("div", { class: "card-sub", text: art.description || "" }),
       ),
-      art.updated ? el("span", { class: "pill pill-info", text: `Updated ${art.updated}` }) : null,
+      el("div", { class: "page-actions" },
+        art.updated ? el("span", { class: "pill pill-info", text: `Updated ${art.updated}` }) : null,
+        el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown") }),
+      ),
     ));
+    if (headings.length > 1) {
+      readerCard.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)" },
+        el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
+        ...headings.map((h) => el("button", {
+          class: "filter-pill",
+          type: "button",
+          text: h,
+          onclick: () => {
+            const slug = "doc-h-" + h.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+            const node = document.getElementById(slug);
+            if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+          },
+        })),
+      ));
+    }
     readerCard.appendChild(renderSafeMarkdown(art.body));
   } else {
     readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
@@ -3446,7 +3467,10 @@ async function renderCompliance(container) {
           el("span", { class: `pill ${liveOk ? "pill-ok" : "pill-muted"}`, text: liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)" }),
           liveOk && live.checked_at ? el("span", { class: "mono", style: "color:var(--muted)", text: `Measured: ${formatDate(live.checked_at)}` }) : null,
         ),
-        el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }),
+        el("div", { class: "page-actions" },
+          el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Refresh Live Scores", onclick: () => renderView() }),
+        ),
       ),
     ));
 
@@ -3470,9 +3494,15 @@ async function renderCompliance(container) {
     const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
     searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
 
+    const stFilter = state.complianceStatus || "all";
     const term = state.complianceSearch.trim().toLowerCase();
     const filtered = controls.filter((c) => {
       if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
+      const isManual = (c.checks || []).length === 0;
+      const cv = liveCtrls[c.id];
+      if (stFilter === "failing" && cv !== 0) return false;
+      if (stFilter === "passing" && cv !== 2) return false;
+      if (stFilter === "manual" && !isManual) return false;
       if (term && !`${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term)) return false;
       return true;
     });
@@ -3480,8 +3510,11 @@ async function renderCompliance(container) {
     const tblCard = el("div", { class: "card" },
       el("div", { class: "toolbar" },
         el("div", { class: "filter-pills" },
-          el("button", { class: `filter-pill${state.complianceFw === "all" ? " active" : ""}`, type: "button", text: `All Controls (${controls.length})`, onclick: () => { state.complianceFw = "all"; renderView(); } }),
-          state.complianceFw !== "all" ? el("span", { class: "pill pill-warn", text: `Filtered: ${frameworks[state.complianceFw]}` }) : null,
+          el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
+          el("button", { class: `filter-pill${stFilter === "failing" ? " active" : ""}`, type: "button", text: "Failing Only", onclick: () => { state.complianceStatus = stFilter === "failing" ? "all" : "failing"; renderView(); } }),
+          el("button", { class: `filter-pill${stFilter === "passing" ? " active" : ""}`, type: "button", text: "Passing Only", onclick: () => { state.complianceStatus = stFilter === "passing" ? "all" : "passing"; renderView(); } }),
+          el("button", { class: `filter-pill${stFilter === "manual" ? " active" : ""}`, type: "button", text: "Manual / Duty", onclick: () => { state.complianceStatus = stFilter === "manual" ? "all" : "manual"; renderView(); } }),
+          state.complianceFw !== "all" ? el("span", { class: "pill pill-warn", text: `Framework: ${frameworks[state.complianceFw]}` }) : null,
         ),
         searchIn,
       ),
