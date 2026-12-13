@@ -2244,23 +2244,52 @@ async function renderCompliance(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const data = await apiGet("/compliance/controls");
+    const [data, live] = await Promise.all([
+      apiGet("/compliance/controls"),
+      apiGet("/compliance/live").catch(() => ({ available: false, frameworks: {}, controls: {}, checks: {} })),
+    ]);
     const frameworks = data.frameworks || {};
     const counts = data.framework_counts || {};
     const controls = data.controls || [];
+    const liveOk = Boolean(live && live.available);
+    const liveFw = (live && live.frameworks) || {};
+    const liveCtrls = (live && live.controls) || {};
+    const liveChks = (live && live.checks) || {};
     slot.textContent = "";
 
+    const liveStatusPill = (val) => {
+      if (val === 2) return el("span", { class: "pill pill-ok", text: "Passing" });
+      if (val === 1) return el("span", { class: "pill pill-warn", text: "No Evidence" });
+      if (val === 0) return el("span", { class: "pill pill-err", text: "Failing" });
+      return el("span", { class: "pill pill-muted", text: "Not Measured" });
+    };
+
+    slot.appendChild(el("div", { class: "card", style: "padding:12px 16px;margin-bottom:14px" },
+      el("div", { class: "toolbar", style: "margin-bottom:0" },
+        el("div", { class: "check-row" },
+          el("span", { class: `pill ${liveOk ? "pill-ok" : "pill-muted"}`, text: liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)" }),
+          liveOk && live.checked_at ? el("span", { class: "mono", style: "color:var(--muted)", text: `Measured: ${formatDate(live.checked_at)}` }) : null,
+        ),
+        el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }),
+      ),
+    ));
+
     const fwKeys = Object.keys(frameworks);
-    slot.appendChild(el("div", { class: "kpi-grid" }, fwKeys.map((fk) =>
-      el("button", {
+    slot.appendChild(el("div", { class: "kpi-grid" }, fwKeys.map((fk) => {
+      const m = liveFw[fk] || {};
+      const passPct = m.passing_ratio !== undefined ? Math.round(m.passing_ratio * 100) : null;
+      const proofPct = m.proof_ratio !== undefined ? Math.round(m.proof_ratio * 100) : null;
+      return el("button", {
         class: `choice-card${state.complianceFw === fk ? " selected" : ""}`,
         type: "button",
         onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
       },
         el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), el("span", { class: "pill pill-info", text: fk.toUpperCase() })),
-        el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: `${counts[fk] || 0} controls` }),
-      )
-    )));
+        el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: passPct !== null ? `${passPct}% passing` : `${counts[fk] || 0} controls` }),
+        passPct !== null ? meter(passPct, 100) : null,
+        el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
+      );
+    })));
 
     const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
     searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
@@ -2280,7 +2309,7 @@ async function renderCompliance(container) {
         ),
         searchIn,
       ),
-      buildTable(["Control", "Automated Checks", "Proof Depth", "Frameworks"],
+      buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"],
         filtered.map((c) => {
           const toolOnly = (c.checks || []).length > 0 && (c.checks || []).every((k) => k.proves === "tool");
           const noChecks = (c.checks || []).length === 0;
@@ -2293,6 +2322,7 @@ async function renderCompliance(container) {
             raw: c,
             cells: [
               el("div", null, el("strong", { text: c.title }), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
+              liveOk ? liveStatusPill(liveCtrls[c.id]) : el("span", { class: "pill pill-muted", text: "Static" }),
               String((c.checks || []).length),
               proofBadge,
               Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
@@ -2306,8 +2336,13 @@ async function renderCompliance(container) {
               el("strong", { text: "Regulatory Framework Mappings" }),
               el("pre", { class: "code-box", text: JSON.stringify(c.frameworks, null, 2) }),
               el("strong", { style: "display:block;margin-top:12px", text: `Automated Checks (${(c.checks || []).length})` }),
-              (c.checks || []).length ? buildTable(["Check ID", "Proves", "Description"],
-                c.checks.map((chk) => [el("span", { class: "mono", text: chk.id }), el("span", { class: `pill ${chk.proves === "tool" ? "pill-warn" : "pill-ok"}`, text: chk.proves }), chk.description]))
+              (c.checks || []).length ? buildTable(["Check ID", "Live", "Proves", "Description"],
+                c.checks.map((chk) => [
+                  el("span", { class: "mono", text: chk.id }),
+                  liveOk ? liveStatusPill(liveChks[`${c.id}:${chk.id}`]) : el("span", { class: "pill pill-muted", text: "—" }),
+                  el("span", { class: `pill ${chk.proves === "tool" ? "pill-warn" : "pill-ok"}`, text: chk.proves }),
+                  chk.description,
+                ]))
                 : el("div", { class: "card-sub", text: "Manual attestation / control-calendar duty." }),
             ), [el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal })]);
           },

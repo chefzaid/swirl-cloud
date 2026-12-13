@@ -329,6 +329,66 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(200, code, dm)
         self.assertEqual(3, len(dm["manifests"]))
 
+    def test_live_compliance_prometheus_proxy(self):
+        # Unconfigured Prometheus returns available=False gracefully
+        code, off = self.req("GET", "/v1/compliance/live")
+        self.assertEqual(200, code, off)
+        self.assertFalse(off["available"])
+
+        # Spin up a mock Prometheus server returning fixed compliance metrics
+        from http.server import BaseHTTPRequestHandler
+        from urllib.parse import parse_qs, urlparse
+
+        class MockProm(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+                if q == "swirl_cloud_compliance_framework_passing_ratio":
+                    res = [{"metric": {"framework": "nis2"}, "value": [1, "0.95"]}]
+                elif q == "swirl_cloud_compliance_framework_proof_ratio":
+                    res = [{"metric": {"framework": "nis2"}, "value": [1, "0.85"]}]
+                elif q == "swirl_cloud_compliance_control_status":
+                    res = [{"metric": {"control": "backup-verification"}, "value": [1, "2"]}]
+                elif q == "swirl_cloud_compliance_check_status":
+                    res = [{"metric": {"control": "backup-verification", "check": "longhorn-backup"}, "value": [1, "2"]}]
+                else:
+                    res = []
+                body = json.dumps({"status": "success", "data": {"result": res}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+        prom_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockProm)
+        prom_t = threading.Thread(target=prom_srv.serve_forever, daemon=True)
+        prom_t.start()
+        api_srv = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            cloud_api.make_handler(self.plane, self.tokens, prometheus_url=f"http://127.0.0.1:{prom_srv.server_port}"),
+        )
+        api_t = threading.Thread(target=api_srv.serve_forever, daemon=True)
+        api_t.start()
+        try:
+            r = Request(
+                f"http://127.0.0.1:{api_srv.server_port}/v1/compliance/live",
+                headers={"Authorization": "Bearer admin-tok"},
+                method="GET",
+            )
+            with urlopen(r, timeout=5) as resp:
+                live = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(live["available"])
+            self.assertAlmostEqual(0.95, live["frameworks"]["nis2"]["passing_ratio"])
+            self.assertAlmostEqual(0.85, live["frameworks"]["nis2"]["proof_ratio"])
+            self.assertEqual(2, live["controls"]["backup-verification"])
+            self.assertEqual(2, live["checks"]["backup-verification:longhorn-backup"])
+        finally:
+            api_srv.shutdown()
+            api_srv.server_close()
+            prom_srv.shutdown()
+            prom_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

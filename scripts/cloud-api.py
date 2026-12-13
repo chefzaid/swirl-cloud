@@ -10,10 +10,12 @@ import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import signal
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +86,7 @@ def openapi_spec():
             "/v1/catalog/ai-models": {"get": {"summary": "List Sovereign Open-Weight AI Model Hub catalogue"}},
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
+            "/v1/compliance/live": {"get": {"summary": "Live read-only Prometheus compliance proof scores and check statuses"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
             "/v1/directory": {
                 "get": {"summary": "List known organizations and projects with resource counts and spend"},
@@ -240,7 +243,7 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, trust_forward_auth=False, price_history_path=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -251,16 +254,70 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     """
     limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=120, window_seconds=60.0)
     console_root = Path(console_dir).resolve() if console_dir else None
+    docs_root = Path(docs_dir).resolve() if docs_dir else None
+    prom_base = (prometheus_url or "").rstrip("/")
     console_files = {
         "index.html": "text/html; charset=utf-8",
         "console.css": "text/css; charset=utf-8",
         "console.js": "application/javascript; charset=utf-8",
     }
 
+    def _query_prom_instant(expr):
+        if not prom_base:
+            return None
+        url = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
+        with urlopen(url, timeout=3) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            if payload.get("status") != "success":
+                return None
+            return (payload.get("data") or {}).get("result") or []
+
+    def _fetch_live_compliance():
+        if not prom_base:
+            return {"available": False, "reason": "prometheus_url not configured", "frameworks": {}, "controls": {}, "checks": {}}
+        try:
+            pass_rows = _query_prom_instant("swirl_cloud_compliance_framework_passing_ratio")
+            proof_rows = _query_prom_instant("swirl_cloud_compliance_framework_proof_ratio")
+            ctrl_rows = _query_prom_instant("swirl_cloud_compliance_control_status")
+            chk_rows = _query_prom_instant("swirl_cloud_compliance_check_status")
+            frameworks = {}
+            for r in pass_rows or []:
+                fw = (r.get("metric") or {}).get("framework")
+                if fw:
+                    frameworks.setdefault(fw, {})["passing_ratio"] = round(float(r["value"][1]), 4)
+            for r in proof_rows or []:
+                fw = (r.get("metric") or {}).get("framework")
+                if fw:
+                    frameworks.setdefault(fw, {})["proof_ratio"] = round(float(r["value"][1]), 4)
+            controls = {}
+            for r in ctrl_rows or []:
+                cid = (r.get("metric") or {}).get("control")
+                if cid:
+                    controls[cid] = int(float(r["value"][1]))
+            checks = {}
+            for r in chk_rows or []:
+                m = r.get("metric") or {}
+                cid, chk = m.get("control"), m.get("check")
+                if cid and chk:
+                    checks[f"{cid}:{chk}"] = int(float(r["value"][1]))
+            return {
+                "available": True,
+                "checked_at": cp.iso(None),
+                "frameworks": frameworks,
+                "controls": controls,
+                "checks": checks,
+            }
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
+
     def _load_bundle_json(json_name, fallback_yaml_rel=None):
-        sibling = Path(plane.catalog_path).with_name(json_name)
-        if sibling.is_file():
-            return json.loads(sibling.read_text(encoding="utf-8"))
+        candidates = []
+        if docs_root is not None:
+            candidates.append(docs_root / json_name)
+        candidates.append(Path(plane.catalog_path).with_name(json_name))
+        for cand in candidates:
+            if cand.is_file():
+                return json.loads(cand.read_text(encoding="utf-8"))
         if fallback_yaml_rel:
             fb = ROOT / fallback_yaml_rel
             if fb.is_file():
@@ -272,9 +329,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {}
 
     def _load_help_docs():
-        sibling = Path(plane.catalog_path).with_name("help-docs.json")
-        if sibling.is_file():
-            return json.loads(sibling.read_text(encoding="utf-8"))
+        candidates = []
+        if docs_root is not None:
+            candidates.append(docs_root / "help-docs.json")
+        candidates.append(Path(plane.catalog_path).with_name("help-docs.json"))
+        for cand in candidates:
+            if cand.is_file():
+                return json.loads(cand.read_text(encoding="utf-8"))
         if (ROOT / "help/sections.yaml").is_file():
             try:
                 import importlib.util as _ilu  # noqa: PLC0415
@@ -510,6 +571,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                         ],
                     })
+                if parsed.path == "/v1/compliance/live" and method == "GET":
+                    return self._send(200, _fetch_live_compliance())
                 if parsed.path == "/v1/apps/preview-contract" and method == "POST":
                     body = self._read_json()
                     app_name = str(body.get("name") or "").strip().lower()
@@ -1162,6 +1225,8 @@ def main():
     parser.add_argument("--oidc-jwks-url", help="Keycloak JWKS endpoint URL")
     parser.add_argument("--oidc-jwks-file", help="Local JWKS JSON file (for air-gapped or test deployments)")
     parser.add_argument("--console-dir", help="Optional directory with static Web Console assets served at /console/")
+    parser.add_argument("--docs-dir", help="Optional directory holding split docs/catalogues JSON (cloud-control-plane-docs)")
+    parser.add_argument("--prometheus-url", help="Optional in-cluster Prometheus base URL for read-only compliance proof metrics")
     parser.add_argument(
         "--trust-forward-auth",
         action="store_true",
@@ -1189,10 +1254,18 @@ def main():
             rate_limiter=limiter,
             oidc_verifier=oidc_verifier,
             console_dir=args.console_dir,
+            docs_dir=args.docs_dir,
+            prometheus_url=args.prometheus_url,
             trust_forward_auth=args.trust_forward_auth,
             price_history_path=args.price_history,
         ),
     )
+
+    def _graceful_stop(_signum, _frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _graceful_stop)
+    signal.signal(signal.SIGINT, _graceful_stop)
     try:
         server.serve_forever()
     finally:

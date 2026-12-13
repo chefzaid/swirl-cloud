@@ -27,18 +27,24 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("render-cloud-console.py", cm["data"])
         self.assertIn("cloud-sizes.json", cm["data"])
         self.assertIn("price-history.json", cm["data"])
-        self.assertIn("addon-catalogue.json", cm["data"])
-        self.assertIn("ai-models.json", cm["data"])
-        self.assertIn("runtime-support.json", cm["data"])
-        self.assertIn("compliance-controls.json", cm["data"])
-        self.assertIn("help-docs.json", cm["data"])
 
-        # Guard Kubernetes 1 MiB ConfigMap ceiling (keep comfortable headroom under 950 KiB)
-        total_bytes = len(json.dumps(cm, separators=(",", ":")).encode("utf-8"))
-        self.assertLess(total_bytes, 950_000, f"ConfigMap bundle too close to 1 MiB ceiling: {total_bytes} bytes")
+        docs_cm = MOD.build_docs_configmap(ROOT)
+        self.assertEqual(docs_cm["kind"], "ConfigMap")
+        self.assertEqual(docs_cm["metadata"]["name"], "cloud-control-plane-docs")
+        self.assertIn("addon-catalogue.json", docs_cm["data"])
+        self.assertIn("ai-models.json", docs_cm["data"])
+        self.assertIn("runtime-support.json", docs_cm["data"])
+        self.assertIn("compliance-controls.json", docs_cm["data"])
+        self.assertIn("help-docs.json", docs_cm["data"])
+
+        # Guard Kubernetes 1 MiB ConfigMap ceiling on BOTH split ConfigMaps (< 750 KiB each)
+        bundle_bytes = len(json.dumps(cm, separators=(",", ":")).encode("utf-8"))
+        docs_bytes = len(json.dumps(docs_cm, separators=(",", ":")).encode("utf-8"))
+        self.assertLess(bundle_bytes, 750_000, f"Core bundle ConfigMap too large: {bundle_bytes} bytes")
+        self.assertLess(docs_bytes, 750_000, f"Docs ConfigMap too large: {docs_bytes} bytes")
 
         # Every ConfigMap key must be a valid flat Kubernetes key (no slashes)
-        for key in cm["data"]:
+        for key in list(cm["data"]) + list(docs_cm["data"]):
             self.assertNotIn("/", key)
 
         with tempfile.TemporaryDirectory() as tmp:

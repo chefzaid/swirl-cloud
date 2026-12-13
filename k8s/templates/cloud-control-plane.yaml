@@ -46,7 +46,7 @@ metadata:
   name: cloud-control-plane
   namespace: infra
   annotations:
-    configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle"
+    configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle,cloud-control-plane-docs"
   labels:
     app: cloud-control-plane
 spec:
@@ -131,6 +131,10 @@ spec:
             - /app/price-history.json
             - --console-dir
             - /var/lib/swirl-cloud-console
+            - --docs-dir
+            - /app-docs
+            - --prometheus-url
+            - {{ printf "http://prometheus.%s:9090" $internalZone | quote }}
             - --trust-forward-auth
             - --driver
             - {{ $driver | quote }}
@@ -180,6 +184,9 @@ spec:
             - name: code
               mountPath: /app
               readOnly: true
+            - name: docs
+              mountPath: /app-docs
+              readOnly: true
             - name: console
               mountPath: /var/lib/swirl-cloud-console
               readOnly: true
@@ -192,6 +199,10 @@ spec:
         - name: code
           configMap:
             name: cloud-control-plane-bundle
+        - name: docs
+          configMap:
+            name: cloud-control-plane-docs
+            optional: true
         - name: console
           emptyDir:
             sizeLimit: 16Mi
@@ -324,4 +335,11 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
 {{- end }}
