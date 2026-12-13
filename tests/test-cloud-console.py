@@ -81,6 +81,9 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertIn("/kubeconfig", js_txt)
             self.assertIn("/buckets/presign", js_txt)
             self.assertIn("/alerts/compile", js_txt)
+            self.assertIn("/catalog/marketplace-apps", js_txt)
+            self.assertIn("/marketplace/install-plan", js_txt)
+            self.assertIn("/volumes/shared-rwx", js_txt)
             self.assertIn("console-session", js_txt)
             self.assertIn("EventSource", js_txt)
             self.assertIn("createElementNS", js_txt)
@@ -106,7 +109,7 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertEqual([], missing_views, f"Undefined navigate() routes: {missing_views}")
 
             # Verify core runtime helper functions exist (prevents ReferenceError regressions)
-            for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl"):
+            for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl", "renderCodeBox"):
                 self.assertRegex(js_txt, rf"(?:async\s+)?function\s+{fn}\s*\(", f"Missing helper function {fn}()")
 
             # Verify valid JS syntax with node --check if node is installed

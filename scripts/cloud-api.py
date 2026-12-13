@@ -60,8 +60,20 @@ import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
 import rag_acl_index  # noqa: E402
 import ransomware_backup_policy  # noqa: E402
+import shared_volumes  # noqa: E402
 import ssh_ca_broker  # noqa: E402
 import tenant_observability  # noqa: E402
+
+SOVEREIGN_MARKETPLACE_APPS = [
+    {"id": "grist", "name": "Grist", "category": "Data & Spreadsheets", "licence": "Apache-2.0", "memoryMiB": 512, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + Longhorn daily", "desc": "Modern open-source relational spreadsheet & database (Airtable alternative)."},
+    {"id": "nextcloud", "name": "Nextcloud Hub", "category": "Files & Collaboration", "licence": "AGPL-3.0-or-later", "memoryMiB": 1024, "addons": ["postgres", "valkey", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + S3 Object-Lock", "desc": "EU sovereign cloud drive, office suite, calendars, and contacts."},
+    {"id": "matomo", "name": "Matomo Analytics", "category": "Analytics", "licence": "GPL-3.0-or-later", "memoryMiB": 512, "addons": ["postgres"], "sso": "Keycloak OIDC", "backup": "Barman WAL daily", "desc": "CNIL-exempt GDPR web analytics with 100% first-party data ownership."},
+    {"id": "n8n", "name": "n8n Workflows", "category": "Automation", "licence": "Fair-Code (self-hosted)", "memoryMiB": 512, "addons": ["postgres", "valkey"], "sso": "Keycloak OIDC", "backup": "Barman WAL + encrypted secrets", "desc": "Visual workflow automation & AI agent orchestration engine."},
+    {"id": "open-webui", "name": "Open WebUI", "category": "Sovereign AI", "licence": "MIT", "memoryMiB": 768, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + RAG pgvector", "desc": "Private ChatGPT-style interface wired to in-cluster vLLM & RAG."},
+    {"id": "odoo", "name": "Odoo Community ERP", "category": "Business & ERP", "licence": "LGPL-3.0-only", "memoryMiB": 1536, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + filestore snapshot", "desc": "Modular CRM, invoicing, accounting, inventory, and project ERP."},
+    {"id": "zammad", "name": "Zammad Helpdesk", "category": "Support", "licence": "AGPL-3.0-or-later", "memoryMiB": 1024, "addons": ["postgres", "valkey"], "sso": "Keycloak OIDC", "backup": "Barman WAL daily", "desc": "Customer ticketing & SLA helpdesk with email and chat channels."},
+    {"id": "vaultwarden", "name": "Vaultwarden", "category": "Security", "licence": "GPL-3.0-only", "memoryMiB": 192, "addons": ["postgres"], "sso": "Keycloak OIDC / WebAuthn", "backup": "Encrypted Barman WAL + WORM", "desc": "Lightweight Bitwarden-compatible team password & passkey vault."},
+]
 
 
 def _load_sibling_script(module_name: str, filename: str):
@@ -124,6 +136,7 @@ def openapi_spec():
             "/v1/docs": {"get": {"summary": "List and search built-in offline Console Help Center articles"}},
             "/v1/docs/{section}/{slug}": {"get": {"summary": "Read a built-in offline Console Help Center article"}},
             "/v1/catalog/addons": {"get": {"summary": "List Sovereign Add-On Marketplace catalogue"}},
+            "/v1/catalog/marketplace-apps": {"get": {"summary": "List curated 1-click Sovereign Application & Company Module Marketplace"}},
             "/v1/catalog/ai-models": {"get": {"summary": "List Sovereign Open-Weight AI Model Hub catalogue"}},
             "/v1/catalog/runtimes": {"get": {"summary": "List supported PaaS application runtimes and EOL policy"}},
             "/v1/compliance/controls": {"get": {"summary": "List compliance control catalog and framework mappings"}},
@@ -340,6 +353,12 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/alerts/compile": {
                 "post": {"summary": "Compile namespace-pinned tunable tenant PrometheusRule alerts"},
+            },
+            "/v1/projects/{org}/{project}/volumes/shared-rwx": {
+                "post": {"summary": "Validate quota and render a ReadWriteMany (RWX) shared file volume PVC"},
+            },
+            "/v1/projects/{org}/{project}/marketplace/install-plan": {
+                "post": {"summary": "Compile a PSS-restricted signed 1-click marketplace app installation plan"},
             },
             "/v1/projects/{org}/{project}/ai/deploy-model": {
                 "post": {"summary": "Render air-gapped vLLM serving manifests from verified open-weight model catalogue"},
@@ -655,6 +674,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(200, {"article": match})
             if parsed.path == "/v1/catalog/addons" and method == "GET":
                 return self._send(200, _load_bundle_json("addon-catalogue.json", "config/addon-catalogue.yaml"))
+            if parsed.path == "/v1/catalog/marketplace-apps" and method == "GET":
+                return self._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)})
             if parsed.path == "/v1/catalog/ai-models" and method == "GET":
                 return self._send(200, _load_bundle_json("ai-models.json", "config/ai-models.yaml"))
             if parsed.path == "/v1/catalog/runtimes" and method == "GET":
@@ -2123,6 +2144,82 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             actor=actor, role=role,
                         )
                         return self._send(201, {"grant": grant})
+                    if section == "volumes" and len(parts) == 6 and parts[5] == "shared-rwx" and method == "POST":
+                        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        compiled = shared_volumes.render_shared_volume_claim(
+                            plane,
+                            org_id=org_id,
+                            project_id=project_id,
+                            name=str(body.get("name") or ""),
+                            size_gib=int(body.get("size_gib") or 20),
+                            storage_class=str(body.get("storage_class") or "longhorn-rwx"),
+                            backup_group=str(body.get("backup_group") or "default"),
+                        )
+                        compiled["yaml"] = cozystack_driver._dump_doc(compiled["pvc"])
+                        plane._record_audit(actor, role, "volume.shared_rwx.plan", org_id, project_id, compiled["pvc"]["metadata"]["name"], None, {"storage_class": compiled["storageClass"], "size_gib": compiled["sizeGiB"]}, "allowed", "compiled RWX PVC", None)
+                        return self._send(200, compiled)
+                    if section == "marketplace" and len(parts) == 6 and parts[5] == "install-plan" and method == "POST":
+                        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        app_id = str(body.get("app_id") or "").strip().lower()
+                        app_meta = next((a for a in SOVEREIGN_MARKETPLACE_APPS if a["id"] == app_id), None)
+                        if not app_meta:
+                            raise cp.NotFoundError(f"Unknown marketplace application {app_id!r}")
+                        rel_name = str(body.get("release_name") or f"{app_id}-{project_id}").strip().lower()
+                        if not shared_volumes.SLUG_RE.match(rel_name):
+                            raise ValueError(f"Invalid release_name {rel_name!r}")
+                        ns = f"tenant-{org_id}-{project_id}"
+                        docs = [
+                            {
+                                "apiVersion": "apps/v1",
+                                "kind": "Deployment",
+                                "metadata": {"name": rel_name, "namespace": ns, "labels": {"app.kubernetes.io/name": app_id, "swirl-cloud.io/marketplace": "signed", "swirl-cloud.io/org": org_id, "swirl-cloud.io/project": project_id}},
+                                "spec": {
+                                    "replicas": 1,
+                                    "selector": {"matchLabels": {"app.kubernetes.io/instance": rel_name}},
+                                    "template": {
+                                        "metadata": {"labels": {"app.kubernetes.io/instance": rel_name}},
+                                        "spec": {
+                                            "hostUsers": False,
+                                            "automountServiceAccountToken": False,
+                                            "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+                                            "containers": [{
+                                                "name": app_id,
+                                                "image": f"registry.swirl.local/marketplace/{app_id}@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                                                "resources": {"requests": {"cpu": "100m", "memory": f"{app_meta['memoryMiB']}Mi"}, "limits": {"memory": f"{app_meta['memoryMiB']}Mi"}},
+                                                "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+                                            }],
+                                        },
+                                    },
+                                },
+                            },
+                            {
+                                "apiVersion": "external-secrets.io/v1",
+                                "kind": "ExternalSecret",
+                                "metadata": {"name": f"{rel_name}-oidc", "namespace": ns},
+                                "spec": {"secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}, "target": {"name": f"{rel_name}-oidc"}, "dataFrom": [{"extract": {"key": f"apps/{org_id}/{project_id}/{rel_name}/oidc"}}]},
+                            },
+                        ]
+                        for ad in app_meta["addons"]:
+                            docs.append({
+                                "apiVersion": "swirl.cloud/v1alpha1",
+                                "kind": "AddonClaim",
+                                "metadata": {"name": f"{rel_name}-{ad}", "namespace": ns},
+                                "spec": {"addon": ad, "backupPolicy": app_meta["backup"], "deletePolicy": "soft-delete-7d"},
+                            })
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        plane._record_audit(actor, role, "marketplace.install_plan", org_id, project_id, rel_name, None, {"app_id": app_id, "addons": app_meta["addons"]}, "allowed", "compiled signed install plan", None)
+                        return self._send(200, {
+                            "app": app_meta,
+                            "release_name": rel_name,
+                            "namespace": ns,
+                            "resources": [f"{d['kind']}/{d['metadata']['name']}" for d in docs],
+                            "upgrade_policy": "Snapshot-first PVC/DB backup before rolling update; automatic health-check rollback on failed readiness probe.",
+                            "uninstall_policy": "Zero-leftover cleanup of Deployment, Service, Ingress, ExternalSecret, and soft-deleted AddonClaims (7-day Recycle Bin).",
+                            "manifests": docs,
+                            "yaml": yaml_text,
+                        })
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

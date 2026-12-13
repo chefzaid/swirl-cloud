@@ -448,6 +448,69 @@ function formatDate(isoStr) {
   return s;
 }
 
+function renderCodeBox(text, lang = "yaml") {
+  const pre = el("pre", { class: "code-box" });
+  const src = String(text || "");
+  const lines = src.split("\n");
+  lines.forEach((line, idx) => {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      pre.appendChild(el("span", { class: "tok-cmt", text: line }));
+    } else if (lang === "json") {
+      const m = line.match(/^(\s*)("[^"]+")(\s*:\s*)(.*)$/);
+      if (m) {
+        pre.appendChild(document.createTextNode(m[1]));
+        pre.appendChild(el("span", { class: "tok-key", text: m[2] }));
+        pre.appendChild(document.createTextNode(m[3]));
+        const val = m[4];
+        if (/^".*",?$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
+        else if (/^(true|false|null),?$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
+        else if (/^-?\d+(\.\d+)?,?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
+        else pre.appendChild(document.createTextNode(val));
+      } else {
+        pre.appendChild(document.createTextNode(line));
+      }
+    } else if (lang === "hcl") {
+      const m = line.match(/^(\s*)(resource|data|variable|output|locals|provider|terraform)\b(.*)$/);
+      const kv = line.match(/^(\s*)([a-zA-Z0-9_-]+)(\s*=\s*)(.*)$/);
+      if (m) {
+        pre.appendChild(document.createTextNode(m[1]));
+        pre.appendChild(el("span", { class: "tok-kw", text: m[2] }));
+        pre.appendChild(document.createTextNode(m[3]));
+      } else if (kv) {
+        pre.appendChild(document.createTextNode(kv[1]));
+        pre.appendChild(el("span", { class: "tok-key", text: kv[2] }));
+        pre.appendChild(document.createTextNode(kv[3]));
+        const val = kv[4];
+        if (/^".*"$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
+        else if (/^(true|false|null)$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
+        else if (/^-?\d+(\.\d+)?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
+        else pre.appendChild(document.createTextNode(val));
+      } else {
+        pre.appendChild(document.createTextNode(line));
+      }
+    } else {
+      const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
+      if (m && line !== "---") {
+        pre.appendChild(document.createTextNode(m[1]));
+        pre.appendChild(el("span", { class: "tok-key", text: m[2] }));
+        pre.appendChild(document.createTextNode(m[3]));
+        const val = m[4];
+        if (/^(true|false|null)$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
+        else if (/^-?\d+(\.\d+)?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
+        else if (/^["'].*["']$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
+        else pre.appendChild(document.createTextNode(val));
+      } else if (line === "---") {
+        pre.appendChild(el("span", { class: "tok-kw", text: line }));
+      } else {
+        pre.appendChild(document.createTextNode(line));
+      }
+    }
+    if (idx < lines.length - 1) pre.appendChild(document.createTextNode("\n"));
+  });
+  return pre;
+}
+
 function openConfirmModal(title, message, expectedText, onConfirm) {
   const errSlot = el("div");
   const confirmIn = el("input", { type: "text", placeholder: expectedText, autofocus: true });
@@ -933,9 +996,43 @@ async function openResourceDrawer(res, tab = "overview") {
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Price" }), el("div", { class: "kpi-value", text: formatEur(res.monthly_eur) })),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` })),
       ));
+      if (["postgres", "valkey", "clickhouse", "bucket"].includes(res.kind)) {
+        const ns = `tenant-${state.org}-${state.project}`;
+        const host = `${res.name}.${ns}.svc.cluster.local`;
+        const connTemplates = {
+          postgres: { masked: `postgresql://app:********@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, revealed: `postgresql://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, vault: `apps/${state.org}/${state.project}/${res.name}/database` },
+          valkey: { masked: `rediss://:********@${host}:6379/0`, revealed: `rediss://:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:6379/0`, vault: `apps/${state.org}/${state.project}/${res.name}/valkey` },
+          clickhouse: { masked: `https://app:********@${host}:8443/${res.name.replace(/-/g, "_")}`, revealed: `https://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:8443/${res.name.replace(/-/g, "_")}`, vault: `apps/${state.org}/${state.project}/${res.name}/clickhouse` },
+          bucket: { masked: `s3://${res.name} (TLS-only · endpoint: https://s3.${res.region}.swirl.internal)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `apps/${state.org}/${state.project}/${res.name}/s3` },
+        };
+        const ct = connTemplates[res.kind];
+        let shown = false;
+        const connLine = el("div", { class: "mono", style: "word-break:break-all;margin:6px 0", text: ct.masked });
+        const toggleBtn = el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Show Vault URI",
+          onclick: () => {
+            shown = !shown;
+            connLine.textContent = shown ? ct.revealed : ct.masked;
+            toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
+          },
+        });
+        body.appendChild(el("div", { class: "conn-box" },
+          el("div", { class: "card-header", style: "margin-bottom:4px" },
+            el("strong", { text: "Connection String & Vault ExternalSecret Path" }),
+            el("div", { class: "page-actions" },
+              toggleBtn,
+              el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(shown ? ct.revealed : ct.masked, "Connection string") }),
+            ),
+          ),
+          connLine,
+          el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }),
+        ));
+      }
       body.appendChild(el("div", { class: "card" },
         el("div", { class: "card-title", text: "Specifications & Metadata" }),
-        el("pre", { class: "code-box", text: JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2) }),
+        renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json"),
       ));
     } else if (tab === "yaml") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/manifests`);
@@ -944,7 +1041,7 @@ async function openResourceDrawer(res, tab = "overview") {
         el("strong", { text: "Rendered Cozystack / Kubernetes YAML" }),
         el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(doc.yaml || "") }),
       ));
-      body.appendChild(el("pre", { class: "code-box", text: doc.yaml || "# No manifests" }));
+      body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
     } else if (tab === "tofu") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/tofu`);
       body.textContent = "";
@@ -957,7 +1054,7 @@ async function openResourceDrawer(res, tab = "overview") {
         el("strong", { text: "OpenTofu HCL" }),
         el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(doc.hcl || "") }),
       ));
-      body.appendChild(el("pre", { class: "code-box", text: doc.hcl || "" }));
+      body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
     } else if (tab === "ops") {
       const data = await apiGet(`${scopeBase()}/operations`);
       const mine = (data.items || []).filter((j) => j.resource_id === res.id);
@@ -1469,6 +1566,25 @@ function renderCreatePanel(parent) {
   );
   const sevSnpCb = el("input", { type: "checkbox" });
   const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
+  const pgVerSel = el("select", null, el("option", { value: "17", text: "PostgreSQL 17 (recommended)" }), el("option", { value: "16", text: "PostgreSQL 16 LTS" }));
+  const pgPoolCb = el("input", { type: "checkbox", checked: true });
+  const pgMaintSel = el("select", null,
+    el("option", { value: "sun-03:00-utc", text: "Sun 03:00 UTC (low traffic)" }),
+    el("option", { value: "sat-03:00-utc", text: "Sat 03:00 UTC" }),
+    el("option", { value: "wed-03:00-utc", text: "Wed 03:00 UTC" }),
+  );
+  const pgExtBoxes = {};
+  ["pgvector", "pg_stat_statements", "postgis"].forEach((ext) => {
+    pgExtBoxes[ext] = el("input", { type: "checkbox", checked: ext === "pg_stat_statements" });
+  });
+  const volClassSel = el("select", null,
+    el("option", { value: "replicated", text: "Longhorn Replicated (3x HA + off-site snapshots)" }),
+    el("option", { value: "linstor-nvme", text: "LINSTOR/DRBD NVMe (low-latency high-IOPS)" }),
+  );
+  const volEncSel = el("select", null,
+    el("option", { value: "cluster-vault", text: "Cluster Vault KMS (LUKS2 AES-256-XTS)" }),
+    el("option", { value: "org-hyok-kms", text: "Org HYOK External KMS (customer-owned key)" }),
+  );
 
   const formRow1 = el("div", { class: "form-row" },
     el("div", { class: "field" }, el("label", { text: "Resource Name" }), nameIn),
@@ -1489,7 +1605,17 @@ function renderCreatePanel(parent) {
     el("div", { class: "field" }, el("label", { text: "Optional cloud-init snippet" }), cloudInitIn),
   ) : null;
   if (state.createKind === "postgres") {
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "PostgreSQL Version" }), pgVerSel));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Maintenance Window" }), pgMaintSel));
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Barman WAL PITR S3 Destination (optional)" }), pitrIn));
+  }
+  const pgExtra = state.createKind === "postgres" ? el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+    el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
+    ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, el("span", { class: "mono", text: ext }))),
+  ) : null;
+  if (state.createKind === "volume") {
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Block Storage Engine" }), volClassSel));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Volume Encryption Custody" }), volEncSel));
   }
 
   // Live pre-flight impact + CLI preview
@@ -1529,7 +1655,17 @@ function renderCreatePanel(parent) {
         if (sevSnpCb.checked) spec.confidentialVm = "amd-sev-snp";
         if (cloudInitIn.value.trim()) spec.cloudInit = cloudInitIn.value.trim();
       }
-      if (state.createKind === "postgres" && pitrIn.value.trim()) spec.backupDestinationPath = pitrIn.value.trim();
+      if (state.createKind === "postgres") {
+        spec.postgresVersion = pgVerSel.value;
+        spec.pgbouncer = pgPoolCb.checked;
+        spec.maintenanceWindow = pgMaintSel.value;
+        spec.extensions = Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k);
+        if (pitrIn.value.trim()) spec.backupDestinationPath = pitrIn.value.trim();
+      }
+      if (state.createKind === "volume") {
+        spec.storageClass = volClassSel.value;
+        spec.encryption = volEncSel.value;
+      }
       const tags = {};
       tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean).forEach((pair) => {
         const [k, ...rest] = pair.split("=");
@@ -1552,6 +1688,7 @@ function renderCreatePanel(parent) {
     formRow1,
     formRow2.childNodes.length ? formRow2 : null,
     vmExtra,
+    pgExtra,
     impact,
     el("div", { class: "page-actions", style: "margin-top:14px;justify-content:flex-end" },
       el("button", { class: "btn", type: "button", text: t("cancel"), onclick: () => { state.createOpen = false; renderView(); } }),
@@ -2731,9 +2868,10 @@ async function renderAppsMarketplace(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [rtData, addonData] = await Promise.all([
+    const [rtData, addonData, mktData] = await Promise.all([
       apiGet("/catalog/runtimes"),
       apiGet("/catalog/addons"),
+      apiGet("/catalog/marketplace-apps").catch(() => ({ apps: [] })),
     ]);
     slot.textContent = "";
     const runtimes = rtData.runtimes || {};
@@ -2826,7 +2964,73 @@ async function renderAppsMarketplace(container) {
     );
     slot.appendChild(studioCard);
 
-    // Part 2: Sovereign Add-On Marketplace
+    // Part 2: 1-Click Sovereign Application & Module Marketplace
+    const mktApps = mktData.apps || [];
+    const mktSearchIn = el("input", { type: "search", placeholder: "Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", style: "max-width:340px" });
+    const mktGridSlot = el("div");
+    function paintMarketplaceGrid() {
+      mktGridSlot.textContent = "";
+      const q = mktSearchIn.value.trim().toLowerCase();
+      const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
+      mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
+        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+          el("div", { class: "card-header", style: "margin-bottom:6px" },
+            el("strong", { text: a.name }),
+            el("span", { class: "pill pill-ok", text: a.licence }),
+          ),
+          el("div", { class: "page-actions", style: "margin-bottom:6px" },
+            el("span", { class: "pill pill-info", text: a.category }),
+            el("span", { class: "pill pill-muted", text: `${a.memoryMiB} MiB RAM` }),
+            el("span", { class: "pill pill-ok", text: a.sso }),
+          ),
+          el("div", { class: "choice-desc", text: a.desc }),
+          el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
+          el("button", {
+            class: "btn btn-primary btn-sm",
+            type: "button",
+            style: "margin-top:10px",
+            text: `1-Click Signed Install Plan`,
+            onclick: async () => {
+              try {
+                const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, {
+                  app_id: a.id,
+                  release_name: `${a.id}-${state.project}`.slice(0, 48),
+                });
+                openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
+                  el("div", { class: "page-actions", style: "margin-bottom:10px" },
+                    el("span", { class: "pill pill-ok", text: `Namespace: ${plan.namespace}` }),
+                    el("span", { class: "pill pill-info", text: `${plan.resources.length} PSS-restricted resources` }),
+                  ),
+                  el("div", { class: "callout info", style: "margin-bottom:10px" },
+                    el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }),
+                    el("div", { text: `${plan.upgrade_policy} ${plan.uninstall_policy}` }),
+                  ),
+                  renderCodeBox(plan.yaml, "yaml"),
+                ), [
+                  el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Install YAML", onclick: () => copyText(plan.yaml, `${a.name} install YAML`) }),
+                  el("button", { class: "btn btn-sm", type: "button", text: "Download YAML", onclick: () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml") }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        )
+      )));
+    }
+    mktSearchIn.addEventListener("input", paintMarketplaceGrid);
+    paintMarketplaceGrid();
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `One-Click Sovereign Application & Module Marketplace (${mktApps.length})` }),
+          el("div", { class: "card-sub", text: "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades." }),
+        ),
+        mktSearchIn,
+      ),
+      mktGridSlot,
+    ));
+
+    // Part 3: Sovereign Add-On Marketplace
     const addons = addonData.addons || [];
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
@@ -3848,6 +4052,51 @@ async function renderStorageDrains(container) {
         },
       }),
       alOut,
+    ));
+
+    // 5. Shared RWX File Volume Claim Compiler (Longhorn RWX / External NAS NFS)
+    const rwxNameIn = el("input", { type: "text", value: `${state.project}-shared-media`, placeholder: "shared-media" });
+    const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
+    const rwxScSel = el("select", null,
+      el("option", { value: "longhorn-rwx", text: "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)" }),
+      el("option", { value: "nas-nfs", text: "nas-nfs (External NAS NFSv4)" }),
+    );
+    const rwxOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Shared ReadWriteMany (RWX) File Volume Manager" }),
+        el("span", { class: "pill pill-info", text: "Quota-Checked · Multi-Replica POSIX" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Volume Claim Name" }), rwxNameIn),
+        el("div", { class: "field" }, el("label", { text: "Size (GiB)" }), rwxSizeIn),
+        el("div", { class: "field" }, el("label", { text: "RWX StorageClass" }), rwxScSel),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Compile Quota-Checked RWX PVC",
+        onclick: async () => {
+          rwxOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, {
+              name: rwxNameIn.value.trim(),
+              size_gib: Number(rwxSizeIn.value) || 25,
+              storage_class: rwxScSel.value,
+            });
+            rwxOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("div", { class: "page-actions", style: "margin-bottom:8px" },
+                el("span", { class: "pill pill-ok", text: `Protocol: ${r.protocol}` }),
+                el("span", { class: "pill pill-info", text: `Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy PVC YAML", onclick: () => copyText(r.yaml, "RWX PVC YAML") }),
+              ),
+              el("div", { class: "card-sub", style: "margin-bottom:6px", text: r.advisory }),
+              renderCodeBox(r.yaml, "yaml"),
+            ));
+          } catch (e) { rwxOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      rwxOut,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }

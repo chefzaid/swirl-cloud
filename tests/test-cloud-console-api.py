@@ -841,6 +841,38 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(400, code, bad_al)
 
+    def test_shared_rwx_volumes_and_sovereign_marketplace_install(self):
+        # 1. Shared RWX file volume claim compiler
+        code, rwx = self.req("POST", "/v1/projects/acme/web/volumes/shared-rwx", {
+            "name": "cms-media", "size_gib": 30, "storage_class": "longhorn-rwx",
+        })
+        self.assertEqual(200, code, rwx)
+        self.assertEqual("ReadWriteMany", rwx["pvc"]["spec"]["accessModes"][0])
+        self.assertIn("kind: PersistentVolumeClaim", rwx["yaml"])
+
+        code, bad_rwx = self.req("POST", "/v1/projects/acme/web/volumes/shared-rwx", {
+            "name": "cms-media", "size_gib": 30, "storage_class": "local-path",
+        })
+        self.assertEqual(400, code, bad_rwx)
+
+        # 2. Sovereign Marketplace catalogue & signed 1-click install plan
+        code, mkt = self.req("GET", "/v1/catalog/marketplace-apps")
+        self.assertEqual(200, code, mkt)
+        self.assertGreaterEqual(mkt["count"], 8)
+
+        code, plan = self.req("POST", "/v1/projects/acme/web/marketplace/install-plan", {
+            "app_id": "grist", "release_name": "grist-web",
+        })
+        self.assertEqual(200, code, plan)
+        self.assertIn("hostUsers: false", plan["yaml"])
+        self.assertIn("kind: ExternalSecret", plan["yaml"])
+        self.assertIn("kind: AddonClaim", plan["yaml"])
+
+        code, missing = self.req("POST", "/v1/projects/acme/web/marketplace/install-plan", {
+            "app_id": "nonexistent-app",
+        })
+        self.assertEqual(404, code, missing)
+
 
 if __name__ == "__main__":
     unittest.main()

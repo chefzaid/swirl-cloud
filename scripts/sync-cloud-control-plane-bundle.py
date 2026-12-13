@@ -62,6 +62,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/project_drains.py",
     "scripts/lib/rag_acl_index.py",
     "scripts/lib/ransomware_backup_policy.py",
+    "scripts/lib/shared_volumes.py",
     "scripts/lib/ssh_ca_broker.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",

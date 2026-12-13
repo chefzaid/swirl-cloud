@@ -649,6 +649,15 @@ th.sortable:hover { color: var(--primary-ink); }
 .bulk-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 14px; margin-bottom: 12px; border-radius: var(--radius-sm); background: var(--primary-soft); border: 1px solid var(--primary-border); }
 .nav-icon svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
+/* DOM-safe syntax highlighting (Obsidian Plum & Walkman Orange palette) */
+.tok-key { color: var(--primary-ink); font-weight: 600; }
+.tok-str { color: var(--ok); }
+.tok-num { color: var(--highlight); }
+.tok-bool { color: #f59e0b; font-weight: 600; }
+.tok-cmt { color: var(--muted); font-style: italic; }
+.tok-kw { color: var(--info); font-weight: 600; }
+.conn-box { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 14px; }
+
 /* Responsive mobile */
 @media (max-width: 900px) {
   .docs-layout { grid-template-columns: 1fr; }
