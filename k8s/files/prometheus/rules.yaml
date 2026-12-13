@@ -1466,3 +1466,19 @@ groups:
           sum (swirl_cloud_energy_node_kwh_monthly)
           * on () group_left (country, intensity_date, source)
             (swirl_cloud_grid_carbon_intensity_gco2_per_kwh / 1000)
+  # Control calendar periodic duties (TODO §46): fires when a duty has never been
+  # recorded or its last completion is older than its declared cadence.
+  - name: swirl-cloud.control-calendar
+    rules:
+      - alert: ControlCalendarDutyOverdue
+        expr: |
+          swirl_cloud_duty_last_done_timestamp_seconds == 0
+          or (time() - swirl_cloud_duty_last_done_timestamp_seconds) > on (duty) swirl_cloud_duty_period_seconds
+        for: 6h
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#controlcalendardutyoverdue
+          summary: Control calendar periodic duty is overdue
+          description: 'Periodic compliance duty {{ $labels.duty }} has never been recorded or has exceeded its scheduled cadence in config/control-calendar.yaml; complete the procedure and run ./install.sh --duty done {{ $labels.duty }}.'

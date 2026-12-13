@@ -1,0 +1,27 @@
+rule_files:
+  - ../../k8s/files/prometheus/rules.yaml
+
+evaluation_interval: 1h
+
+tests:
+  - interval: 1h
+    input_series:
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="access-review"}'
+        values: '0x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="access-review"}'
+        values: '7776000x10'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: ControlCalendarDutyOverdue
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: ControlCalendarDutyOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform
+              duty: access-review
+            exp_annotations:
+              runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#controlcalendardutyoverdue
+              summary: Control calendar periodic duty is overdue
+              description: 'Periodic compliance duty access-review has never been recorded or has exceeded its scheduled cadence in config/control-calendar.yaml; complete the procedure and run ./install.sh --duty done access-review.'

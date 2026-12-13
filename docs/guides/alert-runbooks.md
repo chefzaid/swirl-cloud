@@ -136,6 +136,16 @@ provider token, a contract) is 30 days away, or 7 for a critical one, or past.
 Renew it as its description says, then update its date in that file and push;
 the alert clears at the next daily run of the `token-expiry` job.
 
+### ControlCalendarDutyOverdue
+
+A periodic compliance duty declared in `config/control-calendar.yaml` (such as
+`access-review`, `restore-drill`, `game-day`, `cluster-key-rotation`, or
+`policy-review`) has either never been recorded or has passed its scheduled
+period. Check `./install.sh --duty list`, execute the documented procedure, and
+record completion with `./install.sh --duty done <duty>` (or run the automating
+command such as `./install.sh --access-review` / `./install.sh --game-day`).
+`swirl-cloud-duty-metrics.timer` refreshes the Prometheus gauge hourly.
+
 ### PlatformTokenExpiring
 
 A GitLab token the platform's jobs use (registry retention, Sonar discovery)
