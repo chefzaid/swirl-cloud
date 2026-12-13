@@ -710,6 +710,26 @@ components:
     customer_use: allowed
     obligations: Keep the MIT copyright and permission notice in copies.
     notes: Opt-in authorized security awareness and phishing simulation tool for NIS2 Art. 21(2)(g) (TODO §36).
+  - name: docker.io/apache/kafka
+    licence: Apache-2.0
+    source: https://github.com/apache/kafka
+    maintainer: Apache Software Foundation
+    jurisdiction: United States (Apache Software Foundation)
+    end_of_life: latest-only
+    support_source: https://kafka.apache.org/downloads
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in official ASF Apache Kafka KRaft image replacing Confluent cp-kafka (TODO §32).
+  - name: docker.io/netbirdio/management
+    licence: BSD-3-Clause
+    source: https://github.com/netbirdio/netbird
+    maintainer: NetBird GmbH
+    jurisdiction: Germany (European Union)
+    end_of_life: latest-only
+    support_source: https://github.com/netbirdio/netbird/releases
+    customer_use: allowed
+    obligations: Keep the BSD-3-Clause copyright notice and disclaimer in copies.
+    notes: Opt-in self-hosted sovereign staff VPN management server with Keycloak OIDC (ADR 0073, TODO §33, §45).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

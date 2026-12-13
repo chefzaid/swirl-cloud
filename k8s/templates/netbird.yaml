@@ -1,0 +1,256 @@
+{{- if and .Values.vpn .Values.vpn.netbird .Values.vpn.netbird.enabled }}
+{{- $domain := required "publicDomain is required when vpn.netbird.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.vpn.netbird.subdomain | default "vpn" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in NetBird (BSD-3-Clause, Germany EU) self-hosted VPN control server (ADR 0073, TODO §33, §45).
+# Authenticates staff strictly via Keycloak OIDC with anonymous metrics disabled,
+# Vault-backed PostgreSQL & encryption keys, PSS-restricted hardening, and scoped egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: netbird-credentials
+  namespace: infra
+  labels:
+    app: netbird-management
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: netbird-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: NETBIRD_STORE_ENGINE_POSTGRES_DSN
+      remoteRef:
+        key: platform/netbird
+        property: postgres_dsn
+    - secretKey: NETBIRD_DATASTORE_ENC_KEY
+      remoteRef:
+        key: platform/netbird
+        property: datastore_encryption_key
+    - secretKey: NETBIRD_OIDC_CLIENT_SECRET
+      remoteRef:
+        key: platform/netbird
+        property: oidc_client_secret
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: netbird-config
+  namespace: infra
+  labels:
+    app: netbird-management
+data:
+  management.json: |
+    {
+      "StoreConfig": {
+        "Engine": "postgres"
+      },
+      "HttpConfig": {
+        "Address": "0.0.0.0:33073",
+        "AuthIssuer": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}",
+        "AuthAudience": "netbird-client",
+        "OIDCConfigEndpoint": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}/.well-known/openid-configuration"
+      },
+      "DeviceAuthorizationFlow": {
+        "Provider": "hosted",
+        "ProviderConfig": {
+          "ClientID": "netbird-client",
+          "Domain": "keycloak.{{ $domain }}",
+          "Scope": "openid profile email groups"
+        }
+      },
+      "DisableAnonymousMetrics": true,
+      "DisableGeolocation": true
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: netbird-management
+  namespace: infra
+  labels:
+    app: netbird-management
+spec:
+  type: ClusterIP
+  selector:
+    app: netbird-management
+  ports:
+    - name: http
+      port: 33073
+      targetPort: http
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: netbird-management
+  namespace: infra
+  labels:
+    app: netbird-management
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: netbird-management
+  template:
+    metadata:
+      labels:
+        app: netbird-management
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: management
+          image: docker.io/netbirdio/management:0.85.1@sha256:fc6f378345dfce00efa9c51743f588273ea5aa772fe2258b91efb1e806bb26ae
+          args:
+            - --port=33073
+            - --metrics-port=9090
+            - --config=/etc/netbird/management.json
+            - --disable-anonymous-metrics=true
+          envFrom:
+            - secretRef:
+                name: netbird-credentials
+          ports:
+            - name: http
+              containerPort: 33073
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/netbird/management.json
+              subPath: management.json
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: netbird-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: netbird-management
+  namespace: infra
+  labels:
+    app: netbird-management
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: netbird-management
+                port:
+                  number: 33073
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: netbird-management-policy
+  namespace: infra
+  labels:
+    app: netbird-management
+spec:
+  podSelector:
+    matchLabels:
+      app: netbird-management
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 33073
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

@@ -514,3 +514,15 @@ securityAwareness:
     subdomain: awareness
     storageClassName: longhorn
     storageSize: 2Gi
+
+# Opt-in ASF Apache Kafka 4.x (Apache-2.0) KRaft broker replacing Confluent cp-kafka (TODO §32).
+apacheKafka:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 20Gi
+
+# Opt-in NetBird (BSD-3-Clause, Germany EU) self-hosted staff VPN management plane (ADR 0073, TODO §33, §45).
+vpn:
+  netbird:
+    enabled: false
+    subdomain: vpn
