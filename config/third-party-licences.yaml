@@ -196,7 +196,7 @@ components:
     source: https://gitlab.com/gitlab-org/gitlab-foss
     maintainer: GitLab Inc.
     jurisdiction: United States
-    end_of_life: "2027-01-21"
+    end_of_life: "2027-02-18"
     support_source: https://endoflife.date/gitlab
     customer_use: allowed
     obligations: Keep the copyright and permission notice in copies.
@@ -207,7 +207,7 @@ components:
     source: https://gitlab.com/gitlab-org/gitlab-runner
     maintainer: GitLab Inc.
     jurisdiction: United States
-    end_of_life: "2027-01-21"
+    end_of_life: "2027-02-18"
     support_source: https://docs.gitlab.com/policy/maintenance/
     customer_use: allowed
     obligations: Keep the copyright and permission notice in copies.
