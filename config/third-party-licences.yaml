@@ -460,6 +460,16 @@ components:
     obligations: Keep the licence and NOTICE file in copies.
     notes: Rancher's unchanged mirror of registry.k8s.io/sig-storage/snapshot-controller, as K3s uses for its own
       mirrored images.
+  - name: docker.io/victoriametrics/victoria-logs
+    licence: Apache-2.0
+    source: https://github.com/VictoriaMetrics/VictoriaLogs
+    maintainer: VictoriaMetrics Inc.
+    jurisdiction: Ukraine / European Union
+    end_of_life: latest-only
+    support_source: https://github.com/VictoriaMetrics/VictoriaLogs/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in lightweight log store for the 16 GiB light profile and multi-tenant managed tiers (ADR 0049).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

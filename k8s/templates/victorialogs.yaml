@@ -1,0 +1,135 @@
+{{- if and .Values.victoriaLogs .Values.victoriaLogs.enabled }}
+# Opt-in VictoriaLogs (Apache-2.0) lightweight log store (ADR 0049, TODO §32, §63).
+# Runs PSS-restricted in infra (~128-256 MiB RAM) with zero external egress and
+# native Fluent Bit / OTLP / Grafana datasource compatibility.
+apiVersion: v1
+kind: Service
+metadata:
+  name: victorialogs
+  namespace: infra
+  labels:
+    app: victorialogs
+spec:
+  type: ClusterIP
+  selector:
+    app: victorialogs
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victorialogs
+  namespace: infra
+  labels:
+    app: victorialogs
+spec:
+  serviceName: victorialogs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victorialogs
+  template:
+    metadata:
+      labels:
+        app: victorialogs
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9428"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victorialogs
+          image: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+          args:
+            - -storageDataPath=/victoria-logs-data
+            - -retentionPeriod={{ .Values.victoriaLogs.retentionPeriod | default "30d" }}
+            - -httpListenAddr=:9428
+            - -memory.allowedPercent=60
+          ports:
+            - name: http
+              containerPort: 9428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-logs-data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.victoriaLogs.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.victoriaLogs.storageSize | default "10Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victorialogs-policy
+  namespace: infra
+  labels:
+    app: victorialogs
+spec:
+  podSelector:
+    matchLabels:
+      app: victorialogs
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: host-agents
+        - podSelector:
+            matchLabels:
+              app: grafana
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9428
+  egress: []
+{{- end }}

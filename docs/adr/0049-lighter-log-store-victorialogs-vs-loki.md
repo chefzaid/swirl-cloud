@@ -1,7 +1,7 @@
 # ADR 0049: Lighter Log Store — VictoriaLogs vs. Grafana Loki vs. Elasticsearch
 
-- **Status:** Proposed (2026-12-11)
-- **Relates to:** TODO §32, §55, §63 (`light` sizing profile)
+- **Status:** Accepted (2026-12-13; proposed 2026-12-11)
+- **Relates to:** TODO §32, §55, §63 (`light` sizing profile), [ADR 0080](0080-managed-service-model.md)
 
 ## Context
 
