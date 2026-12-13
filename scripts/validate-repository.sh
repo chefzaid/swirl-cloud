@@ -59,7 +59,15 @@ printf '[PASS] Vulnerability exceptions name images the release ships\n'
 
 # Auto-discover and run every deployment, recovery and release safety suite in
 # tests/ (parallelized by VALIDATION_JOBS, reporting in deterministic order).
-python3 - <<'PY'
+# Block real sudo so offline tests run on a control plane can never touch host state.
+mkdir -p "$WORK/no-sudo"
+cat > "$WORK/no-sudo/sudo" <<'SHIM'
+#!/usr/bin/env bash
+printf '[FAIL] Offline safety test invoked real sudo without stubbing it: sudo %s\n' "$*" >&2
+exit 126
+SHIM
+chmod 0755 "$WORK/no-sudo/sudo"
+PATH="$WORK/no-sudo:$PATH" python3 - <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path

@@ -49,6 +49,21 @@ esac
 STUB
 # Any contact with a node is recorded and fails, ending the run there.
 for tool in ssh scp; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$CALLS"\nexit 255\n' "$tool" > "$BIN/$tool"; done
+# Never let a test touch the real host through sudo or ufw.
+cat > "$BIN/sudo" <<'STUB'
+#!/usr/bin/env bash
+echo "sudo $*" >> "$CALLS"
+case "${1:-}" in
+  ufw|sed) exit 0 ;;
+  test|cat) exit 1 ;;
+  *) exit 0 ;;
+esac
+STUB
+cat > "$BIN/ufw" <<'STUB'
+#!/usr/bin/env bash
+echo "ufw $*" >> "$CALLS"
+exit 0
+STUB
 chmod +x "$BIN"/*
 
 run() {
@@ -58,7 +73,7 @@ run() {
     --control-plane-schedulable preserve "$@" < /dev/null > "$STATE/out" 2>&1
 }
 untouched() {
-  ! grep -Eq '^(configure-|reconcile-|ssh|scp)' "$STATE/calls" || fail "$1 changed the control plane or contacted a node: $(cat "$STATE/calls")"
+  ! grep -Eq '^(configure-|reconcile-|ssh|scp|sudo ufw|sudo sed|ufw)' "$STATE/calls" || fail "$1 changed the control plane or contacted a node: $(cat "$STATE/calls")"
 }
 refused() {
   local message="$1"; shift

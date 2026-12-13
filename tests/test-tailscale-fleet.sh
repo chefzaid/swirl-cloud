@@ -45,8 +45,9 @@ while [[ "$1" == -* ]]; do [[ "$1" == -o || "$1" == -P || "$1" == -i ]] && shift
 echo "scp $*" >> "$CALLS"
 exec cp "$1" "${2#*:}"
 STUB
-# The remote hostname, by server.
+# The remote hostname and sudo check, by server.
 printf '#!/usr/bin/env bash\ncase "$REMOTE_TARGET" in *10.0.0.5) echo CP-One ;; *) echo Bad_Name ;; esac\n' > "$BIN/hostname"
+printf '#!/usr/bin/env bash\n[[ "$*" == "-n true" ]] && exit 0\necho "unexpected sudo $*" >&2\nexit 126\n' > "$BIN/sudo"
 chmod +x "$BIN"/* "$COPY"/*.sh
 
 remote_copies() { find /tmp -maxdepth 1 -name 'tailscale-mesh.*' | sort; }
