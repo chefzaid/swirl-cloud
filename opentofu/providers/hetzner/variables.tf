@@ -1,0 +1,60 @@
+variable "cluster_name" {
+  type        = string
+  description = "Swirl Cloud cluster identifier"
+}
+
+variable "location" {
+  type        = string
+  default     = "fsn1"
+  description = "EU-only Hetzner datacenter location (fsn1, nbg1, hel1)"
+  validation {
+    condition     = contains(["fsn1", "nbg1", "hel1"], var.location)
+    error_message = "Hetzner location must be inside the EU/EEA (fsn1, nbg1, or hel1); non-EU locations are forbidden."
+  }
+}
+
+variable "node_count" {
+  type        = number
+  default     = 1
+  description = "Number of cluster nodes (1 for standard/light, 3 for HA)"
+  validation {
+    condition     = var.node_count >= 1 && var.node_count <= 9
+    error_message = "node_count must be between 1 and 9."
+  }
+}
+
+variable "server_type" {
+  type        = string
+  default     = "cpx51"
+  description = "Hetzner x86_64 server type"
+}
+
+variable "os_image" {
+  type        = string
+  default     = "ubuntu-26.04"
+  description = "Pinned Ubuntu LTS image matching config/platform.env SUPPORTED_SYSTEMS"
+}
+
+variable "private_cidr" {
+  type        = string
+  default     = "10.20.0.0/24"
+  description = "Private network CIDR for inter-node communication"
+}
+
+variable "ssh_public_key" {
+  type        = string
+  description = "Operator OpenSSH public key (password authentication is disabled)"
+}
+
+variable "ssh_allowed_cidrs" {
+  type        = list(string)
+  description = "Source CIDRs permitted to reach SSH port 22"
+}
+
+output "node_ipv4_addresses" {
+  value = hcloud_server.nodes[*].ipv4_address
+}
+
+output "private_network_id" {
+  value = hcloud_network.swirl_private.id
+}
