@@ -59,8 +59,16 @@ class SharedAppCiTemplateTests(unittest.TestCase):
 
         # int deploys automatically on default branch; uat & prod require tags and manual confirmation.
         self.assertNotEqual(data["swirl-deploy-int"].get("when"), "manual")
+        self.assertEqual(data["swirl-deploy-int"]["environment"]["deployment_tier"], "development")
+        # Doc-only commits skip deployment; monorepo path filter limits deploys to changed apps.
+        deploy_rules = data["swirl-deploy-int"]["rules"]
+        self.assertEqual(deploy_rules[0]["when"], "never")
+        self.assertIn("**/*.md", deploy_rules[0]["changes"])
+        self.assertIn("$SWIRL_APP_DIR/**/*", deploy_rules[1]["changes"])
         self.assertEqual(data["swirl-promote-uat"]["when"], "manual")
+        self.assertEqual(data["swirl-promote-uat"]["environment"]["deployment_tier"], "staging")
         self.assertEqual(data["swirl-promote-prod"]["when"], "manual")
+        self.assertEqual(data["swirl-promote-prod"]["environment"]["deployment_tier"], "production")
         self.assertEqual(data["swirl-promote-prod"]["rules"], [{"if": "$CI_COMMIT_TAG"}])
 
 

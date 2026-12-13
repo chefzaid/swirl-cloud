@@ -23,6 +23,7 @@ stages:
 
 variables:
   SWIRL_APP_CONTRACT: "swirl-app.yaml"
+  SWIRL_APP_DIR: "."
   SWIRL_DEFAULT_ENV: "int"
   SWIRL_COMPILED_DIR: ".swirl-compiled"
   SWIRL_DAST_BLOCK_ON_HIGH: "false"
@@ -125,10 +126,23 @@ swirl-deploy-int:
   needs: ["swirl-validate-contract"]
   environment:
     name: int
+    deployment_tier: development
+    url: https://$SWIRL_APP_NAME-int.$SWIRL_PUBLIC_DOMAIN
   script:
     - echo "Deploying $SWIRL_APP_NAME revision $CI_COMMIT_SHA to int via Swirl Cloud GitOps"
   rules:
+    # Skip deployment when a commit changes only documentation files.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - docs/**/*
+        - "**/*.md"
+        - LICENSE
+      when: never
+    # Monorepo-safe path filter: deploy only when this application's directory or contract changed.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - $SWIRL_APP_DIR/**/*
+        - $SWIRL_APP_CONTRACT
 
 swirl-dast-int:
   extends: .swirl-zap
@@ -171,6 +185,8 @@ swirl-promote-uat:
   when: manual
   environment:
     name: uat
+    deployment_tier: staging
+    url: https://$SWIRL_APP_NAME-uat.$SWIRL_PUBLIC_DOMAIN
   script:
     - echo "Promoting $SWIRL_APP_NAME release $CI_COMMIT_TAG ($CI_COMMIT_SHA) to uat"
   rules:
@@ -183,6 +199,8 @@ swirl-promote-prod:
   when: manual
   environment:
     name: prod
+    deployment_tier: production
+    url: https://$SWIRL_APP_NAME.$SWIRL_PUBLIC_DOMAIN
   script:
     - echo "Promoting $SWIRL_APP_NAME release $CI_COMMIT_TAG ($CI_COMMIT_SHA) to prod (protected)"
   rules:
