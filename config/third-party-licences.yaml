@@ -690,6 +690,26 @@ components:
     customer_use: allowed
     obligations: Keep MPL-2.0 notices and offer source for any modified files; run unmodified as published.
     notes: Opt-in AMQP message broker add-on for applications not needing Kafka (TODO §56).
+  - name: ghcr.io/openbao/openbao
+    licence: MPL-2.0
+    source: https://github.com/openbao/openbao
+    maintainer: OpenBao Project (Linux Foundation)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://openbao.org/docs/release-notes/
+    customer_use: allowed
+    obligations: Keep MPL-2.0 notices and offer source for any modified files; run unmodified as published.
+    notes: Opt-in MPL-2.0 drop-in secrets engine replacing BUSL-1.1 Vault (TODO §32).
+  - name: docker.io/gophish/gophish
+    licence: MIT
+    source: https://github.com/gophish/gophish
+    maintainer: GoPhish maintainers
+    jurisdiction: United States / Global
+    end_of_life: latest-only
+    support_source: https://github.com/gophish/gophish/releases
+    customer_use: allowed
+    obligations: Keep the MIT copyright and permission notice in copies.
+    notes: Opt-in authorized security awareness and phishing simulation tool for NIS2 Art. 21(2)(g) (TODO §36).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

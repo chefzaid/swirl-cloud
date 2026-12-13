@@ -500,3 +500,17 @@ rabbitmq:
   enabled: false
   storageClassName: longhorn
   storageSize: 5Gi
+
+# Opt-in OpenBao 2.x (MPL-2.0, Linux Foundation) drop-in Vault replacement (TODO §32).
+openbao:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 5Gi
+
+# Opt-in GoPhish (MIT) authorized security awareness simulator (TODO §36, NIS2 Art. 21(2)(g)).
+securityAwareness:
+  gophish:
+    enabled: false
+    subdomain: awareness
+    storageClassName: longhorn
+    storageSize: 2Gi

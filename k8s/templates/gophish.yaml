@@ -1,0 +1,211 @@
+{{- if and .Values.securityAwareness .Values.securityAwareness.gophish .Values.securityAwareness.gophish.enabled }}
+{{- $domain := required "publicDomain is required when securityAwareness.gophish.enabled=true" .Values.publicDomain }}
+{{- $sub := .Values.securityAwareness.gophish.subdomain | default "awareness" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in GoPhish (MIT) authorized security awareness simulator (TODO §36, NIS2 Art. 21(2)(g)).
+# Admin interface gated behind Keycloak ForwardAuth; egress restricted strictly
+# to internal DNS and infra/mail-relay:25 so campaigns require employer approval
+# and platform relay controls.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gophish-config
+  namespace: infra
+  labels:
+    app: gophish
+data:
+  config.json: |
+    {
+      "admin_server": {
+        "listen_url": "0.0.0.0:3333",
+        "use_tls": false,
+        "trusted_origins": ["https://{{ $host }}"]
+      },
+      "phish_server": {
+        "listen_url": "0.0.0.0:8080",
+        "use_tls": false
+      },
+      "db_name": "sqlite3",
+      "db_path": "/var/lib/gophish/gophish.db",
+      "migrations_prefix": "db/db_",
+      "contact_address": "security@{{ $domain }}"
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gophish
+  namespace: infra
+  labels:
+    app: gophish
+spec:
+  type: ClusterIP
+  selector:
+    app: gophish
+  ports:
+    - name: admin
+      port: 3333
+      targetPort: admin
+    - name: phish
+      port: 8080
+      targetPort: phish
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gophish
+  namespace: infra
+  labels:
+    app: gophish
+spec:
+  serviceName: gophish
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gophish
+  template:
+    metadata:
+      labels:
+        app: gophish
+    spec:
+      priorityClassName: platform-background
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gophish
+          image: docker.io/gophish/gophish:0.12.1@sha256:8a57cd171999dcd1fa33f346d6898440913ae14be114ffc850cc678354672d29
+          ports:
+            - name: admin
+              containerPort: 3333
+            - name: phish
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: admin
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: admin
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /opt/gophish/config.json
+              subPath: config.json
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/gophish
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: gophish-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ .Values.securityAwareness.gophish.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.securityAwareness.gophish.storageSize | default "2Gi" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gophish-admin
+  namespace: infra
+  labels:
+    app: gophish
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-gophish@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gophish
+                port:
+                  number: 3333
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gophish-policy
+  namespace: infra
+  labels:
+    app: gophish
+spec:
+  podSelector:
+    matchLabels:
+      app: gophish
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 3333
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mail-relay
+      ports:
+        - protocol: TCP
+          port: 25
+{{- end }}
