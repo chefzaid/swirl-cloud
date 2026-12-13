@@ -555,6 +555,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: homepage
+      hostUsers: false
       automountServiceAccountToken: true
       terminationGracePeriodSeconds: 30
       affinity:

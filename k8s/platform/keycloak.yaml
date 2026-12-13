@@ -81,6 +81,7 @@ spec:
         swirl-cloud.io/password-blacklist: pending
     spec:
       priorityClassName: platform-critical
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

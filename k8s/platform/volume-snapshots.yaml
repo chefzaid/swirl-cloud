@@ -107,6 +107,7 @@ spec:
     spec:
       serviceAccountName: snapshot-controller
       # It watches and updates snapshot objects through the API.
+      hostUsers: false
       automountServiceAccountToken: true
       priorityClassName: platform-standard
       securityContext:

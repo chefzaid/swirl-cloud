@@ -438,6 +438,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: gitlab-runner-manager
+      hostUsers: false
       automountServiceAccountToken: true
       # Jobs run up to two hours; let SIGQUIT draining report them before a rollout.
       terminationGracePeriodSeconds: 7500

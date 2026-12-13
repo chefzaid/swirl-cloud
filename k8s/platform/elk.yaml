@@ -417,6 +417,7 @@ spec:
       restartPolicy: OnFailure
       serviceAccountName: elasticsearch-bootstrap
       # It reads one Secret in corp through the API (the help desk's search password).
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
@@ -980,6 +981,7 @@ spec:
       restartPolicy: OnFailure
       serviceAccountName: kibana-keycloak-user-sync
       # The token writes only the readers' list (Role platform-readers-members-writer).
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
@@ -1058,6 +1060,7 @@ spec:
           restartPolicy: OnFailure
           serviceAccountName: kibana-keycloak-user-sync
           # The token writes only the readers' list (Role platform-readers-members-writer).
+          hostUsers: false
           automountServiceAccountToken: true
           securityContext:
             runAsNonRoot: true
@@ -1152,6 +1155,7 @@ spec:
         swirl-cloud.__PUBLIC_DOMAIN__/config-version: "3"
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 1000
@@ -1464,6 +1468,7 @@ spec:
         swirl-cloud.__PUBLIC_DOMAIN__/auth-version: "5"
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 1000

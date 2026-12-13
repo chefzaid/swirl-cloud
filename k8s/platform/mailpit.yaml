@@ -25,6 +25,7 @@ spec:
         app: mailpit
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

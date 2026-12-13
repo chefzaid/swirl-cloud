@@ -74,6 +74,7 @@ spec:
     spec:
       priorityClassName: platform-background
       restartPolicy: OnFailure
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -146,6 +147,7 @@ spec:
         swirl-cloud.io/signin-probe: pending
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

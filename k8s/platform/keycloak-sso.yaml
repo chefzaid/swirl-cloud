@@ -781,6 +781,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       restartPolicy: Never
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -914,6 +915,7 @@ spec:
         app: oauth2-proxy
     spec:
       priorityClassName: platform-critical
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

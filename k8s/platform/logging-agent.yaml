@@ -998,6 +998,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: kubernetes-events
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true

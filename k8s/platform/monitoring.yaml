@@ -218,6 +218,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       serviceAccountName: kube-state-metrics
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
@@ -434,6 +435,7 @@ spec:
         swirl-cloud.io/config-version: "1"
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -512,6 +514,7 @@ spec:
         app: elasticsearch-exporter
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -570,6 +573,7 @@ spec:
         app: kafka-exporter
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -971,6 +975,7 @@ spec:
         prometheus.io/path: /metrics
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

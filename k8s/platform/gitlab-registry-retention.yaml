@@ -511,6 +511,7 @@ spec:
         spec:
           priorityClassName: platform-background
           serviceAccountName: gitlab-registry-retention
+          hostUsers: false
           automountServiceAccountToken: true
           restartPolicy: Never
           securityContext:

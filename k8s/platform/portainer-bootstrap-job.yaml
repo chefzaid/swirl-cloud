@@ -20,6 +20,7 @@ spec:
     spec:
       priorityClassName: platform-background
       restartPolicy: OnFailure
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

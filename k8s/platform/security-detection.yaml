@@ -572,6 +572,7 @@ spec:
         spec:
           priorityClassName: platform-standard
           restartPolicy: Never
+          hostUsers: false
           automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true

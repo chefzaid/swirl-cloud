@@ -17,6 +17,7 @@ spec:
     spec:
       priorityClassName: platform-background
       serviceAccountName: descheduler
+      hostUsers: false
       automountServiceAccountToken: true
       restartPolicy: Never
       securityContext:

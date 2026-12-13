@@ -75,6 +75,7 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: reloader
+      hostUsers: false
       automountServiceAccountToken: true
       priorityClassName: platform-background
       securityContext:

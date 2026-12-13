@@ -39,6 +39,7 @@ spec:
         app: sonarqube-sso-admin-bootstrap
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       restartPolicy: OnFailure
       securityContext:

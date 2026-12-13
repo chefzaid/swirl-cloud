@@ -93,6 +93,7 @@ spec:
         spec:
           serviceAccountName: checkpoint-expiry
           # It lists and deletes expired checkpoint objects through the API.
+          hostUsers: false
           automountServiceAccountToken: true
           priorityClassName: platform-background
           restartPolicy: Never

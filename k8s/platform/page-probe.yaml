@@ -35,6 +35,7 @@ spec:
         swirl-cloud.io/page-probe-script: pending
     spec:
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

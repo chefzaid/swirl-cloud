@@ -42,6 +42,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       restartPolicy: OnFailure
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -139,6 +140,7 @@ spec:
     spec:
       priorityClassName: platform-standard
       restartPolicy: OnFailure
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

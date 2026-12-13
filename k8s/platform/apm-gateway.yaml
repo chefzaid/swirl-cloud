@@ -133,6 +133,7 @@ spec:
         prometheus.io/path: /metrics
     spec:
       priorityClassName: platform-standard
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

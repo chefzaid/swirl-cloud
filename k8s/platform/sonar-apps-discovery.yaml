@@ -343,6 +343,7 @@ spec:
         spec:
           priorityClassName: platform-background
           serviceAccountName: sonar-apps-discovery
+          hostUsers: false
           automountServiceAccountToken: true
           restartPolicy: Never
           securityContext:

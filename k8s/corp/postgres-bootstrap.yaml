@@ -107,6 +107,7 @@ spec:
       restartPolicy: OnFailure
       serviceAccountName: corp-postgres-bootstrap
       # Reads corp/odoo-secret and corp/zammad-database-credentials through the API.
+      hostUsers: false
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
