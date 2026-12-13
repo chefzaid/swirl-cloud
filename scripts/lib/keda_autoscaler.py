@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""KEDA ScaledObject compiler for Kafka lag, HTTP request rate, and scale-to-zero (TODO §49).
+
+Compiles bounded, quota-respecting `keda.sh/v1alpha1` `ScaledObject` manifests
+for application workloads with three guardrails:
+  1. Production scale-to-zero (`minReplicaCount == 0` in `prod`) is refused by
+     default unless `allow_prod_scale_to_zero=True`.
+  2. Prometheus triggers are strictly namespace-scoped to the target application
+     namespace (never allowing cross-namespace PromQL).
+  3. Kafka lag triggers require a `TriggerAuthentication` secret reference so
+     KEDA never uses anonymous plaintext Kafka connections.
+"""
+
+from __future__ import annotations
+
+import re
+
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+TOPIC_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
+PROM_NS_RE = re.compile(r'namespace\s*=~?\s*"([^"]+)"')
+MAX_REPLICAS_CEILING = 20
+
+
+class KedaAutoscalerError(ValueError):
+    """Raised when an autoscaling policy violates quota, environment, or isolation rules."""
+
+
+def compile_scaled_object(
+    *,
+    app_name: str,
+    namespace: str,
+    env: str,
+    min_replicas: int = 1,
+    max_replicas: int = 5,
+    cooldown_period: int = 300,
+    kafka_trigger: dict | None = None,
+    http_rps_trigger: dict | None = None,
+    office_hours_cron: dict | None = None,
+    prometheus_address: str = "http://prometheus.infra.svc.cluster.local:9090",
+    allow_prod_scale_to_zero: bool = False,
+) -> dict:
+    """Compile a validated KEDA ScaledObject manifest."""
+    if not SLUG_RE.fullmatch(str(app_name or "")):
+        raise KedaAutoscalerError(f"Invalid app_name {app_name!r}")
+    if not SLUG_RE.fullmatch(str(namespace or "")):
+        raise KedaAutoscalerError(f"Invalid namespace {namespace!r}")
+    env_n = str(env or "").strip().lower()
+    if env_n not in ("dev", "int", "uat", "staging", "prod"):
+        raise KedaAutoscalerError(f"Invalid env {env!r}")
+
+    min_r = int(min_replicas)
+    max_r = int(max_replicas)
+    if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
+        raise KedaAutoscalerError(
+            f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})"
+        )
+    if env_n == "prod" and min_r == 0 and not allow_prod_scale_to_zero:
+        raise KedaAutoscalerError(
+            "Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True"
+        )
+    if int(cooldown_period) < 30 or int(cooldown_period) > 3600:
+        raise KedaAutoscalerError("cooldown_period must be between 30 and 3600 seconds")
+
+    triggers: list[dict] = []
+
+    if kafka_trigger:
+        topic = str(kafka_trigger.get("topic") or "").strip()
+        group = str(kafka_trigger.get("consumer_group") or "").strip()
+        lag = int(kafka_trigger.get("lag_threshold") or 100)
+        bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9093").strip()
+        auth_ref = str(kafka_trigger.get("auth_ref") or "").strip()
+        if not TOPIC_RE.fullmatch(topic) or not TOPIC_RE.fullmatch(group):
+            raise KedaAutoscalerError("Kafka trigger requires valid topic and consumer_group")
+        if lag < 1:
+            raise KedaAutoscalerError("Kafka lag_threshold must be >= 1")
+        if not SLUG_RE.fullmatch(auth_ref):
+            raise KedaAutoscalerError("Kafka trigger requires a valid TriggerAuthentication auth_ref (no anonymous Kafka)")
+        triggers.append({
+            "type": "kafka",
+            "metadata": {
+                "bootstrapServers": bootstrap,
+                "consumerGroup": group,
+                "topic": topic,
+                "lagThreshold": str(lag),
+                "activationLagThreshold": str(int(kafka_trigger.get("activation_lag_threshold") or 1)),
+            },
+            "authenticationRef": {"name": auth_ref},
+        })
+
+    if http_rps_trigger:
+        rps = float(http_rps_trigger.get("target_rps") or 20)
+        if rps <= 0:
+            raise KedaAutoscalerError("http_rps_trigger.target_rps must be > 0")
+        custom_query = http_rps_trigger.get("query")
+        if custom_query:
+            found_ns = set(PROM_NS_RE.findall(str(custom_query)))
+            if not found_ns or found_ns != {namespace}:
+                raise KedaAutoscalerError(
+                    f"Prometheus trigger query must be pinned strictly to namespace={namespace!r}"
+                )
+            query = str(custom_query)
+        else:
+            query = (
+                f'sum(rate(traefik_service_requests_total{{namespace="{namespace}",'
+                f'service=~"{app_name}.*"}}[2m]))'
+            )
+        triggers.append({
+            "type": "prometheus",
+            "metadata": {
+                "serverAddress": prometheus_address,
+                "query": query,
+                "threshold": str(rps),
+            },
+        })
+
+    if office_hours_cron:
+        tz = str(office_hours_cron.get("timezone") or "Europe/Paris").strip()
+        start = str(office_hours_cron.get("start") or "0 8 * * 1-5").strip()
+        end = str(office_hours_cron.get("end") or "0 19 * * 1-5").strip()
+        desired = int(office_hours_cron.get("desired_replicas") or max(1, min_r))
+        if desired < 1 or desired > max_r:
+            raise KedaAutoscalerError("office_hours_cron.desired_replicas must be within 1..max_replicas")
+        triggers.append({
+            "type": "cron",
+            "metadata": {
+                "timezone": tz,
+                "start": start,
+                "end": end,
+                "desiredReplicas": str(desired),
+            },
+        })
+
+    if not triggers:
+        raise KedaAutoscalerError("At least one trigger (kafka_trigger, http_rps_trigger, or office_hours_cron) is required")
+
+    return {
+        "apiVersion": "keda.sh/v1alpha1",
+        "kind": "ScaledObject",
+        "metadata": {
+            "name": f"{app_name}-autoscale",
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": app_name,
+                "app.kubernetes.io/managed-by": "swirl-cloud",
+                "swirl-cloud.io/environment": env_n,
+            },
+        },
+        "spec": {
+            "scaleTargetRef": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": app_name,
+            },
+            "minReplicaCount": min_r,
+            "maxReplicaCount": max_r,
+            "cooldownPeriod": int(cooldown_period),
+            "pollingInterval": 15,
+            "triggers": triggers,
+        },
+    }

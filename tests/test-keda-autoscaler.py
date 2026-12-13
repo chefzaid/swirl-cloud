@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Tests for KEDA ScaledObject application-metric & scale-to-zero compiler (TODO §49)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import keda_autoscaler as ka  # noqa: E402
+
+
+class KedaAutoscalerTests(unittest.TestCase):
+    def test_compiles_kafka_lag_http_rps_and_office_hours_scale_to_zero(self) -> None:
+        so = ka.compile_scaled_object(
+            app_name="orders-worker",
+            namespace="apps-int",
+            env="int",
+            min_replicas=0,
+            max_replicas=6,
+            kafka_trigger={"topic": "orders.created", "consumer_group": "orders-worker-int", "lag_threshold": 50, "auth_ref": "orders-kafka-scram"},
+            http_rps_trigger={"target_rps": 30},
+            office_hours_cron={"timezone": "Europe/Paris", "desired_replicas": 1},
+        )
+        self.assertEqual("keda.sh/v1alpha1", so["apiVersion"])
+        self.assertEqual("ScaledObject", so["kind"])
+        self.assertEqual(0, so["spec"]["minReplicaCount"])
+        self.assertEqual(6, so["spec"]["maxReplicaCount"])
+        types = [t["type"] for t in so["spec"]["triggers"]]
+        self.assertEqual(["kafka", "prometheus", "cron"], types)
+        self.assertEqual("orders-kafka-scram", so["spec"]["triggers"][0]["authenticationRef"]["name"])
+        self.assertIn('namespace="apps-int"', so["spec"]["triggers"][1]["metadata"]["query"])
+
+    def test_enforces_prod_scale_to_zero_guard_auth_ref_and_namespace_isolation(self) -> None:
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps", env="prod",
+                min_replicas=0, max_replicas=4, http_rps_trigger={"target_rps": 50},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-worker", namespace="apps-int", env="int",
+                kafka_trigger={"topic": "orders", "consumer_group": "cg", "auth_ref": ""},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                http_rps_trigger={"target_rps": 10, "query": 'sum(rate(http_total{namespace="infra"}[1m]))'},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(app_name="orders-api", namespace="apps-int", env="int")
+
+
+if __name__ == "__main__":
+    unittest.main()
