@@ -31,6 +31,7 @@ frameworks:
   soc2: SOC 2 Trust Services Criteria
   hds: HDS (Hébergeur de Données de Santé)
   bsi_c5: BSI C5:2020
+  bsi_grundschutz: BSI IT-Grundschutz
 controls:
   - id: identity-sso
     title: Central identity and single sign-on
@@ -43,6 +44,7 @@ controls:
       soc2: [CC6.1, CC6.2]
       hds: [EXI11, EXI12]
       bsi_c5: [IDM-01, IDM-05, IDM-06]
+      bsi_grundschutz: [ORP.4.A1, ORP.4.A8, ORP.4.A9]
     checks:
       - id: keycloak-available
         proves: tool
@@ -70,6 +72,7 @@ controls:
       soc2: [CC6.1]
       hds: [EXI11]
       bsi_c5: [IDM-07, IDM-09]
+      bsi_grundschutz: [ORP.4.A13, ORP.4.A22]
     duties: [admin-mfa-review]
     manual:
       - Which platform-admins members use a second factor (./install.sh --admin-mfa status); it is optional, and ./install.sh --admin-mfa require asks every member to enrol.
@@ -85,6 +88,7 @@ controls:
       soc2: [CC6.2, CC6.3]
       hds: [EXI11, EXI13]
       bsi_c5: [IDM-03, IDM-08]
+      bsi_grundschutz: [ORP.4.A4, ORP.4.A7]
     duties: [access-review]
     manual:
       - Just-in-time administrator grants for the period (./install.sh --admin-access list).
@@ -102,6 +106,7 @@ controls:
       soc2: [CC7.2, CC7.3]
       hds: [EXI15]
       bsi_c5: [OPS-10, OPS-11, OPS-12]
+      bsi_grundschutz: [OPS.1.1.5.A1, OPS.1.1.5.A3, OPS.1.1.5.A4]
     checks:
       # The records themselves, not their shippers: the last sealed day holds API,
       # Vault and identity events, in a chain whose run verified it.
@@ -144,6 +149,7 @@ controls:
       soc2: [CC7.2, CC7.3]
       hds: [EXI15, EXI21]
       bsi_c5: [OPS-10, OPS-13, SIM-02]
+      bsi_grundschutz: [DER.1.A1, DER.1.A4, DER.1.A8]
     checks:
       - id: monitoring-targets
         proves: tool
@@ -169,6 +175,7 @@ controls:
       soc2: [CC6.6, CC7.2]
       hds: [EXI15]
       bsi_c5: [COS-04, OPS-02]
+      bsi_grundschutz: [DER.1.A6, NET.3.2.A21]
     checks:
       # Bans in force, not only services up: every address banned is in the firewall.
       - id: bans-enforced
@@ -193,6 +200,7 @@ controls:
       soc2: [CC6.6]
       hds: [EXI11, EXI14]
       bsi_c5: [COS-01, COS-03]
+      bsi_grundschutz: [NET.3.2.A1, NET.3.2.A2, SYS.1.3.A13]
     checks:
       - id: firewall-active
         description: UFW is active with a default-deny INPUT policy on every host.
@@ -210,6 +218,7 @@ controls:
       soc2: [CC6.6, CC6.7]
       hds: [EXI11, EXI14]
       bsi_c5: [COS-02, COS-03]
+      bsi_grundschutz: [NET.1.1.A3, NET.1.1.A9, SYS.1.6.A15]
     checks:
       # Any policy at all proved nothing: a default-deny policy (default-deny*,
       # no ingress rules) must stand in each namespace, so only what a rule names gets in.
@@ -229,6 +238,7 @@ controls:
       soc2: [CC6.1, CC6.6]
       hds: [EXI11]
       bsi_c5: [OPS-03, OPS-04, DEV-03]
+      bsi_grundschutz: [SYS.1.6.A5, SYS.1.6.A10, SYS.1.6.A12]
     checks:
       # The checks of Trivy's Baseline report, each finding left out while an entry of
       # files/configuration-exceptions.yaml accepts it. KSV-0002 and KSV-0104 are left
@@ -254,6 +264,7 @@ controls:
       soc2: [CC7.1]
       hds: [EXI19]
       bsi_c5: [OPS-03, OPS-04]
+      bsi_grundschutz: [SYS.1.6.A1, SYS.1.6.A9]
     checks:
       # The workload and Role checks of Trivy's CIS report, a cluster role with a
       # Critical finding (Trivy's CIS role checks are all Critical; it publishes no
@@ -295,6 +306,7 @@ controls:
       soc2: [CC6.6, CC7.1]
       hds: [EXI19]
       bsi_c5: [OPS-03, OPS-04]
+      bsi_grundschutz: [SYS.1.1.A6, SYS.1.3.A1, SYS.1.3.A5]
     checks:
       - id: lynis-current
         proves: tool
@@ -317,6 +329,7 @@ controls:
       soc2: [CC6.8, CC7.2]
       hds: [EXI15, EXI19]
       bsi_c5: [OPS-01, OPS-02]
+      bsi_grundschutz: [OPS.1.1.4.A1, SYS.1.3.A16]
     checks:
       # The findings, not only the run: a check passes once a scan ran and found nothing.
       - id: aide-current
@@ -339,6 +352,7 @@ controls:
       soc2: [CC7.1, CC8.1]
       hds: [EXI19]
       bsi_c5: [OPS-18, OPS-19]
+      bsi_grundschutz: [OPS.1.1.3.A1, OPS.1.1.3.A4, OPS.1.1.3.A6]
     checks:
       # The patches themselves: a security update apt still offers after a week means
       # unattended upgrades stopped installing them.
@@ -362,6 +376,7 @@ controls:
       soc2: [CC7.1]
       hds: [EXI19]
       bsi_c5: [OPS-18, OPS-20, DEV-06]
+      bsi_grundschutz: [OPS.1.1.3.A2, DER.3.1.A1]
     checks:
       - id: new-critical-vulnerabilities
         description: No running image gained critical vulnerabilities above its triaged baseline.
@@ -397,6 +412,7 @@ controls:
       soc2: [CC6.1, C1.1]
       hds: [EXI14]
       bsi_c5: [CRY-03, CRY-04]
+      bsi_grundschutz: [CON.1.A1, CON.1.A4, SYS.1.6.A14]
     checks:
       - id: vault-unsealed
         proves: tool
@@ -421,6 +437,7 @@ controls:
       soc2: [CC6.7]
       hds: [EXI14]
       bsi_c5: [CRY-01, CRY-02]
+      bsi_grundschutz: [CON.1.A2, NET.1.1.A14]
     checks:
       - id: certificates-valid
         description: No served certificate expires within 14 days.
@@ -440,6 +457,7 @@ controls:
       soc2: [A1.2]
       hds: [EXI16]
       bsi_c5: [OPS-06, OPS-07, OPS-08]
+      bsi_grundschutz: [CON.3.A1, CON.3.A4, CON.3.A5]
     checks:
       - id: platform-archive
         proves: tool
@@ -469,6 +487,7 @@ controls:
       soc2: [A1.2, A1.3]
       hds: [EXI16]
       bsi_c5: [BCM-01, BCM-02, BCM-04]
+      bsi_grundschutz: [DER.4.A1, DER.4.A3, CON.3.A8]
     duties: [restore-drill, game-day]
     manual:
       - Disaster recovery plan with recovery point and recovery time objectives.
@@ -485,6 +504,7 @@ controls:
       soc2: [A1.1, A1.2]
       hds: [EXI16]
       bsi_c5: [BCM-03, OPS-05]
+      bsi_grundschutz: [OPS.1.1.2.A4, DER.4.A4]
     checks:
       - id: endpoint-budget
         description: No public endpoint is burning its availability budget.
@@ -503,6 +523,7 @@ controls:
       soc2: [CC8.1]
       hds: [EXI19]
       bsi_c5: [DEV-01, DEV-02, DEV-04]
+      bsi_grundschutz: [OPS.1.1.3.A5, OPS.1.1.3.A9, CON.10.A1]
     checks:
       - id: gitops-in-sync
         description: Every Argo CD application is synced to Git and healthy.
@@ -522,6 +543,7 @@ controls:
       soc2: [A1.1]
       hds: [EXI16]
       bsi_c5: [OPS-05]
+      bsi_grundschutz: [OPS.1.1.2.A2, SYS.1.1.A10]
     checks:
       - id: storage-headroom
         description: No host filesystem or persistent volume is low on or predicted to run out of space.
@@ -539,6 +561,7 @@ controls:
       soc2: [CC3.1, CC3.2]
       hds: [EXI1, EXI4]
       bsi_c5: [OIS-01, OIS-02, OIS-07]
+      bsi_grundschutz: [ISMS.1.A1, ISMS.1.A3, ISMS.1.A11]
     duties: [risk-review]
     manual:
       - Approved information security policy and the current risk assessment with treatment decisions.
@@ -554,6 +577,7 @@ controls:
       soc2: [CC7.4, CC7.5]
       hds: [EXI21]
       bsi_c5: [SIM-01, SIM-03, SIM-04]
+      bsi_grundschutz: [DER.2.1.A1, DER.2.1.A4, DER.2.1.A8]
     duties: [incident-exercise]
     manual:
       - Incident response procedure with roles and the national CSIRT contact (docs/guides/incident-response.md covers the reports and deadlines).
@@ -569,6 +593,7 @@ controls:
       soc2: [C1.1, P1.1]
       hds: [EXI26]
       bsi_c5: [COM-01, COM-02, INQ-01]
+      bsi_grundschutz: [CON.2.A1, CON.2.A4]
     duties: [processing-records-review]
     manual:
       - Completed records of processing (draft with ./install.sh --processing-records) reviewed for the period.
@@ -584,6 +609,7 @@ controls:
       soc2: [CC9.2]
       hds: [EXI24, EXI26]
       bsi_c5: [SSO-01, SSO-02, SSO-03]
+      bsi_grundschutz: [OPS.2.3.A1, OPS.3.1.A1, OPS.3.2.A1]
     duties: [supplier-review]
     manual:
       - Inventory of external services the platform uses, the data each receives and its jurisdiction (docs/guides/external-services.md, plus the applications' own services).
@@ -598,6 +624,7 @@ controls:
       soc2: [CC1.4]
       hds: [EXI7]
       bsi_c5: [HR-01, HR-03, HR-04]
+      bsi_grundschutz: [ORP.2.A1, ORP.3.A1, ORP.3.A4]
     duties: [security-awareness]
     manual:
       - Training records for the period and the joiner, mover and leaver procedure.
@@ -613,6 +640,7 @@ controls:
       soc2: [CC4.1, CC4.2]
       hds: [EXI29]
       bsi_c5: [OIS-05, COM-03]
+      bsi_grundschutz: [ISMS.1.A12, DER.3.1.A4]
     duties: [policy-review]
     manual:
       - This evidence pack for each period, the latest penetration test or internal audit report and its remediation status.

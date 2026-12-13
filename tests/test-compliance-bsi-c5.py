@@ -16,14 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BsiC5MappingTests(unittest.TestCase):
-    def test_catalog_maps_every_control_to_bsi_c5(self) -> None:
+    def test_catalog_maps_every_control_to_bsi_c5_and_grundschutz(self) -> None:
         catalog = yaml.safe_load((ROOT / "k8s/files/compliance-controls.yaml").read_text(encoding="utf-8"))
         self.assertIn("bsi_c5", catalog["frameworks"])
+        self.assertIn("bsi_grundschutz", catalog["frameworks"])
         for ctrl in catalog["controls"]:
             fws = ctrl.get("frameworks") or {}
             self.assertTrue(fws.get("bsi_c5"), f"{ctrl['id']} missing bsi_c5 mapping")
+            self.assertTrue(fws.get("bsi_grundschutz"), f"{ctrl['id']} missing bsi_grundschutz mapping")
 
-    def test_compliance_report_summarizes_bsi_c5(self) -> None:
+    def test_compliance_report_summarizes_bsi_c5_and_grundschutz(self) -> None:
         spec = importlib.util.spec_from_file_location("compliance_rep_c5", ROOT / "scripts/compliance-report.py")
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
@@ -37,9 +39,11 @@ class BsiC5MappingTests(unittest.TestCase):
         results = mod.evaluate(catalog, EmptyProm())
         summary = mod.framework_summary(catalog, results)
         self.assertEqual(summary["bsi_c5"]["controls"], len(catalog["controls"]))
+        self.assertEqual(summary["bsi_grundschutz"]["controls"], len(catalog["controls"]))
         self.assertGreater(summary["bsi_c5"]["no_evidence"] + summary["bsi_c5"]["manual"], 0)
+        self.assertGreater(summary["bsi_grundschutz"]["no_evidence"] + summary["bsi_grundschutz"]["manual"], 0)
 
-    def test_helm_renders_bsi_c5_recording_rules(self) -> None:
+    def test_helm_renders_bsi_c5_and_grundschutz_recording_rules(self) -> None:
         base = {
             "publicDomain": "example.com",
             "internalDnsZone": "internal.example.com",
@@ -62,6 +66,7 @@ class BsiC5MappingTests(unittest.TestCase):
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("framework: bsi_c5", proc.stdout)
+        self.assertIn("framework: bsi_grundschutz", proc.stdout)
 
 
 if __name__ == "__main__":
