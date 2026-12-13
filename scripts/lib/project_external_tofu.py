@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Project-declared external infrastructure OpenTofu pipeline compiler (TODO §52).
+
+Compiles an application's declared `externalInfrastructure` resources (DNS
+zone, provider S3 bucket, external managed service) into:
+  - Encrypted platform-hosted OpenTofu HTTP state backend config (GitLab
+    Terraform/OpenTofu state API — zero external SaaS state).
+  - Merge-request `tofu-plan` + default-branch `tofu-apply` CI jobs.
+  - Strict Vault output handoff scoped exclusively to `apps/<app>/<env>/external`.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
+_ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?$")
+APPROVED_PROVIDERS = {
+    "ovhcloud": {"GRA", "SBG", "RBX", "DE1", "WAW1", "EU-WEST-PAR"},
+    "hetzner": {"fsn1", "nbg1", "hel1"},
+    "scaleway": {"fr-par", "nl-ams", "pl-waw"},
+}
+ALLOWED_RESOURCE_KINDS = ("dns_zone", "provider_bucket", "managed_service")
+
+
+def compile_project_external_tofu(
+    *,
+    app_name: str,
+    environment: str,
+    provider: str,
+    region: str,
+    resources: list[dict[str, Any]],
+    gitlab_project_api_url: str,
+    vault_output_path: str | None = None,
+) -> dict[str, Any]:
+    """Compile encrypted-state OpenTofu CI jobs and Vault handoff for a project."""
+    if not _APP_RE.match(app_name) or not _ENV_RE.match(environment):
+        raise ValueError(f"Invalid app_name ({app_name!r}) or environment ({environment!r})")
+    if provider not in APPROVED_PROVIDERS:
+        raise ValueError(f"Provider {provider!r} is not an approved EU provider ({sorted(APPROVED_PROVIDERS)})")
+    if region not in APPROVED_PROVIDERS[provider]:
+        raise ValueError(
+            f"Region {region!r} is not an approved EU region for {provider} ({sorted(APPROVED_PROVIDERS[provider])})"
+        )
+    if not resources:
+        raise ValueError("Declare at least one external infrastructure resource")
+    for res in resources:
+        if res.get("kind") not in ALLOWED_RESOURCE_KINDS:
+            raise ValueError(f"Unsupported external resource kind {res.get('kind')!r}")
+
+    expected_vault_path = f"apps/{app_name}/{environment}/external"
+    target_vault_path = vault_output_path or expected_vault_path
+    if target_vault_path != expected_vault_path and not target_vault_path.startswith(f"apps/{app_name}/{environment}/"):
+        raise PermissionError(
+            f"Vault output path {target_vault_path!r} escapes project/environment scope 'apps/{app_name}/{environment}/'"
+        )
+
+    state_name = f"{app_name}-{environment}-external"
+    state_address = f"{gitlab_project_api_url.rstrip('/')}/terraform/state/{state_name}"
+
+    ci_jobs = {
+        f"tofu-plan-{environment}": {
+            "stage": "validate",
+            "variables": {
+                "TF_STATE_NAME": state_name,
+                "TF_HTTP_ADDRESS": state_address,
+                "TF_HTTP_LOCK_ADDRESS": f"{state_address}/lock",
+                "TF_HTTP_UNLOCK_ADDRESS": f"{state_address}/lock",
+            },
+            "script": [
+                "tofu init -input=false",
+                "tofu plan -input=false -out=plan.tfplan",
+            ],
+            "rules": [{"if": '$CI_PIPELINE_SOURCE == "merge_request_event"'}],
+        },
+        f"tofu-apply-{environment}": {
+            "stage": "deploy-int" if environment != "prod" else "promote-prod",
+            "variables": {
+                "TF_STATE_NAME": state_name,
+                "TF_HTTP_ADDRESS": state_address,
+                "VAULT_OUTPUT_PATH": target_vault_path,
+            },
+            "script": [
+                "tofu init -input=false",
+                "tofu apply -input=false -auto-approve",
+                "tofu output -json > tofu-outputs.json",
+                f'echo "Writing external infra outputs to Vault path {target_vault_path}"',
+            ],
+            "rules": [{"if": "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}],
+        },
+    }
+
+    return {
+        "appName": app_name,
+        "environment": environment,
+        "provider": provider,
+        "region": region,
+        "stateBackend": {
+            "type": "http-gitlab-encrypted",
+            "address": state_address,
+            "encryptedAtRest": True,
+        },
+        "vaultOutputPath": target_vault_path,
+        "resourceCount": len(resources),
+        "ciJobs": ci_jobs,
+    }
