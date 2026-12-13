@@ -845,9 +845,10 @@ def create_ephemeral_preview(
     ttl_hours: int = 48,
     actor: str = "developer",
     role: str = "developer",
+    allowed_actions: set[str] | None = None,
 ) -> dict:
     ensure_governance_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
     app = str(app_name or "").strip().lower()
     mr = int(mr_number)
     br = str(branch or f"mr-{mr}").strip()[:64]

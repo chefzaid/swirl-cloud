@@ -102,6 +102,49 @@ class CloudMcpTests(unittest.TestCase):
         self.assertTrue(any(e["actor"] == "key:cursor-sandbox" and e["result"] == "allowed" for e in events))
         self.assertTrue(any(e["actor"] == "key:cursor-sandbox" and e["result"] == "denied" for e in events))
 
+    def test_agent_deployment_waves_compliance_and_ephemeral_previews(self):
+        ro_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="agent-ro", role="agent",
+            actor="alice", actor_role="admin",
+        )["token"]
+        wr_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="agent-wr", role="agent",
+            allowed_actions={"resource.create", "resource.list", "resource.read", "audit.read"},
+            actor="alice", actor_role="admin",
+        )["token"]
+
+        ro_res = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "swirl_plan_deployment_waves",
+                "arguments": {"services": [{"name": "db", "stage": "data"}, {"name": "api", "stage": "backends", "depends_on": ["db"]}]},
+            }},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "swirl_list_compliance_controls", "arguments": {"framework": "nis2"},
+            }},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+                "name": "swirl_manage_ephemeral_preview",
+                "arguments": {"action": "create", "app_name": "shop", "mr_number": 9, "branch": "feat/x"},
+            }},
+        ], api_key=ro_key)
+        self.assertFalse(ro_res[0]["result"]["isError"])
+        self.assertEqual("1", json.loads(ro_res[0]["result"]["content"][0]["text"])["plan"]["argocd_sync_waves"]["api"])
+        self.assertFalse(ro_res[1]["result"]["isError"])
+        self.assertGreaterEqual(json.loads(ro_res[1]["result"]["content"][0]["text"])["count"], 20)
+        self.assertTrue(ro_res[2]["result"]["isError"])
+
+        wr_res = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "swirl_manage_ephemeral_preview",
+                "arguments": {"action": "create", "app_name": "shop", "mr_number": 9, "branch": "feat/x", "ttl_hours": 24},
+            }},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "swirl_manage_ephemeral_preview", "arguments": {"action": "list"},
+            }},
+        ], api_key=wr_key)
+        self.assertFalse(wr_res[0]["result"]["isError"])
+        self.assertIn("mr-9", json.loads(wr_res[0]["result"]["content"][0]["text"])["preview"]["preview_url"])
+        self.assertEqual(1, len(json.loads(wr_res[1]["result"]["content"][0]["text"])["items"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,9 +15,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+import app_deployment_order  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_sizes  # noqa: E402
+import console_governance  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -87,6 +89,45 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "swirl_plan_deployment_waves",
+        "description": "Validate multi-service Argo CD sync-wave DAG (data -> jobs -> backends -> frontends) and detect cycles or stage inversions.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["services"],
+            "properties": {
+                "services": {"type": "array", "items": {"type": "object"}},
+                "failing_services": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "name": "swirl_list_deployments",
+        "description": "List signed project deployment revisions, Trivy CVE scan status, and Argo CD sync state.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_manage_ephemeral_preview",
+        "description": "List active ephemeral MR previews (read-only) or launch a non-prod MR preview (<=168h TTL; requires write-scoped token).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "create"]},
+                "app_name": {"type": "string"},
+                "mr_number": {"type": "integer"},
+                "branch": {"type": "string"},
+                "ttl_hours": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "swirl_list_compliance_controls",
+        "description": "Return Swirl Cloud's compliance control catalog and regulatory framework mappings (NIS2, ISO 27001, DORA, GDPR, SOC 2, HDS, BSI C5, CIS).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"framework": {"type": "string"}},
+        },
+    },
 ]
 
 
@@ -140,6 +181,43 @@ class McpServer:
                 allowed_actions=allowed_actions,
             )
             return {"resource": resource, "operation": job}
+        if name == "swirl_plan_deployment_waves":
+            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            plan = app_deployment_order.plan_deployment_waves(args.get("services") or [])
+            sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(args.get("failing_services") or []))
+            return {"plan": plan, "simulation": sim}
+        if name == "swirl_list_deployments":
+            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            return {"items": console_governance.list_deployments(self.plane, org_id=org, project_id=proj, actor=actor, role=role)}
+        if name == "swirl_manage_ephemeral_preview":
+            act = str(args.get("action") or "list").lower()
+            if act == "list":
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+                return {"items": console_governance.list_ephemeral_previews(self.plane, org_id=org, project_id=proj, actor=actor, role=role)}
+            if act == "create":
+                self.plane._enforce(actor, role, "resource.create", org, proj, allowed_actions=allowed_actions)
+                prv = console_governance.create_ephemeral_preview(
+                    self.plane, org_id=org, project_id=proj,
+                    app_name=str(args.get("app_name") or ""),
+                    mr_number=int(args.get("mr_number") or 0),
+                    branch=str(args.get("branch") or ""),
+                    ttl_hours=int(args.get("ttl_hours") or 48),
+                    actor=actor, role=role, allowed_actions=allowed_actions,
+                )
+                return {"preview": prv}
+            raise ValueError(f"Unsupported preview action {act!r}")
+        if name == "swirl_list_compliance_controls":
+            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            import yaml as _yaml  # noqa: PLC0415
+            raw = _yaml.safe_load((ROOT / "k8s/files/compliance-controls.yaml").read_text(encoding="utf-8")) or {}
+            fw_filter = str(args.get("framework") or "").strip().lower()
+            ctrls = []
+            for c in raw.get("controls") or []:
+                fws = c.get("frameworks") or {}
+                if fw_filter and fw_filter not in fws:
+                    continue
+                ctrls.append({"id": c["id"], "title": c.get("title", ""), "frameworks": fws, "checks": len(c.get("checks") or [])})
+            return {"frameworks": raw.get("frameworks") or {}, "controls": ctrls, "count": len(ctrls)}
         raise cp.ControlPlaneError(f"Unknown MCP tool {name!r}")
 
     def handle(self, request):
