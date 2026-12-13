@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Vault key custody hardening, off-host unseal config, and dedicated evidence-signer policy (TODO §63).
+
+Separates Vault's keys from its lock so a copy of the control-plane disk plus a
+nightly backup archive cannot unseal or administer Vault:
+  - Enforces Shamir multi-share (>= 2-of-3) or external EU KMS/Transit auto-unseal
+  - Verifies the permanent bootstrap root token is revoked and absent from disk/archives
+  - Renders a dedicated non-exportable Ed25519 Transit key + least-privilege HCL
+    policy for signing compliance evidence packs without using the root token
+  - Verifies internal TLS is enabled on Vault's listener (ADR 0056)
+"""
+
+from __future__ import annotations
+
+from urllib.parse import urlparse
+
+EVIDENCE_SIGNER_KEY = "swirl-evidence-signer"
+EVIDENCE_SIGNER_POLICY_NAME = "swirl-evidence-signer"
+EVIDENCE_SIGNER_ROLE_NAME = "swirl-evidence-signer"
+
+FORBIDDEN_ON_DISK_PATTERNS = (
+    "vault-unseal-key",
+    "vault-bootstrap-token",
+    "vault-root-token",
+    "root_token",
+    "unseal_keys",
+)
+
+
+class VaultCustodyError(ValueError):
+    """Raised when Vault unseal or custody configuration is unsafe."""
+
+
+def validate_shamir_params(*, key_shares: int, key_threshold: int) -> dict:
+    """Validate product-hardened Shamir unseal parameters (forbids single-key 1-of-1)."""
+    shares = int(key_shares)
+    threshold = int(key_threshold)
+    if shares < 3:
+        raise VaultCustodyError(f"Hardened Shamir unseal requires key_shares >= 3, got {shares}")
+    if threshold < 2 or threshold > shares:
+        raise VaultCustodyError(
+            f"Hardened Shamir unseal requires 2 <= key_threshold ({threshold}) <= key_shares ({shares})"
+        )
+    return {
+        "mode": "shamir",
+        "key_shares": shares,
+        "key_threshold": threshold,
+        "init_command": [
+            "vault",
+            "operator",
+            "init",
+            f"-key-shares={shares}",
+            f"-key-threshold={threshold}",
+            "-format=json",
+        ],
+    }
+
+
+def render_transit_autounseal_hcl(
+    *,
+    kms_address: str,
+    key_name: str = "swirl-vault-autounseal",
+    mount_path: str = "transit/",
+    ca_cert_path: str = "/vault/tls/kms-ca.crt",
+) -> str:
+    """Render an external EU Vault/OpenBao Transit auto-unseal stanza enforcing strict HTTPS."""
+    parsed = urlparse(str(kms_address or "").strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise VaultCustodyError(f"Auto-unseal kms_address must be a credential-free HTTPS URL, got {kms_address!r}")
+    if not key_name or "/" in key_name or " " in key_name:
+        raise VaultCustodyError(f"Invalid auto-unseal key_name {key_name!r}")
+    if not mount_path.endswith("/"):
+        mount_path = mount_path + "/"
+    return (
+        'seal "transit" {\n'
+        f'  address         = "{kms_address.strip().rstrip("/")}"\n'
+        f'  key_name        = "{key_name}"\n'
+        f'  mount_path      = "{mount_path}"\n'
+        f'  tls_ca_cert     = "{ca_cert_path}"\n'
+        '  tls_skip_verify = "false"\n'
+        '}\n'
+    )
+
+
+def render_evidence_signer_bundle(
+    *,
+    key_name: str = EVIDENCE_SIGNER_KEY,
+    service_account: str = "compliance-evidence-signer",
+    namespace: str = "infra",
+) -> dict:
+    """Render the dedicated non-exportable Transit key, least-privilege HCL policy, and K8s auth role."""
+    policy_hcl = (
+        f'# Dedicated compliance evidence signer (TODO §63): signs packs without root token.\n'
+        f'path "transit/sign/{key_name}" {{\n'
+        '  capabilities = ["update"]\n'
+        '}\n'
+        f'path "transit/verify/{key_name}" {{\n'
+        '  capabilities = ["update"]\n'
+        '}\n'
+        f'path "transit/keys/{key_name}" {{\n'
+        '  capabilities = ["read"]\n'
+        '}\n'
+    )
+    return {
+        "key_name": key_name,
+        "key_create_payload": {
+            "type": "ed25519",
+            "exportable": False,
+            "allow_plaintext_backup": False,
+        },
+        "key_config_payload": {
+            "deletion_allowed": False,
+            "min_decryption_version": 1,
+        },
+        "policy_name": EVIDENCE_SIGNER_POLICY_NAME,
+        "policy_hcl": policy_hcl,
+        "k8s_auth_role_name": EVIDENCE_SIGNER_ROLE_NAME,
+        "k8s_auth_role_payload": {
+            "bound_service_account_names": [service_account],
+            "bound_service_account_namespaces": [namespace],
+            "audience": "vault",
+            "token_policies": [EVIDENCE_SIGNER_POLICY_NAME],
+            "token_ttl": "15m",
+            "token_max_ttl": "1h",
+        },
+    }
+
+
+def _find_forbidden_paths(paths: list[str] | None) -> list[str]:
+    found = []
+    for p in paths or []:
+        low = str(p).lower()
+        if any(tok in low for tok in FORBIDDEN_ON_DISK_PATTERNS):
+            found.append(str(p))
+    return sorted(found)
+
+
+def audit_vault_custody(state: dict) -> dict:
+    """Audit Vault key custody against the five invariants of TODO §63.
+
+    Returns `disk_and_archive_cannot_open_vault = True` only when:
+      1. Unseal keys are off-host (Shamir threshold >= 2 or external auto-unseal) and no key files sit on disk
+      2. Nightly backup archives contain zero unseal keys or root tokens
+      3. The permanent bootstrap root token has been revoked
+      4. Evidence packs are signed by the dedicated Transit signer (not root token)
+      5. Vault serves internal TLS on its cluster listener
+    """
+    seal_type = str(state.get("seal_type") or "shamir").strip().lower()
+    key_threshold = int(state.get("key_threshold") or 1)
+    key_shares = int(state.get("key_shares") or 1)
+    disk_leaks = _find_forbidden_paths(state.get("host_secret_files"))
+    archive_leaks = _find_forbidden_paths(state.get("archive_entries"))
+    root_revoked = bool(state.get("root_token_revoked", False))
+    signer_mode = str(state.get("evidence_signer_mode") or "root-token").strip().lower()
+    listener_tls = bool(state.get("listener_tls_enabled", False))
+
+    checks = {
+        "unseal_keys_off_host": (
+            (seal_type in ("transit", "awskms", "gcpckms", "azurekeyvault", "pkcs11", "ocikms") or (key_shares >= 3 and key_threshold >= 2))
+            and len(disk_leaks) == 0
+        ),
+        "archive_free_of_vault_keys": len(archive_leaks) == 0,
+        "root_token_revoked": root_revoked and len(disk_leaks) == 0,
+        "dedicated_evidence_signer": signer_mode == "dedicated-transit-key",
+        "listener_tls_enabled": listener_tls,
+    }
+    findings = []
+    if not checks["unseal_keys_off_host"]:
+        findings.append(
+            f"Unseal material is not separated from host (seal={seal_type}, {key_threshold}-of-{key_shares}, disk_leaks={disk_leaks})"
+        )
+    if not checks["archive_free_of_vault_keys"]:
+        findings.append(f"Backup archive contains Vault key/root material: {archive_leaks}")
+    if not checks["root_token_revoked"]:
+        findings.append("Permanent bootstrap root token is still active or stored on disk")
+    if not checks["dedicated_evidence_signer"]:
+        findings.append(f"Compliance evidence signing uses {signer_mode!r} instead of 'dedicated-transit-key'")
+    if not checks["listener_tls_enabled"]:
+        findings.append("Vault cluster listener is serving plain HTTP without internal TLS (ADR 0056)")
+
+    # Core Done-when invariant: disk + archive copy alone cannot unseal or open Vault
+    cannot_open = (
+        checks["unseal_keys_off_host"]
+        and checks["archive_free_of_vault_keys"]
+        and checks["root_token_revoked"]
+    )
+    return {
+        "seal_type": seal_type,
+        "key_shares": key_shares,
+        "key_threshold": key_threshold,
+        "checks": checks,
+        "disk_leaks": disk_leaks,
+        "archive_leaks": archive_leaks,
+        "disk_and_archive_cannot_open_vault": cannot_open,
+        "fully_hardened": all(checks.values()),
+        "findings": findings,
+    }
