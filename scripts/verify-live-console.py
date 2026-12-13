@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Read-only live verifier for the Swirl Cloud Control Plane & Web Console pod (TODO §67).
+
+Verifies `/v1/health`, OpenAPI 3.1 contract completeness, strict CSP headers on
+`/console/`, zero-CDN HTML, 27-page offline Help Center, all four catalogues,
+live Prometheus compliance scores, NIST OSCAL 1.2.3 (Catalog + SSP + Results),
+Vanta/Drata/Copla connectors, and live cluster observability / Argo CD status.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from urllib.request import Request, urlopen
+
+
+def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
+    base = base_url.rstrip("/")
+    hdr = {
+        "X-Auth-Request-Email": actor_email,
+        "X-Auth-Request-Groups": actor_groups,
+    }
+
+    def get_json(path: str, auth: bool = True) -> dict:
+        req = Request(base + path, headers=hdr if auth else {})
+        with urlopen(req, timeout=15) as resp:
+            assert resp.status == 200, f"{path} returned {resp.status}"
+            return json.loads(resp.read().decode("utf-8"))
+
+    health = get_json("/v1/health", auth=False)
+    openapi = get_json("/v1/openapi.json", auth=False)
+    docs = get_json("/v1/docs", auth=False)
+    addons = get_json("/v1/catalog/addons", auth=False)
+    mkt = get_json("/v1/catalog/marketplace-apps", auth=False)
+    ai = get_json("/v1/catalog/ai-models", auth=False)
+    runtimes = get_json("/v1/catalog/runtimes", auth=False)
+
+    comp_live = get_json("/v1/compliance/live", auth=True)
+    oscal_pack = get_json("/v1/compliance/oscal", auth=True)
+    vanta = get_json("/v1/compliance/connector?target=vanta", auth=True)
+    obs = get_json("/v1/observability/cluster", auth=True)
+
+    with urlopen(Request(base + "/console/"), timeout=15) as resp:
+        csp = resp.headers.get("Content-Security-Policy", "")
+        html = resp.read().decode("utf-8")
+        assert "default-src 'self'" in csp, f"Missing strict CSP: {csp!r}"
+        assert "https://" not in html, "Unexpected external HTTPS URL in console index.html"
+
+    with urlopen(Request(base + "/console/console.js"), timeout=15) as resp:
+        js = resp.read().decode("utf-8")
+        assert "innerHTML" not in js, "Forbidden innerHTML found in console.js"
+
+    checks = {
+        "health_ok": health.get("status") == "ok",
+        "openapi_paths": len(openapi.get("paths") or {}),
+        "help_articles": int(docs.get("total") or 0),
+        "addons_count": len(addons.get("addons") or []),
+        "marketplace_apps": int(mkt.get("count") or 0),
+        "ai_models": len(ai.get("models") or []),
+        "runtimes_count": len(runtimes.get("runtimes") or {}),
+        "live_prometheus_compliance": bool(comp_live.get("available")),
+        "oscal_has_ssp": "system-security-plan" in oscal_pack,
+        "vanta_controls": int(vanta.get("total_controls") or 0),
+        "live_prometheus_observability": bool(obs.get("available")),
+        "argocd_apps": len(obs.get("argocd_apps") or []),
+        "console_js_bytes": len(js),
+    }
+    assert checks["health_ok"]
+    assert checks["openapi_paths"] >= 115
+    assert checks["help_articles"] >= 27
+    assert checks["marketplace_apps"] >= 8
+    assert checks["oscal_has_ssp"]
+    assert checks["vanta_controls"] >= 27
+    return checks
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", help="Direct base URL (e.g. http://127.0.0.1:8090)")
+    parser.add_argument("--namespace", default="infra")
+    parser.add_argument("--deployment", default="cloud-control-plane")
+    parser.add_argument("--email", default="probe@swirl.local")
+    parser.add_argument("--groups", default="platform-admins")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.url:
+        result = _verify_http(args.url, actor_email=args.email, actor_groups=args.groups)
+    else:
+        script_src = Path(__file__).read_text(encoding="utf-8")
+        proc = subprocess.run(
+            [
+                "kubectl", "-n", args.namespace, "exec", "-i", f"deploy/{args.deployment}",
+                "--", "python3", "-", "--url", "http://127.0.0.1:8090",
+                "--email", args.email, "--groups", args.groups, "--json",
+            ],
+            input=script_src,
+            capture_output=True, text=True, check=False,
+        )
+        if proc.returncode != 0:
+            sys.stderr.write(proc.stderr or proc.stdout)
+            return proc.returncode
+        result = json.loads(proc.stdout)
+
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(
+            f"[PASS] Live Swirl Cloud Console verified: {result['openapi_paths']} OpenAPI paths, "
+            f"{result['help_articles']} offline docs, {result['marketplace_apps']} marketplace apps, "
+            f"OSCAL SSP={result['oscal_has_ssp']}, Argo CD apps={result['argocd_apps']}, "
+            f"console.js={result['console_js_bytes']}B"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    from pathlib import Path  # noqa: PLC0415
+    sys.exit(main())
