@@ -704,6 +704,44 @@ class CloudConsoleApiTests(unittest.TestCase):
         })
         self.assertEqual(403, code, bad_annex)
 
+    def test_worm_backup_policy_and_ai_deploy_training_rag(self):
+        # 1. WORM Object-Lock COMPLIANCE policy (rejects <30d; accepts 35d operational)
+        code, bad_w = self.req("POST", "/v1/projects/acme/web/buckets/worm", {
+            "bucket_name": "acme-backups", "retention_days": 7,
+        })
+        self.assertEqual(400, code, bad_w)
+
+        code, ok_w = self.req("POST", "/v1/projects/acme/web/buckets/worm", {
+            "bucket_name": "acme-backups", "retention_days": 35,
+        })
+        self.assertEqual(200, code, ok_w)
+        self.assertEqual("COMPLIANCE", ok_w["object_lock"]["Rule"]["DefaultRetention"]["Mode"])
+
+        # 2. Air-gapped vLLM model serving compiler
+        code, models = self.req("GET", "/v1/catalog/ai-models", token=None)
+        m = models["models"][0]
+        qname = next(iter(m["quantizations"].keys()))
+        code, dep = self.req("POST", "/v1/projects/acme/web/ai/deploy-model", {
+            "model_id": m["id"], "quantization": qname, "air_gapped": True,
+        })
+        self.assertEqual(200, code, dep)
+        self.assertGreaterEqual(len(dep["manifests"]), 1)
+
+        # 3. Kueue GPU training manifests compiler
+        code, trn = self.req("POST", "/v1/projects/acme/web/ai/training/compile", {
+            "name": "lora-1", "base_model": m["id"], "dataset_uri": "s3://acme-ds/train/", "gpus": 2,
+        })
+        self.assertEqual(200, code, trn)
+        self.assertIn("kind: ClusterQueue", trn["yaml"])
+
+        # 4. ACL-enforced RAG simulation (engineering must NOT retrieve hr-admins doc)
+        code, rag = self.req("POST", "/v1/projects/acme/web/ai/rag/simulate", {
+            "caller_groups": ["engineering"], "query": "executive salary PostgreSQL PITR",
+        })
+        self.assertEqual(200, code, rag)
+        self.assertTrue(all(h["doc_id"] != "hr-handbook" for h in rag["hits"]))
+        self.assertIn("CREATE EXTENSION IF NOT EXISTS vector", rag["pgvector_ddl"])
+
 
 if __name__ == "__main__":
     unittest.main()

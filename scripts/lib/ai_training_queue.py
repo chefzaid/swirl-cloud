@@ -67,6 +67,7 @@ def submit_training_job(
     hyperparams: dict | None = None,
     submitted_by: str = "ml-engineer",
     commercial_project: bool = True,
+    models_path=amc.DEFAULT_AI_MODELS_PATH,
     now=None,
 ) -> dict:
     """Validate base model licence & project GPU quota, then queue a preemptible training job."""
@@ -76,8 +77,8 @@ def submit_training_job(
     if not str(dataset_uri).startswith("s3://"):
         raise TrainingQueueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
 
-    # Cross-check base model licence against config/ai-models.yaml
-    catalogue = amc.load_and_validate_models()
+    # Cross-check base model licence against config/ai-models.yaml or compiled .json
+    catalogue = amc.load_and_validate_models(models_path)
     model_entry = catalogue.get(base_model) if isinstance(catalogue, dict) else None
     if model_entry is None:
         raise TrainingQueueError(f"Base model {base_model!r} is not in the approved AI model catalogue")

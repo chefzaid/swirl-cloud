@@ -25,6 +25,8 @@ BUNDLE_SCRIPTS = (
     "scripts/import-vmware.py",
     "scripts/render-cloud-console.py",
     "scripts/lib/ai_gateway_policy.py",
+    "scripts/lib/ai_model_catalogue.py",
+    "scripts/lib/ai_training_queue.py",
     "scripts/lib/api_gateway_service.py",
     "scripts/lib/app_deployment_order.py",
     "scripts/lib/app_edge_rules.py",
@@ -55,6 +57,8 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/operator_transparency_log.py",
     "scripts/lib/partner_branding.py",
     "scripts/lib/project_drains.py",
+    "scripts/lib/rag_acl_index.py",
+    "scripts/lib/ransomware_backup_policy.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",
 )

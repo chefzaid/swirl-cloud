@@ -26,6 +26,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import ai_gateway_policy  # noqa: E402
+import ai_model_catalogue  # noqa: E402
+import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
 import app_edge_rules  # noqa: E402
 import app_exec_broker  # noqa: E402
@@ -53,6 +55,8 @@ import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
+import rag_acl_index  # noqa: E402
+import ransomware_backup_policy  # noqa: E402
 
 
 def _load_sibling_script(module_name: str, filename: str):
@@ -315,6 +319,18 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/buckets/policy": {
                 "post": {"summary": "Compile TLS-only S3 bucket policy and optional lifecycle rules"},
+            },
+            "/v1/projects/{org}/{project}/buckets/worm": {
+                "post": {"summary": "Compile ransomware-resilient COMPLIANCE Object Lock & append-only writer policy"},
+            },
+            "/v1/projects/{org}/{project}/ai/deploy-model": {
+                "post": {"summary": "Render air-gapped vLLM serving manifests from verified open-weight model catalogue"},
+            },
+            "/v1/projects/{org}/{project}/ai/training/compile": {
+                "post": {"summary": "Compile Kueue GPU fair-share training/fine-tuning manifests with dataset lineage"},
+            },
+            "/v1/projects/{org}/{project}/ai/rag/simulate": {
+                "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
         },
     }
@@ -1599,6 +1615,88 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "bucket_name": body["bucket_name"],
                             "policy": policy,
                             "lifecycle": lifecycle,
+                        })
+                    if section == "buckets" and len(parts) == 6 and parts[5] == "worm" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        lock_cfg = ransomware_backup_policy.render_object_lock_config(
+                            retention_days=int(body.get("retention_days", 35)),
+                            legal_archive=bool(body.get("legal_archive", False)),
+                        )
+                        writer_pol = ransomware_backup_policy.render_append_only_writer_policy(
+                            body["bucket_name"], prefix=str(body.get("prefix") or ""),
+                        )
+                        return self._send(200, {
+                            "bucket_name": body["bucket_name"],
+                            "object_lock": lock_cfg,
+                            "append_only_writer_policy": writer_pol,
+                        })
+                    if section == "ai" and len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        ai_path = (docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else ai_model_catalogue.DEFAULT_AI_MODELS_PATH
+                        docs = ai_model_catalogue.render_airgapped_model_deployment(
+                            body["model_id"],
+                            org_id=org_id,
+                            project_id=project_id,
+                            quantization=body.get("quantization", "q4_k_m"),
+                            commercial_project=bool(body.get("commercial_project", True)),
+                            available_vram_gib=body.get("available_vram_gib"),
+                            air_gapped=bool(body.get("air_gapped", True)),
+                            local_mirror_s3_uri=body.get("local_mirror_s3_uri"),
+                            path=ai_path,
+                        )
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"manifests": docs, "yaml": yaml_text})
+                    if section == "ai" and len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        dataset_uri = str(body.get("dataset_uri") or "")
+                        if not dataset_uri.startswith("s3://"):
+                            raise ValueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
+                        job = {
+                            "id": cp.new_id("trn"),
+                            "org_id": org_id,
+                            "project_id": project_id,
+                            "name": str(body.get("name") or "finetune-run"),
+                            "base_model": str(body["base_model"]),
+                            "image": str(body.get("image") or "ghcr.io/swirl-cloud/trainer:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000002000"),
+                            "dataset_uri": dataset_uri,
+                            "gpus": int(body.get("gpus", 1)),
+                            "max_hours": float(body.get("max_hours", 4.0)),
+                            "checkpoint_uri": body.get("checkpoint_uri") or None,
+                        }
+                        docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=int(body.get("cluster_gpu_quota", 8)))
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"job": job, "manifests": docs, "yaml": yaml_text})
+                    if section == "ai" and len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        idx = rag_acl_index.RagAclIndex()
+                        idx.ingest_document(
+                            org_id=org_id, project_id=project_id,
+                            doc_id="hr-handbook", source_type="bucket", source_uri="s3://corp/hr/handbook.md",
+                            text="Executive salary bands and confidential HR compensation review procedures for directors.",
+                            allowed_groups={"hr-admins"},
+                        )
+                        idx.ingest_document(
+                            org_id=org_id, project_id=project_id,
+                            doc_id="eng-runbook", source_type="gitlab-wiki", source_uri="gitlab://platform/runbooks/postgres",
+                            text="PostgreSQL HA failover and Barman WAL PITR restore runbook for platform engineers.",
+                            allowed_groups={"engineering", "platform-admins"},
+                        )
+                        caller_groups = set(body.get("caller_groups") or ["engineering"])
+                        query_text = str(body.get("query") or "PostgreSQL PITR salary")
+                        res = idx.query(
+                            org_id=org_id, project_id=project_id,
+                            question=query_text, user_groups=caller_groups, top_k=5,
+                        )
+                        return self._send(200, {
+                            "caller_groups": sorted(caller_groups),
+                            "query": query_text,
+                            "hits": res["hits"],
+                            "citations": res["citations"],
+                            "pgvector_ddl": rag_acl_index.PGVECTOR_SCHEMA_SQL,
                         })
                     if section == "config":
                         if len(parts) == 5 and method == "GET":

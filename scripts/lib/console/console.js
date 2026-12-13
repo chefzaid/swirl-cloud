@@ -2618,6 +2618,23 @@ async function renderAiHub(container) {
             `${qm.vramGiB} GiB VRAM`,
             el("span", { class: "mono", text: String(qm.sha256 || "").slice(0, 16) + "..." }),
           ])),
+        quants.length ? el("button", {
+          class: "btn btn-sm btn-primary",
+          style: "margin-top:10px",
+          type: "button",
+          text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`,
+          onclick: async () => {
+            try {
+              const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
+                model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true,
+              });
+              openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, el("pre", { class: "code-box", text: r.yaml }), [
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "vLLM YAML") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }) : null,
       );
     })));
 
@@ -2672,6 +2689,80 @@ async function renderAiHub(container) {
         },
       }),
       gwOut,
+    ));
+
+    // Kueue GPU Training Job Compiler + ACL-Enforced RAG Workbench
+    const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
+    const trModelSel = el("select", null, ...models.map((m) => el("option", { value: m.id, text: m.displayName || m.id })));
+    const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
+    const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
+    const trOut = el("div");
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Kueue GPU Fair-Share Training & Fine-Tuning Compiler" }),
+        el("span", { class: "pill pill-info", text: "Preemptible · Checkpoint Resume · EU AI Act Lineage" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Job Name" }), trNameIn),
+        el("div", { class: "field" }, el("label", { text: "Base Model" }), trModelSel),
+        el("div", { class: "field" }, el("label", { text: "Tenant S3 Dataset URI" }), trDataIn),
+        el("div", { class: "field" }, el("label", { text: "GPUs" }), trGpuIn),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Compile Kueue GPU Training Manifests",
+        onclick: async () => {
+          trOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
+              name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1,
+            });
+            trOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy Kueue YAML", onclick: () => copyText(r.yaml, "Kueue training YAML") }),
+              el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+            ));
+          } catch (e) { trOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      trOut,
+    ));
+
+    const ragGrpIn = el("input", { type: "text", value: "engineering", placeholder: "Caller Keycloak groups (comma)" });
+    const ragQIn = el("input", { type: "text", value: "PostgreSQL PITR and executive salary" });
+    const ragOut = el("div");
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "ACL-Enforced RAG Workbench & pgvector HNSW Schema" }),
+        el("span", { class: "pill pill-ok", text: "Source ACL Pre-Filtering · Zero Cross-Group Leaks" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Caller Groups (try 'engineering' vs 'hr-admins')" }), ragGrpIn),
+        el("div", { class: "field" }, el("label", { text: "Test Retrieval Query" }), ragQIn),
+      ),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Run ACL-Filtered RAG Query & View pgvector DDL",
+        onclick: async () => {
+          ragOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, {
+              caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+              query: ragQIn.value.trim(),
+            });
+            ragOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("div", { class: "card-sub", text: `Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]` }),
+              el("pre", { class: "code-box", text: JSON.stringify(r.hits, null, 2) }),
+              el("details", { style: "margin-top:8px" },
+                el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
+                el("pre", { class: "code-box", style: "margin-top:6px", text: r.pgvector_ddl }),
+              ),
+            ));
+          } catch (e) { ragOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      ragOut,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
@@ -3346,6 +3437,46 @@ async function renderStorageDrains(container) {
 
     slot.appendChild(keysCard);
     slot.appendChild(policyCard);
+
+    // 2b. Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler
+    const wBktIn = el("input", { type: "text", value: `${state.org}-worm-backups` });
+    const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
+    const wLegalCb = el("input", { type: "checkbox" });
+    wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
+    const wOut = el("div");
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler" }),
+        el("span", { class: "pill pill-ok", text: "COMPLIANCE Mode · Append-Only Writer · L123-22 Ready" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Off-Site Backup Bucket" }), wBktIn),
+        el("div", { class: "field" }, el("label", { text: "Retention Days (>=30 operational / >=3650 legal)" }), wDaysIn),
+      ),
+      el("label", { class: "check-row", style: "margin-bottom:10px" }, wLegalCb, el("span", { text: "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)" })),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Compile WORM Object-Lock & Append-Only Writer Policy",
+        onclick: async () => {
+          wOut.textContent = "";
+          try {
+            const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, {
+              bucket_name: wBktIn.value.trim(),
+              retention_days: Number(wDaysIn.value),
+              legal_archive: wLegalCb.checked,
+            });
+            const txt = JSON.stringify(r, null, 2);
+            wOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy WORM Policy JSON", onclick: () => copyText(txt, "WORM policy JSON") }),
+              el("pre", { class: "code-box", style: "margin-top:6px", text: txt }),
+            ));
+          } catch (e) { wOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      wOut,
+    ));
+
     slot.appendChild(drainsCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
