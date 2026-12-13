@@ -30,6 +30,7 @@
 #   ./install.sh --service-report --month YYYY-MM [--output FILE --sign-key KEY]  monthly availability against the objective
 #   ./install.sh --verify-profile [--user readonly-test]  what the read-only profile's account can and cannot do, checked live
 #   ./install.sh --wipe [--plan]          erase the installation (platform data and K3s) after typing its domain
+#   ./install.sh --restore --archive PATH [--recovery-kit PATH] [--target-domain DOMAIN] [--apply --confirm DOMAIN]  whole installation from archive
 #   ./install.sh --restore --only database NAME [--list] [--from TIME] [--in-place]  one PostgreSQL database from a dump
 #   ./install.sh --restore --only volume NAMESPACE/CLAIM [--list] [--from TIME]  one volume from its backup, beside the live one
 #   ./install.sh --restore --only application APP [--database DB] [--from TIME] [--in-place --confirm APP] [--apply]  one application's DBs & PVCs
@@ -379,8 +380,9 @@ case "${1:-}" in
             "--only database") shift 2; ensure_packages engine; exec sudo "$ROOT/scripts/restore-database.sh" "$@" ;;
             "--only volume") shift 2; ensure_packages engine; exec python3 "$ROOT/scripts/restore-volume.py" "$@" ;;
             "--only application") shift 2; ensure_packages engine; exec python3 "$ROOT/scripts/restore-application.py" "$@" ;;
+            --archive*) ensure_packages engine; exec python3 "$ROOT/scripts/restore-installation.py" "$@" ;;
         esac
-        echo "[ERROR] --restore --only database|volume|application ... (whole installations: RESTORE.txt in the archive)." >&2
+        echo "[ERROR] --restore --archive PATH ... OR --restore --only database|volume|application ..." >&2
         exit 1
         ;;
     -h|--help)
