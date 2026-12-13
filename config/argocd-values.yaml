@@ -283,3 +283,53 @@ extraObjects:
       policyTypes: [Egress]
       egress:
         - *dns
+  # Pre-upgrade hook that creates or reads infra/argocd-redis via the Kubernetes API.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-redis-secret-init-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-redis-secret-init
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *kubernetes-api
+  # HA Redis StatefulSet (config/argocd-ha-values.yaml): peer replication (6379)
+  # and Sentinel quorum / split-brain detection (26379).
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-redis-ha-server-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app: redis-ha
+          release: argocd
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - &redis-ha-server
+          to:
+            - podSelector:
+                matchLabels:
+                  app: redis-ha
+                  release: argocd
+          ports:
+            - {port: 6379, protocol: TCP}
+            - {port: 26379, protocol: TCP}
+  # HA Redis HAProxy (config/argocd-ha-values.yaml): forwards 6379 and checks
+  # Sentinel/primary health on the Redis HA server pods.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-redis-ha-haproxy-egress
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-redis-ha-haproxy
+      policyTypes: [Egress]
+      egress:
+        - *dns
+        - *redis-ha-server

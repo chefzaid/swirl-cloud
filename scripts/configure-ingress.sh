@@ -97,7 +97,7 @@ fi
 # NetworkPolicy for its web entry points. It admits pods too, so that alone,
 # before Argo CD applies the chart's traefik-entry-points (pods and private
 # networks), it never cuts the cluster's own clients off.
-python3 - "$VALUES" "$temporary/base.yaml" "$TLS_SECRET_NAME" "$HSTS_MAX_AGE" "$NAMESPACE" "$public_sources" <<'PY'
+python3 - "$VALUES" "$temporary/base.yaml" "$TLS_SECRET_NAME" "$HSTS_MAX_AGE" "$NAMESPACE" "$public_sources" "$MODE" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -111,6 +111,18 @@ values.setdefault('extraObjects', []).append({
     'spec': {'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'traefik'}}, 'policyTypes': ['Ingress'],
              'ingress': [{'from': sources, 'ports': [{'port': values['ports'][name]['port'], 'protocol': 'TCP'}
                                                      for name in ('web', 'websecure')]}]}})
+if sys.argv[7] == 'true':
+    # In HA mode the Traefik DaemonSet runs cloudflared, which opens outbound
+    # QUIC/HTTP2 tunnels to Cloudflare's edge on 7844 and API checks on 443.
+    values['extraObjects'].append({
+        'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
+        'metadata': {'name': 'traefik-ha-tunnel-egress', 'namespace': sys.argv[5]},
+        'spec': {'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'traefik'}}, 'policyTypes': ['Egress'],
+                 'egress': [{'to': [{'ipBlock': {'cidr': '0.0.0.0/0',
+                                                 'except': ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10']}}],
+                             'ports': [{'port': 7844, 'protocol': 'TCP'},
+                                       {'port': 7844, 'protocol': 'UDP'},
+                                       {'port': 443, 'protocol': 'TCP'}]}]}})
 Path(sys.argv[2]).write_text(yaml.safe_dump(values, sort_keys=False))
 PY
 args=(--values "$temporary/base.yaml" "${args[@]}")

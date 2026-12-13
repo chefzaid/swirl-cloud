@@ -155,3 +155,35 @@ extraObjects:
         stsIncludeSubdomains: true
         stsPreload: false
         contentTypeNosniff: true
+  # Outbound traffic: cluster DNS, the Kubernetes API (Ingress/CRD watch), and
+  # every backend pod an Ingress or ForwardAuth middleware names in any namespace.
+  # Telemetry and version checks are disabled above; in HA mode configure-ingress.sh
+  # adds traefik-ha-tunnel-egress for the co-located cloudflared sidecar.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: traefik-egress
+      namespace: infra
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - {port: 53, protocol: UDP}
+            - {port: 53, protocol: TCP}
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+          ports:
+            - {port: 6443, protocol: TCP}
+        - to:
+            - namespaceSelector: {}

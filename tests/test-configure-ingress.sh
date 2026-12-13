@@ -86,7 +86,7 @@ ports="$(yaml_get "$VALUES" '[{"port": d["ports"][n]["port"], "protocol": "TCP"}
 [[ "$(yaml_get "$STATE/values/1" "${POLICY}[0][\"spec\"][\"podSelector\"]")" == '{"matchLabels": {"app.kubernetes.io/name": "traefik"}}' ]] || \
     fail 'The policy selects other pods than Traefik'
 [[ "$(yaml_get "$STATE/values/1" 'sorted(o["metadata"]["name"] for o in d["extraObjects"])')" == \
-   '["forwarded-headers", "ingress-proxy-trust", "security-headers", "traefik-public-sources"]' ]] || fail 'The values file loses an extra object'
+   '["forwarded-headers", "ingress-proxy-trust", "security-headers", "traefik-egress", "traefik-public-sources"]' ]] || fail 'The values file loses an extra object'
 
 # Locked to Cloudflare, by input or by the lock configure-cloudflare.sh recorded,
 # it admits Cloudflare's IPv4 networks and pods alone; a local installation stays open.

@@ -35,7 +35,9 @@ LIMITED = {"security-detection", "platform-reports-snapshot", "token-expiry", "g
            "corp-postgres-bootstrap",
            "argocd-application-controller", "argocd-repo-server", "argocd-server", "argocd-applicationset-controller",
            "argocd-notifications-controller", "argocd-redis",
-           "external-secrets", "external-secrets-webhook", "external-secrets-cert-controller"}
+           "argocd-redis-secret-init", "argocd-redis-ha-server", "argocd-redis-ha-haproxy",
+           "external-secrets", "external-secrets-webhook", "external-secrets-cert-controller",
+           "traefik"}
 # Pods of releases outside this chart: their labels and the port clients call (None
 # when no pod calls them). Argo CD's are selected by name alone: Redis HA's HAProxy
 # (config/argocd-ha-values.yaml) has no instance label.
@@ -43,18 +45,21 @@ RELEASED = {"vault": ({"app.kubernetes.io/instance": "vault", "app.kubernetes.io
             "argocd-application-controller": ({"app.kubernetes.io/name": "argocd-application-controller"}, None),
             "argocd-repo-server": ({"app.kubernetes.io/name": "argocd-repo-server"}, 8081),
             "argocd-server": ({"app.kubernetes.io/name": "argocd-server"}, 8080),
-            "argocd-applicationset-controller": ({"app.kubernetes.io/name": "argocd-applicationset-controller"}, 7000),
+            "argocd-applicationset-controller": ({"app.kubernetes.io/name": "argocd-applicationset-controller"}, None),
             "argocd-notifications-controller": ({"app.kubernetes.io/name": "argocd-notifications-controller"}, None),
             "argocd-redis": ({"app.kubernetes.io/name": "argocd-redis"}, 6379),
+            "argocd-redis-secret-init": ({"app.kubernetes.io/name": "argocd-redis-secret-init"}, None),
+            "argocd-redis-ha-server": ({"app": "redis-ha", "release": "argocd"}, (6379, 26379)),
             "argocd-redis-ha-haproxy": ({"app.kubernetes.io/name": "argocd-redis-ha-haproxy"}, 6379),
             "external-secrets": ({"app.kubernetes.io/instance": "external-secrets", "app.kubernetes.io/name": "external-secrets"}, None),
             "external-secrets-webhook": ({"app.kubernetes.io/instance": "external-secrets", "app.kubernetes.io/name": "external-secrets-webhook"}, None),
             "external-secrets-cert-controller": ({"app.kubernetes.io/instance": "external-secrets",
-                                                  "app.kubernetes.io/name": "external-secrets-cert-controller"}, None)}
+                                                  "app.kubernetes.io/name": "external-secrets-cert-controller"}, None),
+            "traefik": ({"app.kubernetes.io/name": "traefik"}, None)}
 # Releases whose values file adds their pods' policies (extraObjects); the overlays
 # scripts/reconcile-platform-release.sh layers on it (config/<release>-*-values.yaml)
 # must not replace that list.
-RELEASE_VALUES = ("argocd", "external-secrets")
+RELEASE_VALUES = ("argocd", "external-secrets", "traefik")
 DNS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
@@ -129,7 +134,7 @@ NOT_CALLS = {"ACCOUNT_URL", "SIGN_OUT_URL", "HOMEPAGE_ALLOWED_HOSTS", "GF_SERVER
 # names; the page probe reads the backend an Ingress's page-probe-backend names).
 # Outside the cluster they stay closed.
 CLUSTER = {"to": [{"namespaceSelector": {}}]}
-CLUSTER_WIDE = {"prometheus", "page-probe"}
+CLUSTER_WIDE = {"prometheus", "page-probe", "traefik"}
 # Prometheus's node targets: the kubelet (jobs with node discovery) and exporters on
 # the host network, at each node's own address (test_prometheus_reaches_its_node_targets_ports).
 NODES = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 9100, "protocol": "TCP"}, {"port": 10250, "protocol": "TCP"}]}
@@ -179,7 +184,20 @@ def argocd_calls(docs):
             "argocd-server": (True, set(), {urlparse(issuer.replace("__PUBLIC_DOMAIN__", "example.com")).hostname}, repo | redis),
             "argocd-applicationset-controller": (True, set(), set(), repo),
             "argocd-notifications-controller": (True, set(), set(), repo),
-            "argocd-redis": (False, set(), set(), set())}
+            "argocd-redis": (False, set(), set(), set()),
+            "argocd-redis-secret-init": (True, set(), set(), set()),
+            "argocd-redis-ha-server": (False, {6379, 26379}, set(), set()),
+            "argocd-redis-ha-haproxy": (False, set(), set(), {"argocd-redis-ha-server"})}
+
+
+def traefik_calls(docs):
+    """Traefik's release: watches Ingresses/CRDs via the Kubernetes API and routes
+    to every backend pod across namespaces (CLUSTER_WIDE); version checks and
+    anonymous usage telemetry stay disabled."""
+    values = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text())
+    assert values["global"]["checkNewVersion"] is False
+    assert values["global"]["sendAnonymousUsage"] is False
+    return {"traefik": (True, set(), set(), set())}
 
 
 def external_secrets_calls(docs):
@@ -200,7 +218,7 @@ def external_secrets_calls(docs):
 # Calls of the released workloads that are limited, by RELEASED name: whether each
 # calls the API, the ports its own peers call, the hosts outside the cluster and the
 # infra Services or RELEASED pods it calls.
-RELEASED_CALLS = (vault_calls, argocd_calls, external_secrets_calls)
+RELEASED_CALLS = (vault_calls, argocd_calls, external_secrets_calls, traefik_calls)
 
 
 def released_policies(releases=RELEASE_VALUES):
@@ -459,7 +477,7 @@ class InfraEgress(unittest.TestCase):
             for p in infra(docs, "NetworkPolicy") + released_policies():
                 if p["spec"].get("policyTypes") == ["Egress"]:
                     labels = p["spec"]["podSelector"]["matchLabels"]
-                    limited[labels.get("app") or released[tuple(sorted(labels.items()))]] = p
+                    limited[released.get(tuple(sorted(labels.items()))) or labels["app"]] = p
             self.assertEqual(LIMITED, set(limited), profile)
             services = {s["metadata"]["name"]: s for s in infra(docs, "Service")}
             mailing = mail_configured(docs)
@@ -505,7 +523,9 @@ class InfraEgress(unittest.TestCase):
                 for name in called:
                     if name in RELEASED:
                         selector, port = RELEASED[name]
-                        needed.add((tuple(sorted(selector.items())), port))
+                        ports = port if isinstance(port, tuple) else (port,)
+                        for p in ports:
+                            needed.add((tuple(sorted(selector.items())), p))
                         continue
                     service = services.get(name)
                     self.assertIsNotNone(service, f"{profile}: {app} calls {name}, which is no infra Service")
