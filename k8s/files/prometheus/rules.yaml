@@ -421,6 +421,28 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kafkaenvironmentpartitionshigh
           summary: An environment holds many Kafka partitions
           description: '{{ $labels.environment_prefix }} has {{ $value }} partitions on the shared brokers (ceiling 100); each costs broker memory and file handles.'
+      - alert: KafkaEnvironmentRetentionExceeded
+        expr: swirl_cloud_kafka_environment_retention_exceeded > 0
+        for: 30m
+        labels:
+          severity: warning
+          owner: application
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kafkaenvironmentretentionexceeded
+          summary: Kafka topics exceed their environment retention ceiling
+          description: '{{ $labels.environment_prefix }} has {{ $value }} topic(s) exceeding the environment retention.ms or retention.bytes ceiling.'
+      - alert: RedisEnvironmentMemoryHigh
+        expr: |
+          swirl_cloud_redis_environment_memory_bytes
+          > on (environment_prefix, environment) swirl_cloud_redis_environment_memory_limit_bytes
+        for: 30m
+        labels:
+          severity: warning
+          owner: application
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#redisenvironmentmemoryhigh
+          summary: An environment exceeds its shared Redis memory ceiling
+          description: '{{ $labels.environment_prefix }} uses {{ $value | humanize1024 }}B on the shared Redis instance, above its configured environment ceiling.'
       - alert: ArgoCDApplicationUnhealthy
         expr: argocd_app_info{health_status=~"Degraded|Missing|Unknown"} == 1
         for: 15m

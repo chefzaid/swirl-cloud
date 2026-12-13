@@ -817,6 +817,24 @@ and ask the application's owner to merge topics or lower their partition counts;
 a topic's partitions cannot be reduced, only recreated. Raise the ceiling in the
 rule only after checking the brokers' memory.
 
+### KafkaEnvironmentRetentionExceeded
+
+One or more managed Kafka topics under `<application>.<environment>.*` have an
+unbounded (`-1`) or excessive `retention.ms` or `retention.bytes` compared with
+their environment ceiling (`int`: 24h / 512 MiB, `uat`: 72h / 2 GiB, `prod`:
+7d / 10 GiB). Inspect offending topics with
+`python3 scripts/enforce-datastore-guardrails.py --audit --json` and clamp them
+to the ceiling with `--enforce-kafka-retention`.
+
+### RedisEnvironmentMemoryHigh
+
+An application environment's key prefix (`<application>:<environment>:*`)
+exceeds its configured memory ceiling on the shared Redis instance (`int`:
+64 MiB, `uat`: 128 MiB, `prod`: 512 MiB). Review large or non-expiring keys with
+`MEMORY USAGE` under that prefix; add TTLs in the application or raise the
+shared Redis capacity for production workloads rather than auto-evicting `prod`
+keys.
+
 ### SignInProbeFailing
 
 The probe account could not sign in twice in a row on the tool in `target`, so

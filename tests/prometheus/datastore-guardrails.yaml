@@ -1,0 +1,23 @@
+# promtool unit test for Kafka retention and Redis environment memory guardrails (TODO §49).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_kafka_environment_retention_exceeded{environment_prefix="shop.int",environment="int"}'
+        values: '2x40'
+      - series: 'swirl_cloud_redis_environment_memory_bytes{environment_prefix="shop:int",environment="int"}'
+        values: '70000000x40'
+      - series: 'swirl_cloud_redis_environment_memory_limit_bytes{environment_prefix="shop:int",environment="int"}'
+        values: '67108864x40'
+    promql_expr_test:
+      - expr: ALERTS{alertname="KafkaEnvironmentRetentionExceeded", alertstate="firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KafkaEnvironmentRetentionExceeded",alertstate="firing",severity="warning",owner="application",environment_prefix="shop.int",environment="int"}'
+            value: 1
+      - expr: ALERTS{alertname="RedisEnvironmentMemoryHigh", alertstate="firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="RedisEnvironmentMemoryHigh",alertstate="firing",severity="warning",owner="application",environment_prefix="shop:int",environment="int"}'
+            value: 1
