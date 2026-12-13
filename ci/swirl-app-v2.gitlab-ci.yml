@@ -17,6 +17,7 @@ stages:
   - test
   - package
   - deploy-int
+  - dast-int
   - promote-uat
   - promote-prod
 
@@ -24,6 +25,7 @@ variables:
   SWIRL_APP_CONTRACT: "swirl-app.yaml"
   SWIRL_DEFAULT_ENV: "int"
   SWIRL_COMPILED_DIR: ".swirl-compiled"
+  SWIRL_DAST_BLOCK_ON_HIGH: "false"
 
 .swirl-python:
   image:
@@ -39,6 +41,11 @@ variables:
     SWIRL_DOCKERFILE_DIR: "."
     SWIRL_IMAGE_REF: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
     SWIRL_CACHE_REF: "$CI_REGISTRY_IMAGE:buildcache"
+
+.swirl-zap:
+  image:
+    name: ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+    entrypoint: [""]
 
 swirl-validate-contract:
   extends: .swirl-python
@@ -98,6 +105,40 @@ swirl-deploy-int:
     - echo "Deploying $SWIRL_APP_NAME revision $CI_COMMIT_SHA to int via Swirl Cloud GitOps"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+swirl-dast-int:
+  extends: .swirl-zap
+  stage: dast-int
+  needs: ["swirl-deploy-int"]
+  script:
+    - mkdir -p /zap/wrk
+    - |
+      set +e
+      zap-baseline.py -t "$SWIRL_DAST_TARGET_URL" -J zap-report.json -w zap-report.md -I
+      ZAP_RC=$?
+      set -e
+      cp /zap/wrk/zap-report.json "$CI_PROJECT_DIR/zap-report.json" 2>/dev/null || true
+      cp /zap/wrk/zap-report.md "$CI_PROJECT_DIR/zap-report.md" 2>/dev/null || true
+      python3 - "$CI_PROJECT_DIR/zap-report.json" "$SWIRL_DAST_BLOCK_ON_HIGH" <<'PY'
+      import json, pathlib, sys
+      p = pathlib.Path(sys.argv[1])
+      block = sys.argv[2].lower() == "true"
+      if not p.is_file():
+          sys.exit(0)
+      data = json.loads(p.read_text(encoding="utf-8"))
+      high = [a for s in data.get("site", []) for a in s.get("alerts", []) if int(a.get("riskcode", 0)) >= 3]
+      print(f"OWASP ZAP baseline scan: {len(high)} high-risk finding(s)")
+      if block and high:
+          sys.exit(1)
+      PY
+  artifacts:
+    when: always
+    paths:
+      - zap-report.json
+      - zap-report.md
+    expire_in: 14 days
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SWIRL_DAST_TARGET_URL
 
 swirl-promote-uat:
   extends: .swirl-python

@@ -18,7 +18,7 @@ class SharedAppCiTemplateTests(unittest.TestCase):
         self.assertIn("stages", data)
         self.assertEqual(
             data["stages"],
-            ["validate", "test", "package", "deploy-int", "promote-uat", "promote-prod"],
+            ["validate", "test", "package", "deploy-int", "dast-int", "promote-uat", "promote-prod"],
         )
 
         # Every image declared in the shared CI template must be pinned by @sha256 digest
@@ -42,6 +42,13 @@ class SharedAppCiTemplateTests(unittest.TestCase):
         self.assertIn("buildctl-daemonless.sh", pkg_script)
         self.assertIn("--metadata-file", pkg_script)
         self.assertIn("--export-cache", pkg_script)
+
+        # OWASP ZAP baseline DAST runs against int after deploy-int with optional high-finding gate.
+        self.assertIn("swirl-dast-int", data)
+        self.assertIn("zaproxy/zaproxy", data[".swirl-zap"]["image"]["name"])
+        dast_script = "\n".join(data["swirl-dast-int"]["script"])
+        self.assertIn("zap-baseline.py", dast_script)
+        self.assertIn("SWIRL_DAST_BLOCK_ON_HIGH", dast_script)
 
         # int deploys automatically on default branch; uat & prod require tags and manual confirmation.
         self.assertNotEqual(data["swirl-deploy-int"].get("when"), "manual")

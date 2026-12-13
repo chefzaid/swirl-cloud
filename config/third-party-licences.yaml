@@ -579,6 +579,15 @@ components:
     customer_use: allowed
     obligations: Copies, and network access to a modified version, must come with an offer of the corresponding source.
     notes: Open source with no paid edition; the vendor sells support contracts for self-hosted installations.
+  - name: ghcr.io/zaproxy/zaproxy
+    licence: Apache-2.0
+    source: https://github.com/zaproxy/zaproxy
+    maintainer: ZAP project (Software Security Project / Linux Foundation)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://www.zaproxy.org/docs/releases/
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
   - name: postgres-ha-operator chart image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cloudnative-pg/cloudnative-pg
