@@ -321,3 +321,9 @@ cloudControlPlane:
   rateLimit: 120
   driver: memory
   defaultProject: core
+
+# Opt-in MariaDB 11.8 LTS data service (TODO §48, §53).
+mariadb:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 10Gi

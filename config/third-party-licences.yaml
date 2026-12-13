@@ -274,6 +274,15 @@ components:
     support_source: https://busybox.net/
     customer_use: allowed
     obligations: Copies must come with the licence and an offer of the corresponding source.
+  - name: docker.io/library/mariadb
+    licence: GPL-2.0-only
+    source: https://github.com/MariaDB/server
+    maintainer: MariaDB Foundation
+    jurisdiction: Finland
+    end_of_life: "2030-06-04"
+    support_source: https://mariadb.org/about/#maintenance-policy
+    customer_use: allowed
+    obligations: Copies must come with the licence and an offer of the corresponding source.
   - name: docker.io/library/mongo
     licence: SSPL-1.0
     source: https://github.com/mongodb/mongo
