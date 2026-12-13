@@ -50,6 +50,13 @@ class SharedAppCiTemplateTests(unittest.TestCase):
         self.assertIn("zap-baseline.py", dast_script)
         self.assertIn("SWIRL_DAST_BLOCK_ON_HIGH", dast_script)
 
+        # Cosign signs pushed image digests via Vault/key without leaking to public transparency logs.
+        self.assertIn("swirl-sign-image", data)
+        self.assertIn("sigstore/cosign", data[".swirl-cosign"]["image"]["name"])
+        sign_script = "\n".join(data["swirl-sign-image"]["script"])
+        self.assertIn("cosign sign", sign_script)
+        self.assertIn("--tlog-upload=false", sign_script)
+
         # int deploys automatically on default branch; uat & prod require tags and manual confirmation.
         self.assertNotEqual(data["swirl-deploy-int"].get("when"), "manual")
         self.assertEqual(data["swirl-promote-uat"]["when"], "manual")
