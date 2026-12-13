@@ -106,6 +106,64 @@ def create_bucket_access_key(
         raise
 
 
+def list_bucket_access_keys(plane, *, org_id: str, project_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+    """List project-scoped S3 access key metadata (never exposing secret hashes)."""
+    ensure_bucket_key_schema(plane)
+    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    rows = plane.conn.execute(
+        """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
+           FROM bucket_access_keys
+           WHERE org_id=? AND project_id=?
+           ORDER BY created_at DESC""",
+        (org_id, project_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def revoke_bucket_access_key(
+    plane,
+    *,
+    org_id: str,
+    project_id: str,
+    key_id: str,
+    actor: str = "developer",
+    role: str = "developer",
+    now=None,
+) -> dict:
+    """Revoke a project-scoped S3 access key and record an audit event."""
+    ensure_bucket_key_schema(plane)
+    plane._enforce(actor, role, "resource.delete", org_id, project_id, now=now)
+    row = plane.conn.execute(
+        """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
+           FROM bucket_access_keys
+           WHERE id=? AND org_id=? AND project_id=?""",
+        (key_id, org_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"S3 access key {key_id!r} not found in {org_id}/{project_id}")
+    ts = cp.iso(now)
+    plane.conn.execute("BEGIN IMMEDIATE")
+    try:
+        plane.conn.execute(
+            "UPDATE bucket_access_keys SET revoked_at=? WHERE id=?",
+            (ts, key_id),
+        )
+        updated = dict(plane.conn.execute(
+            """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
+               FROM bucket_access_keys WHERE id=?""",
+            (key_id,),
+        ).fetchone())
+        plane._record_audit(
+            actor, role, "bucket.key.revoke", org_id, project_id, key_id,
+            dict(row), updated, "allowed", f"S3 key revoked for {updated['bucket_name']}", now,
+        )
+        plane.conn.execute("COMMIT")
+        return updated
+    except Exception:
+        plane.conn.execute("ROLLBACK")
+        raise
+
+
 def authorize_bucket_request(
     plane,
     *,

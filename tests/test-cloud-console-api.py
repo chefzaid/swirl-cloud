@@ -232,6 +232,103 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, _ = self.req("POST", "/v1/apps/preview-contract", {"name": "x"}, token=None)
         self.assertEqual(401, code)
 
+    def test_firewall_vpn_buckets_and_drain_manifests(self):
+        # 1. Stateful Cloud Firewall compiler + guardrails
+        code, fw = self.req("POST", "/v1/projects/acme/web/firewalls/compile", {
+            "name": "web-sg",
+            "target_type": "network",
+            "target_value": "vpc-1",
+            "ingress_rules": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}],
+            "egress_rules": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}],
+        })
+        self.assertEqual(200, code, fw)
+        self.assertIn("kind: NetworkPolicy", fw["yaml"])
+
+        # World-open SSH without justification must be refused
+        code, bad_ssh = self.req("POST", "/v1/projects/acme/web/firewalls/compile", {
+            "name": "bad-ssh",
+            "target_type": "network",
+            "target_value": "vpc-1",
+            "ingress_rules": [{"protocol": "TCP", "port": 22, "cidr": "0.0.0.0/0"}],
+        })
+        self.assertEqual(400, code, bad_ssh)
+
+        # Outbound SMTP port 25 must be refused by abuse policy
+        code, bad_smtp = self.req("POST", "/v1/projects/acme/web/firewalls/compile", {
+            "name": "bad-smtp",
+            "target_type": "network",
+            "target_value": "vpc-1",
+            "egress_rules": [{"protocol": "TCP", "port": 25, "cidr": "0.0.0.0/0"}],
+        })
+        self.assertEqual(400, code, bad_smtp)
+
+        # 2. WireGuard Site-to-Site VPN compiler + CIDR overlap validation
+        import base64
+        peer_pk = base64.b64encode(bytes(range(1, 33))).decode("ascii")
+        code, vpn = self.req("POST", "/v1/projects/acme/web/vpn/compile", {
+            "name": "hq",
+            "project_cidr": "10.42.0.0/24",
+            "remote_cidrs": ["192.168.10.0/24"],
+            "peer_public_key": peer_pk,
+            "peer_endpoint": "vpn.office.example:51820",
+        })
+        self.assertEqual(200, code, vpn)
+        self.assertEqual(5, len(vpn["manifests"]))
+        self.assertIn("[Interface]", vpn["office_peer_conf"])
+        self.assertIn("ExternalSecret", vpn["yaml"])
+
+        # Overlapping CIDR must be refused
+        code, bad_vpn = self.req("POST", "/v1/projects/acme/web/vpn/compile", {
+            "name": "hq-bad",
+            "project_cidr": "10.42.0.0/24",
+            "remote_cidrs": ["10.42.0.128/25"],
+            "peer_public_key": peer_pk,
+            "peer_endpoint": "vpn.office.example:51820",
+        })
+        self.assertEqual(400, code, bad_vpn)
+
+        # 3. Project-scoped S3 bucket access keys (mint, list, revoke) + TLS-only bucket policy
+        code, issued = self.req("POST", "/v1/projects/acme/web/buckets/keys", {
+            "bucket_name": "acme-assets",
+            "permissions": "read-write",
+        })
+        self.assertEqual(201, code, issued)
+        self.assertTrue(issued["key"]["access_key_id"].startswith("SWIRL"))
+        self.assertGreater(len(issued["secret_access_key"]), 16)
+
+        code, listed = self.req("GET", "/v1/projects/acme/web/buckets/keys")
+        self.assertEqual(200, code, listed)
+        self.assertEqual(1, len(listed["items"]))
+        self.assertNotIn("secret_hash", listed["items"][0])
+
+        code, revoked = self.req("POST", f"/v1/projects/acme/web/buckets/keys/{issued['key']['id']}/revoke", {})
+        self.assertEqual(200, code, revoked)
+        self.assertIsNotNone(revoked["key"]["revoked_at"])
+
+        code, pol = self.req("POST", "/v1/projects/acme/web/buckets/policy", {
+            "bucket_name": "acme-assets",
+            "public_read": False,
+            "lifecycle_rules": [{"id": "exp-90", "prefix": "logs/", "expiration_days": 90}],
+        })
+        self.assertEqual(200, code, pol)
+        self.assertEqual("DenyInsecureTransport", pol["policy"]["Statement"][0]["Sid"])
+        self.assertEqual(90, pol["lifecycle"]["Rules"][0]["Expiration"]["Days"])
+
+        # 4. Telemetry drain create + manifests endpoint
+        code, dr = self.req("POST", "/v1/projects/acme/web/drains", {
+            "name": "siem",
+            "drain_type": "otlp-http",
+            "endpoint_url": "https://siem.example.eu/v1/logs",
+            "allowed_egress_hosts": ["siem.example.eu"],
+            "signals": ["logs"],
+        })
+        self.assertEqual(201, code, dr)
+        self.assertIn("ExternalSecret", dr["yaml"])
+
+        code, dm = self.req("GET", f"/v1/projects/acme/web/drains/{dr['drain']['id']}/manifests")
+        self.assertEqual(200, code, dm)
+        self.assertEqual(3, len(dm["manifests"]))
+
 
 if __name__ == "__main__":
     unittest.main()

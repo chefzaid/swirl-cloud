@@ -20,7 +20,11 @@ const I18N = {
     navDirectory: "Projects & Orgs",
     navResources: "Resources",
     navSnapshots: "Snapshots",
+    navTopology: "VPC Topology Map",
+    navFirewalls: "Cloud Firewalls",
+    navVpn: "WireGuard VPN",
     navPeerings: "VPC Peerings",
+    navStorageDrains: "S3 & Telemetry Drains",
     navHosts: "Hypervisor Hosts",
     navApps: "Apps & Marketplace",
     navAiHub: "AI Model Hub",
@@ -71,6 +75,10 @@ const I18N = {
     directoryDesc: "Create and switch Organizations and Projects without manual typing. Every project isolates quotas, API keys, and audit trails.",
     resourcesDesc: "Provision and operate sovereign compute, private VPCs, encrypted volumes, managed databases, Kubernetes clusters, and S3 buckets.",
     snapshotsDesc: "Point-in-time Longhorn/LINSTOR snapshots for VMs and volumes. Restore any snapshot into a new cloned resource without touching the live one.",
+    topologyDesc: "Interactive visual topology of your project's private Kube-OVN VPCs, attached compute/data workloads, edge endpoints, and cross-project peerings. Click any node to inspect or act on it.",
+    firewallsDesc: "Build stateful Kube-OVN NetworkPolicy security groups with default-deny inbound, SMTP port-25 abuse blocking, and explicit justification guardrails on world-open admin/DB ports.",
+    vpnDesc: "Compile Vault-backed WireGuard site-to-site VPN gateways with automatic CIDR overlap detection, zero plaintext keys in YAML, and ready-to-use office peer configuration.",
+    storageDrainsDesc: "Manage sovereign S3 object buckets, project-scoped hashed access keys, TLS-only bucket & lifecycle policies, and namespace-isolated TLS telemetry drains.",
     peeringsDesc: "Connect private VPCs across projects using mutual dual-owner approval. Kube-OVN routes and scoped NetworkPolicies reconcile only after target approval.",
     hostsDesc: "Enrolled KVM/Cozystack hypervisor nodes, live CPU/RAM/disk/GPU capacity, maintenance drains, and retirement.",
     finopsDesc: "Real-time project quotas, fixed EUR monthly commitment, relational resource-hour metering, live invoice preview, and the published Price Promise.",
@@ -136,6 +144,18 @@ const HELP_TOPICS = {
   },
   pitr: {
     en: { title: "PostgreSQL Point-in-Time Recovery (PITR)", body: "Managed PostgreSQL clusters with Barman S3 WAL archiving enabled can be cloned to any UTC minute in their retention window into a brand-new isolated cluster — leaving the live production database untouched." },
+  },
+  topology: {
+    en: { title: "Private VPCs & Interactive Topology", body: "Every Swirl Cloud project gets isolated RFC1918 Kube-OVN subnets with default-deny cross-project networking and internal DNS (<vm>.<net>.internal). Click any node in the topology map to open its live Resource Detail drawer." },
+  },
+  firewalls: {
+    en: { title: "Stateful Cloud Firewalls", body: "Cloud Firewalls compile into Kubernetes/Kube-OVN NetworkPolicies enforced outside the guest OS. Inbound is default-deny, outbound SMTP port 25 is blocked against spam abuse, and world-open (0.0.0.0/0) access to SSH/RDP/database ports (22, 3389, 5432, 3306, 6379, 27017, 6443) is refused unless explicitly justified." },
+  },
+  vpn: {
+    en: { title: "WireGuard Site-to-Site VPN", body: "WireGuard gateways store private and preshared keys exclusively in HashiCorp Vault (mounted via ExternalSecret with 0400 permissions). Remote office CIDRs are validated for non-overlap against your project VPC and tunnel /30 before any YAML is generated." },
+  },
+  "storage-drains": {
+    en: { title: "S3 Object Storage & Telemetry Drains", body: "S3 access keys are strictly scoped to one org/project/bucket and stored only as SHA-256 hashes (shown once at creation). Bucket policies enforce TLS-only access (DenyInsecureTransport). Telemetry drains forward logs, metrics, or traces over TLS only to allowlisted destinations with Vault-backed credentials." },
   },
 };
 
@@ -407,6 +427,10 @@ function openCommandPalette() {
     { label: `${t("newResource")} — Managed Kubernetes (Kamaji)`, key: "kubernetes", run: () => openCreateView("kubernetes") },
     { label: `${t("newResource")} — S3 Object Bucket`, key: "bucket", run: () => openCreateView("bucket") },
     { label: `${t("navDirectory")} — Organizations & Projects`, key: "directory", run: () => navigate("directory") },
+    { label: `${t("navTopology")} — Interactive VPC & Workload SVG Map`, key: "topology", run: () => navigate("topology") },
+    { label: `${t("navFirewalls")} — Stateful Cloud Firewall Builder`, key: "firewalls", run: () => navigate("firewalls") },
+    { label: `${t("navVpn")} — WireGuard Site-to-Site VPN Wizard`, key: "vpn", run: () => navigate("vpn") },
+    { label: `${t("navStorageDrains")} — S3 Buckets, Keys, Policies & Drains`, key: "storage-drains", run: () => navigate("storage-drains") },
     { label: `${t("navSnapshots")} — Snapshots & Backups`, key: "snapshots", run: () => navigate("snapshots") },
     { label: `${t("navPeerings")} — VPC Peerings`, key: "peerings", run: () => navigate("peerings") },
     { label: `${t("navHosts")} — Hypervisor Hosts`, key: "hosts", run: () => navigate("hosts") },
@@ -461,8 +485,12 @@ function renderSidebar() {
       label: t("grpInfra"),
       items: [
         { id: "resources", icon: "RS", label: t("navResources"), badge: state.resources.length || null },
-        { id: "snapshots", icon: "SN", label: t("navSnapshots") },
+        { id: "topology", icon: "TP", label: t("navTopology") },
+        { id: "firewalls", icon: "FW", label: t("navFirewalls") },
+        { id: "vpn", icon: "WG", label: t("navVpn") },
         { id: "peerings", icon: "VP", label: t("navPeerings") },
+        { id: "storage-drains", icon: "S3", label: t("navStorageDrains") },
+        { id: "snapshots", icon: "SN", label: t("navSnapshots") },
         { id: "hosts", icon: "HV", label: t("navHosts") },
       ],
     },
@@ -2290,6 +2318,566 @@ async function renderCompliance(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+/* ---------- Interactive VPC & Workload Topology SVG Map ---------- */
+function svgEl(tag, attrs, ...children) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  if (attrs) {
+    Object.entries(attrs).forEach(([k, v]) => {
+      if (v === null || v === undefined) return;
+      if (k === "text") node.textContent = String(v);
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, String(v));
+    });
+  }
+  children.flat().forEach((c) => { if (c) node.appendChild(c); });
+  return node;
+}
+
+async function renderTopology(container) {
+  container.appendChild(pageHeader(t("navTopology"), t("topologyDesc"), "topology", [
+    el("button", { class: "btn btn-sm", type: "button", text: "+ Private VPC", onclick: () => openCreateView("network") }),
+    el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch VM", onclick: () => openCreateView("vm") }),
+  ]));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const peerData = await apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] }));
+    const peerings = peerData.items || [];
+    slot.textContent = "";
+
+    const vpcs = state.resources.filter((r) => r.kind === "network");
+    const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
+    const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
+
+    if (!state.resources.length) {
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "empty-state" },
+          el("div", { class: "empty-title", text: "No networks or workloads to map yet" }),
+          el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to inspect your live Kube-OVN network topology." }),
+          el("button", { class: "btn btn-primary", type: "button", text: "+ Create Private VPC", onclick: () => openCreateView("network") }),
+        ),
+      ));
+      return;
+    }
+
+    const colW = 210;
+    const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
+    const svgW = Math.max(760, maxTier * (colW + 24) + 60);
+    const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
+
+    const isLight = state.theme === "light";
+    const strokeMuted = isLight ? "#c4bcd6" : "#3a3548";
+    const fillCard = isLight ? "#ffffff" : "#1c1a22";
+    const fillVpc = isLight ? "#f0e8fa" : "#251c35";
+    const inkMain = isLight ? "#1a181f" : "#f3f2f6";
+    const inkSub = isLight ? "#5e5770" : "#a39db3";
+    const plum = "#6a33a6";
+    const orange = "#e8650f";
+    const okColor = isLight ? "#15803d" : "#4ade80";
+
+    const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
+
+    // Background lane bands
+    const drawBand = (y, h, label) => {
+      svg.appendChild(svgEl("rect", { x: 14, y, width: svgW - 28, height: h, rx: 10, fill: "none", stroke: strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
+      svg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: inkSub, "font-size": 11, "font-weight": 700, text: label }));
+    };
+
+    const vpcY = edgeNodes.length ? 136 : 24;
+    const wlY = vpcY + 126;
+    if (edgeNodes.length) drawBand(16, 102, "EDGE, GATEWAY & SECURITY GROUPS");
+    drawBand(vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)");
+    drawBand(wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE");
+
+    const posMap = {};
+    const placeRow = (items, y, fill, borderColor) => {
+      const gap = 22;
+      const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+      const startX = Math.max(32, Math.floor((svgW - total) / 2));
+      items.forEach((r, idx) => {
+        const x = startX + idx * (colW + gap);
+        posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
+        const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
+        g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
+        const statusCol = r.actual_state === "running" ? okColor : (r.actual_state === "stopped" ? inkSub : orange);
+        g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
+        g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
+        const sub = r.kind === "network"
+          ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}`
+          : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
+        g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: inkSub, "font-size": 11, text: sub.slice(0, 28) }));
+        const rate = r.price_eur_month ? `${Number(r.price_eur_month).toFixed(2)} EUR/mo` : r.actual_state;
+        g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? plum : okColor, "font-size": 11, "font-weight": 600, text: rate }));
+        svg.appendChild(g);
+      });
+    };
+
+    if (edgeNodes.length) placeRow(edgeNodes, 40, fillCard, orange);
+    if (vpcs.length) {
+      placeRow(vpcs, vpcY + 26, fillVpc, plum);
+    } else {
+      const gx = Math.floor((svgW - 260) / 2);
+      svg.appendChild(svgEl("rect", { x: gx, y: vpcY + 28, width: 260, height: 58, rx: 9, fill: fillVpc, stroke: strokeMuted, "stroke-dasharray": "5 3" }));
+      svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" }));
+      posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
+    }
+    placeRow(workloads, wlY + 28, fillCard, strokeMuted);
+
+    // Draw edges from workloads -> VPC (explicit spec.network_id or first VPC)
+    const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
+    workloads.forEach((w) => {
+      const wp = posMap[w.id];
+      const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
+      const vp = (netId && posMap[netId]) || defaultVpcPos;
+      if (wp && vp) {
+        const midY = (vp.botY + wp.topY) / 2;
+        svg.appendChild(svgEl("path", {
+          d: `M ${vp.x} ${vp.botY} C ${vp.x} ${midY}, ${wp.x} ${midY}, ${wp.x} ${wp.topY}`,
+          fill: "none", stroke: plum, "stroke-width": 1.6, "stroke-opacity": "0.75",
+        }));
+      }
+    });
+    edgeNodes.forEach((e) => {
+      const ep = posMap[e.id];
+      if (ep && defaultVpcPos) {
+        const midY = (ep.botY + defaultVpcPos.topY) / 2;
+        svg.appendChild(svgEl("path", {
+          d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`,
+          fill: "none", stroke: orange, "stroke-width": 1.6, "stroke-dasharray": "5 3",
+        }));
+      }
+    });
+
+    // Peering banner at bottom of SVG if peerings exist
+    if (peerings.length) {
+      const py = wlY + 136;
+      svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
+      peerings.slice(0, 4).forEach((p, i) => {
+        const px = 26 + i * 240;
+        const active = p.status === "active";
+        svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: fillCard, stroke: active ? okColor : orange }));
+        svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
+      });
+    }
+
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Live Project Network Graph (${state.org}/${state.project})` }),
+        el("span", { class: "pill pill-info", text: `${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings` }),
+      ),
+      el("div", { class: "topo-wrap" }, svg),
+      el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." }),
+    ));
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
+/* ---------- Stateful Cloud Firewall Rule Builder ---------- */
+function renderFirewalls(container) {
+  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", []));
+  const vpcs = state.resources.filter((r) => r.kind === "network");
+  const vms = state.resources.filter((r) => r.kind === "vm");
+
+  const ingressRules = [
+    { protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" },
+    { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" },
+  ];
+  const egressRules = [
+    { protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" },
+  ];
+
+  const nameIn = el("input", { type: "text", value: "web-ingress-sg" });
+  const targetTypeSel = el("select", null,
+    el("option", { value: "network", text: "Private VPC (network)" }),
+    el("option", { value: "vm", text: "Single Virtual Machine (vm)" }),
+    el("option", { value: "tag", text: "Label Tag (key=value)" }),
+  );
+  const targetValIn = el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" });
+  const allowWorldCb = el("input", { type: "checkbox" });
+  const justIn = el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" });
+  const allowSmtpCb = el("input", { type: "checkbox" });
+
+  const ingList = el("div");
+  const egList = el("div");
+  const errSlot = el("div");
+  const outSlot = el("div");
+
+  function renderRuleList(targetEl, arr) {
+    targetEl.textContent = "";
+    arr.forEach((rule, idx) => {
+      const protoSel = el("select", null,
+        ...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })),
+      );
+      protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
+      const pStart = el("input", { type: "number", value: String(rule.port), min: "1", max: "65535", placeholder: "Port" });
+      pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
+      const pEnd = el("input", { type: "number", value: String(rule.end_port || rule.port), min: "1", max: "65535", placeholder: "End port" });
+      pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
+      const cidrIn = el("input", { type: "text", value: rule.cidr, placeholder: "CIDR (e.g. 10.0.0.0/8)" });
+      cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
+      targetEl.appendChild(el("div", { class: "rule-row" },
+        protoSel, pStart, pEnd, cidrIn,
+        el("button", { class: "btn btn-sm btn-danger", type: "button", text: "Remove", onclick: () => { arr.splice(idx, 1); renderRuleList(targetEl, arr); } }),
+      ));
+    });
+  }
+  renderRuleList(ingList, ingressRules);
+  renderRuleList(egList, egressRules);
+
+  function buildPayload() {
+    let targetVal = targetValIn.value.trim() || "default-vpc";
+    if (targetTypeSel.value === "tag") {
+      const parts = targetVal.split("=");
+      targetVal = { [(parts[0] || "tier").trim()]: (parts[1] || "web").trim() };
+    }
+    return {
+      name: nameIn.value.trim() || "web-ingress-sg",
+      target_type: targetTypeSel.value,
+      target_value: targetVal,
+      ingress_rules: ingressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
+      egress_rules: egressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
+      allow_world_admin: allowWorldCb.checked,
+      justification: justIn.value.trim(),
+      allow_smtp_port_25: allowSmtpCb.checked,
+    };
+  }
+
+  async function compileRules() {
+    errSlot.textContent = "";
+    outSlot.textContent = "";
+    try {
+      const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, buildPayload());
+      outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})` }),
+          el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml, "NetworkPolicy YAML") }),
+          ),
+        ),
+        el("pre", { class: "code-box", text: res.yaml }),
+      ));
+      toast("Firewall rules validated & compiled", "ok");
+    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+  }
+
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Stateful Security Group Builder" }),
+      el("span", { class: "pill pill-ok", text: "Default-Deny Inbound · SMTP-25 Guard" }),
+    ),
+    errSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Security Group Name" }), nameIn),
+      el("div", { class: "field" }, el("label", { text: "Target Scope" }), targetTypeSel),
+      el("div", { class: "field" }, el("label", { text: "Target ID or key=value" }), targetValIn),
+    ),
+    el("div", { class: "card-header", style: "margin-top:10px" },
+      el("strong", { text: "Ingress Rules (Proto / Port / End Port / Source CIDR)" }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Add Ingress Rule", onclick: () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); renderRuleList(ingList, ingressRules); } }),
+    ),
+    ingList,
+    el("div", { class: "card-header", style: "margin-top:14px" },
+      el("strong", { text: "Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)" }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Add Egress Rule", onclick: () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); renderRuleList(egList, egressRules); } }),
+    ),
+    egList,
+    el("div", { class: "form-row", style: "margin-top:12px" },
+      el("label", { class: "check-row" }, allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
+      el("label", { class: "check-row" }, allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
+    ),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn),
+    el("div", { class: "page-actions" },
+      el("button", { class: "btn btn-primary", type: "button", text: "Validate & Compile NetworkPolicy", onclick: compileRules }),
+    ),
+  ), outSlot);
+}
+
+/* ---------- WireGuard Site-to-Site VPN Wizard ---------- */
+function renderVpn(container) {
+  container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
+  const firstVpc = state.resources.find((r) => r.kind === "network");
+  const defaultCidr = (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24";
+
+  const nameIn = el("input", { type: "text", value: "hq-office" });
+  const projCidrIn = el("input", { type: "text", value: defaultCidr });
+  const remoteCidrsIn = el("input", { type: "text", value: "192.168.10.0/24, 192.168.20.0/24" });
+  const tunnelCidrIn = el("input", { type: "text", value: "169.254.250.0/30" });
+  const endpointIn = el("input", { type: "text", value: "vpn.office.example:51820" });
+  const peerKeyIn = el("input", { type: "text", placeholder: "44-char base64 X25519 peer public key" });
+  const listenPortIn = el("input", { type: "number", value: "51820" });
+  const mtuIn = el("input", { type: "number", value: "1420" });
+  const errSlot = el("div");
+  const outSlot = el("div");
+
+  function generateDemoPeerKey() {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    let bin = "";
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    peerKeyIn.value = btoa(bin);
+    toast("Generated sample 32-byte X25519 public key for validation", "ok");
+  }
+
+  async function compileVpn() {
+    errSlot.textContent = "";
+    outSlot.textContent = "";
+    try {
+      const res = await apiRequest("POST", `${scopeBase()}/vpn/compile`, {
+        name: nameIn.value.trim() || "hq-office",
+        project_cidr: projCidrIn.value.trim(),
+        remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+        tunnel_cidr: tunnelCidrIn.value.trim(),
+        peer_endpoint: endpointIn.value.trim(),
+        peer_public_key: peerKeyIn.value.trim(),
+        listen_port: Number(listenPortIn.value) || 51820,
+        mtu: Number(mtuIn.value) || 1420,
+      });
+      outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
+        el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: "Office Router Peer Config (wg0.conf)" }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy wg0.conf", onclick: () => copyText(res.office_peer_conf, "wg0.conf") }),
+          ),
+          el("div", { class: "card-sub", text: `Vault secret path: ${res.vault_secret_path} · Local key fingerprint: ${res.local_fingerprint}` }),
+          el("pre", { class: "code-box", text: res.office_peer_conf }),
+        ),
+        el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: `Vault-Backed Gateway Manifests (${res.manifests.length} objects)` }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml, "WireGuard manifests") }),
+          ),
+          el("div", { class: "card-sub", text: "Zero plaintext private keys: mounted via Vault ExternalSecret (0400) with strict NetworkPolicy." }),
+          el("pre", { class: "code-box", text: res.yaml }),
+        ),
+      ));
+      toast("WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
+    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+  }
+
+  container.appendChild(el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "WireGuard Site-to-Site Tunnel Parameters" }),
+      el("button", { class: "btn btn-sm", type: "button", text: "Generate Sample Peer Key", onclick: generateDemoPeerKey }),
+    ),
+    errSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Tunnel Name" }), nameIn),
+      el("div", { class: "field" }, el("label", { text: "Project VPC CIDR" }), projCidrIn),
+      el("div", { class: "field" }, el("label", { text: "Remote Office CIDRs (comma-separated)" }), remoteCidrsIn),
+    ),
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Peer Endpoint (host:port)" }), endpointIn),
+      el("div", { class: "field" }, el("label", { text: "Tunnel /30 CIDR" }), tunnelCidrIn),
+      el("div", { class: "field" }, el("label", { text: "Listen UDP Port" }), listenPortIn),
+      el("div", { class: "field" }, el("label", { text: "MTU (1280-1420)" }), mtuIn),
+    ),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn),
+    el("button", { class: "btn btn-primary", type: "button", text: "Validate CIDRs & Compile WireGuard Gateway", onclick: compileVpn }),
+  ), outSlot);
+}
+
+/* ---------- S3 Object Storage, Bucket Policies & Telemetry Drains ---------- */
+async function renderStorageDrains(container) {
+  container.appendChild(pageHeader(t("navStorageDrains"), t("storageDrainsDesc"), "storage-drains", [
+    el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Create S3 Bucket", onclick: () => openCreateView("bucket") }),
+  ]));
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  try {
+    const [keysRes, drainsRes] = await Promise.all([
+      apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] })),
+      apiGet(`${scopeBase()}/drains`).catch(() => ({ items: [] })),
+    ]);
+    slot.textContent = "";
+    const buckets = state.resources.filter((r) => r.kind === "bucket");
+    const keys = keysRes.items || [];
+    const drains = drainsRes.items || [];
+
+    // 1. Project S3 Buckets & Scoped Keys
+    const secretBanner = el("div");
+    const bNameIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets`, placeholder: "bucket-name" });
+    const permSel = el("select", null,
+      el("option", { value: "read-write", text: "read-write" }),
+      el("option", { value: "read-only", text: "read-only" }),
+    );
+    const keyErr = el("div");
+    const keysCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Project-Scoped S3 Access Keys (${keys.length})` }),
+        el("span", { class: "pill pill-info", text: `${buckets.length} Active S3 Buckets` }),
+      ),
+      secretBanner,
+      keyErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Bucket Name" }), bNameIn),
+        el("div", { class: "field" }, el("label", { text: "Permissions" }), permSel),
+        el("div", { class: "field", style: "justify-content:flex-end" },
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Mint S3 Access Key",
+            onclick: async () => {
+              keyErr.textContent = "";
+              secretBanner.textContent = "";
+              try {
+                const issued = await apiRequest("POST", `${scopeBase()}/buckets/keys`, {
+                  bucket_name: bNameIn.value.trim(),
+                  permissions: permSel.value,
+                });
+                secretBanner.appendChild(el("div", { class: "secret-once" },
+                  el("strong", { text: "Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:" }),
+                  el("div", { class: "mono", style: "margin-top:6px", text: `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}` }),
+                  el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(`AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`, "S3 credentials") }),
+                ));
+                toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
+                const refreshed = await apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] }));
+                keysTblSlot.textContent = "";
+                paintKeysTable(refreshed.items || []);
+              } catch (e) { keyErr.appendChild(renderActionableError(e)); }
+            },
+          }),
+        ),
+      ),
+    );
+    const keysTblSlot = el("div");
+    function paintKeysTable(rows) {
+      keysTblSlot.textContent = "";
+      if (!rows.length) {
+        keysTblSlot.appendChild(el("div", { class: "card-sub", text: "No S3 access keys minted for this project yet." }));
+        return;
+      }
+      keysTblSlot.appendChild(buildTable(["Access Key ID", "Bucket", "Permissions", "Status", "Created", "Action"],
+        rows.map((k) => [
+          el("span", { class: "mono", text: k.access_key_id }),
+          el("span", { class: "mono", text: k.bucket_name }),
+          k.permissions,
+          statusPill(k.revoked_at ? "revoked" : "active"),
+          formatDate(k.created_at),
+          k.revoked_at ? el("span", { class: "mono", text: "—" }) : el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: t("revoke"),
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `${scopeBase()}/buckets/keys/${encodeURIComponent(k.id)}/revoke`, {});
+                toast(`Revoked S3 key ${k.access_key_id}`, "warn");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ]),
+      ));
+    }
+    paintKeysTable(keys);
+    keysCard.appendChild(keysTblSlot);
+
+    // 2. TLS-Only Bucket Policy & Lifecycle Compiler
+    const polBucketIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
+    const pubReadCb = el("input", { type: "checkbox" });
+    const expireDaysIn = el("input", { type: "number", value: "90" });
+    const polOut = el("div");
+    const policyCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "TLS-Only Bucket Policy & Lifecycle Compiler" }),
+        el("span", { class: "pill pill-ok", text: "DenyInsecureTransport Enforced" }),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Bucket Name" }), polBucketIn),
+        el("div", { class: "field" }, el("label", { text: "Auto-Expire Objects After (days)" }), expireDaysIn),
+      ),
+      el("label", { class: "check-row", style: "margin-bottom:10px" }, pubReadCb, el("span", { text: "Allow explicit anonymous s3:GetObject (public static assets only)" })),
+      el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "Compile Policy & Lifecycle JSON",
+        onclick: async () => {
+          polOut.textContent = "";
+          try {
+            const res = await apiRequest("POST", `${scopeBase()}/buckets/policy`, {
+              bucket_name: polBucketIn.value.trim(),
+              public_read: pubReadCb.checked,
+              lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
+            });
+            const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
+            polOut.appendChild(el("div", { style: "margin-top:10px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(txt, "Bucket policy JSON") }),
+              el("pre", { class: "code-box", style: "margin-top:6px", text: txt }),
+            ));
+          } catch (e) { polOut.appendChild(renderActionableError(e)); }
+        },
+      }),
+      polOut,
+    );
+
+    // 3. Namespace-Isolated Telemetry Drains
+    const dNameIn = el("input", { type: "text", value: "siem-logs" });
+    const dTypeSel = el("select", null,
+      ...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => el("option", { value: x, text: x })),
+    );
+    const dUrlIn = el("input", { type: "text", value: "https://siem.example.eu/v1/logs" });
+    const dAllowIn = el("input", { type: "text", value: "siem.example.eu" });
+    const dErr = el("div");
+    const drainsCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Namespace-Isolated Telemetry Drains (${drains.length})` }),
+        el("span", { class: "pill pill-info", text: "TLS-Only · Vault Credentials" }),
+      ),
+      dErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Drain Name" }), dNameIn),
+        el("div", { class: "field" }, el("label", { text: "Protocol" }), dTypeSel),
+        el("div", { class: "field" }, el("label", { text: "Encrypted Endpoint URL" }), dUrlIn),
+        el("div", { class: "field" }, el("label", { text: "Allowed Egress Hosts (comma)" }), dAllowIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        type: "button",
+        text: "Register Telemetry Drain",
+        onclick: async () => {
+          dErr.textContent = "";
+          try {
+            const res = await apiRequest("POST", `${scopeBase()}/drains`, {
+              name: dNameIn.value.trim(),
+              drain_type: dTypeSel.value,
+              endpoint_url: dUrlIn.value.trim(),
+              allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+              signals: ["logs", "metrics"],
+            });
+            toast(`Drain ${res.drain.name} created`, "ok");
+            renderView();
+          } catch (e) { dErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"],
+        drains.map((d) => [
+          el("strong", { text: d.name }),
+          el("span", { class: "mono", text: d.drain_type }),
+          el("span", { class: "mono", text: d.endpoint_url }),
+          (d.signals || []).join(", "),
+          el("span", { class: "mono", text: d.vault_secret_path }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "View YAML",
+            onclick: async () => {
+              try {
+                const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
+                openModal(`Drain Manifests: ${d.name}`, el("pre", { class: "code-box", text: m.yaml }), [
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(m.yaml, "Drain manifests") }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ]),
+      )) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No external telemetry drains configured for this project." }),
+    );
+
+    slot.appendChild(keysCard);
+    slot.appendChild(policyCard);
+    slot.appendChild(drainsCard);
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}
+
 /* ---------- Navigation & Data Bootstrap ---------- */
 function renderView() {
   renderSidebar();
@@ -2301,6 +2889,10 @@ function renderView() {
     overview: renderOverview,
     directory: renderDirectory,
     resources: renderResources,
+    topology: renderTopology,
+    firewalls: renderFirewalls,
+    vpn: renderVpn,
+    "storage-drains": renderStorageDrains,
     snapshots: renderSnapshots,
     peerings: renderPeerings,
     hosts: renderHosts,

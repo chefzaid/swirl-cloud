@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import api_gateway_service  # noqa: E402
 import cloud_billing  # noqa: E402
+import cloud_buckets  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_firewall  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_oidc  # noqa: E402
@@ -28,6 +30,7 @@ import cloud_placement  # noqa: E402
 import cloud_regions  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
+import cloud_vpn  # noqa: E402
 import cozystack_driver  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import project_drains  # noqa: E402
@@ -209,6 +212,29 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/approvals/{id}/reject": {
                 "post": {"summary": "Reject a pending high-value order approval"},
+            },
+            "/v1/projects/{org}/{project}/drains": {
+                "get": {"summary": "List namespace-isolated telemetry drains"},
+                "post": {"summary": "Create TLS-only allowlisted telemetry drain"},
+            },
+            "/v1/projects/{org}/{project}/drains/{id}/manifests": {
+                "get": {"summary": "Render drain ConfigMap, ExternalSecret and NetworkPolicy manifests"},
+            },
+            "/v1/projects/{org}/{project}/firewalls/compile": {
+                "post": {"summary": "Validate and compile stateful Cloud Firewall NetworkPolicy rules"},
+            },
+            "/v1/projects/{org}/{project}/vpn/compile": {
+                "post": {"summary": "Validate and compile Vault-backed WireGuard site-to-site VPN gateway manifests"},
+            },
+            "/v1/projects/{org}/{project}/buckets/keys": {
+                "get": {"summary": "List project-scoped S3 bucket access keys"},
+                "post": {"summary": "Mint project-scoped S3 access key pair (secret returned once)"},
+            },
+            "/v1/projects/{org}/{project}/buckets/keys/{id}/revoke": {
+                "post": {"summary": "Revoke project-scoped S3 access key"},
+            },
+            "/v1/projects/{org}/{project}/buckets/policy": {
+                "post": {"summary": "Compile TLS-only S3 bucket policy and optional lifecycle rules"},
             },
         },
     }
@@ -938,7 +964,141 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 actor=actor,
                                 role=role,
                             )
-                            return self._send(201, {"drain": created})
+                            docs = project_drains.render_project_drain_manifests(created)
+                            yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                            return self._send(201, {"drain": created, "manifests": docs, "yaml": yaml_text})
+                    if section == "drains" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        drains = project_drains.list_project_drains(plane, org_id, project_id)
+                        match = next((d for d in drains if d["id"] == parts[5]), None)
+                        if not match:
+                            raise cp.NotFoundError("Telemetry drain not found in project")
+                        docs = project_drains.render_project_drain_manifests(match)
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+                        return self._send(200, {"drain": match, "manifests": docs, "yaml": yaml_text})
+                    if section == "firewalls" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        netpol = cloud_firewall.compile_security_group(
+                            org=org_id,
+                            project=project_id,
+                            name=body.get("name") or "default-fw",
+                            target_type=body.get("target_type", "network"),
+                            target_value=body.get("target_value") or "default-vpc",
+                            ingress_rules=body.get("ingress_rules") or [],
+                            egress_rules=body.get("egress_rules") or [],
+                            allow_world_admin=bool(body.get("allow_world_admin", False)),
+                            justification=str(body.get("justification") or ""),
+                            allow_smtp_port_25=bool(body.get("allow_smtp_port_25", False)),
+                        )
+                        return self._send(200, {
+                            "manifest": netpol,
+                            "yaml": cozystack_driver._dump_doc(netpol),
+                        })
+                    if section == "vpn" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        import base64 as _b64  # noqa: PLC0415
+                        import hashlib as _hl  # noqa: PLC0415
+                        import ipaddress as _ip  # noqa: PLC0415
+                        vpn_name = body.get("name") or "office-vpn"
+                        local_pk = (body.get("local_public_key") or "").strip()
+                        if not local_pk:
+                            seed = _hl.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()
+                            local_pk = _b64.b64encode(seed).decode("ascii")
+                        remotes = body.get("remote_cidrs") or []
+                        if isinstance(remotes, str):
+                            remotes = [r.strip() for r in remotes.split(",") if r.strip()]
+                        tun_cidr = body.get("tunnel_cidr") or "169.254.250.0/30"
+                        listen_port = int(body.get("listen_port") or 51820)
+                        mtu = int(body.get("mtu") or 1420)
+                        keepalive = int(body.get("persistent_keepalive") or 25)
+                        key_gen = int(body.get("key_generation") or 1)
+                        manifests = cloud_vpn.render_site_to_site_vpn(
+                            org=org_id,
+                            project=project_id,
+                            name=vpn_name,
+                            project_cidr=body.get("project_cidr") or "10.42.0.0/24",
+                            remote_cidrs=remotes,
+                            peer_public_key=body.get("peer_public_key") or "",
+                            peer_endpoint=body.get("peer_endpoint") or "",
+                            local_public_key=local_pk,
+                            tunnel_cidr=tun_cidr,
+                            listen_port=listen_port,
+                            mtu=mtu,
+                            persistent_keepalive=keepalive,
+                            key_generation=key_gen,
+                            allow_default_route=bool(body.get("allow_default_route", False)),
+                        )
+                        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in manifests)
+                        cm_data = manifests[1]["data"]
+                        tun_net = _ip.IPv4Network(tun_cidr, strict=True)
+                        tun_hosts = list(tun_net.hosts())
+                        office_ip = f"{tun_hosts[1]}/{tun_net.prefixlen}"
+                        office_snippet = "\n".join([
+                            "# Remote office WireGuard peer configuration (fill in your office PrivateKey)",
+                            "[Interface]",
+                            f"Address = {office_ip}",
+                            f"MTU = {mtu}",
+                            "PrivateKey = <YOUR_OFFICE_PRIVATE_KEY>",
+                            "",
+                            "[Peer]",
+                            f"PublicKey = {local_pk}",
+                            "PresharedKey = <VAULT_PRESHARED_KEY>",
+                            f"Endpoint = vpn-{vpn_name}.{org_id}.cloud.example:{listen_port}",
+                            f"AllowedIPs = {cm_data['project-cidr']}",
+                            f"PersistentKeepalive = {keepalive}",
+                        ]) + "\n"
+                        return self._send(200, {
+                            "local_public_key": local_pk,
+                            "local_fingerprint": cm_data["local-key-fingerprint"],
+                            "peer_fingerprint": cm_data["peer-key-fingerprint"],
+                            "vault_secret_path": f"cloud/{org_id}/{project_id}/vpn/{vpn_name}/v{key_gen}",
+                            "manifests": manifests,
+                            "yaml": yaml_text,
+                            "office_peer_conf": office_snippet,
+                        })
+                    if section == "buckets" and len(parts) == 6 and parts[5] == "keys":
+                        if method == "GET":
+                            return self._send(200, {
+                                "items": cloud_buckets.list_bucket_access_keys(
+                                    plane, org_id=org_id, project_id=project_id, actor=actor, role=role,
+                                )
+                            })
+                        if method == "POST":
+                            body = self._read_json()
+                            issued = cloud_buckets.create_bucket_access_key(
+                                plane,
+                                org_id=org_id,
+                                project_id=project_id,
+                                bucket_name=body["bucket_name"],
+                                permissions=body.get("permissions", "read-write"),
+                                actor=actor,
+                                role=role,
+                            )
+                            return self._send(201, issued)
+                    if section == "buckets" and len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
+                        revoked = cloud_buckets.revoke_bucket_access_key(
+                            plane, org_id=org_id, project_id=project_id, key_id=parts[6], actor=actor, role=role,
+                        )
+                        return self._send(200, {"key": revoked})
+                    if section == "buckets" and len(parts) == 6 and parts[5] == "policy" and method == "POST":
+                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                        body = self._read_json()
+                        policy = cloud_buckets.compile_bucket_policy(
+                            org_id=org_id,
+                            project_id=project_id,
+                            bucket_name=body["bucket_name"],
+                            public_read=bool(body.get("public_read", False)),
+                        )
+                        lifecycle = None
+                        if body.get("lifecycle_rules"):
+                            lifecycle = cloud_buckets.compile_lifecycle_rules(body["lifecycle_rules"])
+                        return self._send(200, {
+                            "bucket_name": body["bucket_name"],
+                            "policy": policy,
+                            "lifecycle": lifecycle,
+                        })
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
