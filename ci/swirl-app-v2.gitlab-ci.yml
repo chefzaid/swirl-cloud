@@ -30,6 +30,16 @@ variables:
     name: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
     entrypoint: [""]
 
+.swirl-buildkit:
+  image:
+    name: docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
+    SWIRL_DOCKERFILE_DIR: "."
+    SWIRL_IMAGE_REF: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    SWIRL_CACHE_REF: "$CI_REGISTRY_IMAGE:buildcache"
+
 swirl-validate-contract:
   extends: .swirl-python
   stage: validate
@@ -48,6 +58,35 @@ swirl-validate-contract:
     expire_in: 1 day
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"
+
+swirl-package-image:
+  extends: .swirl-buildkit
+  stage: package
+  needs: ["swirl-validate-contract"]
+  script:
+    - mkdir -p "$HOME/.docker"
+    - |
+      if [ -n "${CI_REGISTRY:-}" ] && [ -n "${CI_REGISTRY_USER:-}" ] && [ -n "${CI_REGISTRY_PASSWORD:-}" ]; then
+        AUTH=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$AUTH" > "$HOME/.docker/config.json"
+      fi
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context="$SWIRL_DOCKERFILE_DIR" \
+        --local dockerfile="$SWIRL_DOCKERFILE_DIR" \
+        --import-cache "type=registry,ref=$SWIRL_CACHE_REF" \
+        --export-cache "type=registry,ref=$SWIRL_CACHE_REF,mode=max" \
+        --output "type=image,name=$SWIRL_IMAGE_REF,push=true" \
+        --metadata-file "$SWIRL_COMPILED_DIR/image-metadata.json"
+  artifacts:
+    paths:
+      - "$SWIRL_COMPILED_DIR/image-metadata.json"
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG
+      exists:
+        - Dockerfile
 
 swirl-deploy-int:
   extends: .swirl-python

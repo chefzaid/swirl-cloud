@@ -33,6 +33,16 @@ class SharedAppCiTemplateTests(unittest.TestCase):
             repo = img.split(":", 1)[0]
             self.assertIn(repo, known_repos, f"{job_name} image {repo!r} missing from third-party-licences.yaml")
 
+        # Rootless BuildKit replaces archived Kaniko with registry layer caching & digest metadata.
+        self.assertIn("swirl-package-image", data)
+        self.assertIn("moby/buildkit", data[".swirl-buildkit"]["image"]["name"])
+        self.assertIn("rootless", data[".swirl-buildkit"]["image"]["name"])
+        self.assertNotIn("kaniko", TEMPLATE.read_text(encoding="utf-8").lower())
+        pkg_script = "\n".join(data["swirl-package-image"]["script"])
+        self.assertIn("buildctl-daemonless.sh", pkg_script)
+        self.assertIn("--metadata-file", pkg_script)
+        self.assertIn("--export-cache", pkg_script)
+
         # int deploys automatically on default branch; uat & prod require tags and manual confirmation.
         self.assertNotEqual(data["swirl-deploy-int"].get("when"), "manual")
         self.assertEqual(data["swirl-promote-uat"]["when"], "manual")

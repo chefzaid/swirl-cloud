@@ -391,6 +391,15 @@ components:
     support_source: https://endoflife.date/traefik
     customer_use: allowed
     obligations: Keep the copyright and permission notice in copies.
+  - name: docker.io/moby/buildkit
+    licence: Apache-2.0
+    source: https://github.com/moby/buildkit
+    maintainer: Moby Project (CNCF / Docker)
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://github.com/moby/buildkit/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
   - name: docker.io/percona/mongodb_exporter
     licence: Apache-2.0
     source: https://github.com/percona/mongodb_exporter
