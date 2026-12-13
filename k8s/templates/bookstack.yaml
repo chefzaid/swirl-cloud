@@ -1,0 +1,251 @@
+{{- if and .Values.bookstack .Values.bookstack.enabled }}
+{{- $domain := required "publicDomain is required when bookstack.enabled=true" .Values.publicDomain }}
+{{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- $sub := .Values.bookstack.subdomain | default "wiki" }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+# Opt-in BookStack (MIT) knowledge base & wiki in corp namespace (ADR 0071, TODO §40).
+# Uses native Keycloak OIDC with group-to-role sync, MariaDB 11.8 LTS, Vault
+# ExternalSecret, PSS-restricted hardening, and scoped NetworkPolicy.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: bookstack-credentials
+  namespace: corp
+  labels:
+    app: bookstack
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: bookstack-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: APP_KEY
+      remoteRef:
+        key: corp/bookstack
+        property: app_key
+    - secretKey: DB_PASSWORD
+      remoteRef:
+        key: corp/bookstack
+        property: db_password
+    - secretKey: OIDC_CLIENT_SECRET
+      remoteRef:
+        key: corp/bookstack
+        property: oidc_client_secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bookstack
+  namespace: corp
+  labels:
+    app: bookstack
+spec:
+  type: ClusterIP
+  selector:
+    app: bookstack
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: bookstack
+  namespace: corp
+  labels:
+    app: bookstack
+spec:
+  serviceName: bookstack
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bookstack
+  template:
+    metadata:
+      labels:
+        app: bookstack
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bookstack
+          image: docker.io/solidnerd/bookstack:26.12.0@sha256:c8b9834444226cb23461617d0a843161fa02e4f7eb66de2b38b4cf2f8b6bcdab
+          env:
+            - name: APP_URL
+              value: {{ printf "https://%s" $host | quote }}
+            - name: DB_HOST
+              value: "mariadb.infra.svc.cluster.local:3306"
+            - name: DB_DATABASE
+              value: "bookstack"
+            - name: DB_USERNAME
+              value: "bookstack"
+            - name: AUTH_METHOD
+              value: "oidc"
+            - name: AUTH_AUTO_INITIATE
+              value: "true"
+            - name: OIDC_NAME
+              value: "SSO"
+            - name: OIDC_CLIENT_ID
+              value: "bookstack"
+            - name: OIDC_ISSUER
+              value: {{ printf "https://keycloak.%s/auth/realms/%s" $domain $realm | quote }}
+            - name: OIDC_ISSUER_DISCOVER
+              value: "true"
+            - name: OIDC_USER_TO_GROUPS
+              value: "true"
+            - name: OIDC_GROUPS_CLAIM
+              value: "groups"
+            - name: OIDC_REMOVE_FROM_GROUPS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: bookstack-credentials
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: uploads
+              mountPath: /var/www/bookstack/public/uploads
+            - name: storage
+              mountPath: /var/www/bookstack/storage/uploads
+  volumeClaimTemplates:
+    - metadata:
+        name: uploads
+      spec:
+        storageClassName: {{ .Values.bookstack.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.bookstack.storageSize | default "5Gi" }}
+    - metadata:
+        name: storage
+      spec:
+        storageClassName: {{ .Values.bookstack.storageClassName | default "longhorn" }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bookstack
+  namespace: corp
+  labels:
+    app: bookstack
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bookstack
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bookstack-policy
+  namespace: corp
+  labels:
+    app: bookstack
+spec:
+  podSelector:
+    matchLabels:
+      app: bookstack
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: mariadb
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

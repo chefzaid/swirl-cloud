@@ -490,6 +490,26 @@ components:
     customer_use: allowed
     obligations: Keep the BSD-3-Clause copyright notice and disclaimer in copies.
     notes: Opt-in BSD-3-Clause wire-compatible Redis drop-in for commercial and partner installations (TODO §32).
+  - name: docker.io/library/eclipse-mosquitto
+    licence: EPL-2.0
+    source: https://github.com/eclipse-mosquitto/mosquitto
+    maintainer: Eclipse Foundation
+    jurisdiction: Belgium / European Union
+    end_of_life: latest-only
+    support_source: https://mosquitto.org/download/
+    customer_use: allowed
+    obligations: Keep the EPL-2.0 licence notice and offer source for any modified files.
+    notes: Opt-in lightweight MQTT broker for sites and IoT telemetry (ADR 0078, TODO §45).
+  - name: docker.io/solidnerd/bookstack
+    licence: MIT
+    source: https://github.com/BookStackApp/BookStack
+    maintainer: BookStack / SolidNerd maintainers
+    jurisdiction: United Kingdom / Germany
+    end_of_life: latest-only
+    support_source: https://github.com/BookStackApp/BookStack/releases
+    customer_use: allowed
+    obligations: Keep the MIT copyright and permission notice in copies.
+    notes: Opt-in self-hosted company wiki & knowledge base with native Keycloak OIDC group sync (ADR 0071, TODO §40).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager

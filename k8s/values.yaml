@@ -359,3 +359,17 @@ valkey:
   storageClassName: longhorn
   storageSize: 2Gi
   maxmemory: 256mb
+
+# Opt-in Eclipse Mosquitto 2.0 (EPL-2.0) MQTT broker for sites & IoT (ADR 0078, TODO §45).
+iot:
+  mosquitto:
+    enabled: false
+    storageClassName: longhorn
+    storageSize: 5Gi
+
+# Opt-in BookStack (MIT) company knowledge base & wiki backed by MariaDB + Keycloak OIDC (ADR 0071, TODO §40).
+bookstack:
+  enabled: false
+  subdomain: wiki
+  storageClassName: longhorn
+  storageSize: 5Gi
