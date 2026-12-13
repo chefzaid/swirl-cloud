@@ -488,3 +488,15 @@ nats:
   enabled: false
   storageClassName: longhorn
   storageSize: 5Gi
+
+# Opt-in OpenSearch 3.x (Apache-2.0) tenant search service (TODO §56).
+opensearch:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 15Gi
+
+# Opt-in RabbitMQ 4.x (MPL-2.0) AMQP message broker (TODO §56).
+rabbitmq:
+  enabled: false
+  storageClassName: longhorn
+  storageSize: 5Gi

@@ -670,6 +670,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in lightweight JetStream message broker for applications not needing Kafka (TODO §56).
+  - name: docker.io/opensearchproject/opensearch
+    licence: Apache-2.0
+    source: https://github.com/opensearch-project/OpenSearch
+    maintainer: OpenSearch Software Foundation (Linux Foundation)
+    jurisdiction: United States (Linux Foundation)
+    end_of_life: latest-only
+    support_source: https://opensearch.org/releases.html
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in Apache-2.0 search add-on safe for hosted/multi-tenant customer tiers (TODO §56).
+  - name: docker.io/library/rabbitmq
+    licence: MPL-2.0
+    source: https://github.com/rabbitmq/rabbitmq-server
+    maintainer: RabbitMQ community / Broadcom
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://www.rabbitmq.com/release-information
+    customer_use: allowed
+    obligations: Keep MPL-2.0 notices and offer source for any modified files; run unmodified as published.
+    notes: Opt-in AMQP message broker add-on for applications not needing Kafka (TODO §56).
   - name: cert-manager chart acmesolver.image (chart default image)
     licence: Apache-2.0
     source: https://github.com/cert-manager/cert-manager
