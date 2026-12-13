@@ -21,6 +21,22 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
+LICENCES_REGISTER = ROOT / "config/third-party-licences.yaml"
+
+SEAL_LABELS = {
+    0: "SEAL-0 (No Sovereignty)",
+    1: "SEAL-1 (Jurisdictional Sovereignty)",
+    2: "SEAL-2 (Data Sovereignty)",
+    3: "SEAL-3 (Digital Resilience)",
+    4: "SEAL-4 (Full Digital Sovereignty)",
+}
+
+EU_JURISDICTION_TOKENS = (
+    "france", "germany", "netherlands", "belgium", "sweden", "finland", "denmark",
+    "austria", "ireland", "italy", "spain", "poland", "portugal", "czech", "estonia",
+    "european union", "eu", "switzerland", "norway",
+)
+NON_OSI_LICENCE_TOKENS = ("busl", "elastic-2.0", "sspl", "rsalv2", "proprietary")
 
 QUALIFIED_IAAS_PROVIDERS = {
     "3ds-outscale": {"jurisdiction": "FR", "qualification": "ANSSI SecNumCloud 3.2"},
@@ -65,11 +81,169 @@ def classify_external_services(doc_path=EXTERNAL_SERVICES_DOC):
     return classified
 
 
-def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC):
+def summarize_component_jurisdictions(licences_path=LICENCES_REGISTER):
+    """Tally maintainer jurisdictions and non-OSI licences from config/third-party-licences.yaml."""
+    p = Path(licences_path)
+    if not p.is_file() or yaml is None:
+        return {"total": 0, "eu": 0, "ossFoundation": 0, "nonEuCommercial": 0, "nonOsiLicences": []}
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    components = data.get("components") or []
+    eu = oss = non_eu_comm = 0
+    non_osi = []
+    for comp in components:
+        jur = str(comp.get("jurisdiction") or "").lower()
+        lic = str(comp.get("licence") or "").lower()
+        name = str(comp.get("name") or "")
+        if any(tok in jur for tok in EU_JURISDICTION_TOKENS):
+            eu += 1
+        elif any(tok in jur for tok in ("foundation", "apache", "cncf", "eclipse", "community", "project")):
+            oss += 1
+        else:
+            non_eu_comm += 1
+        if any(tok in lic for tok in NON_OSI_LICENCE_TOKENS):
+            non_osi.append({"name": name, "licence": comp.get("licence", "")})
+    return {
+        "total": len(components),
+        "eu": eu,
+        "ossFoundation": oss,
+        "nonEuCommercial": non_eu_comm,
+        "nonOsiLicences": non_osi,
+    }
+
+
+def score_eu_sovereignty_framework(config, *, violations, non_eu_paths, component_summary):
+    """Score the installation against the 8 European Commission Cloud Sovereignty Framework objectives (SEAL-0..SEAL-4)."""
+    mode = str(config.get("SOVEREIGNTY_MODE", "standard")).strip().lower()
+    iaas = str(config.get("IAAS_PROVIDER", "")).strip().lower()
+    data_country = str(config.get("DATA_COUNTRY", "FR")).strip().upper()
+    backup_country = str(config.get("BACKUP_COUNTRY", data_country)).strip().upper()
+    image_mirror = str(config.get("IMAGE_MIRROR_REGISTRY", "")).strip()
+    tls_source = str(config.get("TLS_SOURCE", "cloudflare")).strip().lower()
+    transport = str(config.get("K3S_NODE_TRANSPORT", "tailscale")).strip().lower()
+    energy_metering = str(config.get("ENERGY_METERING_ENABLED", "false")).strip().lower() == "true"
+
+    in_eu = data_country in EU_COUNTRIES and backup_country in EU_COUNTRIES
+    secnumcloud_iaas = iaas in QUALIFIED_IAAS_PROVIDERS
+    strict_clean = mode == "strict" and not violations
+
+    # SOV-1: Strategic Sovereignty
+    if strict_clean and secnumcloud_iaas:
+        sov1 = (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
+    elif in_eu:
+        sov1 = (2, "Customer-operated platform hosted in the EU, but infrastructure provider qualification or strict isolation is not asserted.", ["Declare an EU/SecNumCloud IaaS or on-premise EU host and enable SOVEREIGNTY_MODE=strict"])
+    else:
+        sov1 = (0, f"Primary or backup residency ({data_country}/{backup_country}) falls outside the EU/EEA.", ["Move DATA_COUNTRY and BACKUP_COUNTRY inside the EU/EEA"])
+
+    # SOV-2: Legal & Jurisdictional Sovereignty
+    if strict_clean and not non_eu_paths:
+        sov2 = (3, "EU/EEA residency enforced with zero active US/non-EU edge, tunnel, SMTP relay, or worker paths.", [])
+    elif in_eu and len(non_eu_paths) <= 2:
+        sov2 = (2, f"EU/EEA data residency applies, with {len(non_eu_paths)} remaining non-EU control/edge path(s).", list(non_eu_paths))
+    elif in_eu:
+        sov2 = (1, f"EU/EEA data residency applies, but {len(non_eu_paths)} non-EU third-party dependencies expose edge/control metadata.", list(non_eu_paths))
+    else:
+        sov2 = (0, "Data or backups reside outside EU jurisdiction.", ["Relocate data and backups to EU/EEA jurisdiction"])
+
+    # SOV-3: Data & AI Sovereignty
+    if in_eu and strict_clean:
+        sov3 = (4, "All databases, object storage, Vault KMS keys, and optional local AI weights stay strictly inside customer-controlled EU storage.", [])
+    elif in_eu:
+        sov3 = (2, "Application data and Vault KMS stay on customer EU nodes, while edge/relay metadata may transit configured non-EU services.", [p for p in non_eu_paths if any(k in p.lower() for k in ("cloudflare", "smtp", "email"))])
+    else:
+        sov3 = (0, "Data residency is outside the EU/EEA.", ["Enforce EU/EEA DATA_COUNTRY and BACKUP_COUNTRY"])
+
+    # SOV-4: Operational Sovereignty
+    op_gaps = []
+    if transport == "tailscale":
+        op_gaps.append("K3S_NODE_TRANSPORT=tailscale relies on non-EU coordination servers")
+    if tls_source == "cloudflare":
+        op_gaps.append("TLS_SOURCE=cloudflare routes public ingress through a US edge provider")
+    if strict_clean and not op_gaps:
+        sov4 = (3, "Day-2 operations, GitOps, IAM (Keycloak), and node mesh run autonomously on EU infrastructure without non-EU SaaS control planes.", [])
+    elif not op_gaps:
+        sov4 = (2, "Core control plane is self-hosted in the EU, but strict-mode enforcement is not enabled.", ["Enable SOVEREIGNTY_MODE=strict"])
+    else:
+        sov4 = (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
+
+    # SOV-5: Supply Chain Sovereignty (honestly capped at SEAL-3 due to global silicon/upstream OSS)
+    sc_gaps = []
+    if not image_mirror:
+        sc_gaps.append("IMAGE_MIRROR_REGISTRY is unset (container images pull from global upstream registries)")
+    if component_summary["nonEuCommercial"] > 0:
+        sc_gaps.append(
+            f"{component_summary['nonEuCommercial']}/{component_summary['total']} registered components have non-EU commercial maintainers"
+        )
+    if image_mirror and strict_clean:
+        sov5 = (3, f"Local pull-through/offline image mirror configured ({image_mirror}) with pinned digests and SBOM/VEX register ({component_summary['total']} components); capped at SEAL-3 due to global server silicon and upstream OSS maintainers.", sc_gaps)
+    elif image_mirror:
+        sov5 = (2, f"Image mirror configured ({image_mirror}) with pinned digests and SBOM register.", sc_gaps)
+    else:
+        sov5 = (2 if in_eu else 1, f"Pinned image digests and SBOM/VEX register ({component_summary['total']} components) are active, but runtime pulls rely on external upstream registries.", sc_gaps)
+
+    # SOV-6: Technological Sovereignty
+    non_osi_count = len(component_summary["nonOsiLicences"])
+    tech_gaps = (
+        [f"{non_osi_count} component(s) use non-OSI source-available licences (tracked in config/third-party-licences.yaml)"]
+        if non_osi_count
+        else []
+    )
+    sov6 = (
+        3 if non_osi_count <= 6 else 2,
+        "Open-standards Kubernetes, OpenTofu HCL export, NIST OSCAL evidence, and EU Data Act exit tooling eliminate hyperscaler lock-in.",
+        tech_gaps,
+    )
+
+    # SOV-7: Security & Compliance Sovereignty
+    if strict_clean:
+        sov7 = (3, "Self-hosted SIEM, Prometheus compliance checks, Vault KMS, Trivy scanning, and hash-chained signed audit seals operate entirely inside EU control.", [])
+    else:
+        sov7 = (2, "Security tooling and compliance evidence pack are self-hosted, while non-strict mode permits external edge/outage integrations.", [p for p in non_eu_paths if any(k in p.lower() for k in ("outage", "status", "acme"))])
+
+    # SOV-8: Environmental Sustainability
+    if energy_metering:
+        sov8 = (3, "Bare-metal consolidation, right-sized light/standard profiles, office-hours non-prod scheduling, and active per-node energy/carbon metering.", [])
+    else:
+        sov8 = (2, "Bare-metal consolidation, right-sized profiles, and office-hours non-prod scheduling reduce idle waste; hardware RAPL/BMC carbon metering is not yet enabled.", ["Enable ENERGY_METERING_ENABLED=true once per-node RAPL/BMC carbon showback (§34) is deployed"])
+
+    defs = [
+        ("SOV-1", "Strategic Sovereignty", sov1),
+        ("SOV-2", "Legal & Jurisdictional Sovereignty", sov2),
+        ("SOV-3", "Data & AI Sovereignty", sov3),
+        ("SOV-4", "Operational Sovereignty", sov4),
+        ("SOV-5", "Supply Chain Sovereignty", sov5),
+        ("SOV-6", "Technological Sovereignty", sov6),
+        ("SOV-7", "Security & Compliance Sovereignty", sov7),
+        ("SOV-8", "Environmental Sustainability", sov8),
+    ]
+    objectives = [
+        {
+            "id": oid,
+            "name": name,
+            "seal": level,
+            "sealLabel": SEAL_LABELS[level],
+            "rationale": rationale,
+            "gaps": gaps,
+        }
+        for oid, name, (level, rationale, gaps) in defs
+    ]
+    overall = min(o["seal"] for o in objectives)
+    mean_seal = round(sum(o["seal"] for o in objectives) / len(objectives), 2)
+    return {
+        "framework": "European Commission Cloud Sovereignty Framework (v1.2.1)",
+        "overallSeal": overall,
+        "overallSealLabel": SEAL_LABELS[overall],
+        "meanSeal": mean_seal,
+        "meetsCommissionTenderFloor": overall >= 2,
+        "objectives": objectives,
+    }
+
+
+def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC, licences_path=LICENCES_REGISTER):
     """Validate installation config against SOVEREIGNTY_MODE=strict and build a sovereignty report."""
     mode = str(config.get("SOVEREIGNTY_MODE", "standard")).strip().lower()
     violations = []
     warnings = []
+    non_eu_paths = []
 
     tls_source = str(config.get("TLS_SOURCE", "cloudflare")).strip().lower()
     transport = str(config.get("K3S_NODE_TRANSPORT", "tailscale")).strip().lower()
@@ -79,6 +253,27 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC)
     image_mirror = str(config.get("IMAGE_MIRROR_REGISTRY", "")).strip()
     github_mirror = str(config.get("GITHUB_MIRROR_ENABLED", "false")).strip().lower() == "true"
     cf_watch = str(config.get("OUTAGE_WATCH_CLOUDFLARE", "false")).strip().lower() == "true"
+    cf_email_worker = str(config.get("EMAIL_WORKER_CLOUDFLARE", "false")).strip().lower() == "true"
+    smtp_country = str(config.get("SMTP_PROVIDER_COUNTRY", "")).strip().upper()
+    acme_country = str(config.get("ACME_ISSUER_COUNTRY", "")).strip().upper()
+    status_country = str(config.get("STATUS_PAGE_COUNTRY", "")).strip().upper()
+
+    if tls_source == "cloudflare":
+        non_eu_paths.append("TLS_SOURCE=cloudflare (US edge proxy & DNS)")
+    if transport == "tailscale":
+        non_eu_paths.append("K3S_NODE_TRANSPORT=tailscale (US coordination plane)")
+    if github_mirror:
+        non_eu_paths.append("GITHUB_MIRROR_ENABLED=true (US GitHub mirror)")
+    if cf_watch:
+        non_eu_paths.append("OUTAGE_WATCH_CLOUDFLARE=true (US Cloudflare Worker outage watch)")
+    if cf_email_worker:
+        non_eu_paths.append("EMAIL_WORKER_CLOUDFLARE=true (US Cloudflare Email Worker)")
+    if smtp_country and smtp_country not in EU_COUNTRIES:
+        non_eu_paths.append(f"SMTP_PROVIDER_COUNTRY={smtp_country} (non-EU SMTP relay)")
+    if tls_source == "acme" and acme_country and acme_country not in EU_COUNTRIES:
+        non_eu_paths.append(f"ACME_ISSUER_COUNTRY={acme_country} (non-EU ACME CA)")
+    if status_country and status_country not in EU_COUNTRIES:
+        non_eu_paths.append(f"STATUS_PAGE_COUNTRY={status_country} (non-EU external status page)")
 
     if mode == "strict":
         if tls_source == "cloudflare":
@@ -89,6 +284,14 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC)
             violations.append("GITHUB_MIRROR_ENABLED=true is forbidden in SOVEREIGNTY_MODE=strict")
         if cf_watch:
             violations.append("OUTAGE_WATCH_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict")
+        if cf_email_worker:
+            violations.append("EMAIL_WORKER_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict; use an EU mail handler")
+        if smtp_country and smtp_country not in EU_COUNTRIES:
+            violations.append(f"SMTP_PROVIDER_COUNTRY={smtp_country!r} is outside the EU/EEA; use an EU SMTP relay or self-hosted mail")
+        if tls_source == "acme" and acme_country and acme_country not in EU_COUNTRIES:
+            violations.append(f"ACME_ISSUER_COUNTRY={acme_country!r} is outside the EU/EEA; choose an EU ACME CA or private-ca")
+        if status_country and status_country not in EU_COUNTRIES:
+            violations.append(f"STATUS_PAGE_COUNTRY={status_country!r} is outside the EU/EEA; host the status page in the EU")
         if data_country not in EU_COUNTRIES:
             violations.append(f"DATA_COUNTRY={data_country!r} is outside the EU/EEA")
         if backup_country not in EU_COUNTRIES:
@@ -102,9 +305,16 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC)
     counts = {}
     for s in services:
         counts[s["disposition"]] = counts.get(s["disposition"], 0) + 1
+    comp_summary = summarize_component_jurisdictions(licences_path)
+    csf = score_eu_sovereignty_framework(
+        config,
+        violations=violations,
+        non_eu_paths=non_eu_paths,
+        component_summary=comp_summary,
+    )
 
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "sovereigntyMode": mode,
         "iaasProvider": iaas or "unspecified",
         "iaasQualification": QUALIFIED_IAAS_PROVIDERS.get(iaas, {}).get("qualification", "unverified"),
@@ -113,9 +323,44 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC)
         "passed": len(violations) == 0,
         "violations": violations,
         "warnings": warnings,
+        "nonEuPaths": non_eu_paths,
+        "componentJurisdictions": comp_summary,
+        "cloudSovereigntyFramework": csf,
         "externalServiceCounts": counts,
         "externalServices": services,
     }
+
+
+def render_markdown_report(report):
+    """Render an executive-ready European Commission Cloud Sovereignty Framework self-assessment."""
+    csf = report["cloudSovereigntyFramework"]
+    cj = report["componentJurisdictions"]
+    lines = [
+        "# Swirl Cloud Sovereignty Self-Assessment",
+        "",
+        f"- **Framework:** {csf['framework']}",
+        f"- **Profile mode:** `{report['sovereigntyMode']}`",
+        f"- **IaaS / Host:** `{report['iaasProvider']}` ({report['iaasQualification']})",
+        f"- **Residency:** Data `{report['dataCountry']}`, Backups `{report['backupCountry']}`",
+        f"- **Overall SEAL (weakest link):** **{csf['overallSealLabel']}** (mean SEAL {csf['meanSeal']}, Commission SEAL-2 tender floor: **{'PASS' if csf['meetsCommissionTenderFloor'] else 'FAIL'}**)",
+        f"- **Registered components:** {cj['total']} total ({cj['eu']} EU/EEA, {cj['ossFoundation']} open-source foundations, {cj['nonEuCommercial']} non-EU commercial, {len(cj['nonOsiLicences'])} non-OSI)",
+        "",
+        "## Eight Sovereignty Objectives (SOV-1 to SOV-8)",
+        "",
+        "| Objective | Name | Level | Rationale |",
+        "| --- | --- | --- | --- |",
+    ]
+    for obj in csf["objectives"]:
+        lines.append(f"| `{obj['id']}` | {obj['name']} | **{obj['sealLabel']}** | {obj['rationale']} |")
+    if report["nonEuPaths"]:
+        lines += ["", "## Remaining Non-EU External Paths", ""]
+        for p in report["nonEuPaths"]:
+            lines.append(f"- {p}")
+    if report["violations"]:
+        lines += ["", "## Strict-Mode Violations", ""]
+        for v in report["violations"]:
+            lines.append(f"- {v}")
+    return "\n".join(lines) + "\n"
 
 
 def _load_config(path):
@@ -139,14 +384,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to .env, .json, or .yaml installation config")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--markdown", action="store_true", help="Emit Markdown EU Cloud Sovereignty Framework report")
     args = parser.parse_args()
 
     report = evaluate_sovereignty(_load_config(args.config))
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
+    elif args.markdown:
+        print(render_markdown_report(report), end="")
     else:
         status = "PASS" if report["passed"] else "FAIL"
-        print(f"[{status}] Sovereignty mode={report['sovereigntyMode']} IaaS={report['iaasProvider']} ({report['iaasQualification']})")
+        csf = report["cloudSovereigntyFramework"]
+        print(
+            f"[{status}] Sovereignty mode={report['sovereigntyMode']} IaaS={report['iaasProvider']} "
+            f"({report['iaasQualification']}) overall={csf['overallSealLabel']} "
+            f"tenderFloor={csf['meetsCommissionTenderFloor']}"
+        )
         for v in report["violations"]:
             print(f"  VIOLATION: {v}")
         for w in report["warnings"]:

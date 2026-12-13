@@ -62,6 +62,84 @@ class SovereigntyStrictTests(unittest.TestCase):
             self.assertFalse(report["passed"])
             self.assertEqual(len(report["violations"]), 7)
 
+    def test_eu_cloud_sovereignty_framework_eight_objectives_and_extended_strict_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Strict SecNumCloud config with energy metering scores >= SEAL-2 across all 8 SOV objectives
+            strict_cfg = Path(tmp) / "strict-full.json"
+            strict_cfg.write_text(json.dumps({
+                "SOVEREIGNTY_MODE": "strict",
+                "IAAS_PROVIDER": "3ds-outscale",
+                "DATA_COUNTRY": "FR",
+                "BACKUP_COUNTRY": "FR",
+                "TLS_SOURCE": "acme",
+                "ACME_ISSUER_COUNTRY": "DE",
+                "K3S_NODE_TRANSPORT": "wireguard",
+                "IMAGE_MIRROR_REGISTRY": "registry.internal.fr.example",
+                "SMTP_PROVIDER_COUNTRY": "FR",
+                "STATUS_PAGE_COUNTRY": "FR",
+                "EMAIL_WORKER_CLOUDFLARE": "false",
+                "ENERGY_METERING_ENABLED": "true",
+            }), encoding="utf-8")
+            proc = subprocess.run([sys.executable, str(SCRIPT), "--config", str(strict_cfg), "--json"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            rep = json.loads(proc.stdout)
+            csf = rep["cloudSovereigntyFramework"]
+            self.assertEqual([o["id"] for o in csf["objectives"]], [f"SOV-{i}" for i in range(1, 9)])
+            self.assertTrue(csf["meetsCommissionTenderFloor"])
+            self.assertGreaterEqual(csf["overallSeal"], 2)
+            by_id = {o["id"]: o for o in csf["objectives"]}
+            self.assertEqual(by_id["SOV-1"]["seal"], 3)
+            self.assertEqual(by_id["SOV-2"]["seal"], 3)
+            self.assertEqual(by_id["SOV-3"]["seal"], 4)
+            self.assertEqual(by_id["SOV-4"]["seal"], 3)
+            self.assertEqual(by_id["SOV-5"]["seal"], 3)
+            self.assertEqual(by_id["SOV-7"]["seal"], 3)
+            self.assertEqual(by_id["SOV-8"]["seal"], 3)
+            self.assertGreater(rep["componentJurisdictions"]["total"], 30)
+
+            md_proc = subprocess.run([sys.executable, str(SCRIPT), "--config", str(strict_cfg), "--markdown"], capture_output=True, text=True)
+            self.assertEqual(md_proc.returncode, 0, md_proc.stderr)
+            self.assertIn("SOV-1", md_proc.stdout)
+            self.assertIn("SOV-8", md_proc.stdout)
+            self.assertIn("SEAL-2", md_proc.stdout)
+
+            # 2) Extended strict-mode paths (US SMTP relay, US ACME CA, Cloudflare email worker, US status page) are refused
+            ext_cfg = Path(tmp) / "strict-ext.json"
+            ext_cfg.write_text(json.dumps({
+                "SOVEREIGNTY_MODE": "strict",
+                "IAAS_PROVIDER": "on-premise-eu",
+                "DATA_COUNTRY": "FR",
+                "BACKUP_COUNTRY": "FR",
+                "TLS_SOURCE": "acme",
+                "ACME_ISSUER_COUNTRY": "US",
+                "K3S_NODE_TRANSPORT": "wireguard",
+                "IMAGE_MIRROR_REGISTRY": "registry.internal.example",
+                "SMTP_PROVIDER_COUNTRY": "US",
+                "STATUS_PAGE_COUNTRY": "US",
+                "EMAIL_WORKER_CLOUDFLARE": "true",
+            }), encoding="utf-8")
+            bad = subprocess.run([sys.executable, str(SCRIPT), "--config", str(ext_cfg), "--json"], capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1)
+            bad_rep = json.loads(bad.stdout)
+            self.assertEqual(len(bad_rep["violations"]), 4)
+            self.assertEqual(len(bad_rep["nonEuPaths"]), 4)
+
+            # 3) Standard profile with Cloudflare + Tailscale surfaces non-EU paths honestly and scores SEAL-1
+            std_cfg = Path(tmp) / "standard.json"
+            std_cfg.write_text(json.dumps({
+                "SOVEREIGNTY_MODE": "standard",
+                "DATA_COUNTRY": "FR",
+                "TLS_SOURCE": "cloudflare",
+                "K3S_NODE_TRANSPORT": "tailscale",
+                "SMTP_PROVIDER_COUNTRY": "US",
+            }), encoding="utf-8")
+            std = subprocess.run([sys.executable, str(SCRIPT), "--config", str(std_cfg), "--json"], capture_output=True, text=True)
+            self.assertEqual(std.returncode, 0)
+            std_rep = json.loads(std.stdout)
+            self.assertEqual(std_rep["cloudSovereigntyFramework"]["overallSeal"], 1)
+            self.assertFalse(std_rep["cloudSovereigntyFramework"]["meetsCommissionTenderFloor"])
+            self.assertEqual(len(std_rep["nonEuPaths"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
