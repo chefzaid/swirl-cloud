@@ -14,6 +14,12 @@ from pathlib import Path
 import re
 import sys
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import custom_environments as _custom_envs  # noqa: E402
+
 try:
     import yaml
 except ImportError:
@@ -108,7 +114,47 @@ def load_contract(path):
     return data
 
 
-def validate_contract(contract, *, allow_mutable_tag=False):
+DEFAULT_KIND_QUOTAS = {
+    "development": DEFAULT_ENV_QUOTAS["int"],
+    "testing": DEFAULT_ENV_QUOTAS["int"],
+    "staging": DEFAULT_ENV_QUOTAS["uat"],
+    "production": DEFAULT_ENV_QUOTAS["prod"],
+}
+INFERRED_ENV_KINDS = {
+    "int": "development",
+    "dev": "development",
+    "development": "development",
+    "qa": "testing",
+    "test": "testing",
+    "testing": "testing",
+    "uat": "staging",
+    "staging": "staging",
+    "preprod": "staging",
+    "prod": "production",
+    "production": "production",
+}
+
+
+def load_environments_topology(path):
+    """Load and validate an installation environment topology file (JSON or YAML)."""
+    raw = Path(path).read_text(encoding="utf-8")
+    if Path(path).suffix.lower() == ".json" or yaml is None:
+        data = json.loads(raw)
+    else:
+        data = yaml.safe_load(raw)
+    if isinstance(data, dict) and "environments" in data:
+        entries = data["environments"]
+    elif isinstance(data, list):
+        entries = data
+    else:
+        raise AppContractError("Environments topology file must be a list or {environments: [...]} mapping")
+    try:
+        return _custom_envs.validate_environment_topology(entries)
+    except _custom_envs.CustomEnvironmentError as exc:
+        raise AppContractError(str(exc)) from exc
+
+
+def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
     """Validate and normalize a single-file app contract."""
     if contract.get("schemaVersion", 1) != 1:
         raise AppContractError(f"Unsupported schemaVersion {contract.get('schemaVersion')!r}")
@@ -131,12 +177,45 @@ def validate_contract(contract, *, allow_mutable_tag=False):
     if not health_path.startswith("/") or " " in health_path:
         raise AppContractError(f"Invalid healthPath {health_path!r}")
 
-    environments = list(contract.get("environments") or ["int", "uat", "prod"])
+    environments = list(contract.get("environments") or ([e["name"] for e in topology] if topology else ["int", "uat", "prod"]))
     if not environments:
         raise AppContractError("Contract must declare at least one environment")
     for env in environments:
         if not DNS_LABEL_RE.match(str(env)):
             raise AppContractError(f"Invalid environment name {env!r}")
+
+    raw_kinds = contract.get("environmentKinds")
+    if raw_kinds is not None and not isinstance(raw_kinds, dict):
+        raise AppContractError("environmentKinds must be a mapping of {env: kind}")
+
+    env_meta = {}
+    if topology is not None:
+        topo_by_name = {e["name"]: e for e in topology}
+        unknown = [e for e in environments if e not in topo_by_name]
+        if unknown:
+            raise AppContractError(
+                f"Contract environment(s) {', '.join(unknown)} not declared in installation topology"
+            )
+        # Preserve installation promotion order for declared environments
+        environments = [e["name"] for e in topology if e["name"] in set(environments)]
+        for env in environments:
+            entry = topo_by_name[env]
+            env_meta[env] = {"kind": entry["kind"], "order": entry["order"], **entry["behavior"]}
+    elif raw_kinds is not None:
+        entries = [
+            {"name": env, "kind": str(raw_kinds.get(env, INFERRED_ENV_KINDS.get(env, ""))).strip().lower()}
+            for env in environments
+        ]
+        try:
+            validated_topo = _custom_envs.validate_environment_topology(entries)
+        except _custom_envs.CustomEnvironmentError as exc:
+            raise AppContractError(str(exc)) from exc
+        for entry in validated_topo:
+            env_meta[entry["name"]] = {"kind": entry["kind"], "order": entry["order"], **entry["behavior"]}
+    else:
+        for idx, env in enumerate(environments):
+            kind = INFERRED_ENV_KINDS.get(env, "development")
+            env_meta[env] = {"kind": kind, "order": idx, **_custom_envs.behavior_for_kind(kind)}
 
     raw_replicas = contract.get("replicas", 1)
     replicas = {}
@@ -212,7 +291,8 @@ def validate_contract(contract, *, allow_mutable_tag=False):
         raise AppContractError("quotas must be a mapping keyed by environment name")
     quotas = {}
     for env in environments:
-        base_q = dict(DEFAULT_ENV_QUOTAS.get(env, DEFAULT_CUSTOM_ENV_QUOTA))
+        kind = env_meta[env]["kind"]
+        base_q = dict(DEFAULT_ENV_QUOTAS.get(env, DEFAULT_KIND_QUOTAS.get(kind, DEFAULT_CUSTOM_ENV_QUOTA)))
         override = raw_quotas.get(env)
         if override is not None:
             if not isinstance(override, dict):
@@ -237,6 +317,7 @@ def validate_contract(contract, *, allow_mutable_tag=False):
         "port": port,
         "healthPath": health_path,
         "environments": environments,
+        "envMeta": env_meta,
         "replicas": replicas,
         "data": data_services,
         "hostPrefix": host_prefix,
@@ -346,11 +427,19 @@ def compile_project_access(cfg):
     }
 
 
+def _env_meta_for(cfg, env):
+    env_meta = cfg.get("envMeta") or {}
+    if env in env_meta:
+        return env_meta[env]
+    kind = INFERRED_ENV_KINDS.get(env, "development")
+    return {"kind": kind, "order": 0, **_custom_envs.behavior_for_kind(kind)}
+
+
 def compile_argocd_project(cfg, *, repo_url):
     """Render an isolated Argo CD AppProject scoped strictly to this application's namespaces and Keycloak groups."""
     name = cfg["name"]
     proj = f"project-{name}"
-    non_prod_envs = [e for e in cfg["environments"] if e != "prod"]
+    non_prod_envs = [e for e in cfg["environments"] if _env_meta_for(cfg, e)["kind"] != "production"]
     dev_policies = [f"p, proj:{proj}:developer, applications, get, {proj}/*, allow"]
     for env in non_prod_envs:
         dev_policies.append(f"p, proj:{proj}:developer, applications, sync, {proj}/{name}-{env}, allow")
@@ -423,15 +512,43 @@ def compile_onboarding_json(cfg):
     return {"version": 2, "deployment": deployment}
 
 
+def compile_promotion_order(cfg):
+    """Render the ordered release promotion plan derived from environment kinds (TODO §52)."""
+    stages = []
+    for idx, env in enumerate(cfg["environments"]):
+        meta = cfg["envMeta"][env]
+        stages.append({
+            "name": env,
+            "kind": meta["kind"],
+            "order": idx,
+            "namespace": f"apps-{cfg['name']}-{env}",
+            "requires": list(cfg["environments"][:idx]),
+            "automatedSync": not meta["require_release_promotion"],
+            "protectedReleaseRunner": meta["protected_release_runner"],
+            "priorityClass": meta["priority_class"],
+            "mailCatcherEnabled": meta["mail_catcher_enabled"],
+            "traceSampleRate": meta["trace_sample_rate"],
+        })
+    return {
+        "version": 1,
+        "application": cfg["name"],
+        "stages": stages,
+    }
+
+
 def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
     """Render hardened PSS-restricted Kubernetes manifests for one environment."""
     name = cfg["name"]
     ns = f"apps-{name}-{env}"
-    host = f"{cfg['hostPrefix']}.{domain}" if env == "prod" else f"{cfg['hostPrefix']}-{env}.{domain}"
+    meta = _env_meta_for(cfg, env)
+    prod_envs = [e for e in cfg["environments"] if _env_meta_for(cfg, e)["kind"] == "production"]
+    is_primary_prod = meta["kind"] == "production" and (env == "prod" or len(prod_envs) == 1)
+    host = f"{cfg['hostPrefix']}.{domain}" if is_primary_prod else f"{cfg['hostPrefix']}-{env}.{domain}"
     labels = {
         "app.kubernetes.io/name": name,
         "app.kubernetes.io/managed-by": "swirl-app-contract",
         "swirl.cloud/environment": env,
+        "swirl.cloud/environment-kind": meta["kind"],
     }
 
     secret_refs = []
@@ -535,8 +652,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         "containers": [container],
         "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
     }
-    if env in ENV_PRIORITIES:
-        pod_spec["priorityClassName"] = ENV_PRIORITIES[env]
+    pod_spec["priorityClassName"] = meta["priority_class"]
 
     dep_annotations = {}
     if cfg.get("autoscaling"):
@@ -710,7 +826,11 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                         "alert": "AppDeploymentReplicasUnavailable",
                         "expr": f'kube_deployment_status_replicas_unavailable{{namespace="{ns}",deployment="{name}"}} > 0',
                         "for": "5m",
-                        "labels": {"severity": "critical" if env == "prod" else "warning", "app": name, "environment": env},
+                        "labels": {
+                            "severity": "critical" if meta["kind"] == "production" else "warning",
+                            "app": name,
+                            "environment": env,
+                        },
                         "annotations": {"summary": f"{name} ({env}) has unavailable deployment replicas"},
                     },
                     {
@@ -733,13 +853,19 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
 def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
     name = cfg["name"]
     ns = f"apps-{name}-{env}"
+    meta = _env_meta_for(cfg, env)
+    auto_sync = {"prune": True, "selfHeal": True} if not meta["require_release_promotion"] else None
     return {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "Application",
         "metadata": {
             "name": f"{name}-{env}",
             "namespace": "argocd",
-            "labels": {"swirl.cloud/application": name, "swirl.cloud/environment": env},
+            "labels": {
+                "swirl.cloud/application": name,
+                "swirl.cloud/environment": env,
+                "swirl.cloud/environment-kind": meta["kind"],
+            },
         },
         "spec": {
             "project": f"project-{name}",
@@ -753,7 +879,7 @@ def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
                 "namespace": ns,
             },
             "syncPolicy": {
-                "automated": {"prune": True, "selfHeal": True} if env == "int" else None,
+                "automated": auto_sync,
                 "syncOptions": ["CreateNamespace=false", "RespectIgnoreDifferences=true"],
             },
             "ignoreDifferences": [
@@ -785,9 +911,10 @@ def compile_shared_ci_snippet(cfg):
 
 def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",
                             repo_url="https://gitlab.example.internal/platform/gitops.git",
-                            use_gateway_api=False, allow_mutable_tag=False):
+                            use_gateway_api=False, allow_mutable_tag=False, environments_file=None):
     raw = load_contract(contract_path)
-    cfg = validate_contract(raw, allow_mutable_tag=allow_mutable_tag)
+    topology = load_environments_topology(environments_file) if environments_file else None
+    cfg = validate_contract(raw, allow_mutable_tag=allow_mutable_tag, topology=topology)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -797,6 +924,12 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     ob_path.parent.mkdir(parents=True, exist_ok=True)
     ob_path.write_text(json.dumps(onboarding, indent=2) + "\n", encoding="utf-8")
     written.append(str(ob_path))
+
+    promo = compile_promotion_order(cfg)
+    promo_path = out / "infra/promotion-order.json"
+    promo_path.parent.mkdir(parents=True, exist_ok=True)
+    promo_path.write_text(json.dumps(promo, indent=2) + "\n", encoding="utf-8")
+    written.append(str(promo_path))
 
     access = compile_project_access(cfg)
     access_path = out / "infra/project-access.json"
@@ -853,6 +986,7 @@ def main():
     parser.add_argument("--domain", default="apps.example.internal", help="Base platform domain")
     parser.add_argument("--repo-url", default="https://gitlab.example.internal/platform/gitops.git")
     parser.add_argument("--gateway-api", action="store_true", help="Emit Gateway API HTTPRoute instead of Ingress")
+    parser.add_argument("--environments-file", help="Path to installation custom environment topology (JSON or YAML)")
     parser.add_argument("--allow-mutable-tag", action="store_true", help="Allow :latest/unpinned images (dev only)")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = parser.parse_args()
@@ -865,6 +999,7 @@ def main():
             repo_url=args.repo_url,
             use_gateway_api=args.gateway_api,
             allow_mutable_tag=args.allow_mutable_tag,
+            environments_file=args.environments_file,
         )
     except AppContractError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

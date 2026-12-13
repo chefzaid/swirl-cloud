@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-24
-- Amended: 2026-09-26, 2026-09-30
+- Amended: 2026-09-26, 2026-09-30, 2026-12-13
 
 ## Context
 
@@ -45,3 +45,25 @@ visible across environments through `KEYS`/`SCAN`; the owner accepted this on
 2026-11-29, so key names must not hold secrets or personal data. Remote clusters lack central
 telemetry and support one control plane per target. Legacy `apps` workloads keep
 anonymous access until migrated.
+
+## Amendment (2026-12-13): Installation-Chosen Environments & Per-Application Isolation
+
+- `int`, `uat`, and `prod` remain the suggested default environment set and render
+  identically for existing installations.
+- Installations may instead declare any ordered list of environments (for example
+  `dev -> qa -> staging -> prod` or `staging -> eu-live`), provided every entry
+  has a valid DNS label name, an explicit `kind` (`development`, `testing`,
+  `staging`, or `production`), at least one `production` environment, and no
+  non-production stage ordered after a `production` stage
+  (`scripts/lib/custom_environments.py`).
+- Platform behavior — priority class, automated vs. manual release promotion,
+  protected release runners, alert severity, trace sample rate, mail catcher, and
+  test-data masking — is derived strictly from the environment `kind`, never from
+  hardcoded names (`scripts/compile-app-contract.py --environments-file`,
+  emitting `infra/promotion-order.json`).
+- Version-2 single-file contracts also generate per-application isolated
+  namespaces (`apps-<app>-<env>`) with PSS `restricted` enforcement, bounded
+  `ResourceQuota` (explicitly covering `production` environments), `LimitRange`,
+  an isolated Argo CD `AppProject`, and per-application Keycloak groups
+  (`project-<app>-owner`, `project-<app>-developer`, `project-<app>-viewer`),
+  implementing the recommended option of [ADR 0037](0037-multi-tenancy-isolation.md).
