@@ -74,6 +74,7 @@ spec:
         app: postgres
     spec:
       priorityClassName: platform-critical
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -228,6 +229,7 @@ spec:
     spec:
       restartPolicy: OnFailure
       priorityClassName: platform-background
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

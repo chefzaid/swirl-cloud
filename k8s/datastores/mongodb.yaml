@@ -59,6 +59,7 @@ spec:
         app: mongodb
     spec:
       priorityClassName: platform-critical
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

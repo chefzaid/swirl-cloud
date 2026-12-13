@@ -233,6 +233,7 @@ spec:
       nodeSelector:
         kubernetes.io/os: linux
         kubernetes.io/arch: amd64
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         seccompProfile:

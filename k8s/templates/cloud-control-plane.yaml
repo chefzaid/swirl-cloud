@@ -45,6 +45,8 @@ kind: Deployment
 metadata:
   name: cloud-control-plane
   namespace: infra
+  annotations:
+    configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle"
   labels:
     app: cloud-control-plane
 spec:
@@ -63,6 +65,7 @@ spec:
         prometheus.io/path: /v1/metrics
         prometheus.io/port: "8090"
     spec:
+      hostUsers: false
       serviceAccountName: cloud-control-plane
       automountServiceAccountToken: {{ eq $driver "kubectl" }}
       priorityClassName: platform-critical

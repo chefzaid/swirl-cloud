@@ -38,6 +38,7 @@ spec:
         swirl-cloud.io/application-data: disabled
     spec:
       priorityClassName: platform-critical
+      hostUsers: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

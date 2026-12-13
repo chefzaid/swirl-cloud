@@ -25,17 +25,8 @@ HOST_EXEMPT = {
         "uses hostNetwork, hostPID and hostPath /proc /sys /",
 }
 
-# Workloads queued for Stage 3 (core datastores and GitLab Omnibus) per the
-# staged rollout in TODO.md §6.
-STAGED_REMAINING = {
-    ("k8s/platform/gitlab.yaml", "Deployment", "gitlab"): "Stage 3: Omnibus multi-service root container with PVCs",
-    ("k8s/datastores/kafka.yaml", "StatefulSet", "kafka-controller"): "Stage 3: core datastore",
-    ("k8s/datastores/kafka.yaml", "StatefulSet", "kafka"): "Stage 3: core datastore",
-    ("k8s/datastores/mongodb.yaml", "Deployment", "mongodb"): "Stage 3: core datastore",
-    ("k8s/datastores/postgres.yaml", "Deployment", "postgres"): "Stage 3: core datastore",
-    ("k8s/datastores/postgres.yaml", "Job", "postgres-audit-settings"): "Stage 3: core datastore hook",
-    ("k8s/datastores/redis.yaml", "Deployment", "redis"): "Stage 3: core datastore",
-}
+# All eligible chart workloads run in user namespaces (Stages 1–3 complete).
+STAGED_REMAINING = {}
 
 
 def iter_workloads():
@@ -78,7 +69,7 @@ class UserNamespacesTests(unittest.TestCase):
             exempt_or_staged - without_userns,
             "Remove workloads from HOST_EXEMPT/STAGED_REMAINING once they enable hostUsers: false",
         )
-        self.assertGreaterEqual(len(with_userns), 38)
+        self.assertGreaterEqual(len(with_userns), 56)
 
 
 if __name__ == "__main__":
