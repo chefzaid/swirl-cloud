@@ -283,6 +283,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_silences",
+        "description": "Read-only list of active and pending Alertmanager silences (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -329,6 +334,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_services": "/v1/live/services",
     "swirl_live_diagnostics": "/v1/live/diagnostics/snapshot",
     "swirl_live_probes": "/v1/live/probes",
+    "swirl_live_silences": "/v1/live/alerts/silences",
 }
 
 

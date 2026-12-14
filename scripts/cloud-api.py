@@ -8,20 +8,22 @@ supports Idempotency-Key headers, and publishes its OpenAPI 3.1 document at /v1/
 
 import argparse
 import csv
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import re
 import signal
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import urlopen
+from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
@@ -503,6 +505,11 @@ def openapi_spec():
             "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
             "/v1/live/telemetry/posture": {"get": {"summary": "Live Prometheus bare-metal hardware/NVMe health, SLO/SLI ratios, 14 periodic governance duties, Vault credential age, and AWS savings benchmark"}},
             "/v1/live/alerts": {"get": {"summary": "Live firing and pending Prometheus alerts, severity breakdown, runbook links, and alert rule-group health"}},
+            "/v1/live/alerts/silences": {
+                "get": {"summary": "List active and pending Alertmanager silences"},
+                "post": {"summary": "Create a time-bounded, audited Alertmanager silence (admin/operator only, never alters notification receivers)"},
+            },
+            "/v1/live/alerts/silences/{id}": {"delete": {"summary": "Expire an active or pending Alertmanager silence (audited, admin/operator only)"}},
             "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
@@ -521,7 +528,7 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -534,6 +541,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     console_root = Path(console_dir).resolve() if console_dir else None
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
+    am_base = (alertmanager_url or os.environ.get("ALERTMANAGER_URL") or "").rstrip("/")
     k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
     vault_client = live_vault if live_vault is not None else live_vault_ops.LiveVaultClient()
     kc_client = live_keycloak if live_keycloak is not None else live_keycloak_ops.LiveKeycloakClient()
@@ -1587,6 +1595,90 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "secrets": [], "summary": {}})
+                    if parsed.path == "/v1/live/alerts/silences" and method == "GET":
+                        if not am_base:
+                            return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
+                        try:
+                            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_am:
+                                raw_s = json.loads(r_am.read().decode("utf-8"))
+                            silences = []
+                            for s in (raw_s if isinstance(raw_s, list) else []):
+                                st_val = str((s.get("status") or {}).get("state") or "")
+                                if st_val == "expired":
+                                    continue
+                                silences.append({
+                                    "id": str(s.get("id") or ""),
+                                    "state": st_val,
+                                    "matchers": [
+                                        {"name": str(m.get("name") or ""), "value": str(m.get("value") or ""), "isRegex": bool(m.get("isRegex"))}
+                                        for m in (s.get("matchers") or [])
+                                    ],
+                                    "startsAt": str(s.get("startsAt") or ""),
+                                    "endsAt": str(s.get("endsAt") or ""),
+                                    "createdBy": str(s.get("createdBy") or ""),
+                                    "comment": str(s.get("comment") or ""),
+                                })
+                            silences.sort(key=lambda x: x["endsAt"])
+                            return self._send(200, {"available": True, "count": len(silences), "silences": silences})
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "silences": []})
+                    if parsed.path == "/v1/live/alerts/silences" and method == "POST":
+                        _require_live_admin()
+                        if not am_base:
+                            return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
+                        body = self._read_json()
+                        matchers_in = body.get("matchers")
+                        if not matchers_in and body.get("alertname"):
+                            matchers_in = [{"name": "alertname", "value": str(body["alertname"]).strip(), "isRegex": False}]
+                            if body.get("namespace"):
+                                matchers_in.append({"name": "namespace", "value": str(body["namespace"]).strip(), "isRegex": False})
+                        clean_matchers = []
+                        for m in (matchers_in or []):
+                            mn = str(m.get("name") or "").strip()
+                            mv = str(m.get("value") or "").strip()
+                            if not mn or not mv or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", mn):
+                                raise ValueError(f"Invalid Alertmanager matcher: {m!r}")
+                            clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
+                        if not clean_matchers:
+                            raise ValueError("At least one valid matcher (e.g. alertname) is required")
+                        dur_min = int(body.get("durationMinutes", 60))
+                        if not (5 <= dur_min <= 10080):
+                            raise ValueError("durationMinutes must be between 5 and 10080 (7 days)")
+                        comment = str(body.get("comment") or "").strip()
+                        if len(comment) < 3:
+                            raise ValueError("A brief audit comment (>= 3 chars) is required when creating a silence")
+                        now_utc = datetime.now(timezone.utc)
+                        starts_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ends_iso = (now_utc + timedelta(minutes=dur_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        am_payload = json.dumps({
+                            "matchers": clean_matchers,
+                            "startsAt": starts_iso,
+                            "endsAt": ends_iso,
+                            "createdBy": actor,
+                            "comment": comment[:300],
+                        }).encode("utf-8")
+                        req_am = Request(f"{am_base}/api/v2/silences", data=am_payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+                        with urlopen(req_am, timeout=8) as r_am:
+                            created_s = json.loads(r_am.read().decode("utf-8"))
+                        sid = str(created_s.get("silenceID") or "")
+                        out_s = {"silenceId": sid, "startsAt": starts_iso, "endsAt": ends_iso, "matchers": clean_matchers, "comment": comment[:300], "createdBy": actor}
+                        plane._record_audit(actor, role, "live.alert.silence.create", "cluster", "live", sid or "silence", None, out_s, "allowed", f"created Alertmanager silence ({dur_min}m): {comment[:120]}", None)
+                        plane.conn.commit()
+                        return self._send(201, out_s)
+                    if len(parts) == 5 and parts[2] == "alerts" and parts[3] == "silences" and method == "DELETE":
+                        _require_live_admin()
+                        if not am_base:
+                            return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
+                        sid = parts[4].strip()
+                        if not re.fullmatch(r"[a-fA-F0-9-]{8,64}", sid):
+                            raise ValueError(f"Invalid silence ID: {sid!r}")
+                        req_am = Request(f"{am_base}/api/v2/silence/{quote(sid, safe='')}", headers={"Accept": "application/json"}, method="DELETE")
+                        with urlopen(req_am, timeout=8) as _r_am:
+                            pass
+                        res_s = {"silenceId": sid, "expired": True}
+                        plane._record_audit(actor, role, "live.alert.silence.expire", "cluster", "live", sid, None, res_s, "allowed", f"expired Alertmanager silence {sid}", None)
+                        plane.conn.commit()
+                        return self._send(200, res_s)
                     if parsed.path == "/v1/live/alerts" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": [], "ruleGroups": []})
@@ -4458,6 +4550,7 @@ def main():
     parser.add_argument("--console-dir", help="Optional directory with static Web Console assets served at /console/")
     parser.add_argument("--docs-dir", help="Optional directory holding split docs/catalogues JSON (cloud-control-plane-docs)")
     parser.add_argument("--prometheus-url", help="Optional in-cluster Prometheus base URL for read-only compliance proof metrics")
+    parser.add_argument("--alertmanager-url", help="Optional in-cluster Alertmanager base URL for live silence management")
     parser.add_argument(
         "--trust-forward-auth",
         action="store_true",
@@ -4488,6 +4581,7 @@ def main():
             console_dir=args.console_dir,
             docs_dir=args.docs_dir,
             prometheus_url=args.prometheus_url,
+            alertmanager_url=args.alertmanager_url,
             trust_forward_auth=args.trust_forward_auth,
             price_history_path=args.price_history,
         ),

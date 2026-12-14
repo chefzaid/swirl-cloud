@@ -7749,13 +7749,62 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "alerts") {
-      const al = await apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] }));
+      const [al, silRes] = await Promise.all([
+        apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] })),
+        apiGet("/v1/live/alerts/silences").catch(() => ({ available: false, silences: [] })),
+      ]);
       if (!al.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}` })));
         return;
       }
       const sm = al.summary || {};
       const list = al.alerts || [];
+      const silences = (silRes && silRes.silences) || [];
+      function openSilenceModal(presetAlert) {
+        const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
+        const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
+        const durSel = el("select", null,
+          el("option", { value: "60", text: "1 hour" }),
+          el("option", { value: "240", text: "4 hours" }),
+          el("option", { value: "720", text: "12 hours" }),
+          el("option", { value: "1440", text: "24 hours" }),
+          el("option", { value: "4320", text: "72 hours" }),
+        );
+        const cmtIn = el("input", { type: "text", placeholder: "Maintenance window / investigation ticket reference" });
+        const errSlot = el("div");
+        openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
+          errSlot,
+          el("div", { class: "form-row" },
+            el("div", { class: "field" }, el("label", { text: "Alertname (exact match)" }), nameIn),
+            el("div", { class: "field" }, el("label", { text: "Namespace (optional)" }), nsIn),
+          ),
+          el("div", { class: "form-row" },
+            el("div", { class: "field" }, el("label", { text: "Duration" }), durSel),
+            el("div", { class: "field" }, el("label", { text: "Audit Reason (required)" }), cmtIn),
+          ),
+        ), [
+          el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Create Silence",
+            onclick: async () => {
+              errSlot.textContent = "";
+              try {
+                const r = await apiRequest("POST", "/v1/live/alerts/silences", {
+                  alertname: nameIn.value.trim(),
+                  namespace: nsIn.value.trim() || null,
+                  durationMinutes: Number(durSel.value || 60),
+                  comment: cmtIn.value.trim(),
+                });
+                closeModal();
+                toast(`Created Alertmanager silence ${String(r.silenceId || "").slice(0, 8)} until ${formatDate(r.endsAt)}`, "ok");
+                renderView();
+              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+            },
+          }),
+        ]);
+      }
       const sevSel = el("select", { style: "max-width:150px" },
         el("option", { value: "", text: "All severities" }),
         el("option", { value: "critical", text: "Critical only" }),
@@ -7767,15 +7816,18 @@ async function renderLiveCluster(container) {
         const sv = sevSel.value;
         const rows = list.filter((a) => !sv || a.severity === sv);
         tblSlot.textContent = "";
-        tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Runbook"], rows.map((a) => [
+        tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Actions"], rows.map((a) => [
           el("span", { class: `pill ${a.state === "firing" ? "pill-err" : "pill-warn"}`, text: a.state }),
           el("span", { class: `pill ${a.severity === "critical" ? "pill-err" : (a.severity === "warning" ? "pill-warn" : "pill-info")}`, text: a.severity }),
           el("strong", { class: "mono", text: a.alertname }),
           el("span", { class: "mono", text: [a.namespace, a.target].filter(Boolean).join(" / ") || "cluster" }),
           el("span", { text: a.summary || a.description || "—" }),
-          a.runbookUrl && /^https:\/\//.test(a.runbookUrl)
-            ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" })
-            : "—",
+          el("div", { class: "page-actions" },
+            silRes && silRes.available ? el("button", { class: "btn btn-sm", type: "button", text: "Silence", onclick: () => openSilenceModal(a) }) : null,
+            a.runbookUrl && /^https:\/\//.test(a.runbookUrl)
+              ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" })
+              : null,
+          ),
         ])) : el("div", { class: "callout ok", text: "Zero matching active Prometheus alerts." }));
       }
       sevSel.addEventListener("change", paintAlerts);
@@ -7784,19 +7836,51 @@ async function renderLiveCluster(container) {
       slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
         kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
-        kpiCard("Warning", String(sm.warning || 0), `${sm.info || 0} info`),
+        kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),
         kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
       ));
-      slot.appendChild(el("div", { class: "card" },
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Prometheus Firing & Pending Alerts (${list.length})` }),
             el("div", { class: "card-sub", text: `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.` }),
           ),
-          sevSel,
+          el("div", { class: "page-actions" },
+            silRes && silRes.available ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+ New Silence", onclick: () => openSilenceModal(null) }) : null,
+            sevSel,
+          ),
         ),
         tblSlot,
       ));
+      if (silRes && silRes.available) {
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Alertmanager Silences (${silences.length})` }),
+              el("div", { class: "card-sub", text: "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging." }),
+            ),
+          ),
+          silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
+            el("span", { class: `pill ${s.state === "active" ? "pill-info" : "pill-muted"}`, text: s.state }),
+            el("span", { class: "mono", text: (s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ") }),
+            formatDate(s.endsAt),
+            s.createdBy || "—",
+            s.comment || "—",
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Expire",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `/v1/live/alerts/silences/${encodeURIComponent(s.id)}`);
+                  toast(`Expired silence ${s.id.slice(0, 8)}`, "warn");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: "Zero active or pending Alertmanager silences." }),
+        ));
+      }
       return;
     }
 

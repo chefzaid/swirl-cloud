@@ -337,6 +337,14 @@ def build_parser():
     live_sub.add_parser("compliance", help="Show live Prometheus compliance proof scores and check statuses")
     live_sub.add_parser("posture", help="Show live bare-metal NVMe SMART, Lynis, TLS cert expiry, SLOs, and 14 governance duties")
     live_sub.add_parser("alerts", help="Show live firing and pending Prometheus alerts and rule-group health")
+    live_sub.add_parser("silences", help="List active and pending Alertmanager silences")
+    lsc = live_sub.add_parser("silence-create", help="Create a time-bounded audited Alertmanager silence")
+    lsc.add_argument("--alertname", required=True)
+    lsc.add_argument("--namespace")
+    lsc.add_argument("--duration-minutes", type=int, default=60)
+    lsc.add_argument("--comment", required=True)
+    lse = live_sub.add_parser("silence-expire", help="Expire an active or pending Alertmanager silence")
+    lse.add_argument("silence_id")
     laud = live_sub.add_parser("audit", help="Show platform-wide append-only live cluster & control-plane audit log")
     laud.add_argument("--limit", type=int, default=100)
     laud.add_argument("--action-prefix", help="Filter audit events by action prefix (e.g. live.)")
@@ -658,6 +666,18 @@ def _run_remote(args):
             return 0
         if args.action == "alerts":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "silences":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts/silences"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "silence-create":
+            payload = {"alertname": args.alertname, "durationMinutes": args.duration_minutes, "comment": args.comment}
+            if args.namespace:
+                payload["namespace"] = args.namespace
+            print(json.dumps(_remote_request(base, "POST", "/v1/live/alerts/silences", payload=payload), indent=2, sort_keys=True))
+            return 0
+        if args.action == "silence-expire":
+            print(json.dumps(_remote_request(base, "DELETE", f"/v1/live/alerts/silences/{quote(args.silence_id, safe='')}"), indent=2, sort_keys=True))
             return 0
         if args.action == "audit":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/audit", query={"limit": args.limit, "action": args.action_prefix}), indent=2, sort_keys=True))

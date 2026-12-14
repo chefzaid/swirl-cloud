@@ -747,6 +747,91 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, del_ok)
         self.assertTrue(del_ok["deleted"])
 
+    def test_live_alertmanager_silences_crud_and_rbac(self) -> None:
+        from http.server import BaseHTTPRequestHandler
+        silences_db: dict[str, dict] = {}
+
+        class FakeAM(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                body = json.dumps(list(silences_db.values())).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                ln = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(ln).decode("utf-8"))
+                sid = "11111111-2222-3333-4444-555555555555"
+                silences_db[sid] = {"id": sid, "status": {"state": "active"}, **data}
+                body = json.dumps({"silenceID": sid}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_DELETE(self):
+                sid = self.path.rsplit("/", 1)[-1]
+                if sid in silences_db:
+                    silences_db[sid]["status"]["state"] = "expired"
+                self.send_response(200)
+                self.end_headers()
+
+        am_srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeAM)
+        am_t = threading.Thread(target=am_srv.serve_forever, daemon=True)
+        am_t.start()
+        h = cloud_api.make_handler(
+            self.plane,
+            self.tokens,
+            rate_limiter=cloud_api.RateLimiter(max_requests=0),
+            alertmanager_url=f"http://127.0.0.1:{am_srv.server_port}",
+            live_k8s=self.k8s,
+        )
+        srv2 = ThreadingHTTPServer(("127.0.0.1", 0), h)
+        t2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+        t2.start()
+        try:
+            def req2(method, path, payload=None, token="admin-tok"):
+                data = json.dumps(payload).encode("utf-8") if payload is not None else None
+                hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+                if data is not None:
+                    hdrs["Content-Type"] = "application/json"
+                r = Request(f"http://127.0.0.1:{srv2.server_port}{path}", data=data, headers=hdrs, method=method)
+                try:
+                    with urlopen(r, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except HTTPError as err:
+                    return err.code, json.loads(err.read().decode("utf-8"))
+
+            # Viewer cannot create silence; invalid duration or missing comment refused
+            code, denied = req2("POST", "/v1/live/alerts/silences", {"alertname": "DiskFull", "durationMinutes": 60, "comment": "maint"}, token="viewer-tok")
+            self.assertEqual(403, code, denied)
+            code, bad = req2("POST", "/v1/live/alerts/silences", {"alertname": "DiskFull", "durationMinutes": 60, "comment": ""}, token="admin-tok")
+            self.assertEqual(400, code, bad)
+
+            # Admin creates -> lists -> expires silence
+            code, cr = req2("POST", "/v1/live/alerts/silences", {"alertname": "DiskFull", "namespace": "infra", "durationMinutes": 120, "comment": "Planned NVMe maintenance"}, token="admin-tok")
+            self.assertEqual(201, code, cr)
+            sid = cr["silenceId"]
+            code, lst = req2("GET", "/v1/live/alerts/silences", token="viewer-tok")
+            self.assertEqual(200, code, lst)
+            self.assertEqual(lst["count"], 1)
+            code, ex = req2("DELETE", f"/v1/live/alerts/silences/{sid}", token="admin-tok")
+            self.assertEqual(200, code, ex)
+            self.assertTrue(ex["expired"])
+            code, lst2 = req2("GET", "/v1/live/alerts/silences", token="viewer-tok")
+            self.assertEqual(lst2["count"], 0)
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            am_srv.shutdown()
+            am_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

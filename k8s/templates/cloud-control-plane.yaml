@@ -442,6 +442,8 @@ spec:
                   optional: true
             - name: GITLAB_URL
               value: {{ printf "http://gitlab.%s" $internalZone | quote }}
+            - name: ALERTMANAGER_URL
+              value: {{ printf "http://alertmanager.%s:9093" $internalZone | quote }}
             - name: GITLAB_GROUP
               value: {{ $gitlabGroup | quote }}
             - name: GITLAB_GITOPS_PROJECT
@@ -689,6 +691,13 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
+    - to:
+        - podSelector:
+            matchLabels:
+              app: alertmanager
+      ports:
+        - protocol: TCP
+          port: 9093
     - to:
         - podSelector:
             matchLabels:
