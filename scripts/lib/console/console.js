@@ -653,7 +653,8 @@ function openCommandPalette() {
     { label: "Live Cluster Ops — CronJobs & 1-Click Manual Trigger", key: "live-cronjobs", run: () => goLiveTab("cronjobs") },
     { label: "Live Cluster Ops — Zero-Trust NetworkPolicies, Ingresses & TLS", key: "live-routing", run: () => goLiveTab("routing") },
     { label: "Live Cluster Ops — Live Firing & Pending Prometheus Alerts", key: "live-alerts", run: () => goLiveTab("alerts") },
-    { label: "Live Cluster Ops — Trivy Container & Host CVE Security Radar", key: "live-cves", run: () => goLiveTab("cves") },
+    { label: "Live Cluster Ops — Trivy CVEs & Workload PSS Hardening Audit", key: "live-cves", run: () => goLiveTab("cves") },
+    { label: "Live Cluster Ops — Datastores (PG/Redis/Kafka/ES) & Longhorn Storage", key: "live-datastores", run: () => goLiveTab("datastores") },
     { label: "Live Cluster Ops — GitLab CI/CD Pipelines, Jobs & Trace Logs", key: "live-pipelines", run: () => goLiveTab("pipelines") },
     { label: "Live Cluster Ops — Argo CD GitOps Fleet (Sync & Rollback)", key: "live-argocd", run: () => goLiveTab("argocd") },
     { label: "Live Cluster Ops — Longhorn Backups & Sandboxed DB Restore", key: "live-backups", run: () => goLiveTab("backups") },
@@ -7161,7 +7162,8 @@ async function renderLiveCluster(container) {
     { id: "cronjobs", label: "CronJobs" },
     { id: "routing", label: "Networking, Ingresses & TLS" },
     { id: "alerts", label: "Live Alerts" },
-    { id: "cves", label: "Security CVEs (Trivy)" },
+    { id: "cves", label: "Security CVEs & Hardening" },
+    { id: "datastores", label: "Datastores & Storage" },
     { id: "pipelines", label: "GitLab CI Pipelines" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
@@ -7610,6 +7612,138 @@ async function renderLiveCluster(container) {
           el("span", { class: "mono", text: h.installedVersion }),
           el("span", { class: "mono", text: h.fixedVersion || "—" }),
         ])) : el("div", { class: "callout ok", text: "Zero host package vulnerabilities reported." }),
+      ));
+
+      // Live Kubernetes Workload PSS-Restricted Hardening Audit
+      const hard = await apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {}, workloads: [] }));
+      if (hard.available) {
+        const hs = hard.summary || {};
+        const hlist = hard.workloads || [];
+        const hNsSet = Array.from(new Set(hlist.map((w) => w.namespace))).sort();
+        const hNsSel = el("select", { style: "max-width:170px" },
+          el("option", { value: "", text: "All namespaces" }),
+          ...hNsSet.map((n) => el("option", { value: n, text: n })),
+        );
+        const hGapsOnly = el("input", { type: "checkbox", checked: true });
+        const hSlot = el("div");
+        function paintHardening() {
+          const nf = hNsSel.value;
+          const go = hGapsOnly.checked;
+          const rows = hlist.filter((w) => (!nf || w.namespace === nf) && (!go || w.gapCount > 0));
+          hSlot.textContent = "";
+          hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
+            el("span", { class: "pill pill-muted", text: w.namespace }),
+            w.kind,
+            el("strong", { class: "mono", text: w.name }),
+            el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "Hardened" : `${w.gapCount} gap(s)` }),
+            w.gaps.length
+              ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => el("span", { class: "pill pill-muted mono", text: g })))
+              : el("span", { style: "color:var(--ok)", text: "PSS-Restricted + limits OK" }),
+          ])) : el("div", { class: "callout ok", text: "All matching workloads pass PSS-Restricted & resource-limit checks." }));
+        }
+        hNsSel.addEventListener("change", paintHardening);
+        hGapsOnly.addEventListener("change", paintHardening);
+        paintHardening();
+        slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)` }),
+              el("div", { class: "card-sub", text: `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.` }),
+            ),
+            el("div", { class: "page-actions" },
+              el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"),
+              hNsSel,
+            ),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Fully Hardened", `${hs.fullyHardened || 0} / ${hs.totalWorkloads || 0}`, `${hs.complianceScorePct ?? 100}% score`),
+            kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"),
+            kpiCard("Read-Only FS / Caps", `${hs.readOnlyFsGaps || 0} / ${hs.capabilitiesGaps || 0}`, "readOnlyRootFs / drop ALL"),
+            kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM"),
+          ),
+          hSlot,
+        ));
+      }
+      return;
+    }
+
+    if (state.liveTab === "datastores") {
+      const ds = await apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }));
+      if (!ds.available) {
+        slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: ds.reason || "Live Prometheus datastore telemetry unavailable." })));
+        return;
+      }
+      const sm = ds.summary || {};
+      const svcs = ds.services || [];
+      const pgDbs = (ds.postgres && ds.postgres.databases) || [];
+      const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
+      const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
+        kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
+        kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
+        kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
+      ));
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Datastore Health Matrix" }),
+            el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
+          ),
+        ),
+        buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
+          el("strong", { text: s.name }),
+          el("span", { class: `pill ${s.up ? "pill-ok" : "pill-err"}`, text: s.up ? "UP" : "DOWN" }),
+          el("span", { class: "mono", text: s.detail }),
+        ])),
+      ));
+      slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
+        el("div", { class: "card" },
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `PostgreSQL Live Databases (${pgDbs.length})` })),
+          pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
+            el("strong", { class: "mono", text: d.database }),
+            `${d.sizeMiB} MiB`,
+            String(d.activeConnections),
+          ])) : el("div", { class: "card-sub", text: "No PostgreSQL metrics reported." }),
+        ),
+        el("div", { class: "card" },
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Kafka Consumer Groups (${kfGroups.length})` })),
+          kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
+            el("span", { class: "mono", text: g.group }),
+            el("span", { class: `pill ${g.lag > 100 ? "pill-warn" : "pill-ok"}`, text: String(g.lag) }),
+          ])) : el("div", { class: "card-sub", text: "No active Kafka consumer groups reported." }),
+        ),
+      ));
+      const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();
+      const vNsSel = el("select", { style: "max-width:170px" },
+        el("option", { value: "", text: "All namespaces" }),
+        ...vNsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const vSlot = el("div");
+      function paintVols() {
+        const nf = vNsSel.value;
+        const rows = lhVols.filter((v) => !nf || v.namespace === nf);
+        vSlot.textContent = "";
+        vSlot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Robustness", "Actual / Provisioned", "Usage", "Node"], rows.map((v) => [
+          el("span", { class: "pill pill-muted", text: v.namespace || "—" }),
+          el("strong", { class: "mono", text: v.pvc || v.volume }),
+          el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : (v.robustness === "degraded" ? "pill-warn" : "pill-err")}`, text: v.robustness }),
+          `${v.actualGiB} / ${v.capacityGiB} GiB`,
+          el("div", { style: "min-width:110px" }, meter(v.actualGiB, v.capacityGiB || 1), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${v.usedPct}%` })),
+          el("span", { class: "mono", text: v.node || "—" }),
+        ])) : el("div", { class: "card-sub", text: "No Longhorn volumes match this filter." }));
+      }
+      vNsSel.addEventListener("change", paintVols);
+      paintVols();
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Longhorn Persistent Volumes (${lhVols.length})` }),
+            el("div", { class: "card-sub", text: `Live replica robustness and actual-vs-provisioned disk footprints (${sm.longhornDegraded || 0} degraded).` }),
+          ),
+          vNsSel,
+        ),
+        vSlot,
       ));
       return;
     }

@@ -500,6 +500,8 @@ def openapi_spec():
             "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
+            "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
+            "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1166,6 +1168,143 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "workloads": [], "hostVulnerabilities": []})
+                    if parsed.path == "/v1/live/security/hardening" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
+                    if parsed.path == "/v1/live/datastores" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
+                        try:
+                            pg_up_r = _query_prom_instant("pg_up") or []
+                            pg_sz_r = _query_prom_instant("pg_database_size_bytes") or []
+                            pg_cn_r = _query_prom_instant("pg_stat_database_numbackends") or []
+                            redis_up_r = _query_prom_instant("redis_up") or []
+                            redis_cl_r = _query_prom_instant("redis_connected_clients") or []
+                            redis_mem_r = _query_prom_instant("redis_memory_used_bytes") or []
+                            kafka_br_r = _query_prom_instant("kafka_brokers") or []
+                            kafka_tp_r = _query_prom_instant("count(kafka_topic_partitions)") or []
+                            kafka_lag_r = _query_prom_instant("sum by (consumergroup) (kafka_consumergroup_lag)") or []
+                            mongo_up_r = _query_prom_instant("mongodb_up") or []
+                            es_health_r = _query_prom_instant("elasticsearch_cluster_health_status == 1") or []
+                            lh_rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
+                            lh_cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
+                            lh_act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
+                            lh_du_r = _query_prom_instant("longhorn_disk_usage_bytes") or []
+                            lh_dc_r = _query_prom_instant("longhorn_disk_capacity_bytes") or []
+
+                            def _fval(rows, default=0.0):
+                                if not rows:
+                                    return default
+                                try:
+                                    return float(rows[0]["value"][1])
+                                except Exception:
+                                    return default
+
+                            pg_map = {}
+                            for r in pg_sz_r:
+                                db = str((r.get("metric") or {}).get("datname") or "")
+                                if not db or db in ("template0", "template1"):
+                                    continue
+                                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(float(r["value"][1]) / (1024 * 1024), 2)
+                            for r in pg_cn_r:
+                                db = str((r.get("metric") or {}).get("datname") or "")
+                                if not db or db in ("template0", "template1"):
+                                    continue
+                                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(float(r["value"][1]))
+                            pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+
+                            kafka_groups = sorted(
+                                [
+                                    {
+                                        "group": str((r.get("metric") or {}).get("consumergroup") or ""),
+                                        "lag": max(0, int(float(r["value"][1]))),
+                                    }
+                                    for r in kafka_lag_r
+                                    if (r.get("metric") or {}).get("consumergroup")
+                                ],
+                                key=lambda x: (-x["lag"], x["group"]),
+                            )
+
+                            es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
+
+                            lh_vols = {}
+                            for r in lh_cap_r:
+                                m = r.get("metric") or {}
+                                vname = str(m.get("volume") or "")
+                                if not vname:
+                                    continue
+                                lh_vols[vname] = {
+                                    "volume": vname,
+                                    "namespace": str(m.get("pvc_namespace") or ""),
+                                    "pvc": str(m.get("pvc") or ""),
+                                    "node": str(m.get("exported_node") or m.get("node") or ""),
+                                    "robustness": "unknown",
+                                    "capacityGiB": round(float(r["value"][1]) / (1024 ** 3), 2),
+                                    "actualGiB": 0.0,
+                                    "usedPct": 0.0,
+                                }
+                            for r in lh_act_r:
+                                vname = str((r.get("metric") or {}).get("volume") or "")
+                                if vname in lh_vols:
+                                    act = round(float(r["value"][1]) / (1024 ** 3), 2)
+                                    lh_vols[vname]["actualGiB"] = act
+                                    cap = lh_vols[vname]["capacityGiB"]
+                                    lh_vols[vname]["usedPct"] = round((act / cap) * 100.0, 1) if cap > 0 else 0.0
+                            for r in lh_rob_r:
+                                m = r.get("metric") or {}
+                                vname = str(m.get("volume") or "")
+                                if vname in lh_vols:
+                                    lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
+                            lh_list = sorted(lh_vols.values(), key=lambda x: (-x["actualGiB"], x["namespace"], x["pvc"]))
+                            lh_disk_used = round(sum(float(r["value"][1]) for r in lh_du_r) / (1024 ** 3), 1)
+                            lh_disk_cap = round(sum(float(r["value"][1]) for r in lh_dc_r) / (1024 ** 3), 1)
+
+                            pg_up = _fval(pg_up_r) >= 1.0
+                            redis_up = _fval(redis_up_r) >= 1.0
+                            kafka_brokers = int(_fval(kafka_br_r))
+                            mongo_up = _fval(mongo_up_r) >= 1.0
+                            es_up = es_color in ("green", "yellow")
+                            services = [
+                                {"name": "PostgreSQL", "up": pg_up, "detail": f"{len(pg_dbs)} DBs · {sum(d['activeConnections'] for d in pg_dbs)} active conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"},
+                                {"name": "Redis", "up": redis_up, "detail": f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB used"},
+                                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {int(_fval(kafka_tp_r))} topics · {len(kafka_groups)} consumer groups"},
+                                {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
+                                {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "servicesHealthy": sum(1 for s in services if s["up"]),
+                                    "servicesTotal": len(services),
+                                    "postgresDatabases": len(pg_dbs),
+                                    "postgresTotalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1),
+                                    "postgresConnections": sum(d["activeConnections"] for d in pg_dbs),
+                                    "redisClients": int(_fval(redis_cl_r)),
+                                    "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
+                                    "kafkaBrokers": kafka_brokers,
+                                    "kafkaTopics": int(_fval(kafka_tp_r)),
+                                    "longhornVolumes": len(lh_list),
+                                    "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
+                                    "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
+                                    "longhornDiskUsedGiB": lh_disk_used,
+                                    "longhornDiskCapacityGiB": lh_disk_cap,
+                                },
+                                "services": services,
+                                "postgres": {"up": pg_up, "databases": pg_dbs},
+                                "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
+                                "kafka": {"brokers": kafka_brokers, "topics": int(_fval(kafka_tp_r)), "consumerGroups": kafka_groups},
+                                "mongodb": {"up": mongo_up},
+                                "elasticsearch": {"up": es_up, "color": es_color},
+                                "longhorn": {
+                                    "diskUsedGiB": lh_disk_used,
+                                    "diskCapacityGiB": lh_disk_cap,
+                                    "volumes": lh_list,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
                     if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topMemory": [], "topCpu": []})

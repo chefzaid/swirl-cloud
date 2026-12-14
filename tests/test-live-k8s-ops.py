@@ -686,6 +686,17 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertNotIn("SHOULD_NEVER_APPEAR", json.dumps(pd))
         self.assertNotIn("demo-db-secret", json.dumps(pd))
 
+        code, hard = self.req("GET", "/v1/live/security/hardening", token="viewer-tok")
+        self.assertEqual(200, code, hard)
+        self.assertTrue(hard["available"])
+        self.assertGreaterEqual(hard["summary"]["totalWorkloads"], 1)
+        code, hard_forbid = self.req("GET", "/v1/live/security/hardening?namespace=kube-system", token="viewer-tok")
+        self.assertEqual(403, code, hard_forbid)
+
+        code, ds = self.req("GET", "/v1/live/datastores", token="viewer-tok")
+        self.assertEqual(200, code, ds)
+        self.assertIn("available", ds)
+
 
 if __name__ == "__main__":
     unittest.main()

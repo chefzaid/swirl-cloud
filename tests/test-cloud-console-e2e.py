@@ -259,7 +259,7 @@ vm.runInContext(src, context);
     if (!String(byId["content"].textContent || "").includes("Live Sovereign Platform Control Plane")) {
       errors.push("Live-enabled overview did not render Live Sovereign Platform Control Plane card");
     }
-    for (const ltab of ["workloads", "cronjobs", "routing", "alerts", "cves", "pipelines", "argocd", "backups", "db-access", "nodes"]) {
+    for (const ltab of ["workloads", "cronjobs", "routing", "alerts", "cves", "datastores", "pipelines", "argocd", "backups", "db-access", "nodes"]) {
       api.state.liveTab = ltab;
       api.navigate("live-cluster");
       await sleep(50);

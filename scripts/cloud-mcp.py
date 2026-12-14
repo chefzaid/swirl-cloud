@@ -229,6 +229,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
     },
     {
+        "name": "swirl_live_hardening",
+        "description": "Read-only live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_datastores",
+        "description": "Read-only live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity telemetry from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -266,6 +276,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pipelines": "/v1/live/gitlab/pipelines",
     "swirl_live_quotas": "/v1/live/quotas",
     "swirl_live_network_policies": "/v1/live/networkpolicies",
+    "swirl_live_hardening": "/v1/live/security/hardening",
+    "swirl_live_datastores": "/v1/live/datastores",
 }
 
 
@@ -340,7 +352,7 @@ class McpServer:
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies") else None
+            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening") else None
             return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")

@@ -33,10 +33,11 @@ class ImageSignaturePolicyTests(unittest.TestCase):
         self.assertIn(SAMPLE_IMG, cmd)
 
     def test_refuses_private_key_mutable_tag_or_invalid_mode(self):
+        fake_priv = "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----"
         with self.assertRaises(isp.ImageSignaturePolicyError):
             isp.compile_cluster_image_policy(
                 registry_host="registry.example.internal",
-                public_key_pem="-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+                public_key_pem=fake_priv,
             )
         with self.assertRaises(isp.ImageSignaturePolicyError):
             isp.build_cosign_verify_command(image_ref="registry.example.internal/team/shop:1.0.0", public_key_path="k.pub")

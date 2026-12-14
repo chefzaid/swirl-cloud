@@ -2214,3 +2214,97 @@ class LiveK8sClient:
             "outputSha256": hashlib.sha256((stdout_text + stderr_text).encode("utf-8")).hexdigest()[:16],
             "executedAt": _utc_now_iso(),
         }
+
+    def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
+        """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.
+
+        Pure read-only metadata/PodSpec inspection — never reads Secret objects or container env values.
+        """
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "summary": {}, "workloads": []}
+        namespaces = sorted(READABLE_NAMESPACES)
+        if namespace:
+            ns_clean = _valid_name(namespace, "namespace")
+            if ns_clean not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
+            namespaces = [ns_clean]
+
+        def _check_spec(kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
+            name = (item.get("metadata") or {}).get("name", "")
+            pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+            pod_sc = pod_spec.get("securityContext") or {}
+            pod_seccomp = (pod_sc.get("seccompProfile") or {}).get("type", "")
+            pod_nonroot = pod_sc.get("runAsNonRoot")
+            containers = pod_spec.get("containers") or []
+            gaps: list[str] = []
+            c_names: list[str] = []
+            for c in containers:
+                cname = c.get("name", "")
+                c_names.append(cname)
+                csc = c.get("securityContext") or {}
+                if csc.get("privileged") is True:
+                    gaps.append(f"{cname}:privileged")
+                nonroot = csc.get("runAsNonRoot") if "runAsNonRoot" in csc else pod_nonroot
+                if nonroot is not True:
+                    gaps.append(f"{cname}:runAsNonRoot")
+                if csc.get("allowPrivilegeEscalation") is not False:
+                    gaps.append(f"{cname}:allowPrivilegeEscalation")
+                if csc.get("readOnlyRootFilesystem") is not True:
+                    gaps.append(f"{cname}:readOnlyRootFilesystem")
+                dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
+                if "ALL" not in dropped:
+                    gaps.append(f"{cname}:dropAllCapabilities")
+                c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
+                if c_seccomp not in ("RuntimeDefault", "Localhost"):
+                    gaps.append(f"{cname}:seccompProfile")
+                limits = (c.get("resources") or {}).get("limits") or {}
+                if not limits.get("cpu") or not limits.get("memory"):
+                    gaps.append(f"{cname}:resourceLimits")
+            return {
+                "namespace": ns_name,
+                "kind": kind,
+                "name": name,
+                "containers": c_names,
+                "containerCount": len(c_names),
+                "gapCount": len(gaps),
+                "gaps": gaps,
+                "hardened": len(gaps) == 0,
+            }
+
+        workloads: list[dict[str, Any]] = []
+        for ns_name in namespaces:
+            for kind, path in (
+                ("Deployment", f"/apis/apps/v1/namespaces/{quote(ns_name)}/deployments"),
+                ("StatefulSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/statefulsets"),
+                ("DaemonSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/daemonsets"),
+            ):
+                try:
+                    raw = self._request("GET", path)
+                except LiveK8sError:
+                    continue
+                for item in (raw.get("items") or []):
+                    workloads.append(_check_spec(kind, ns_name, item))
+
+        workloads.sort(key=lambda w: (-w["gapCount"], w["namespace"], w["kind"], w["name"]))
+        total_w = len(workloads)
+        hardened_w = sum(1 for w in workloads if w["hardened"])
+        all_gaps = [g for w in workloads for g in w["gaps"]]
+        score = round((hardened_w / total_w) * 100.0, 1) if total_w else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalWorkloads": total_w,
+                "totalContainers": sum(w["containerCount"] for w in workloads),
+                "fullyHardened": hardened_w,
+                "withGaps": total_w - hardened_w,
+                "complianceScorePct": score,
+                "privilegedCount": sum(1 for g in all_gaps if g.endswith(":privileged")),
+                "nonRootGaps": sum(1 for g in all_gaps if g.endswith(":runAsNonRoot")),
+                "readOnlyFsGaps": sum(1 for g in all_gaps if g.endswith(":readOnlyRootFilesystem")),
+                "capabilitiesGaps": sum(1 for g in all_gaps if g.endswith(":dropAllCapabilities")),
+                "seccompGaps": sum(1 for g in all_gaps if g.endswith(":seccompProfile")),
+                "resourceLimitGaps": sum(1 for g in all_gaps if g.endswith(":resourceLimits")),
+            },
+            "workloads": workloads,
+        }
