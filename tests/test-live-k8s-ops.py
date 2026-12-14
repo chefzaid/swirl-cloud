@@ -973,8 +973,13 @@ class LiveK8sOpsTests(unittest.TestCase):
                 pass
 
             def do_GET(self):
-                q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
-                payload = {"status": "success", "data": {"resultType": "vector", "result": prom_data.get(q, [])}}
+                parsed_p = urlparse(self.path)
+                q = parse_qs(parsed_p.query).get("query", [""])[0]
+                if parsed_p.path.endswith("/query_range"):
+                    vals = [[now - 600, "24.5"], [now - 300, "31.2"], [now, "28.0"]]
+                    payload = {"status": "success", "data": {"resultType": "matrix", "result": [{"metric": {}, "values": vals}]}}
+                else:
+                    payload = {"status": "success", "data": {"resultType": "vector", "result": prom_data.get(q, [])}}
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1020,6 +1025,15 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertFalse(maint["systemdUnits"][0]["healthy"])
             self.assertEqual(maint["backups"]["restoreDrillDatabase"], "swirl_demo_app_uat")
             self.assertEqual(maint["integrity"]["aideEntries"]["added"], 5)
+
+            code, tr = req2("/v1/live/metrics/trends?window=6h")
+            self.assertEqual(200, code, tr)
+            self.assertTrue(tr["available"])
+            self.assertEqual(tr["window"], "6h")
+            self.assertEqual(len(tr["series"]), 6)
+            self.assertEqual(tr["series"][0]["current"], 28.0)
+            self.assertEqual(tr["series"][0]["min"], 24.5)
+            self.assertEqual(tr["series"][0]["max"], 31.2)
         finally:
             srv2.shutdown()
             srv2.server_close()

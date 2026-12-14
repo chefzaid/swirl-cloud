@@ -455,6 +455,88 @@ function downloadCsv(filename, headers, rows) {
   return downloadFile(filename, lines.join("\n") + "\n", "text/csv;charset=utf-8");
 }
 
+function buildAutoRefreshControl() {
+  const sel = el("select", { style: "max-width:130px;font-size:12px", "aria-label": "Auto-refresh interval" },
+    ...[0, 15, 30, 60].map((sec) => {
+      const o = el("option", { value: String(sec), text: sec === 0 ? "Auto: Off" : `Auto: ${sec}s` });
+      if ((state.autoRefreshSec || 0) === sec) o.selected = true;
+      return o;
+    }),
+  );
+  sel.addEventListener("change", () => {
+    const sec = Number(sel.value) || 0;
+    state.autoRefreshSec = sec;
+    if (state._autoTimer) {
+      clearInterval(state._autoTimer);
+      state._autoTimer = null;
+    }
+    if (sec > 0) {
+      state._autoTimer = setInterval(() => {
+        const modalRoot = document.getElementById("modal-root");
+        const modalOpen = modalRoot && modalRoot.childNodes && modalRoot.childNodes.length > 0;
+        if (!modalOpen && ["overview", "live-cluster"].includes(state.view)) {
+          renderView();
+        }
+      }, sec * 1000);
+      toast(`Wallboard auto-refresh enabled (every ${sec}s)`, "ok");
+    } else {
+      toast("Auto-refresh disabled", "ok");
+    }
+  });
+  return sel;
+}
+
+function renderTrendChartCard(s) {
+  const pts = Array.isArray(s.points) ? s.points : [];
+  const color = s.color || "#6a33a6";
+  const w = 320;
+  const h = 86;
+  const padX = 6;
+  const padY = 10;
+  const isLight = state.theme === "light";
+  const gridColor = isLight ? "#e5e0f0" : "#2d293a";
+  const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:86px;display:block", role: "img", "aria-label": `${s.label} trend` });
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const gy = padY + (h - padY * 2) * frac;
+    svg.appendChild(svgEl("line", { x1: padX, y1: gy, x2: w - padX, y2: gy, stroke: gridColor, "stroke-width": 1, "stroke-dasharray": "3 3" }));
+  }
+  if (pts.length >= 2) {
+    const vals = pts.map((p) => Number(p[1]));
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (hi - lo < 0.01) {
+      lo = Math.max(0, lo - 1);
+      hi = hi + 1;
+    }
+    const coords = pts.map((p, idx) => {
+      const x = padX + (idx / (pts.length - 1)) * (w - padX * 2);
+      const y = (h - padY) - ((Number(p[1]) - lo) / (hi - lo)) * (h - padY * 2);
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+    const linePts = coords.map((c) => `${c[0]},${c[1]}`).join(" ");
+    const areaPts = `${coords[0][0]},${h - padY} ${linePts} ${coords[coords.length - 1][0]},${h - padY}`;
+    svg.appendChild(svgEl("polygon", { points: areaPts, fill: color, "fill-opacity": isLight ? "0.14" : "0.18" }));
+    svg.appendChild(svgEl("polyline", { points: linePts, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const last = coords[coords.length - 1];
+    svg.appendChild(svgEl("circle", { cx: last[0], cy: last[1], r: 3.5, fill: color }));
+  } else {
+    svg.appendChild(svgEl("text", { x: w / 2, y: h / 2 + 4, "text-anchor": "middle", fill: "#888", "font-size": 11, text: "Collecting samples…" }));
+  }
+  const fmt = (v) => (v === null || v === undefined ? "—" : `${v} ${s.unit || ""}`.trim());
+  return el("div", { class: "card", style: "padding:12px 14px;margin-bottom:0" },
+    el("div", { style: "display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px" },
+      el("span", { style: "font-size:12px;font-weight:600;color:var(--muted)", text: s.label }),
+      el("strong", { class: "mono", style: `font-size:15px;color:${color}`, text: fmt(s.current) }),
+    ),
+    svg,
+    el("div", { class: "mono", style: "display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px" },
+      el("span", { text: `Min ${fmt(s.min)}` }),
+      el("span", { text: `Avg ${fmt(s.avg)}` }),
+      el("span", { text: `Max ${fmt(s.max)}` }),
+    ),
+  );
+}
+
 function formatDate(isoStr) {
   if (!isoStr) return "—";
   const s = String(isoStr);
@@ -1464,7 +1546,8 @@ function renderOverview(container) {
           el("h3", { class: "card-title", text: "Live Sovereign Platform Control Plane" }),
           el("div", { class: "card-sub", text: "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails." }),
         ),
-        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+          buildAutoRefreshControl(),
           el("span", { class: `pill ${me.live_k8s ? "pill-ok" : "pill-muted"}`, text: me.live_k8s ? "K8s LIVE" : "K8s Offline" }),
           el("span", { class: `pill ${me.live_vault ? "pill-ok" : "pill-muted"}`, text: me.live_vault ? "Vault LIVE" : "Vault Offline" }),
           el("span", { class: `pill ${me.live_keycloak ? "pill-ok" : "pill-muted"}`, text: me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline" }),
@@ -1485,6 +1568,44 @@ function renderOverview(container) {
       ))),
     );
     container.appendChild(liveHero);
+
+    // Live Prometheus Time-Series Telemetry Trends (1h / 6h / 24h / 7d)
+    const trendsCard = el("div", { class: "card", style: "margin-bottom:16px" });
+    const trendsGrid = el("div", { class: "grid-3" }, el("div", { class: "card-sub", text: "Loading live Prometheus time-series…" }));
+    state.trendWindow = state.trendWindow || "6h";
+    const winBtns = el("div", { class: "page-actions" });
+    async function loadTrends(win) {
+      state.trendWindow = win;
+      winBtns.textContent = "";
+      for (const wopt of ["1h", "6h", "24h", "7d"]) {
+        winBtns.appendChild(el("button", {
+          class: `filter-pill${state.trendWindow === wopt ? " active" : ""}`,
+          type: "button",
+          text: wopt,
+          onclick: () => loadTrends(wopt),
+        }));
+      }
+      const tr = await apiGet(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`).catch(() => ({ available: false, series: [] }));
+      trendsGrid.textContent = "";
+      if (!tr || !tr.available || !(tr.series || []).length) {
+        trendsCard.style.display = "none";
+        return;
+      }
+      trendsCard.style.display = "";
+      for (const s of tr.series) {
+        trendsGrid.appendChild(renderTrendChartCard(s));
+      }
+    }
+    trendsCard.appendChild(el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: "Live Cluster Telemetry Trends (Prometheus Time-Series)" }),
+        el("div", { class: "card-sub", text: "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization." }),
+      ),
+      winBtns,
+    ));
+    trendsCard.appendChild(trendsGrid);
+    container.appendChild(trendsCard);
+    loadTrends(state.trendWindow);
 
     Promise.all([
       apiGet("/v1/live/cluster/summary").catch(() => null),
@@ -7739,6 +7860,7 @@ async function openLiveArgocdDetailsModal(appName) {
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
+    buildAutoRefreshControl(),
     el("button", { class: "btn btn-sm", type: "button", text: t("refresh"), onclick: () => renderView() }),
   ]));
 

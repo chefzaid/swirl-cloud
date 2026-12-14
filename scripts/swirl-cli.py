@@ -329,6 +329,8 @@ def build_parser():
     lses.add_argument("name")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("probes", help="Show live synthetic HTTPS availability probes, 6h SLO uptime, page probes, and Keycloak SSO sign-in probes")
+    ltr = live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)")
+    ltr.add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
     live_sub.add_parser("certificates", help="Show live HTTPS endpoint TLS certificates, Traefik TLS certificates, and K3s PKI certificate expiration inventory")
     live_sub.add_parser("host-maintenance", help="Show live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE/rkhunter integrity, and mail relay health")
     lsv = live_sub.add_parser("services", help="List live Kubernetes Services and ready/not-ready Endpoint counts")
@@ -641,6 +643,9 @@ def _run_remote(args):
             return 0
         if args.action == "probes":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/probes"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "trends":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/metrics/trends", query={"window": args.window}), indent=2, sort_keys=True))
             return 0
         if args.action == "certificates":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/certificates"), indent=2, sort_keys=True))
