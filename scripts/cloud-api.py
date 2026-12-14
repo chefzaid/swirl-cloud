@@ -1455,11 +1455,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
                     if parsed.path == "/v1/live/export/readiness" and method == "GET":
-                        summary = k8s_client.get_cluster_summary() if k8s_client.available else {}
-                        argo = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
-                        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"backupVolumes": [], "pvcs": []}
-                        gl_proj = gl_client.list_projects() if gl_client.available else {"projects": []}
-                        kc_grp = kc_client.list_groups() if kc_client.available else {"groups": []}
+                        def _safe_live(fn, default):
+                            try:
+                                return fn()
+                            except Exception:
+                                return default
+
+                        summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
+                        argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
+                        bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
+                        gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
+                        kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
                         pg_dbs = []
                         if prom_base:
                             try:
@@ -2367,7 +2373,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     brand_name=applied["brandName"],
                                 )
                                 kc_sync = k8s_client.update_keycloak_partner_theme_css(kc_css)
-                            except (live_k8s_ops.LiveK8sError, partner_branding.PartnerBrandingError) as exc:
+                            except (live_k8s_ops.LiveK8sError, partner_branding.BrandingError) as exc:
                                 kc_sync = {"synced": False, "error": str(exc)}
                         applied["keycloak_theme_sync"] = kc_sync
                         plane._record_audit(actor, role, "partner.branding.apply", "cluster", "live", applied["slug"], None, applied, "allowed", "applied live partner branding", None)

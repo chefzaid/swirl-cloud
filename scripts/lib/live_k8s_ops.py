@@ -85,6 +85,13 @@ class LiveK8sClient:
             self._ssl_ctx = None
             return
 
+        if api_base is None and token is None and os.environ.get("SWIRL_DISABLE_LIVE_K8S", "").strip().lower() in ("1", "true", "yes"):
+            self.api_base = ""
+            self._token = ""
+            self._ca_path = None
+            self._ssl_ctx = None
+            return
+
         host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
         port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
         if api_base:

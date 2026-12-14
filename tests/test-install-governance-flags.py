@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import pwd
 import subprocess
 import tempfile
 import unittest
@@ -13,13 +15,50 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "install.sh"
 
 
-def run_install(*args: str) -> subprocess.CompletedProcess[str]:
+def _nobody_pw():
+    if os.geteuid() != 0:
+        return None
+    try:
+        return pwd.getpwnam("nobody")
+    except KeyError:
+        return None
+
+
+def _grant_tree_to_child(path: pathlib.Path) -> None:
+    pw = _nobody_pw()
+    if pw is None:
+        return
+    os.chown(path, pw.pw_uid, pw.pw_gid)
+    os.chmod(path, 0o755)
+    for root, dirs, files in os.walk(path):
+        for d in dirs:
+            p = pathlib.Path(root) / d
+            os.chown(p, pw.pw_uid, pw.pw_gid)
+            os.chmod(p, 0o755)
+        for f in files:
+            p = pathlib.Path(root) / f
+            os.chown(p, pw.pw_uid, pw.pw_gid)
+            os.chmod(p, 0o644)
+
+
+def run_install(*args: str, home: pathlib.Path | None = None) -> subprocess.CompletedProcess[str]:
+    pw = _nobody_pw()
+    kwargs: dict = {}
+    env = dict(os.environ)
+    if pw is not None:
+        # install.sh refuses root for every command except --wipe by design;
+        # drop to nobody when the validation container runs as root.
+        kwargs["user"] = pw.pw_uid
+        kwargs["group"] = pw.pw_gid
+        env["HOME"] = str(home or "/tmp")
     return subprocess.run(
         ["bash", str(INSTALL), *args],
         cwd=str(ROOT),
+        env=env,
         text=True,
         capture_output=True,
         check=False,
+        **kwargs,
     )
 
 
@@ -70,6 +109,7 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
     def test_dora_register_sovereignty_and_questionnaire(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = pathlib.Path(tmp)
+            _grant_tree_to_child(t)
             dora_out = t / "dora"
             res = run_install(
                 "--dora-register",
@@ -80,6 +120,7 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
                 "--provider-id", "SWIRL-EU-01",
                 "--start-date", "2026-01-01",
                 "--end-date", "2028-12-31",
+                home=t,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue((dora_out / "B_02.01.csv").is_file())
@@ -97,7 +138,8 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
                 "IAAS_QUALIFICATION=secnumcloud-3.2\n",
                 encoding="utf-8",
             )
-            sov = run_install("--sovereignty-report", "--config", str(cfg), "--json")
+            _grant_tree_to_child(t)
+            sov = run_install("--sovereignty-report", "--config", str(cfg), "--json", home=t)
             self.assertEqual(sov.returncode, 0, sov.stderr)
             sdata = json.loads(sov.stdout)
             self.assertTrue(sdata["passed"])
@@ -110,26 +152,28 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
     def test_cloud_cli_detect_compile_and_trust_page(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = pathlib.Path(tmp)
-            sizes = run_install("--cloud", "--db", str(t / "cloud.db"), "sizes")
+            _grant_tree_to_child(t)
+            sizes = run_install("--cloud", "--db", str(t / "cloud.db"), "sizes", home=t)
             self.assertEqual(sizes.returncode, 0, sizes.stderr)
             self.assertIn("vm-standard-2", sizes.stdout)
             src = t / "goapp"
             src.mkdir()
             (src / "go.mod").write_text("module example.com/demo\n\ngo 1.24\n", encoding="utf-8")
             (src / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
+            _grant_tree_to_child(src)
 
             det_out = t / "detected"
-            det = run_install("--detect-app", "--output", str(det_out), "--name", "demo-go", "--as-of", "2026-06-01", "--json", str(src))
+            det = run_install("--detect-app", "--output", str(det_out), "--name", "demo-go", "--as-of", "2026-06-01", "--json", str(src), home=t)
             self.assertEqual(det.returncode, 0, det.stderr)
             self.assertTrue((det_out / "swirl-app.yaml").is_file())
 
             comp_out = t / "compiled"
-            comp = run_install("--compile-app", "--output", str(comp_out), "--domain", "example.test", "--allow-mutable-tag", "--json", str(det_out / "swirl-app.yaml"))
+            comp = run_install("--compile-app", "--output", str(comp_out), "--domain", "example.test", "--allow-mutable-tag", "--json", str(det_out / "swirl-app.yaml"), home=t)
             self.assertEqual(comp.returncode, 0, comp.stderr)
             self.assertTrue((comp_out / "infra/onboarding.json").is_file())
 
             trust_out = t / "trust"
-            tp = run_install("--trust-page", "--output", str(trust_out), "--enable", "--org-name", "Acme EU", "--json")
+            tp = run_install("--trust-page", "--output", str(trust_out), "--enable", "--org-name", "Acme EU", "--json", home=t)
             self.assertEqual(tp.returncode, 0, tp.stderr)
             self.assertTrue((trust_out / "index.html").is_file())
 
@@ -142,11 +186,13 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
             res = run_install(flag, "--help")
             self.assertEqual(res.returncode, 0, f"{flag} --help failed: {res.stderr}")
         with tempfile.TemporaryDirectory() as tmp:
-            tstate = pathlib.Path(tmp) / "telemetry.json"
-            tshow = run_install("--telemetry", "show", "--state-file", str(tstate))
+            t = pathlib.Path(tmp)
+            _grant_tree_to_child(t)
+            tstate = t / "telemetry.json"
+            tshow = run_install("--telemetry", "show", "--state-file", str(tstate), home=t)
             self.assertEqual(tshow.returncode, 0, tshow.stderr)
             self.assertFalse(json.loads(tshow.stdout)["state"]["enabled"])
-            tstrict = run_install("--telemetry", "on", "--state-file", str(tstate), "--sovereignty-mode", "strict")
+            tstrict = run_install("--telemetry", "on", "--state-file", str(tstate), "--sovereignty-mode", "strict", home=t)
             self.assertNotEqual(tstrict.returncode, 0)
         parity = run_install("--cozystack-parity", "--json")
         self.assertEqual(parity.returncode, 0, parity.stderr)

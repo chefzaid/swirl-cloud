@@ -246,7 +246,19 @@ vm.runInContext(src, context);
       api.navigate("finops");
       await sleep(70);
     }
-    // Exercise all 10 Live Cluster Ops tabs + Live IAM + 3 Audit modes cleanly
+    // Exercise all 10 Live Cluster Ops tabs + Live IAM + 3 Audit modes + Live-enabled Overview cleanly
+    const origMe = Object.assign({}, api.state.me);
+    api.state.me = Object.assign({}, origMe, {
+      live_k8s: true,
+      live_vault: true,
+      live_keycloak: true,
+      live_gitlab: true,
+    });
+    api.navigate("overview");
+    await sleep(90);
+    if (!String(byId["content"].textContent || "").includes("Live Sovereign Platform Control Plane")) {
+      errors.push("Live-enabled overview did not render Live Sovereign Platform Control Plane card");
+    }
     for (const ltab of ["workloads", "cronjobs", "routing", "alerts", "cves", "pipelines", "argocd", "backups", "db-access", "nodes"]) {
       api.state.liveTab = ltab;
       api.navigate("live-cluster");
@@ -259,6 +271,11 @@ vm.runInContext(src, context);
       api.navigate("audit");
       await sleep(50);
     }
+    for (const liveView of ["compliance", "security-trust", "config-webhooks"]) {
+      api.navigate(liveView);
+      await sleep(50);
+    }
+    api.state.me = origMe;
   } catch (err) {
     errors.push(`Live Console tab E2E check failed: ${err.message}`);
   }

@@ -354,13 +354,14 @@ configure_node() {
     fi
     if [[ -z "$PRIVATE_INTERFACE" && -n "$PRIVATE_INTERFACE_MAC" ]]; then
         while IFS= read -r candidate_interface; do
-            [[ -r "/sys/class/net/$candidate_interface/address" ]] || continue
-            if [[ "$(cat "/sys/class/net/$candidate_interface/address")" == "${PRIVATE_INTERFACE_MAC,,}" ]]; then
+            actual_mac="$(cat "/sys/class/net/$candidate_interface/address" 2>/dev/null || true)"
+            [[ -n "$actual_mac" ]] || continue
+            if [[ "${actual_mac,,}" == "${PRIVATE_INTERFACE_MAC,,}" ]]; then
                 PRIVATE_INTERFACE="$candidate_interface"
                 info "Matched OVHcloud private NIC MAC $PRIVATE_INTERFACE_MAC to $PRIVATE_INTERFACE."
                 break
             fi
-        done < <(find /sys/class/net -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)
+        done < <(find /sys/class/net -mindepth 1 -maxdepth 1 | sed 's|.*/||' | LC_ALL=C sort)
     fi
     if [[ -z "$PRIVATE_INTERFACE" ]]; then
         [[ "$NON_INTERACTIVE" != "true" ]] || error "--interface is required when the vRack IP is not configured."

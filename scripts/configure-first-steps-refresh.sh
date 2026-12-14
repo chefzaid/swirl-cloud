@@ -40,7 +40,7 @@ source "$REPO_ROOT/scripts/lib/platform-files.sh"
 for command in systemctl python3 install; do
   command -v "$command" >/dev/null 2>&1 || fail "$command is required to schedule the first-steps refresh."
 done
-for file in scripts/verify-platform.py scripts/lib/console_i18n.py scripts/lib/longhorn_space.py \
+for file in scripts/verify-platform.py scripts/lib/console_i18n.py scripts/lib/keycloak_admin.py scripts/lib/longhorn_space.py \
   scripts/lib/platform-files.sh "config/host/$UNIT.service" "config/host/$UNIT.timer"; do
   [[ -f "$REPO_ROOT/$file" ]] || fail "$REPO_ROOT/$file is missing."
 done
@@ -52,7 +52,7 @@ copy="$(mktemp -d "$LIB_DIR/.first-steps.XXXXXX")"
 trap 'rm -rf -- "$copy"' EXIT
 install -d -m 0755 "$copy/scripts/lib/i18n"
 install -m 0644 "$REPO_ROOT/scripts/verify-platform.py" "$copy/scripts/verify-platform.py"
-install -m 0644 "$REPO_ROOT/scripts/lib/console_i18n.py" "$REPO_ROOT/scripts/lib/longhorn_space.py" "$copy/scripts/lib/"
+install -m 0644 "$REPO_ROOT/scripts/lib/console_i18n.py" "$REPO_ROOT/scripts/lib/keycloak_admin.py" "$REPO_ROOT/scripts/lib/longhorn_space.py" "$copy/scripts/lib/"
 install -m 0644 "$REPO_ROOT"/scripts/lib/i18n/*.tsv "$copy/scripts/lib/i18n/"
 chmod 0755 "$copy"
 rm -rf -- "$LIB_DIR/first-steps.previous"

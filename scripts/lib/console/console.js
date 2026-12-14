@@ -1330,6 +1330,14 @@ function openCreateSnapshotModal(res) {
 }
 
 /* ---------- Views ---------- */
+function kpiCard(label, value, meta) {
+  return el("div", { class: "kpi-card" },
+    el("div", { class: "kpi-label", text: String(label ?? "") }),
+    el("div", { class: "kpi-value", text: String(value ?? "—") }),
+    meta != null && String(meta) !== "" ? el("div", { class: "kpi-meta", text: String(meta) }) : null,
+  );
+}
+
 function pageHeader(title, desc, helpTopic, actions) {
   return el("div", { class: "page-header" },
     el("div", null,

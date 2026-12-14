@@ -67,7 +67,7 @@ printf '[FAIL] Offline safety test invoked real sudo without stubbing it: sudo %
 exit 126
 SHIM
 chmod 0755 "$WORK/no-sudo/sudo"
-PATH="$WORK/no-sudo:$PATH" python3 - <<'PY'
+SWIRL_DISABLE_LIVE_K8S=1 PATH="$WORK/no-sudo:$PATH" python3 - <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path

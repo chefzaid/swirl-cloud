@@ -33,7 +33,7 @@ fi
 
 configure > "$STATE/out" || fail "The setup fails: $(cat "$STATE/out")"
 copy="$LIB/first-steps"
-for file in scripts/verify-platform.py scripts/lib/console_i18n.py scripts/lib/longhorn_space.py scripts/lib/i18n/status.fr.tsv; do
+for file in scripts/verify-platform.py scripts/lib/console_i18n.py scripts/lib/keycloak_admin.py scripts/lib/longhorn_space.py scripts/lib/i18n/status.fr.tsv; do
   cmp -s "$ROOT/$file" "$copy/$file" || fail "The copy lacks $file"
 done
 # The copy imports and translates from where it is installed, not the checkout.

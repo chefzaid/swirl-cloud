@@ -252,7 +252,7 @@ def render_keycloak_override_css(*, primary_color: str, accent_color: str, brand
     p = str(primary_color or "").strip()
     a = str(accent_color or "").strip()
     if not HEX_COLOR_RE.fullmatch(p) or not HEX_COLOR_RE.fullmatch(a):
-        raise PartnerBrandingError("primaryColor and accentColor must be #RRGGBB hex values")
+        raise BrandingError("primaryColor and accentColor must be #RRGGBB hex values")
     safe_brand = re.sub(r"[^A-Za-z0-9 ._-]+", "", str(brand_name or "Partner")).strip()[:64] or "Partner"
     return (
         f"/* Dynamic partner login theme override ({safe_brand}) */\n"
