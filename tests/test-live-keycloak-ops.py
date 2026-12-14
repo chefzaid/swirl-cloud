@@ -84,6 +84,9 @@ def make_mock_kc():
         if method == "GET" and sub.startswith("/users?username="):
             uname = sub.split("username=")[1].split("&")[0]
             return 200, json.dumps([u for u in users.values() if u["username"] == uname])
+        if method == "GET" and sub.startswith("/users?email="):
+            mail = sub.split("email=")[1].split("&")[0].replace("%40", "@")
+            return 200, json.dumps([u for u in users.values() if (u.get("email") or "").lower() == mail.lower()])
         if method == "GET" and sub.startswith("/users?"):
             return 200, json.dumps(list(users.values()))
         if method == "POST" and sub == "/users":
@@ -103,6 +106,8 @@ def make_mock_kc():
             if len(segs) == 4 and segs[3].startswith("groups") and method == "GET":
                 return 200, json.dumps([groups[g] for g in memberships.get(uid, set())])
             if len(segs) == 4 and segs[3] == "execute-actions-email" and method == "PUT":
+                return 204, ""
+            if len(segs) == 4 and segs[3] == "logout" and method == "POST":
                 return 204, ""
             if len(segs) == 5 and segs[3] == "groups":
                 gid = segs[4]
@@ -206,6 +211,19 @@ class LiveKeycloakOpsTests(unittest.TestCase):
         code, act = self.req("POST", "/v1/live/iam/users/22222222-2222-2222-2222-222222222222/actions", {"actions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]})
         self.assertEqual(200, code, act)
         self.assertIn("UPDATE_PASSWORD", act["requiredActions"])
+
+        # JML live offboarding: refuses self-offboard & confirm mismatch; offboards bob cleanly
+        code, self_off = self.req("POST", "/v1/live/jml/offboard", {"email": "alice@example.eu", "confirm_email": "alice@example.eu"})
+        self.assertEqual(403, code, self_off)
+
+        code, bad_conf = self.req("POST", "/v1/live/jml/offboard", {"email": "bob@example.eu", "confirm_email": "wrong"})
+        self.assertEqual(400, code, bad_conf)
+
+        code, off = self.req("POST", "/v1/live/jml/offboard", {"email": "bob@example.eu", "confirm_email": "bob@example.eu"})
+        self.assertEqual(200, code, off)
+        self.assertTrue(off["keycloak"]["disabled"])
+        self.assertTrue(off["keycloak"]["sessionsRevoked"])
+        self.assertEqual(off["keycloak"]["removedGroups"], ["access-cloud-console"])
 
     def test_keycloak_reconciler_client_is_least_privilege(self) -> None:
         sso = (ROOT / "k8s/platform/keycloak-sso.yaml").read_text(encoding="utf-8")

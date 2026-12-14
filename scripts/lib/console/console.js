@@ -830,21 +830,31 @@ function renderTopbarMeta() {
   if (state.bannerDismissed) {
     banner.classList.add("hidden");
   } else {
-    banner.className = `mode-banner ${(driver === "kubectl" || liveK8s) ? "live" : "sandbox"}`;
+    const liveVault = Boolean(state.me && state.me.live_vault);
+    const liveKc = Boolean(state.me && state.me.live_keycloak);
+    const liveGl = Boolean(state.me && state.me.live_gitlab);
+    const liveList = [
+      liveK8s ? "K3s/Argo CD/Longhorn" : null,
+      liveVault ? "Vault KV (Write-Only)" : null,
+      liveKc ? "Keycloak IAM" : null,
+      liveGl ? "GitLab MRs" : null,
+    ].filter(Boolean);
+    banner.className = `mode-banner ${(driver === "kubectl" || liveList.length) ? "live" : "sandbox"}`;
     const bTitle = driver === "kubectl"
       ? t("modeLiveTitle")
-      : (liveK8s ? "Live K3s Cluster Ops Connected · Cozystack IaaS in Sandbox (driver: memory)" : t("modeSandboxTitle"));
+      : (liveList.length ? `Live Platform Control Connected (${liveList.join(" · ")}) · Cozystack IaaS in Sandbox` : t("modeSandboxTitle"));
     const bBody = driver === "kubectl"
       ? t("modeLiveBody")
-      : (liveK8s
-        ? "Live Cluster Ops (workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync, Longhorn backups & CSI snapshots) and Compliance/Observability execute live against this K3s cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
+      : (liveList.length
+        ? "Workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync/rollback, Longhorn backups/sandbox restore, Vault write-only secrets, Keycloak IAM/JML, GitLab MRs, and Compliance/Metering run LIVE on this cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
         : t("modeSandboxBody"));
     banner.appendChild(el("div", { class: "mode-banner-body" },
       el("div", { class: "mode-banner-title", text: bTitle }),
       el("div", { text: bBody }),
     ));
     banner.appendChild(el("div", { class: "page-actions" },
-      liveK8s ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open Live Cluster Ops", onclick: () => navigate("live-cluster") }) : null,
+      liveK8s ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Cluster Ops", onclick: () => navigate("live-cluster") }) : null,
+      liveKc ? el("button", { class: "btn btn-sm", type: "button", text: "People & IAM", onclick: () => navigate("live-iam") }) : null,
       el("button", { class: "btn btn-sm", type: "button", text: "?", onclick: () => openHelpDrawer("overview") }),
       el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } }),
     ));
@@ -5456,30 +5466,61 @@ async function renderSecurityTrust(container) {
         el("div", { class: "field" }, el("label", { text: "New Role (Mover)" }), jmlNewRoleSel),
       ),
       el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn),
-      el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: "Generate Audited JML Action Plan",
-        onclick: async () => {
-          jmlOut.textContent = "";
-          try {
-            const ev = jmlEvSel.value;
-            const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
-            if (ev === "joiner") body.role = jmlRoleSel.value;
-            if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
-            if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
-            const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
-            jmlOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("div", { class: "page-actions", style: "margin-bottom:6px" },
-                el("span", { class: "pill pill-ok", text: `${(r.actions || []).length} Deterministic System Actions` }),
-                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
-              ),
-              el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
-            ));
-            toast(`Generated JML ${ev} plan`, "ok");
-          } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
-        },
-      }),
+      el("div", { class: "page-actions" },
+        el("button", {
+          class: "btn btn-primary btn-sm",
+          type: "button",
+          text: "Generate Audited JML Action Plan",
+          onclick: async () => {
+            jmlOut.textContent = "";
+            try {
+              const ev = jmlEvSel.value;
+              const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
+              if (ev === "joiner") body.role = jmlRoleSel.value;
+              if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
+              if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
+              const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
+              jmlOut.appendChild(el("div", { style: "margin-top:10px" },
+                el("div", { class: "page-actions", style: "margin-bottom:6px" },
+                  el("span", { class: "pill pill-ok", text: `${(r.actions || []).length} Deterministic System Actions` }),
+                  el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
+                ),
+                el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
+              ));
+              toast(`Generated JML ${ev} plan`, "ok");
+            } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+        (state.me && state.me.live_keycloak) ? el("button", {
+          class: "btn btn-sm btn-danger",
+          type: "button",
+          text: "Execute Live Keycloak Offboarding",
+          onclick: () => {
+            const target = jmlEmailIn.value.trim();
+            const confIn = el("input", { type: "text", placeholder: target });
+            openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
+              el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, and revokes Console SSH/API keys.` }),
+              el("div", { class: "field" }, el("label", { text: `Type ${target} to confirm` }), confIn),
+            ), [
+              el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+              el("button", {
+                class: "btn btn-danger",
+                type: "button",
+                text: "Offboard Live Now",
+                onclick: async () => {
+                  try {
+                    const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
+                    closeModal();
+                    jmlOut.textContent = "";
+                    jmlOut.appendChild(el("pre", { class: "code-box", style: "margin-top:10px", text: JSON.stringify(res, null, 2) }));
+                    toast(`Offboarded ${target} in live Keycloak`, "warn");
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+            ]);
+          },
+        }) : null,
+      ),
       jmlOut,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -6584,6 +6625,47 @@ async function renderLiveCluster(container) {
       const bvs = backups.backupVolumes || [];
       const snaps = backups.snapshots || [];
       const pvcs = backups.pvcs || [];
+      const platBkSlot = el("div", { class: "card-sub", text: t("loading") });
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Nightly Off-Site Backups, Weekly DB Restore Proof & Host Posture" }),
+            el("div", { class: "card-sub", text: "Real-time telemetry from Prometheus node-exporter (systemd backup timers, weekly PostgreSQL restore drill, Lynis & SMART)." }),
+          ),
+          el("span", { class: "pill pill-ok", text: "LIVE PROMETHEUS" }),
+        ),
+        platBkSlot,
+      ));
+      apiGet("/v1/live/backups/platform").then((pb) => {
+        platBkSlot.textContent = "";
+        if (!pb.available) {
+          platBkSlot.appendChild(el("div", { class: "card-sub", text: pb.reason || "Prometheus unavailable" }));
+          return;
+        }
+        const hp = pb.hostPosture || {};
+        platBkSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+          kpiCard("Lynis Hardening", hp.lynisHardeningIndex != null ? `${hp.lynisHardeningIndex}/100` : "—", "Host CIS score"),
+          kpiCard("Disk SMART", hp.smartHealthy === 1 ? "Healthy" : (hp.smartHealthy === 0 ? "Alert" : "—"), "Bare-metal SSD"),
+          kpiCard("Security Updates", hp.securityUpdatesPending != null ? String(hp.securityUpdatesPending) : "—", "Pending packages"),
+          kpiCard("rkhunter Warnings", hp.rkhunterWarnings != null ? String(hp.rkhunterWarnings) : "—", "Rootkit check"),
+        ));
+        if ((pb.restoreChecks || []).length) {
+          platBkSlot.appendChild(buildTable(["Verified Restore Check", "Target DB", "Last Verified", "Measured RTO"], pb.restoreChecks.map((rc) => [
+            el("span", { class: "pill pill-ok", text: rc.kind }),
+            el("strong", { class: "mono", text: rc.database }),
+            formatDate(rc.lastSuccessIso),
+            `${rc.durationSeconds}s`,
+          ])));
+        }
+        if ((pb.systemdUnits || []).length) {
+          platBkSlot.appendChild(el("div", { style: "margin-top:10px" }, buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [
+            el("span", { class: "mono", text: u.unit }),
+            u.node || "—",
+            el("span", { class: `pill ${u.lastRunSuccess ? "pill-ok" : "pill-err"}`, text: u.lastRunSuccess ? "OK" : "Failed" }),
+            formatDate(u.lastSuccessIso),
+          ]))));
+        }
+      }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,

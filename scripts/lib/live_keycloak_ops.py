@@ -321,3 +321,42 @@ class LiveKeycloakClient:
         else:
             self._admin_json("DELETE", f"/users/{quote(uid, safe='')}/groups/{quote(gid, safe='')}")
         return {"userId": uid, "groupId": gid, "member": bool(member)}
+
+    def offboard_user_by_email(self, email: str, *, actor_email: str = "") -> dict[str, Any]:
+        """JML Leaver live revocation: disable user, strip all realm groups, and terminate active sessions."""
+        target = (email or "").strip().lower()
+        if not target or "@" not in target:
+            raise LiveKeycloakError(f"Valid leaver email is required, got {target!r}", status_code=400)
+        if actor_email and target == actor_email.strip().lower():
+            raise LiveKeycloakError("Refusing to offboard your own administrator account", status_code=403)
+        _, found = self._admin_json("GET", f"/users?email={quote(target, safe='')}&exact=true")
+        if not found:
+            raise LiveKeycloakError(f"No Keycloak user found with email {target!r}", status_code=404)
+        user = found[0]
+        uid = user["id"]
+        uname = user.get("username", "")
+        # 1. Disable account immediately
+        self._admin_json("PUT", f"/users/{quote(uid, safe='')}", {"enabled": False})
+        # 2. Strip every realm group membership
+        _, glist = self._admin_json("GET", f"/users/{quote(uid, safe='')}/groups?briefRepresentation=true")
+        removed_groups = []
+        for g in glist or []:
+            gid = g.get("id", "")
+            if gid:
+                self._admin_json("DELETE", f"/users/{quote(uid, safe='')}/groups/{quote(gid, safe='')}")
+                removed_groups.append(g.get("name", gid))
+        # 3. Terminate all active SSO sessions
+        sessions_revoked = False
+        try:
+            self._admin_json("POST", f"/users/{quote(uid, safe='')}/logout", {})
+            sessions_revoked = True
+        except LiveKeycloakError:
+            sessions_revoked = False
+        return {
+            "id": uid,
+            "username": uname,
+            "email": target,
+            "disabled": True,
+            "removedGroups": sorted(removed_groups),
+            "sessionsRevoked": sessions_revoked,
+        }

@@ -424,6 +424,8 @@ def openapi_spec():
             "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
             "/v1/live/backups/restore": {"post": {"summary": "Restore a completed Longhorn backup into a brand-new sandbox PVC beside the live PVC"}},
             "/v1/live/backups/sandbox/{namespace}/{pvc}": {"delete": {"summary": "Delete a Console-created restore sandbox PVC (strictly refuses live PVCs)"}},
+            "/v1/live/backups/platform": {"get": {"summary": "Live nightly backup jobs, weekly database restore check proof, and host security posture from Prometheus"}},
+            "/v1/live/jml/offboard": {"post": {"summary": "Execute real JML Leaver revocation against live Keycloak (disable, strip groups, revoke sessions) and Console keys"}},
             "/v1/live/apply/{kind}": {
                 "get": {"summary": "List live console-managed CronJobs or Traefik Middlewares in an application namespace"},
                 "post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"},
@@ -1177,6 +1179,88 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/backups" and method == "GET":
                         return self._send(200, k8s_client.list_backups_and_snapshots())
+                    if parsed.path == "/v1/live/backups/platform" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "systemdUnits": [], "restoreChecks": []})
+                        try:
+                            unit_ts = _query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
+                            unit_ok = {
+                                (r.get("metric") or {}).get("unit", ""): int(float(r["value"][1]))
+                                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
+                            }
+                            units = []
+                            for r in unit_ts:
+                                m = r.get("metric") or {}
+                                uname = m.get("unit", "")
+                                ts_val = float(r["value"][1])
+                                units.append({
+                                    "unit": uname,
+                                    "node": m.get("node", ""),
+                                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+                                    "lastRunSuccess": bool(unit_ok.get(uname, 1)),
+                                })
+                            units.sort(key=lambda x: x["unit"])
+
+                            rc_ts = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+                            rc_dur = {
+                                ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): float(r["value"][1])
+                                for r in (_query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
+                            }
+                            restore_checks = []
+                            for r in rc_ts:
+                                m = r.get("metric") or {}
+                                kind = m.get("kind", "")
+                                db = m.get("database", "")
+                                ts_val = float(r["value"][1])
+                                restore_checks.append({
+                                    "kind": kind,
+                                    "database": db,
+                                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+                                    "durationSeconds": rc_dur.get((kind, db), 0),
+                                })
+
+                            def _one_val(expr):
+                                rows = _query_prom_instant(expr) or []
+                                return float(rows[0]["value"][1]) if rows else None
+
+                            return self._send(200, {
+                                "available": True,
+                                "systemdUnits": units,
+                                "restoreChecks": restore_checks,
+                                "hostPosture": {
+                                    "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
+                                    "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
+                                    "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
+                                    "rkhunterWarnings": _one_val("swirl_cloud_rkhunter_warnings"),
+                                    "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
+                                    "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "systemdUnits": [], "restoreChecks": []})
+                    if parsed.path == "/v1/live/jml/offboard" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json()
+                        target_email = str(body.get("email") or "").strip().lower()
+                        confirm_email = str(body.get("confirm_email") or "").strip().lower()
+                        if not target_email or confirm_email != target_email:
+                            raise ValueError("confirm_email must match leaver email verbatim")
+                        kc_res = kc_client.offboard_user_by_email(target_email, actor_email=actor)
+                        # Also revoke any Console SSH keys / API keys belonging to that user
+                        console_governance.ensure_governance_schema(plane)
+                        revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
+                        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        revoked_api = plane.conn.execute(
+                            "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
+                            (now_iso, f"%{target_email}%"),
+                        ).rowcount
+                        out = {
+                            "keycloak": kc_res,
+                            "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
+                        }
+                        plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
+                        plane.conn.commit()
+                        return self._send(200, out)
                     if parsed.path == "/v1/live/backups/history" and method == "GET":
                         vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
                         return self._send(200, k8s_client.list_backup_history(vol))
