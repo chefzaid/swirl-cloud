@@ -3176,6 +3176,12 @@ async function renderAudit(container) {
       el("div", { class: "page-actions" },
         qIn,
         el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(items, null, 2), "application/json") }),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Export CSV",
+          onclick: () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], items.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""])),
+        }),
       ),
     ));
     slot.appendChild(tblSlot);
@@ -4711,7 +4717,49 @@ async function renderTopology(container) {
 
 /* ---------- Stateful Cloud Firewall Rule Builder ---------- */
 function renderFirewalls(container) {
-  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", []));
+  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
+    el("button", { class: "btn btn-sm", type: "button", text: "Inspect All Live NetworkPolicies", onclick: () => { state.liveTab = "routing"; navigate("live-cluster"); } }),
+  ]));
+  const liveFwSlot = el("div");
+  container.appendChild(liveFwSlot);
+  Promise.all([
+    apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
+    apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
+  ]).then(([npRes, postRes]) => {
+    if ((!npRes || !npRes.available) && (!postRes || !postRes.available)) return;
+    const npSum = (npRes && npRes.namespaceSummary) || [];
+    const nps = (npRes && npRes.policies) || [];
+    const hw = (postRes && postRes.hardware) || {};
+    liveFwSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})` }),
+          el("div", { class: "card-sub", text: "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry." }),
+        ),
+        el("div", { class: "page-actions" },
+          nps.length ? el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export Policies CSV",
+            onclick: () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")])),
+          }) : null,
+          el("span", { class: `pill ${hw.hostFirewallActive ? "pill-ok" : "pill-info"}`, text: hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol" }),
+        ),
+      ),
+      el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
+        kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
+        kpiCard("CrowdSec Decisions", String(hw.crowdsecDecisions || 0), "Live IPS blocks"),
+        kpiCard("Fail2ban Banned IPs", String(hw.fail2banBanned || 0), hw.hostFirewallActive ? "Host nftables/ufw active" : "Host telemetry"),
+      ),
+      npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+        el("strong", { class: "mono", text: s.namespace }),
+        String(s.policyCount),
+        el("span", { class: `pill ${s.defaultDenyIngress ? "pill-ok" : "pill-warn"}`, text: s.defaultDenyIngress ? "Enforced" : "Open" }),
+        el("span", { class: `pill ${s.defaultDenyEgress ? "pill-ok" : "pill-muted"}`, text: s.defaultDenyEgress ? "Enforced" : "Allow-All" }),
+      ])) : null,
+    ));
+  }).catch(() => {});
   const vpcs = state.resources.filter((r) => r.kind === "network");
   const vms = state.resources.filter((r) => r.kind === "vm");
 
