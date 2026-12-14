@@ -2503,8 +2503,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["200"])[0] or "200")
                         container = (q.get("container", [""])[0] or "").strip() or None
-                        res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail)
-                        plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container}, "allowed", "fetched live pod logs", None)
+                        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+                        res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail, previous=previous)
+                        plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container, "previous": previous}, "allowed", "fetched live pod logs", None)
                         plane.conn.commit()
                         return self._send(200, res)
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "exec" and method == "POST":

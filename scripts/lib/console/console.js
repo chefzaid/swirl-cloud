@@ -7209,7 +7209,8 @@ function openLivePodLogsModal(pod) {
       return o;
     }),
   );
-  const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:220px" });
+  const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:200px" });
+  const prevCb = el("input", { type: "checkbox", checked: false });
   const pre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
   let rawLogs = "";
 
@@ -7231,6 +7232,7 @@ function openLivePodLogsModal(pod) {
     try {
       const qs = new URLSearchParams({ tail: tailSel.value });
       if (contSel.value) qs.set("container", contSel.value);
+      if (prevCb.checked) qs.set("previous", "true");
       const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
       rawLogs = r.logs || "";
       paintFiltered();
@@ -7262,6 +7264,7 @@ function openLivePodLogsModal(pod) {
 
   contSel.addEventListener("change", () => fetchLogs(false));
   tailSel.addEventListener("change", () => fetchLogs(false));
+  prevCb.addEventListener("change", () => { if (prevCb.checked) stopAutoTail(); fetchLogs(false); });
   filterIn.addEventListener("input", paintFiltered);
 
   openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null,
@@ -7269,6 +7272,10 @@ function openLivePodLogsModal(pod) {
       contSel,
       tailSel,
       filterIn,
+      el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
+      el("button", { class: "btn btn-sm", type: "button", text: "Errors", onclick: () => { filterIn.value = "error"; paintFiltered(); } }),
+      el("button", { class: "btn btn-sm", type: "button", text: "Warn", onclick: () => { filterIn.value = "warn"; paintFiltered(); } }),
+      el("button", { class: "btn btn-sm", type: "button", text: "All", onclick: () => { filterIn.value = ""; paintFiltered(); } }),
       autoBtn,
       el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => fetchLogs(false) }),
     ),

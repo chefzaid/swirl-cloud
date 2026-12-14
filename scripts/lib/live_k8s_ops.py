@@ -758,6 +758,7 @@ class LiveK8sClient:
         *,
         container: str | None = None,
         tail_lines: int = 200,
+        previous: bool = False,
     ) -> dict[str, Any]:
         ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
@@ -767,6 +768,8 @@ class LiveK8sClient:
         params: dict[str, Any] = {"tailLines": tail, "timestamps": "true"}
         if container:
             params["container"] = _valid_name(container, "container")
+        if previous:
+            params["previous"] = "true"
         path = f"/api/v1/namespaces/{ns}/pods/{pod_name}/log?{urlencode(params)}"
         text = self._request("GET", path, expect_json=False)
         return {
@@ -774,6 +777,7 @@ class LiveK8sClient:
             "pod": pod_name,
             "container": container or "",
             "tailLines": tail,
+            "previous": bool(previous),
             "logs": text,
             "fetchedAt": _utc_now_iso(),
         }

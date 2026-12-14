@@ -291,6 +291,7 @@ def build_parser():
     ll.add_argument("pod")
     ll.add_argument("--tail", type=int, default=100)
     ll.add_argument("--container")
+    ll.add_argument("--previous", action="store_true", help="Fetch previous terminated container logs (--previous)")
     ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
     lpd = live_sub.add_parser("pod-detail", help="Inspect live pod status, container resources/security, volumes, and events")
     lpd.add_argument("namespace")
@@ -579,7 +580,7 @@ def _run_remote(args):
             pod_q = quote(args.pod, safe="")
             res = _remote_request(
                 base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/logs",
-                query={"tail": args.tail, "container": args.container},
+                query={"tail": args.tail, "container": args.container, "previous": "true" if args.previous else None},
             )
             if args.raw:
                 print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
