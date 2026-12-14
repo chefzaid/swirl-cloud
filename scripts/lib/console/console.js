@@ -2107,21 +2107,60 @@ function renderDirectory(container) {
 }
 
 async function renderSnapshots(container) {
-  container.appendChild(pageHeader(t("navSnapshots"), t("snapshotsDesc"), "resources", []));
-  const slot = el("div", { class: "card", text: t("loading") });
+  container.appendChild(pageHeader(t("navSnapshots"), t("snapshotsDesc"), "resources", [
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open Longhorn Backup & Restore Studio", onclick: () => { state.liveTab = "backups"; navigate("live-cluster"); } }),
+  ]));
+  const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const data = await apiGet(`${scopeBase()}/snapshots`);
+    const [data, liveBk] = await Promise.all([
+      apiGet(`${scopeBase()}/snapshots`).catch(() => ({ items: [] })),
+      apiGet("/v1/live/backups").catch(() => ({ available: false, backupVolumes: [], snapshots: [], pvcs: [] })),
+    ]);
     const items = data.items || [];
     slot.textContent = "";
+    if (liveBk && liveBk.available) {
+      const bvs = liveBk.backupVolumes || [];
+      const snaps = liveBk.snapshots || [];
+      const pvcs = liveBk.pvcs || [];
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})` }),
+            el("div", { class: "card-sub", text: `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.dataStored])),
+            }),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Manage Backups & Restores", onclick: () => { state.liveTab = "backups"; navigate("live-cluster"); } }),
+          ),
+        ),
+        bvs.length ? buildTable(["Longhorn Volume", "Latest Off-Site Backup", "Last Backup Time", "Stored Size"], bvs.slice(0, 25).map((b) => [
+          el("strong", { class: "mono", text: b.name }),
+          el("span", { class: "mono", text: b.lastBackupName || "—" }),
+          formatDate(b.lastBackupAt),
+          b.dataStored ? `${(Number(b.dataStored) / (1024 * 1024)).toFixed(1)} MiB` : "—",
+        ])) : el("div", { class: "card-sub", text: "No off-site Longhorn backup volumes reported yet." }),
+      ));
+    }
+    const projCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Project IaaS Volume & VM Snapshots (${items.length})` }),
+      ),
+    );
     if (!items.length) {
-      slot.appendChild(el("div", { class: "empty-state" },
-        el("div", { class: "empty-title", text: "No snapshots in this project" }),
+      projCard.appendChild(el("div", { class: "empty-state" },
+        el("div", { class: "empty-title", text: "No IaaS project snapshots yet" }),
         el("div", { class: "empty-desc", text: "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup." }),
       ));
+      slot.appendChild(projCard);
       return;
     }
-    slot.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
+    projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
       items.map((s) => [
         el("span", { class: "mono", text: s.id }),
         el("strong", { text: s.name }),
@@ -2146,6 +2185,7 @@ async function renderSnapshots(container) {
         }),
       ]),
     ));
+    slot.appendChild(projCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -2270,20 +2310,57 @@ async function renderHosts(container) {
       },
     }),
   ]));
-  const slot = el("div", { class: "card", text: t("loading") });
+  const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const data = await apiGet("/hosts");
+    const [data, liveSum, liveCap, livePost] = await Promise.all([
+      apiGet("/hosts").catch(() => ({ items: [] })),
+      apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
+      apiGet("/v1/live/capacity").catch(() => ({ available: false })),
+      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+    ]);
     const items = data.items || [];
     slot.textContent = "";
-    if (!items.length) {
-      slot.appendChild(el("div", { class: "empty-state" },
-        el("div", { class: "empty-title", text: "No hypervisor hosts enrolled yet" }),
-        el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs and track real CPU/RAM/NVMe headroom." }),
+    if (liveSum && liveSum.available && (liveSum.nodes || []).length) {
+      const ct = (liveCap && liveCap.totals) || {};
+      const hw = (livePost && livePost.hardware) || {};
+      const nvmes = hw.nvmeDevices || [];
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})` }),
+            el("div", { class: "card-sub", text: `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: "pill pill-ok", text: nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s" }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Open Node & Hardware Telemetry", onclick: () => { state.liveTab = "nodes"; navigate("live-cluster"); } }),
+          ),
+        ),
+        buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
+          el("strong", { class: "mono", text: n.name }),
+          el("span", { class: `pill ${n.ready ? "pill-ok" : "pill-err"}`, text: n.ready ? "Ready" : "NotReady" }),
+          el("span", { class: "mono", text: n.kubeletVersion || "—" }),
+          n.osImage || "—",
+          n.arch || "—",
+          `${n.cpu} CPU · ${n.memory}`,
+          hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)}/100 · ${hw.hostFirewallActive ? "FW Active" : "FW Check"}` : "—",
+        ])),
       ));
+    }
+    const hvCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})` }),
+      ),
+    );
+    if (!items.length) {
+      hvCard.appendChild(el("div", { class: "empty-state" },
+        el("div", { class: "empty-title", text: "No additional KVM/Cozystack hypervisor hosts enrolled yet" }),
+        el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above." }),
+      ));
+      slot.appendChild(hvCard);
       return;
     }
-    slot.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"],
+    hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"],
       items.map((h) => [
         el("strong", { text: h.name }),
         `${h.region}/${h.zone}`,
@@ -2298,6 +2375,7 @@ async function renderHosts(container) {
         ),
       ]),
     ));
+    slot.appendChild(hvCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
