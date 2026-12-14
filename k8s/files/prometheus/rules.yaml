@@ -1062,6 +1062,26 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#alertnotificationsfailing
           summary: Alert notifications are not being delivered
           description: 'Every {{ $labels.integration }} notification from Alertmanager failed in the last hour; alerts may reach only the other receiver.'
+      - alert: MailRelayDown
+        expr: swirl_cloud_mail_relay_up == 0
+        for: 5m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#mailrelaydown
+          summary: Application mail relay submission listener is down
+          description: 'The in-cluster Postfix mail relay (infra/mail-relay) has not accepted submissions on port 587 for five minutes.'
+      - alert: MailRelayDeferredQueueBacklog
+        expr: swirl_cloud_mail_relay_queue_messages{queue="deferred"} > 0
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#mailrelaydeferredqueuebacklog
+          summary: Application mail relay has deferred messages queued
+          description: 'The in-cluster Postfix mail relay has held {{ $value }} deferred message(s) for more than fifteen minutes.'
   # Helm replaces the next three lines with per-check rules generated from
   # k8s/files/compliance-controls.yaml (status 2 passing, 1 no evidence, 0 failing),
   # with k8s/files/vulnerability-exceptions.yaml as swirl_cloud:vulnerability_exception

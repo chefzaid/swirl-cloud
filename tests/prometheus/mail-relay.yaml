@@ -1,0 +1,31 @@
+# promtool unit test for MailRelayDown and MailRelayDeferredQueueBacklog.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_mail_relay_up{pod="mail-relay-ok"}'
+        values: '1x20'
+      - series: 'swirl_cloud_mail_relay_up{pod="mail-relay-down"}'
+        values: '0x20'
+      - series: 'swirl_cloud_mail_relay_queue_messages{pod="mail-relay-ok",queue="deferred"}'
+        values: '0x20'
+      - series: 'swirl_cloud_mail_relay_queue_messages{pod="mail-relay-backlog",queue="deferred"}'
+        values: '3x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="MailRelayDown", alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="MailRelayDown", alertstate="firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MailRelayDown",alertstate="firing",severity="warning",owner="platform",pod="mail-relay-down"}'
+            value: 1
+      - expr: ALERTS{alertname="MailRelayDeferredQueueBacklog", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="MailRelayDeferredQueueBacklog", alertstate="firing"}
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MailRelayDeferredQueueBacklog",alertstate="firing",severity="warning",owner="platform",pod="mail-relay-backlog",queue="deferred"}'
+            value: 1

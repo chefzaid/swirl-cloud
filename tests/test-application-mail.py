@@ -179,6 +179,16 @@ class Relay(unittest.TestCase):
         self.assertIn(r"\[program:rsyslog\]", self.container["command"][-1])
         self.assertIn("autostart = false", self.container["command"][-1])
 
+    def test_exposes_prometheus_metrics_for_prometheus_only(self):
+        ann = self.documents["Deployment"]["spec"]["template"]["metadata"]["annotations"]
+        self.assertEqual("true", ann.get("prometheus.io/scrape"))
+        self.assertEqual("9154", ann.get("prometheus.io/port"))
+        policies = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all((ROOT / "k8s/platform/mail-relay.yaml").read_text())
+                    if d and d["kind"] == "NetworkPolicy"}
+        prom_rule = policies["mail-relay"]["ingress"][1]
+        self.assertEqual([{"podSelector": {"matchLabels": {"app": "prometheus"}}}], prom_rule["from"])
+        self.assertEqual([{"protocol": "TCP", "port": 9154}], prom_rule["ports"])
+
 
 class Contract(unittest.TestCase):
     def test_mail_is_opt_in(self):

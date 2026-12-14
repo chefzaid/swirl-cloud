@@ -25,6 +25,10 @@ spec:
     metadata:
       labels:
         app: mail-relay
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "9154"
     spec:
       priorityClassName: platform-background
       hostUsers: false
@@ -56,6 +60,74 @@ spec:
               # disable supervisord's rsyslog so Ubuntu's host rsyslogd AppArmor
               # profile (stacked onto /usr/sbin/rsyslogd) does not crash-loop it.
               sed -i '/^\[program:rsyslog\]/,/^\[/{s/^autostart[[:space:]]*=.*/autostart = false/}' /etc/supervisord.conf
+              # Start lightweight unprivileged Prometheus metrics server on :9154 (running as postfix uid/gid).
+              python3 - <<'PYMETRICS' &
+              import http.server, json, os, socket, subprocess, time
+              try:
+                  os.setgid(101); os.setuid(100)
+              except PermissionError:
+                  pass
+              def collect():
+                  up = 0
+                  try:
+                      with socket.create_connection(("127.0.0.1", 587), timeout=2):
+                          up = 1
+                  except OSError:
+                      up = 0
+                  queues = {q: 0 for q in ("active", "deferred", "hold", "incoming", "corrupt")}
+                  oldest_def = 0.0
+                  now = time.time()
+                  try:
+                      raw = subprocess.check_output(["/usr/sbin/postqueue", "-j"], timeout=5).decode("utf-8", "replace")
+                      for line in raw.splitlines():
+                          if not line.strip():
+                              continue
+                          item = json.loads(line)
+                          qn = str(item.get("queue_name") or "").lower()
+                          if qn in queues:
+                              queues[qn] += 1
+                          if qn == "deferred" and item.get("arrival_time"):
+                              age = max(0.0, now - float(item["arrival_time"]))
+                              if age > oldest_def:
+                                  oldest_def = age
+                  except Exception:
+                      pass
+                  senders = 0
+                  try:
+                      with open("/etc/swirl-cloud/mail-relay/sender_login_maps", "r", encoding="utf-8") as fh:
+                          senders = sum(1 for ln in fh if ln.strip() and not ln.strip().startswith("#"))
+                  except OSError:
+                      pass
+                  lines = [
+                      "# HELP swirl_cloud_mail_relay_up 1 when the Postfix submission listener accepts TCP connections.",
+                      "# TYPE swirl_cloud_mail_relay_up gauge",
+                      f"swirl_cloud_mail_relay_up {up}",
+                      "# HELP swirl_cloud_mail_relay_queue_messages Messages currently held in each Postfix queue.",
+                      "# TYPE swirl_cloud_mail_relay_queue_messages gauge",
+                  ]
+                  for q, cnt in sorted(queues.items()):
+                      lines.append(f'swirl_cloud_mail_relay_queue_messages{{queue="{q}"}} {cnt}')
+                  lines.extend([
+                      "# HELP swirl_cloud_mail_relay_deferred_oldest_seconds Age in seconds of the oldest deferred message.",
+                      "# TYPE swirl_cloud_mail_relay_deferred_oldest_seconds gauge",
+                      f"swirl_cloud_mail_relay_deferred_oldest_seconds {oldest_def:.0f}",
+                      "# HELP swirl_cloud_mail_relay_configured_senders Number of application sender mappings configured.",
+                      "# TYPE swirl_cloud_mail_relay_configured_senders gauge",
+                      f"swirl_cloud_mail_relay_configured_senders {senders}",
+                  ])
+                  return ("\n".join(lines) + "\n").encode("utf-8")
+              class H(http.server.BaseHTTPRequestHandler):
+                  def do_GET(self):
+                      body = collect() if self.path.split("?", 1)[0] == "/metrics" else b"ok\n"
+                      self.send_response(200)
+                      self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                      self.send_header("Content-Length", str(len(body)))
+                      self.end_headers()
+                      self.wfile.write(body)
+                  def log_message(self, *args):
+                      pass
+              http.server.ThreadingHTTPServer(("0.0.0.0", 9154), H).serve_forever()
+              PYMETRICS
               exec /scripts/run.sh
           env:
             - name: ALLOWED_SENDER_DOMAINS
@@ -124,6 +196,8 @@ spec:
           ports:
             - name: submission
               containerPort: 587
+            - name: metrics
+              containerPort: 9154
           readinessProbe:
             tcpSocket: {port: submission}
             periodSeconds: 30
@@ -169,6 +243,9 @@ spec:
     - name: submission
       port: 587
       targetPort: submission
+    - name: metrics
+      port: 9154
+      targetPort: metrics
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -194,6 +271,13 @@ spec:
               swirl-cloud.io/application-environment: prod
       ports:
         - {protocol: TCP, port: 587}
+    # Prometheus scrapes the Postfix queue & liveness metrics exporter only.
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {protocol: TCP, port: 9154}
 
 ---
 # Outbound traffic: DNS and the platform mail relay it forwards to (Vault

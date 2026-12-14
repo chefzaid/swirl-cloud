@@ -1017,6 +1017,20 @@ the restore check run weekly and Lynis monthly, so run them once after
 installation), and check the exporter's target in Prometheus
 ([PrometheusTargetDown](#prometheustargetdown)).
 
+### MailRelayDown
+
+The in-cluster Postfix submission listener (`infra/mail-relay`, port 587) has been
+unreachable from its own metrics probe for five minutes. Check
+`kubectl -n infra logs deploy/mail-relay --tail=100` and confirm Vault `infra/smtp`
+has `PLATFORM_MAIL_ENABLED=true` and valid upstream credentials (`Secret/platform-mail`).
+
+### MailRelayDeferredQueueBacklog
+
+Postfix has held one or more outbound application emails in the `deferred` queue for
+more than fifteen minutes. Inspect `kubectl -n infra exec deploy/mail-relay -- postqueue -p`
+and `kubectl -n infra logs deploy/mail-relay --tail=100` for upstream SMTP rejections,
+DNS errors, or rate limiting, then flush once resolved (`postqueue -f`).
+
 ## Related Guides
 
 - [Operations](../operations.md)
