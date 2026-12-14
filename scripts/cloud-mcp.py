@@ -194,6 +194,16 @@ TOOLS = [
         "description": "Read-only Vault secret rotation ages and versions from Prometheus (metadata only, zero secret values) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_vulnerabilities",
+        "description": "Read-only live Trivy container image and bare-metal host package CVE breakdown from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_hotspots",
+        "description": "Read-only live top CPU and RAM consuming Kubernetes pods from Prometheus cAdvisor metrics (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -209,6 +219,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_routing": "/v1/live/routing",
     "swirl_live_alerts": "/v1/live/alerts",
     "swirl_live_credential_ages": "/v1/live/vault/credential-ages",
+    "swirl_live_vulnerabilities": "/v1/live/security/vulnerabilities",
+    "swirl_live_hotspots": "/v1/live/workloads/hotspots",
 }
 
 

@@ -492,6 +492,8 @@ def openapi_spec():
             "/v1/live/alerts": {"get": {"summary": "Live firing and pending Prometheus alerts, severity breakdown, runbook links, and alert rule-group health"}},
             "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
+            "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
+            "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1088,6 +1090,111 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/security/vulnerabilities" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "workloads": [], "hostVulnerabilities": []})
+                        try:
+                            img_rows = _query_prom_instant("trivy_image_vulnerabilities > 0") or []
+                            wk_map = {}
+                            for r in img_rows:
+                                m = r.get("metric") or {}
+                                ns = str(m.get("exported_namespace") or m.get("namespace") or "")
+                                kind = str(m.get("resource_kind") or "")
+                                name = str(m.get("resource_name") or "")
+                                repo = str(m.get("image_repository") or "")
+                                tag = str(m.get("image_tag") or "")
+                                sev = str(m.get("severity") or "Unknown").lower()
+                                cnt = int(float(r["value"][1]))
+                                key = (ns, kind, name, repo, tag)
+                                rec = wk_map.setdefault(key, {
+                                    "namespace": ns, "kind": kind, "name": name,
+                                    "image": f"{repo}:{tag}" if tag else repo,
+                                    "critical": 0, "high": 0, "medium": 0, "low": 0,
+                                })
+                                if sev in ("critical", "high", "medium", "low"):
+                                    rec[sev] += cnt
+                            workloads_out = sorted(
+                                wk_map.values(),
+                                key=lambda x: (-x["critical"], -x["high"], -x["medium"], x["namespace"], x["name"]),
+                            )
+
+                            host_rows = _query_prom_instant("swirl_cloud_host_vulnerability") or []
+                            host_seen = {}
+                            sev_ord = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+                            for r in host_rows:
+                                m = r.get("metric") or {}
+                                vid = str(m.get("vuln_id") or "")
+                                pkg = str(m.get("package") or "")
+                                inst = str(m.get("installed_version") or "")
+                                fix = str(m.get("fixed_version") or "")
+                                sev = str(m.get("severity") or "Unknown").lower()
+                                host_seen[(vid, pkg, inst)] = {
+                                    "vulnId": vid, "severity": sev, "package": pkg,
+                                    "installedVersion": inst, "fixedVersion": fix,
+                                    "node": str(m.get("node") or ""),
+                                }
+                            host_out = sorted(
+                                host_seen.values(),
+                                key=lambda x: (sev_ord.get(x["severity"], 9), x["vulnId"], x["package"]),
+                            )
+
+                            db_rows = _query_prom_instant("swirl_cloud_trivy_database_updated_timestamp_seconds") or []
+                            db_ts = float(db_rows[0]["value"][1]) if db_rows else 0.0
+                            db_iso = datetime.fromtimestamp(db_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if db_ts > 0 else ""
+
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "workloadsWithFindings": len(workloads_out),
+                                    "imageCritical": sum(w["critical"] for w in workloads_out),
+                                    "imageHigh": sum(w["high"] for w in workloads_out),
+                                    "hostCritical": sum(1 for h in host_out if h["severity"] == "critical"),
+                                    "hostHigh": sum(1 for h in host_out if h["severity"] == "high"),
+                                    "hostTotal": len(host_out),
+                                    "trivyDbUpdatedIso": db_iso,
+                                },
+                                "workloads": workloads_out[:100],
+                                "hostVulnerabilities": host_out[:150],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "workloads": [], "hostVulnerabilities": []})
+                    if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topMemory": [], "topCpu": []})
+                        try:
+                            mem_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}))') or []
+                            cpu_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))') or []
+                            top_mem = sorted(
+                                [
+                                    {
+                                        "namespace": str((r.get("metric") or {}).get("namespace") or ""),
+                                        "pod": str((r.get("metric") or {}).get("pod") or ""),
+                                        "memoryMiB": round(float(r["value"][1]) / (1024 * 1024), 1),
+                                    }
+                                    for r in mem_rows
+                                ],
+                                key=lambda x: -x["memoryMiB"],
+                            )
+                            top_cpu = sorted(
+                                [
+                                    {
+                                        "namespace": str((r.get("metric") or {}).get("namespace") or ""),
+                                        "pod": str((r.get("metric") or {}).get("pod") or ""),
+                                        "cpuMillicores": round(float(r["value"][1]) * 1000.0, 1),
+                                    }
+                                    for r in cpu_rows
+                                ],
+                                key=lambda x: -x["cpuMillicores"],
+                            )
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "topMemory": top_mem,
+                                "topCpu": top_cpu,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "topMemory": [], "topCpu": []})
                     if parsed.path == "/v1/live/audit" and method == "GET":
                         q = parse_qs(parsed.query)
                         limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)

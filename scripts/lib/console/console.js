@@ -7074,6 +7074,7 @@ async function renderLiveCluster(container) {
     { id: "cronjobs", label: "CronJobs" },
     { id: "routing", label: "Ingresses & TLS" },
     { id: "alerts", label: "Live Alerts" },
+    { id: "cves", label: "Security CVEs (Trivy)" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
     { id: "db-access", label: "DB Access (Vault)" },
@@ -7238,6 +7239,33 @@ async function renderLiveCluster(container) {
         ),
         stsSlot,
       ));
+      const hotSlot = el("div");
+      slot.appendChild(hotSlot);
+      apiGet("/v1/live/workloads/hotspots").then((hs) => {
+        if (!hs || !hs.available) return;
+        const tm = hs.topMemory || [];
+        const tc = hs.topCpu || [];
+        hotSlot.appendChild(el("details", { class: "card" },
+          el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)` }),
+              el("div", { class: "card-sub", text: tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics" }),
+            ),
+            el("span", { class: "pill pill-info", text: "Expand Top 15" }),
+          ),
+          el("div", { class: "grid-2" },
+            el("div", null,
+              el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top Memory Working Set (MiB)" }),
+              buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, el("span", { class: "mono", text: r.pod }), `${r.memoryMiB} MiB`])),
+            ),
+            el("div", null,
+              el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top 5m CPU Usage (millicores)" }),
+              buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, el("span", { class: "mono", text: r.pod }), `${r.cpuMillicores} m`])),
+            ),
+          ),
+        ));
+      }).catch(() => {});
+
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("h3", { class: "card-title", text: `Live Running Pods & Log Streaming (${pods.length})` }),
@@ -7377,6 +7405,72 @@ async function renderLiveCluster(container) {
           sevSel,
         ),
         tblSlot,
+      ));
+      return;
+    }
+
+    if (state.liveTab === "cves") {
+      const vul = await apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] }));
+      if (!vul.available) {
+        slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}` })));
+        return;
+      }
+      const sm = vul.summary || {};
+      const wks = vul.workloads || [];
+      const hostV = vul.hostVulnerabilities || [];
+      const vSearch = el("input", { type: "search", placeholder: "Filter namespace, workload, image…", style: "max-width:250px" });
+      const wSlot = el("div");
+      function paintWks() {
+        const q = vSearch.value.trim().toLowerCase();
+        const rows = wks.filter((w) => !q || `${w.namespace} ${w.name} ${w.image}`.toLowerCase().includes(q));
+        wSlot.textContent = "";
+        wSlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Image", "Critical", "High", "Medium", "Low"], rows.map((w) => [
+          w.namespace,
+          el("strong", { text: `${w.kind}/${w.name}` }),
+          el("span", { class: "mono", text: w.image }),
+          el("span", { class: `pill ${w.critical > 0 ? "pill-err" : "pill-ok"}`, text: String(w.critical) }),
+          el("span", { class: `pill ${w.high > 0 ? "pill-warn" : "pill-muted"}`, text: String(w.high) }),
+          String(w.medium),
+          String(w.low),
+        ])) : el("div", { class: "callout ok", text: "Zero matching workload image vulnerabilities." }));
+      }
+      vSearch.addEventListener("input", paintWks);
+      paintWks();
+
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Image Critical CVEs", String(sm.imageCritical || 0), `${sm.imageHigh || 0} High across ${sm.workloadsWithFindings || 0} workloads`),
+        kpiCard("Host Critical CVEs", String(sm.hostCritical || 0), `${sm.hostHigh || 0} High (${sm.hostTotal || 0} total host findings)`),
+        kpiCard("Trivy DB Updated", sm.trivyDbUpdatedIso ? formatDate(sm.trivyDbUpdatedIso) : "—", "In-cluster Trivy Operator"),
+        kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)` }),
+            el("div", { class: "card-sub", text: "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces." }),
+          ),
+          el("div", { class: "page-actions" },
+            vSearch,
+            el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json") }),
+          ),
+        ),
+        wSlot,
+      ));
+      slot.appendChild(el("details", { class: "card" },
+        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }),
+            el("div", { class: "card-sub", text: "From nightly host Trivy scan (swirl_cloud_host_vulnerability)." }),
+          ),
+          el("span", { class: "pill pill-info", text: "Expand Host CVEs" }),
+        ),
+        hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
+          el("strong", { class: "mono", text: h.vulnId }),
+          el("span", { class: `pill ${h.severity === "critical" ? "pill-err" : (h.severity === "high" ? "pill-warn" : "pill-muted")}`, text: h.severity }),
+          el("span", { class: "mono", text: h.package }),
+          el("span", { class: "mono", text: h.installedVersion }),
+          el("span", { class: "mono", text: h.fixedVersion || "—" }),
+        ])) : el("div", { class: "callout ok", text: "Zero host package vulnerabilities reported." }),
       ));
       return;
     }
