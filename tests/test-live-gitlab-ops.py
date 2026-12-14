@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Unit and HTTP API tests for Live GitLab GitOps & App Onboarding MR workflows (TODO §67 B)."""
+
+from __future__ import annotations
+
+import base64
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+
+import cloud_control_plane as cp  # noqa: E402
+import live_gitlab_ops  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("cloud_api_gl_test", ROOT / "scripts/cloud-api.py")
+cloud_api = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(cloud_api)
+
+
+def make_mock_gitlab():
+    commits: list[dict] = []
+    mrs: list[dict] = []
+    values_yaml = "publicDomain: example.eu\npulp:\n  enabled: false\n"
+
+    def transport(method: str, path: str, body: dict | None, headers: dict[str, str]) -> tuple[int, str]:
+        if headers.get("PRIVATE-TOKEN") != "glpat-mock":
+            return 401, json.dumps({"message": "401 Unauthorized"})
+        if method == "GET" and path.startswith("/groups/acme/projects"):
+            return 200, json.dumps([
+                {"id": 10, "name": "swirl-cloud", "path_with_namespace": "acme/swirl-cloud", "default_branch": "main", "web_url": "https://git.example.eu/acme/swirl-cloud"},
+                {"id": 11, "name": "shop-api", "path_with_namespace": "acme/shop-api", "default_branch": "main", "web_url": "https://git.example.eu/acme/shop-api"},
+            ])
+        if method == "GET" and path.startswith("/groups/acme/merge_requests"):
+            return 200, json.dumps(mrs)
+        if method == "GET" and "/repository/files/k8s%2Fvalues.yaml" in path:
+            return 200, json.dumps({"content": base64.b64encode(values_yaml.encode("utf-8")).decode("ascii")})
+        if method == "GET" and "/repository/files/swirl-app.yaml" in path:
+            return 404, json.dumps({"message": "404 File Not Found"})
+        if method == "GET" and "/repository/files/.gitlab-ci.yml" in path:
+            return 200, json.dumps({"content": base64.b64encode(b"stages: [test]\n").decode("ascii")})
+        if method == "POST" and path.endswith("/repository/commits"):
+            commits.append(body or {})
+            return 201, json.dumps({"id": "deadbeef1234567890"})
+        if method == "POST" and path.endswith("/merge_requests"):
+            iid = len(mrs) + 1
+            mr = {
+                "id": 100 + iid,
+                "iid": iid,
+                "project_id": 10,
+                "title": (body or {}).get("title", ""),
+                "state": "opened",
+                "source_branch": (body or {}).get("source_branch", ""),
+                "target_branch": (body or {}).get("target_branch", "main"),
+                "web_url": f"https://git.example.eu/acme/repo/-/merge_requests/{iid}",
+                "author": {"username": "console-bot"},
+                "updated_at": "2026-12-14T16:20:00Z",
+            }
+            mrs.append(mr)
+            return 201, json.dumps(mr)
+        return 404, json.dumps({"message": f"unhandled {method} {path}"})
+
+    client = live_gitlab_ops.LiveGitLabClient(
+        base_url="http://gitlab.internal",
+        token="glpat-mock",
+        group_path="acme",
+        gitops_project="acme/swirl-cloud",
+        transport=transport,
+    )
+    return client, commits, mrs
+
+
+class LiveGitLabOpsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.plane = cp.CloudControlPlane(Path(self.tmp.name) / "cloud.db")
+        self.gl, self.commits, self.mrs = make_mock_gitlab()
+        self.tokens = {
+            "admin-tok": {"actor": "alice@example.eu", "role": "admin"},
+            "dev-tok": {"actor": "bob@example.eu", "role": "developer"},
+            "viewer-tok": {"actor": "eve@example.eu", "role": "viewer"},
+        }
+        handler = cloud_api.make_handler(self.plane, self.tokens, live_gitlab=self.gl)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.srv.server_port
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.plane.close()
+        self.tmp.cleanup()
+
+    def req(self, method: str, path: str, body: dict | None = None, token: str = "admin-tok") -> tuple[int, dict]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Authorization": f"Bearer {token}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        r = Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
+        try:
+            with urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_values_toggle_patching_and_branch_guard(self) -> None:
+        patched = live_gitlab_ops.patch_values_yaml_toggle("pulp:\n  enabled: false\n", "pulp.enabled", True)
+        self.assertIn("  enabled: true", patched)
+
+        nested = live_gitlab_ops.patch_values_yaml_toggle("publicDomain: example.eu\n", "autoscaling.keda.enabled", True)
+        self.assertIn("autoscaling:\n  keda:\n    enabled: true", nested)
+
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            self.gl.create_commit_mr("acme/swirl-cloud", branch="main", title="bad", description="", actions=[{"action": "update", "file_path": "a", "content": "b"}])
+
+    def test_gitlab_projects_module_mr_and_onboard_mr(self) -> None:
+        code, me = self.req("GET", "/v1/me")
+        self.assertEqual(200, code)
+        self.assertTrue(me["live_gitlab"])
+
+        code, projs = self.req("GET", "/v1/live/gitlab/projects")
+        self.assertEqual(200, code, projs)
+        self.assertEqual(len(projs["projects"]), 2)
+
+        # Developer cannot open platform module MR; admin can
+        code, denied = self.req("POST", "/v1/live/gitlab/module-mr", {"module": "pulp", "values_toggle": "pulp.enabled", "enabled": True}, token="dev-tok")
+        self.assertEqual(403, code, denied)
+
+        code, mod_mr = self.req("POST", "/v1/live/gitlab/module-mr", {"module": "pulp", "values_toggle": "pulp.enabled", "enabled": True}, token="admin-tok")
+        self.assertEqual(201, code, mod_mr)
+        self.assertEqual(mod_mr["iid"], 1)
+        self.assertTrue(mod_mr["sourceBranch"].startswith("console/module-enable-pulp-"))
+        self.assertIn("  enabled: true", self.commits[-1]["actions"][0]["content"])
+
+        # Developer can open onboarding MR (creates swirl-app.yaml and updates .gitlab-ci.yml)
+        code, app_mr = self.req(
+            "POST",
+            "/v1/live/gitlab/onboard-mr",
+            {
+                "project": 11,
+                "app_name": "shop-api",
+                "swirl_app_yaml": "name: shop-api\n",
+                "gitlab_ci_yaml": "include: []\n",
+            },
+            token="dev-tok",
+        )
+        self.assertEqual(201, code, app_mr)
+        self.assertEqual(app_mr["iid"], 2)
+        actions = {a["file_path"]: a["action"] for a in self.commits[-1]["actions"]}
+        self.assertEqual(actions, {"swirl-app.yaml": "create", ".gitlab-ci.yml": "update"})
+
+        # Open MRs list returns both MRs
+        code, mrs = self.req("GET", "/v1/live/gitlab/merge-requests?state=opened")
+        self.assertEqual(200, code, mrs)
+        self.assertEqual(len(mrs["mergeRequests"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

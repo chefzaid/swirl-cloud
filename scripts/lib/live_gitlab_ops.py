@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Least-privilege pure-stdlib GitLab v4 API client for GitOps MRs (TODO §67 B).
+
+Uses a Developer-level (access_level=30) GitLab Group Access Token scoped strictly
+to the installation's GitLab group (`secret/infra/cloud-control-plane-gitlab`):
+  - Can read group projects & Merge Requests
+  - Can create `console/*` feature branches, commit changes, and open Merge Requests
+  - CANNOT push directly to protected `main` or alter group/project settings
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import os
+import re
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}$")
+SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+
+
+class LiveGitLabError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _extract_project_path(repo_url: str) -> str:
+    s = (repo_url or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"^https?://[^/]+/", "", s)
+    s = re.sub(r"\.git$", "", s)
+    return s.strip("/")
+
+
+def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -> str:
+    """Safely append or update a dotted Helm values toggle (e.g. 'keda.enabled' or 'autoscaling.keda.enabled')."""
+    parts = [p.strip() for p in (values_toggle or "").split(".") if p.strip()]
+    if len(parts) < 2 or parts[-1] != "enabled":
+        raise LiveGitLabError(f"Unsupported values toggle format: {values_toggle!r} (expected '<module>.enabled')", status_code=400)
+    val_str = "true" if enabled else "false"
+    lines = raw_yaml.splitlines()
+
+    # For simple 2-level toggles (`foo.enabled`), update in place if top-level block exists
+    if len(parts) == 2:
+        top = parts[0]
+        in_block = False
+        for i, line in enumerate(lines):
+            if re.match(rf"^{re.escape(top)}:\s*(#.*)?$", line):
+                in_block = True
+                continue
+            if in_block:
+                if line and not line.startswith(" ") and not line.startswith("#"):
+                    break
+                if re.match(r"^\s{2}enabled:\s*(true|false)\b", line):
+                    lines[i] = f"  enabled: {val_str}"
+                    return "\n".join(lines) + "\n"
+        # Not found -> append cleanly at end
+        suffix = f"\n# Managed via Swirl Cloud Console ({values_toggle})\n{top}:\n  enabled: {val_str}\n"
+        return raw_yaml.rstrip("\n") + "\n" + suffix
+
+    # Multi-level dotted toggle (`a.b.enabled`): append nested block cleanly
+    nested = [f"# Managed via Swirl Cloud Console ({values_toggle})"]
+    for depth, key in enumerate(parts[:-1]):
+        nested.append(f"{'  ' * depth}{key}:")
+    nested.append(f"{'  ' * (len(parts) - 1)}enabled: {val_str}")
+    return raw_yaml.rstrip("\n") + "\n\n" + "\n".join(nested) + "\n"
+
+
+class LiveGitLabClient:
+    """Pure-stdlib GitLab v4 API client for branch/commit/MR GitOps workflows."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str | None = None,
+        token: str | None = None,
+        group_path: str | None = None,
+        gitops_project: str | None = None,
+        transport: Callable[[str, str, dict[str, Any] | None, dict[str, str]], tuple[int, str]] | None = None,
+        timeout: int = 12,
+    ):
+        self._transport = transport
+        self._timeout = timeout
+        self.base_url = (base_url or os.environ.get("GITLAB_URL") or "").rstrip("/")
+        self._token = (token if token is not None else os.environ.get("GITLAB_TOKEN") or "").strip()
+        self.group_path = (group_path or os.environ.get("GITLAB_GROUP") or "").strip().strip("/")
+        self.gitops_project = _extract_project_path(gitops_project or os.environ.get("GITLAB_GITOPS_PROJECT") or "")
+
+    @property
+    def available(self) -> bool:
+        if self._transport is not None:
+            return True
+        return bool(self.base_url and self._token and self.group_path)
+
+    def _api(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        if not self.available:
+            raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
+        headers = {"PRIVATE-TOKEN": self._token, "Accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        if self._transport is not None:
+            status, text = self._transport(method, path, body, headers)
+            if status >= 400:
+                raise LiveGitLabError(f"GitLab API {method} {path} failed ({status}): {text[:240]}", status_code=status)
+            return json.loads(text) if text else {}
+
+        url = f"{self.base_url}/api/v4{path}"
+        req = Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=self._timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw else {}
+        except HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(err_body).get("message") or err_body[:240]
+            except Exception:
+                msg = err_body[:240]
+            raise LiveGitLabError(f"GitLab API {exc.code}: {msg}", status_code=exc.code) from exc
+        except URLError as exc:
+            raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
+
+    def list_projects(self, *, search: str = "") -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "projects": []}
+        q = "?per_page=100&include_subgroups=true&order_by=last_activity_at"
+        if search.strip():
+            q += f"&search={quote(search.strip(), safe='')}"
+        raw = self._api("GET", f"/groups/{quote(self.group_path, safe='')}/projects{q}")
+        projects = [
+            {
+                "id": p.get("id"),
+                "name": p.get("name", ""),
+                "pathWithNamespace": p.get("path_with_namespace", ""),
+                "defaultBranch": p.get("default_branch") or "main",
+                "webUrl": p.get("web_url", ""),
+                "lastActivityAt": p.get("last_activity_at", ""),
+            }
+            for p in (raw or [])
+        ]
+        return {"available": True, "group": self.group_path, "gitopsProject": self.gitops_project, "projects": projects}
+
+    def list_merge_requests(self, *, state: str = "opened") -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "mergeRequests": []}
+        st = state if state in ("opened", "merged", "closed", "all") else "opened"
+        raw = self._api("GET", f"/groups/{quote(self.group_path, safe='')}/merge_requests?state={st}&per_page=30")
+        mrs = [
+            {
+                "id": m.get("id"),
+                "iid": m.get("iid"),
+                "projectId": m.get("project_id"),
+                "title": m.get("title", ""),
+                "state": m.get("state", ""),
+                "sourceBranch": m.get("source_branch", ""),
+                "targetBranch": m.get("target_branch", ""),
+                "webUrl": m.get("web_url", ""),
+                "author": (m.get("author") or {}).get("username", ""),
+                "updatedAt": m.get("updated_at", ""),
+            }
+            for m in (raw or [])
+        ]
+        return {"available": True, "group": self.group_path, "mergeRequests": mrs}
+
+    def create_commit_mr(
+        self,
+        project_ref: str | int,
+        *,
+        branch: str,
+        title: str,
+        description: str,
+        actions: list[dict[str, str]],
+        target_branch: str = "main",
+        commit_message: str | None = None,
+    ) -> dict[str, Any]:
+        if not BRANCH_RE.fullmatch(branch):
+            raise LiveGitLabError(
+                f"Branch name {branch!r} must start with 'console/' (direct pushes to main are forbidden)",
+                status_code=400,
+            )
+        if not actions:
+            raise LiveGitLabError("At least one file action is required", status_code=400)
+        proj_enc = quote(str(project_ref), safe="")
+        commit = self._api(
+            "POST",
+            f"/projects/{proj_enc}/repository/commits",
+            {
+                "branch": branch,
+                "start_branch": target_branch,
+                "commit_message": commit_message or title,
+                "actions": actions,
+            },
+        )
+        mr = self._api(
+            "POST",
+            f"/projects/{proj_enc}/merge_requests",
+            {
+                "source_branch": branch,
+                "target_branch": target_branch,
+                "title": title,
+                "description": description,
+                "remove_source_branch": True,
+            },
+        )
+        return {
+            "project": str(project_ref),
+            "iid": mr.get("iid"),
+            "title": mr.get("title", title),
+            "sourceBranch": branch,
+            "targetBranch": target_branch,
+            "commitSha": str(commit.get("id") or "")[:12],
+            "webUrl": mr.get("web_url", ""),
+        }
+
+    def open_module_toggle_mr(
+        self,
+        module_slug: str,
+        values_toggle: str,
+        *,
+        enabled: bool = True,
+        actor: str = "admin",
+        target_branch: str = "main",
+    ) -> dict[str, Any]:
+        slug = (module_slug or "").strip().lower()
+        if not SLUG_RE.fullmatch(slug):
+            raise LiveGitLabError(f"Invalid module slug: {slug!r}", status_code=400)
+        if not self.gitops_project:
+            raise LiveGitLabError("GITLAB_GITOPS_PROJECT is not configured", status_code=503)
+        proj_enc = quote(self.gitops_project, safe="")
+        file_obj = self._api(
+            "GET",
+            f"/projects/{proj_enc}/repository/files/{quote('k8s/values.yaml', safe='')}?ref={quote(target_branch, safe='')}",
+        )
+        raw_yaml = base64.b64decode(file_obj.get("content") or "").decode("utf-8")
+        updated_yaml = patch_values_yaml_toggle(raw_yaml, values_toggle, enabled=enabled)
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        verb = "enable" if enabled else "disable"
+        branch = f"console/module-{verb}-{slug}-{stamp}"
+        return self.create_commit_mr(
+            self.gitops_project,
+            branch=branch,
+            title=f"chore(platform): {verb} {slug} module via Swirl Cloud Console",
+            description=(
+                f"Opened from Swirl Cloud Console by `{actor}`.\n\n"
+                f"- Module: `{slug}`\n"
+                f"- Toggle: `{values_toggle}: {'true' if enabled else 'false'}`\n"
+                f"- Review diff and merge to trigger Argo CD GitOps reconciliation.\n"
+            ),
+            actions=[{"action": "update", "file_path": "k8s/values.yaml", "content": updated_yaml}],
+            target_branch=target_branch,
+        )
+
+    def open_app_onboarding_mr(
+        self,
+        project_ref: str | int,
+        *,
+        app_name: str,
+        swirl_app_yaml: str,
+        gitlab_ci_yaml: str,
+        actor: str = "developer",
+        target_branch: str = "main",
+    ) -> dict[str, Any]:
+        slug = (app_name or "").strip().lower()
+        if not SLUG_RE.fullmatch(slug):
+            raise LiveGitLabError(f"Invalid app name: {slug!r}", status_code=400)
+        proj_enc = quote(str(project_ref), safe="")
+
+        def _action_for(file_path: str, content: str) -> dict[str, str]:
+            try:
+                self._api("GET", f"/projects/{proj_enc}/repository/files/{quote(file_path, safe='')}?ref={quote(target_branch, safe='')}")
+                act = "update"
+            except LiveGitLabError as exc:
+                if exc.status_code != 404:
+                    raise
+                act = "create"
+            return {"action": act, "file_path": file_path, "content": content}
+
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        branch = f"console/onboard-{slug}-{stamp}"
+        actions = [
+            _action_for("swirl-app.yaml", swirl_app_yaml),
+            _action_for(".gitlab-ci.yml", gitlab_ci_yaml),
+        ]
+        return self.create_commit_mr(
+            project_ref,
+            branch=branch,
+            title=f"feat(swirl): onboard {slug} via swirl-app.yaml contract",
+            description=(
+                f"Opened from Swirl Cloud Console App Onboarding Studio by `{actor}`.\n\n"
+                f"Adds `swirl-app.yaml` and `.gitlab-ci.yml` for automated Swirl Cloud delivery.\n"
+            ),
+            actions=actions,
+            target_branch=target_branch,
+        )

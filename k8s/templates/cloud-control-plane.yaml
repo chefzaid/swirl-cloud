@@ -9,6 +9,8 @@
 {{- $tlsSecret := get $identity "__TLS_SECRET_NAME__" -}}
 {{- $portalLang := get $identity "__PORTAL_LANGUAGE__" -}}
 {{- $keycloakRealm := get $identity "__KEYCLOAK_REALM__" -}}
+{{- $gitlabGroup := get $identity "__GITLAB_GROUP_PATH__" -}}
+{{- $gitlabProject := get $identity "__GITLAB_PROJECT_NAME__" -}}
 {{- $orgSlug := get $identity "__ORGANIZATION_SLUG__" -}}
 {{- $orgName := .Values.organizationName | default $orgSlug | toString -}}
 {{- $brandName := printf "%s Cloud" $orgName -}}
@@ -53,6 +55,30 @@ spec:
       remoteRef:
         key: infra/cloud-control-plane-iam
         property: client_secret
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloud-control-plane-gitlab-secret
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: cloud-control-plane-gitlab-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: api_token
+      remoteRef:
+        key: infra/cloud-control-plane-gitlab
+        property: api_token
 ---
 # Least-privilege live read-only ClusterRole for Console observability, pod logs,
 # workload inventory, ExternalSecret health, and Longhorn backup visibility.
@@ -325,6 +351,18 @@ spec:
                 secretKeyRef:
                   name: cloud-control-plane-iam-secret
                   key: client_secret
+                  optional: true
+            - name: GITLAB_URL
+              value: {{ printf "http://gitlab.%s" $internalZone | quote }}
+            - name: GITLAB_GROUP
+              value: {{ $gitlabGroup | quote }}
+            - name: GITLAB_GITOPS_PROJECT
+              value: {{ printf "%s/%s" $gitlabGroup $gitlabProject | quote }}
+            - name: GITLAB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-control-plane-gitlab-secret
+                  key: api_token
                   optional: true
           command:
             - python3

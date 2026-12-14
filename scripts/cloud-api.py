@@ -57,6 +57,7 @@ import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
 import jml_lifecycle  # noqa: E402
+import live_gitlab_ops  # noqa: E402
 import live_k8s_ops  # noqa: E402
 import live_keycloak_ops  # noqa: E402
 import live_vault_ops  # noqa: E402
@@ -446,12 +447,16 @@ def openapi_spec():
             },
             "/v1/live/metering": {"get": {"summary": "Live per-namespace Kubernetes CPU, RAM, PVC storage, and transparent monthly EUR metering from Prometheus"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
+            "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
+            "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
+            "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
+            "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
         },
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, webhook_transport=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -467,6 +472,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
     vault_client = live_vault if live_vault is not None else live_vault_ops.LiveVaultClient()
     kc_client = live_keycloak if live_keycloak is not None else live_keycloak_ops.LiveKeycloakClient()
+    gl_client = live_gitlab if live_gitlab is not None else live_gitlab_ops.LiveGitLabClient()
     console_files = {
         "index.html": "text/html; charset=utf-8",
         "console.css": "text/css; charset=utf-8",
@@ -988,13 +994,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "live_k8s": k8s_client.available,
                         "live_vault": vault_client.available,
                         "live_keycloak": kc_client.available,
+                        "live_gitlab": gl_client.available,
                         "api_version": "1.2.0",
                         "capabilities": [
                             "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
                             "postgres-pitr", "snapshots", "peerings", "approvals",
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                             "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
-                            "live-vault-secrets", "live-webhooks", "live-keycloak-iam",
+                            "live-vault-secrets", "live-webhooks", "live-keycloak-iam", "live-gitlab-mr",
                         ],
                     })
                 # ------------------------------------------------------------------
@@ -1319,6 +1326,43 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._record_audit(actor, role, "live.iam.group.membership", "cluster", "live", f"{parts[4]}/{parts[6]}", None, res, "allowed", f"{'added' if member else 'removed'} user group membership in Keycloak", None)
                             plane.conn.commit()
                             return self._send(200, res)
+                    # Live GitLab GitOps & App Onboarding MR API (Developer-scoped group token)
+                    if len(parts) >= 4 and parts[2] == "gitlab":
+                        if parsed.path == "/v1/live/gitlab/projects" and method == "GET":
+                            search = (parse_qs(parsed.query).get("search", [""])[0] or "").strip()
+                            return self._send(200, gl_client.list_projects(search=search))
+                        if parsed.path == "/v1/live/gitlab/merge-requests" and method == "GET":
+                            st_f = (parse_qs(parsed.query).get("state", ["opened"])[0] or "opened").strip()
+                            return self._send(200, gl_client.list_merge_requests(state=st_f))
+                        if parsed.path == "/v1/live/gitlab/module-mr" and method == "POST":
+                            _require_live_admin()
+                            _check_any_active_freeze("prod")
+                            body = self._read_json()
+                            res = gl_client.open_module_toggle_mr(
+                                str(body.get("module") or ""),
+                                str(body.get("values_toggle") or ""),
+                                enabled=bool(body.get("enabled", True)),
+                                actor=actor,
+                                target_branch=str(body.get("target_branch") or "main"),
+                            )
+                            plane._record_audit(actor, role, "live.gitlab.module_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab MR !{res['iid']} for platform module", None)
+                            plane.conn.commit()
+                            return self._send(201, res)
+                        if parsed.path == "/v1/live/gitlab/onboard-mr" and method == "POST":
+                            _require_live_dev_or_admin()
+                            _check_any_active_freeze("int")
+                            body = self._read_json()
+                            res = gl_client.open_app_onboarding_mr(
+                                body["project"],
+                                app_name=str(body.get("app_name") or ""),
+                                swirl_app_yaml=str(body.get("swirl_app_yaml") or ""),
+                                gitlab_ci_yaml=str(body.get("gitlab_ci_yaml") or ""),
+                                actor=actor,
+                                target_branch=str(body.get("target_branch") or "main"),
+                            )
+                            plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
+                            plane.conn.commit()
+                            return self._send(201, res)
                 if parsed.path == "/v1/me/ssh-keys":
                     if method == "GET":
                         return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})
@@ -2958,7 +3002,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             role_filter=role_filter, actor=actor, role=role,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
-            except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError) as exc:
+            except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError) as exc:
                 return self._send(exc.status_code, {"error": str(exc)})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})

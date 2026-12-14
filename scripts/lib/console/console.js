@@ -3057,6 +3057,42 @@ async function renderAppsMarketplace(container) {
               previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
                 el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
               ));
+              if (state.me && state.me.live_gitlab) {
+                const glProjSel = el("select", { style: "max-width:300px" }, el("option", { value: "", text: "Loading GitLab projects…" }));
+                apiGet("/v1/live/gitlab/projects").then((gp) => {
+                  glProjSel.textContent = "";
+                  (gp.projects || []).forEach((p) => glProjSel.appendChild(el("option", { value: String(p.id), text: p.pathWithNamespace })));
+                }).catch(() => {});
+                previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
+                  el("div", null, el("strong", { text: "Live GitLab Onboarding MR" }), el("div", { class: "card-sub", text: "Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml." })),
+                  el("div", { class: "check-row" },
+                    glProjSel,
+                    el("button", {
+                      class: "btn btn-sm btn-primary",
+                      type: "button",
+                      text: "Open GitLab MR",
+                      onclick: async () => {
+                        try {
+                          const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
+                            project: glProjSel.value,
+                            app_name: appNameIn.value.trim(),
+                            swirl_app_yaml: res.swirl_app_yaml,
+                            gitlab_ci_yaml: res.gitlab_ci_yaml,
+                          });
+                          toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+                          openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
+                            el("div", { class: "callout ok", text: `Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.` }),
+                            el("pre", { class: "code-box", text: mr.webUrl }),
+                          ), [
+                            el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "MR URL") }),
+                            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                          ]);
+                        } catch (e) { toast(e.message, "err"); }
+                      },
+                    }),
+                  ),
+                ));
+              }
               previewSlot.appendChild(el("div", { class: "grid-2" },
                 el("div", null,
                   el("div", { class: "code-header" }, el("strong", { text: "swirl-app.yaml" }), el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(res.swirl_app_yaml) })),
@@ -3193,16 +3229,42 @@ async function renderAppsMarketplace(container) {
                     available_ram_mib: 8192,
                   });
                   const p = res.plan;
+                  const modalBtns = [
+                    el("button", { class: "btn btn-sm", type: "button", text: "Copy Helm Command", onclick: () => copyText(p.helmCommand, `${m.slug} Helm command`) }),
+                  ];
+                  if (state.me && state.me.live_gitlab && m.valuesToggle) {
+                    modalBtns.push(el("button", {
+                      class: "btn btn-sm btn-primary",
+                      type: "button",
+                      text: "Open Live GitOps MR",
+                      onclick: async () => {
+                        try {
+                          const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", {
+                            module: m.slug,
+                            values_toggle: m.valuesToggle,
+                            enabled: true,
+                          });
+                          closeModal();
+                          toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
+                          openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null,
+                            el("div", { class: "callout ok", text: `Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.` }),
+                            el("pre", { class: "code-box", text: mr.webUrl }),
+                          ), [
+                            el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "GitOps MR URL") }),
+                            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                          ]);
+                        } catch (e) { toast(e.message, "err"); }
+                      },
+                    }));
+                  }
+                  modalBtns.push(el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }));
                   openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
                     el("div", { class: "page-actions", style: "margin-bottom:10px" },
                       el("span", { class: "pill pill-ok", text: `Order: ${(p.installOrder || []).join(" → ") || "already installed"}` }),
                       el("span", { class: "pill pill-info", text: `+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB` }),
                     ),
                     renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
-                  ), [
-                    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Helm Command", onclick: () => copyText(p.helmCommand, `${m.slug} Helm command`) }),
-                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-                  ]);
+                  ), modalBtns);
                 } catch (e) { toast(e.message, "err"); }
               },
             }),
@@ -6494,6 +6556,27 @@ async function renderLiveCluster(container) {
           ),
         ])),
       ));
+      if (state.me && state.me.live_gitlab) {
+        const mrSlot = el("div", { class: "card-sub", text: t("loading") });
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: "Live Open GitLab Merge Requests" }),
+            el("span", { class: "pill pill-ok", text: "LIVE GITLAB" }),
+          ),
+          mrSlot,
+        ));
+        apiGet("/v1/live/gitlab/merge-requests?state=opened").then((res) => {
+          const mrs = res.mergeRequests || [];
+          mrSlot.textContent = "";
+          mrSlot.appendChild(mrs.length ? buildTable(["MR", "Title", "Branch", "Author", "Updated"], mrs.map((m) => [
+            el("span", { class: "mono", text: `!${m.iid}` }),
+            el("strong", { text: m.title }),
+            el("span", { class: "mono", text: `${m.sourceBranch} → ${m.targetBranch}` }),
+            m.author || "—",
+            formatDate(m.updatedAt),
+          ])) : el("div", { class: "card-sub", text: "No open Merge Requests in the GitLab group." }));
+        }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
+      }
       return;
     }
 
