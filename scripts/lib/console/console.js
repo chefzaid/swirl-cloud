@@ -7947,6 +7947,100 @@ function openLivePodExecModal(pod) {
   ]);
 }
 
+function openLiveDeploymentLogsModal(namespace, deployment) {
+  const tailSel = el("select", { style: "max-width:140px" },
+    ...[50, 100, 200, 300].map((n) => {
+      const o = el("option", { value: String(n), text: `${n} lines / pod` });
+      if (n === 100) o.selected = true;
+      return o;
+    }),
+  );
+  const podFilter = el("select", { style: "max-width:210px" }, el("option", { value: "", text: "All pods (merged)" }));
+  const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
+  const prevCb = el("input", { type: "checkbox", checked: false });
+  const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
+  const pre = el("pre", { class: "code-box", style: "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+  let rawLogs = "";
+  let autoTimer = null;
+  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
+
+  function paintMerged() {
+    const pf = podFilter.value;
+    const q = filterIn.value.trim().toLowerCase();
+    const lines = rawLogs ? rawLogs.split("\n") : [];
+    const filtered = lines.filter((l) => (!pf || l.startsWith(`[${pf}] `)) && (!q || l.toLowerCase().includes(q)));
+    pre.textContent = filtered.length ? filtered.join("\n") : "(no matching log lines)";
+  }
+
+  function stopAuto() {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+      autoBtn.textContent = "Auto-Tail (5s): OFF";
+      autoBtn.className = "btn btn-sm";
+    }
+  }
+
+  async function loadMerged(silent = false) {
+    if (!silent) pre.textContent = t("loading");
+    try {
+      const qs = new URLSearchParams({ tail: tailSel.value });
+      if (prevCb.checked) qs.set("previous", "true");
+      const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/logs?${qs.toString()}`);
+      rawLogs = r.logs || "";
+      const prevSel = podFilter.value;
+      podFilter.textContent = "";
+      podFilter.appendChild(el("option", { value: "", text: `All pods (${(r.podsScanned || []).length})` }));
+      for (const pn of (r.podsScanned || [])) {
+        const o = el("option", { value: pn, text: pn });
+        if (pn === prevSel) o.selected = true;
+        podFilter.appendChild(o);
+      }
+      metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${(r.podsScanned || []).length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
+      paintMerged();
+      if (silent) pre.scrollTop = pre.scrollHeight;
+    } catch (e) {
+      if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`;
+    }
+  }
+
+  autoBtn.onclick = () => {
+    if (autoTimer) {
+      stopAuto();
+    } else {
+      autoBtn.textContent = "Auto-Tail (5s): ON";
+      autoBtn.className = "btn btn-sm btn-primary";
+      loadMerged(true);
+      autoTimer = setInterval(() => loadMerged(true), 5000);
+    }
+  };
+  tailSel.addEventListener("change", () => loadMerged(false));
+  prevCb.addEventListener("change", () => { if (prevCb.checked) stopAuto(); loadMerged(false); });
+  podFilter.addEventListener("change", paintMerged);
+  filterIn.addEventListener("input", paintMerged);
+
+  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, el("div", null,
+    metaLine,
+    el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+      podFilter,
+      tailSel,
+      filterIn,
+      el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
+      el("button", { class: "btn btn-sm", type: "button", text: "Errors", onclick: () => { filterIn.value = "error"; paintMerged(); } }),
+      el("button", { class: "btn btn-sm", type: "button", text: "Warn", onclick: () => { filterIn.value = "warn"; paintMerged(); } }),
+      el("button", { class: "btn btn-sm", type: "button", text: "All", onclick: () => { filterIn.value = ""; paintMerged(); } }),
+      autoBtn,
+      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => loadMerged(false) }),
+    ),
+    pre,
+  ), [
+    el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${deployment} merged logs`) }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain") }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopAuto(); closeModal(); } }),
+  ]);
+  loadMerged(false);
+}
+
 async function openLiveWorkloadDetailModal(namespace, kind, name) {
   const holder = el("div", { class: "card-sub", text: `Loading ${kind} ${namespace}/${name}…` });
   openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [
@@ -8155,6 +8249,7 @@ async function renderLiveCluster(container) {
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(firstPod) }));
           }
           if (firstDep) {
+            cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "All Pods Logs", onclick: () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Inspect Spec", onclick: () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name) }));
           }
           cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Argo CD Tree", onclick: () => openLiveArgocdDetailsModal(a.name) }));
@@ -8263,6 +8358,7 @@ async function renderLiveCluster(container) {
           const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
           const actions = el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "All Logs", onclick: () => openLiveDeploymentLogsModal(d.namespace, d.name) }),
           );
           if (d.canRestart) {
             actions.appendChild(el("button", {

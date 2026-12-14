@@ -428,6 +428,7 @@ def openapi_spec():
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
+            "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
@@ -2664,6 +2665,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, wl_res)
                     if len(parts) == 6 and parts[2] == "workloads" and parts[4].lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets") and method == "GET":
                         return self._send(200, k8s_client.inspect_workload(parts[3], parts[4], parts[5]))
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "logs" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        tail = int(q.get("tail", ["100"])[0] or "100")
+                        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+                        res = k8s_client.get_deployment_logs(parts[3], parts[4], tail_lines=tail, previous=previous)
+                        plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
                     if parsed.path == "/v1/live/cronjobs" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_cronjobs(namespace=ns))

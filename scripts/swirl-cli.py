@@ -290,6 +290,12 @@ def build_parser():
     lwi.add_argument("namespace")
     lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
     lwi.add_argument("name")
+    ldl = live_sub.add_parser("deployment-logs", help="Aggregate chronologically merged logs across all pods of a Deployment")
+    ldl.add_argument("namespace")
+    ldl.add_argument("deployment")
+    ldl.add_argument("--tail", type=int, default=100)
+    ldl.add_argument("--previous", action="store_true")
+    ldl.add_argument("--raw", action="store_true")
     ll = live_sub.add_parser("logs", help="Fetch live pod container logs")
     ll.add_argument("namespace")
     ll.add_argument("pod")
@@ -584,6 +590,16 @@ def _run_remote(args):
             return 0
         if args.action == "workload-inspect":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.kind, safe='')}/{quote(args.name, safe='')}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "deployment-logs":
+            res = _remote_request(
+                base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/logs",
+                query={"tail": args.tail, "previous": "true" if args.previous else None},
+            )
+            if args.raw:
+                print(res.get("logs", ""))
+            else:
+                print(json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "pod-detail":
             ns_q = quote(args.namespace, safe="")

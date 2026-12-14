@@ -782,6 +782,58 @@ class LiveK8sClient:
             "fetchedAt": _utc_now_iso(),
         }
 
+    def get_deployment_logs(
+        self,
+        namespace: str,
+        deployment: str,
+        *,
+        tail_lines: int = 100,
+        previous: bool = False,
+    ) -> dict[str, Any]:
+        """Aggregate and chronologically merge timestamped logs across all pods of a Deployment (stern-style)."""
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
+        per_pod_tail = max(10, min(int(tail_lines or 100), 300))
+        pods_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
+        matching = []
+        for p in pods_raw.get("items") or []:
+            pname = str((p.get("metadata") or {}).get("name") or "")
+            if pname == dep or pname.startswith(f"{dep}-"):
+                matching.append(pname)
+        matching = sorted(matching)[:8]
+        merged: list[tuple[str, str, str]] = []
+        scanned: list[str] = []
+        for pname in matching:
+            params: dict[str, Any] = {"tailLines": per_pod_tail, "timestamps": "true"}
+            if previous:
+                params["previous"] = "true"
+            try:
+                raw_txt = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pname}/log?{urlencode(params)}", expect_json=False)
+                scanned.append(pname)
+            except LiveK8sError:
+                continue
+            for line in raw_txt.splitlines():
+                if not line.strip():
+                    continue
+                parts_l = line.split(" ", 1)
+                ts_key = parts_l[0] if (len(parts_l) == 2 and "T" in parts_l[0]) else ""
+                merged.append((ts_key, pname, line))
+        merged.sort(key=lambda x: x[0])
+        merged = merged[-1200:]
+        lines_out = [f"[{pname}] {line}" for _, pname, line in merged]
+        return {
+            "namespace": ns,
+            "deployment": dep,
+            "podsMatched": matching,
+            "podsScanned": scanned,
+            "previous": bool(previous),
+            "totalLines": len(lines_out),
+            "logs": "\n".join(lines_out),
+            "fetchedAt": _utc_now_iso(),
+        }
+
     def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
         """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
         ns = _valid_name(namespace, "namespace")
