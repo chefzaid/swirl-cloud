@@ -66,6 +66,14 @@ def make_mock_kc():
     }
 
     def transport(method: str, path: str, body: bytes | None, headers: dict[str, str]) -> tuple[int, str]:
+        if method == "GET" and path.endswith("/.well-known/openid-configuration"):
+            return 200, json.dumps({
+                "issuer": "https://keycloak.example.eu/auth/realms/demo",
+                "jwks_uri": "https://keycloak.example.eu/auth/realms/demo/protocol/openid-connect/certs",
+                "id_token_signing_alg_values_supported": ["RS256", "ES256"],
+            })
+        if method == "GET" and path.endswith("/protocol/openid-connect/certs"):
+            return 200, json.dumps({"keys": [{"kid": "kid-sig-1", "kty": "RSA", "alg": "RS256", "use": "sig"}]})
         if method == "POST" and path.endswith("/protocol/openid-connect/token"):
             return 200, json.dumps({"access_token": "kc-tok", "expires_in": 60})
         if headers.get("Authorization") != "Bearer kc-tok":
@@ -107,6 +115,8 @@ def make_mock_kc():
                 return 200, json.dumps([groups[g] for g in memberships.get(uid, set())])
             if len(segs) == 4 and segs[3] == "execute-actions-email" and method == "PUT":
                 return 204, ""
+            if len(segs) == 4 and segs[3] == "sessions" and method == "GET":
+                return 200, json.dumps([{"id": "sess-1", "ipAddress": "10.0.0.9", "start": 1700000000000, "lastAccess": 1700000100000, "clients": {"c1": "cloud-console"}}])
             if len(segs) == 4 and segs[3] == "logout" and method == "POST":
                 return 204, ""
             if len(segs) == 5 and segs[3] == "groups":
@@ -211,6 +221,24 @@ class LiveKeycloakOpsTests(unittest.TestCase):
         code, act = self.req("POST", "/v1/live/iam/users/22222222-2222-2222-2222-222222222222/actions", {"actions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]})
         self.assertEqual(200, code, act)
         self.assertIn("UPDATE_PASSWORD", act["requiredActions"])
+
+        # OIDC discovery & JWKS status (available to authenticated users, zero private keys)
+        code, oidc = self.req("GET", "/v1/live/iam/oidc-status", token="dev-tok")
+        self.assertEqual(200, code, oidc)
+        self.assertEqual(oidc["signingKeyCount"], 1)
+        self.assertEqual(oidc["keys"][0]["kid"], "kid-sig-1")
+
+        # User active SSO sessions & 1-click force logout (refuses self-logout, revokes bob)
+        code, sess = self.req("GET", "/v1/live/iam/users/22222222-2222-2222-2222-222222222222/sessions")
+        self.assertEqual(200, code, sess)
+        self.assertEqual(sess["count"], 1)
+        self.assertEqual(sess["sessions"][0]["clients"], ["cloud-console"])
+
+        code, self_lo = self.req("POST", "/v1/live/iam/users/11111111-1111-1111-1111-111111111111/logout", {})
+        self.assertEqual(403, code, self_lo)
+        code, bob_lo = self.req("POST", "/v1/live/iam/users/22222222-2222-2222-2222-222222222222/logout", {})
+        self.assertEqual(200, code, bob_lo)
+        self.assertTrue(bob_lo["sessionsRevoked"])
 
         # JML live offboarding: refuses self-offboard & confirm mismatch; offboards bob cleanly
         code, self_off = self.req("POST", "/v1/live/jml/offboard", {"email": "alice@example.eu", "confirm_email": "alice@example.eu"})

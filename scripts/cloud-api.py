@@ -465,6 +465,9 @@ def openapi_spec():
                 "post": {"summary": "Invite a new user in live Keycloak with group memberships and required password/TOTP actions"},
             },
             "/v1/live/iam/groups": {"get": {"summary": "List live Keycloak realm groups and member counts"}},
+            "/v1/live/iam/oidc-status": {"get": {"summary": "Live Keycloak realm OIDC discovery metadata and active public JWKS signing/encryption keys"}},
+            "/v1/live/iam/users/{id}/sessions": {"get": {"summary": "List active SSO sessions (IP, clients, timestamps) for a live Keycloak user"}},
+            "/v1/live/iam/users/{id}/logout": {"post": {"summary": "Immediately revoke all active SSO sessions for a live Keycloak user (blocks self-logout)"}},
             "/v1/live/iam/users/{id}/enabled": {"post": {"summary": "Enable or disable a live Keycloak user account (blocks self-disable)"}},
             "/v1/live/iam/users/{id}/actions": {"post": {"summary": "Trigger live Keycloak password reset and/or MFA (TOTP) reconfiguration"}},
             "/v1/live/iam/users/{id}/groups/{groupId}": {
@@ -2331,6 +2334,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     # Live Keycloak Realm User, Group & MFA Administration (TODO §63 / §67 B)
                     if len(parts) >= 4 and parts[2] == "iam":
+                        if parsed.path == "/v1/live/iam/oidc-status" and method == "GET":
+                            return self._send(200, kc_client.get_oidc_status())
                         _require_live_admin()
                         if parsed.path == "/v1/live/iam/groups" and method == "GET":
                             return self._send(200, kc_client.list_groups())
@@ -2339,6 +2344,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             search = (q.get("search", [""])[0] or "").strip()
                             limit = int(q.get("limit", ["100"])[0] or "100")
                             return self._send(200, kc_client.list_users(search=search, limit=limit))
+                        if len(parts) == 6 and parts[3] == "users" and parts[5] == "sessions" and method == "GET":
+                            return self._send(200, kc_client.list_user_sessions(parts[4]))
+                        if len(parts) == 6 and parts[3] == "users" and parts[5] == "logout" and method == "POST":
+                            res = kc_client.logout_user_sessions(parts[4], actor_email=actor)
+                            plane._record_audit(actor, role, "live.iam.user.logout", "cluster", "live", res["username"] or parts[4], None, res, "allowed", "revoked all active Keycloak SSO sessions", None)
+                            plane.conn.commit()
+                            return self._send(200, res)
                         if parsed.path == "/v1/live/iam/users" and method == "POST":
                             body = self._read_json()
                             res = kc_client.invite_user(

@@ -353,6 +353,11 @@ def build_parser():
     ljt.add_argument("project_id", type=int)
     ljt.add_argument("job_id", type=int)
     ljt.add_argument("--raw", action="store_true", help="Print raw trace text")
+    live_sub.add_parser("iam-oidc", help="Show live Keycloak OIDC discovery and active public JWKS signing keys")
+    lis = live_sub.add_parser("iam-sessions", help="List active SSO sessions for a live Keycloak user")
+    lis.add_argument("user_id")
+    lil = live_sub.add_parser("iam-logout", help="Immediately revoke all active SSO sessions for a live Keycloak user")
+    lil.add_argument("user_id")
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
@@ -667,6 +672,15 @@ def _run_remote(args):
                 print(res.get("trace", ""))
             else:
                 print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "iam-oidc":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/iam/oidc-status"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "iam-sessions":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/sessions"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "iam-logout":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/logout", payload={}), indent=2, sort_keys=True))
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))

@@ -360,3 +360,62 @@ class LiveKeycloakClient:
             "removedGroups": sorted(removed_groups),
             "sessionsRevoked": sessions_revoked,
         }
+
+    def list_user_sessions(self, user_id: str) -> dict[str, Any]:
+        """List active SSO sessions for a Keycloak user (metadata only, zero tokens)."""
+        uid = (user_id or "").strip()
+        if not UUID_RE.fullmatch(uid):
+            raise LiveKeycloakError("Invalid Keycloak user id", status_code=400)
+        _, raw = self._admin_json("GET", f"/users/{quote(uid, safe='')}/sessions")
+        sessions = []
+        for s in (raw if isinstance(raw, list) else []):
+            clients_map = s.get("clients") or {}
+            start_ms = int(s.get("start") or 0)
+            last_ms = int(s.get("lastAccess") or 0)
+            sessions.append({
+                "id": str(s.get("id") or ""),
+                "ipAddress": str(s.get("ipAddress") or ""),
+                "startTimestamp": start_ms // 1000 if start_ms > 0 else 0,
+                "lastAccessTimestamp": last_ms // 1000 if last_ms > 0 else 0,
+                "clients": sorted(str(v) for v in clients_map.values()) if isinstance(clients_map, dict) else [],
+            })
+        return {"available": True, "userId": uid, "count": len(sessions), "sessions": sessions}
+
+    def logout_user_sessions(self, user_id: str, *, actor_email: str = "") -> dict[str, Any]:
+        """Immediately terminate all active SSO sessions for a user (blocks self-logout lockout)."""
+        uid = (user_id or "").strip()
+        if not UUID_RE.fullmatch(uid):
+            raise LiveKeycloakError("Invalid Keycloak user id", status_code=400)
+        _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
+        if actor_email and (user.get("email") or "").lower() == actor_email.strip().lower():
+            raise LiveKeycloakError("Refusing to revoke your own active administrator sessions", status_code=403)
+        self._admin_json("POST", f"/users/{quote(uid, safe='')}/logout", {})
+        return {"id": uid, "username": user.get("username", ""), "sessionsRevoked": True}
+
+    def get_oidc_status(self) -> dict[str, Any]:
+        """Read public OIDC discovery metadata and active JWKS signing/encryption keys (zero private keys)."""
+        if not self.available:
+            return {"available": False, "reason": "Keycloak is not configured", "keys": []}
+        st_d, txt_d = self._raw("GET", f"/realms/{quote(self.realm, safe='')}/.well-known/openid-configuration")
+        disc = json.loads(txt_d) if st_d == 200 and txt_d else {}
+        st_k, txt_k = self._raw("GET", f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/certs")
+        raw_keys = (json.loads(txt_k).get("keys") or []) if st_k == 200 and txt_k else []
+        keys = [
+            {
+                "kid": str(k.get("kid") or ""),
+                "kty": str(k.get("kty") or ""),
+                "alg": str(k.get("alg") or ""),
+                "use": str(k.get("use") or ""),
+            }
+            for k in raw_keys
+        ]
+        return {
+            "available": True,
+            "realm": self.realm,
+            "issuer": str(disc.get("issuer") or ""),
+            "jwksUri": str(disc.get("jwks_uri") or ""),
+            "idTokenSigningAlgs": list(disc.get("id_token_signing_alg_values_supported") or []),
+            "keyCount": len(keys),
+            "signingKeyCount": sum(1 for k in keys if k["use"] == "sig"),
+            "keys": keys,
+        }

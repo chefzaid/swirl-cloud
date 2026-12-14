@@ -249,6 +249,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}, "type": {"type": "string", "enum": ["Warning", "Normal"]}}},
     },
     {
+        "name": "swirl_live_iam_oidc",
+        "description": "Read-only live Keycloak realm OIDC discovery metadata and active public JWKS signing/encryption keys (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -290,6 +295,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_datastores": "/v1/live/datastores",
     "swirl_live_capacity": "/v1/live/capacity",
     "swirl_live_events": "/v1/live/events",
+    "swirl_live_iam_oidc": "/v1/live/iam/oidc-status",
 }
 
 

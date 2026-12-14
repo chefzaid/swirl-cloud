@@ -7020,9 +7020,10 @@ async function renderLiveIam(container) {
     slot.textContent = t("loading");
     try {
       const q = searchIn.value.trim();
-      const [uRes, gRes] = await Promise.all([
+      const [uRes, gRes, oidcRes] = await Promise.all([
         apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
         apiGet("/v1/live/iam/groups"),
+        apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
       ]);
       const users = uRes.users || [];
       cachedGroups = gRes.groups || [];
@@ -7067,6 +7068,40 @@ async function renderLiveIam(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
+                text: "Sessions",
+                onclick: async () => {
+                  const sSlot = el("div", { text: t("loading") });
+                  openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
+                    el("button", {
+                      class: "btn btn-sm btn-danger",
+                      type: "button",
+                      text: "Force Sign-Out All Sessions",
+                      onclick: async () => {
+                        try {
+                          await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
+                          closeModal();
+                          toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
+                        } catch (e) { toast(e.message, "err"); }
+                      },
+                    }),
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const sr = await apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`);
+                    const slist = sr.sessions || [];
+                    sSlot.textContent = "";
+                    sSlot.appendChild(slist.length ? buildTable(["IP Address", "Clients", "Started", "Last Access"], slist.map((s) => [
+                      el("span", { class: "mono", text: s.ipAddress || "—" }),
+                      (s.clients || []).join(", ") || "—",
+                      s.startTimestamp ? formatDate(new Date(s.startTimestamp * 1000).toISOString()) : "—",
+                      s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
+                    ])) : el("div", { class: "callout info", text: `No active SSO sessions currently open for ${u.username}.` }));
+                  } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
                 text: "Reset PW/MFA",
                 onclick: async () => {
                   try {
@@ -7093,7 +7128,7 @@ async function renderLiveIam(container) {
         ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }),
       ));
 
-      slot.appendChild(el("div", { class: "card" },
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("h3", { class: "card-title", text: `Realm Groups & Service Access (${cachedGroups.length})` }),
           el("span", { class: "pill pill-ok", text: "LIVE KEYCLOAK" }),
@@ -7103,6 +7138,25 @@ async function renderLiveIam(container) {
           cachedGroups.map((g) => [el("strong", { text: g.name }), el("span", { class: "mono", text: g.path }), String(g.memberCount)]),
         ) : el("div", { class: "card-sub", text: "No groups found in realm." }),
       ));
+
+      if (oidcRes && oidcRes.available) {
+        const jwks = oidcRes.keys || [];
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }),
+              el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` }),
+            ),
+            el("span", { class: "pill pill-info", text: `${oidcRes.signingKeyCount || 0} signing key(s)` }),
+          ),
+          jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
+            el("span", { class: "mono", text: k.kid }),
+            el("span", { class: `pill ${k.use === "sig" ? "pill-ok" : "pill-muted"}`, text: k.use || "—" }),
+            el("strong", { class: "mono", text: k.alg || "—" }),
+            k.kty || "—",
+          ])) : el("div", { class: "card-sub", text: "No public JWKS keys returned." }),
+        ));
+      }
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   loadIam();

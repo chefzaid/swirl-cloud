@@ -2458,13 +2458,14 @@ class LiveK8sClient:
         if not self.available:
             return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "warningCount": 0, "events": []}
         lim = min(max(int(limit or 100), 1), 250)
+        fetch_lim = 500
         if namespace:
             ns_clean = _valid_name(namespace, "namespace")
             if ns_clean not in READABLE_NAMESPACES:
                 raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
-            path = f"/api/v1/namespaces/{quote(ns_clean)}/events?limit={lim}"
+            path = f"/api/v1/namespaces/{quote(ns_clean)}/events?limit={fetch_lim}"
         else:
-            path = f"/api/v1/events?limit={lim}"
+            path = f"/api/v1/events?limit={fetch_lim}"
         raw = self._request("GET", path)
         ev_type = (event_type or "").strip()
         out = []
