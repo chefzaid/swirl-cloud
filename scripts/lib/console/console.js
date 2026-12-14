@@ -646,8 +646,20 @@ function openHelpDrawer(topicKey) {
 }
 
 function openCommandPalette() {
+  const goLiveTab = (tabId) => { state.liveTab = tabId; navigate("live-cluster"); };
   const commands = [
-    { label: `${t("navOverview")} — Dashboard`, key: "overview", run: () => navigate("overview") },
+    { label: `${t("navOverview")} — Sovereign Command Center`, key: "overview", run: () => navigate("overview") },
+    { label: `${t("navLiveCluster")} — Workloads, StatefulSets & Pod Logs`, key: "live-workloads", run: () => goLiveTab("workloads") },
+    { label: "Live Cluster Ops — CronJobs & 1-Click Manual Trigger", key: "live-cronjobs", run: () => goLiveTab("cronjobs") },
+    { label: "Live Cluster Ops — Zero-Trust NetworkPolicies, Ingresses & TLS", key: "live-routing", run: () => goLiveTab("routing") },
+    { label: "Live Cluster Ops — Live Firing & Pending Prometheus Alerts", key: "live-alerts", run: () => goLiveTab("alerts") },
+    { label: "Live Cluster Ops — Trivy Container & Host CVE Security Radar", key: "live-cves", run: () => goLiveTab("cves") },
+    { label: "Live Cluster Ops — GitLab CI/CD Pipelines, Jobs & Trace Logs", key: "live-pipelines", run: () => goLiveTab("pipelines") },
+    { label: "Live Cluster Ops — Argo CD GitOps Fleet (Sync & Rollback)", key: "live-argocd", run: () => goLiveTab("argocd") },
+    { label: "Live Cluster Ops — Longhorn Backups & Sandboxed DB Restore", key: "live-backups", run: () => goLiveTab("backups") },
+    { label: "Live Cluster Ops — Layered Vault Dynamic PostgreSQL Credentials", key: "live-db-access", run: () => goLiveTab("db-access") },
+    { label: "Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", key: "live-nodes", run: () => goLiveTab("nodes") },
+    { label: `${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, key: "live-iam", run: () => navigate("live-iam") },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },

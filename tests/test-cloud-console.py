@@ -47,6 +47,9 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertNotIn("http://cdn", html_txt.lower())
             self.assertNotIn("innerHTML", js_txt)
             self.assertIn("events?role=agent", js_txt)
+            css_txt = (out / "console.css").read_text(encoding="utf-8")
+            for required_cls in (".tabs", ".tab-btn", ".callout.info", ".err-callout", ".row-actions"):
+                self.assertIn(required_cls, css_txt)
             self.assertIn("/transparency-log", js_txt)
             self.assertIn("/price-promise", js_txt)
             self.assertIn("registerLocale", js_txt)
