@@ -34,6 +34,7 @@
 #   ./install.sh --restore --only database NAME [--list] [--from TIME] [--in-place]  one PostgreSQL database from a dump
 #   ./install.sh --restore --only volume NAMESPACE/CLAIM [--list] [--from TIME]  one volume from its backup, beside the live one
 #   ./install.sh --restore --only application APP [--database DB] [--from TIME] [--in-place --confirm APP] [--apply]  one application's DBs & PVCs
+#   ./install.sh --export --output DIR --passphrase-file KEYFILE [--schema-only] | --verify-only DIR   full 11-domain sovereign exit export & offline verification
 #   ./install.sh --game-day [--namespace apps-int] [--record]  pod-loss drill outside prod
 #   ./install.sh --admin-mfa status|require  administrator second factor (optional by default)
 #   ./install.sh --duty list|done ID     periodic duties: access reviews, drills, reviews (control calendar)
@@ -372,6 +373,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/wipe-installation.py" "$@"
+        ;;
+    --export)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/export-platform.py" "$@"
         ;;
     --restore)
         shift
