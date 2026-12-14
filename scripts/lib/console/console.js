@@ -7914,29 +7914,60 @@ async function renderLiveIam(container) {
       cachedGroups = gRes.groups || [];
       const enabledCount = users.filter((u) => u.enabled).length;
       const totpCount = users.filter((u) => u.totp).length;
+      const mfaPct = users.length ? Math.round((totpCount / users.length) * 100) : 100;
+      const privNoMfa = users.filter((u) => u.enabled && !u.totp && (u.groups || []).some((g) => /admin|ops|owner/i.test(g.name || "")));
 
       slot.textContent = "";
       slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
         kpiCard("Users", String(users.length), `${enabledCount} enabled`),
-        kpiCard("MFA / TOTP", `${totpCount}/${users.length}`, "Enrolled accounts"),
+        kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
         kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
       ));
 
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Keycloak Users (${users.length})` }),
-            el("div", { class: "card-sub", text: "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only)." }),
-          ),
-          el("div", { class: "check-row" },
-            searchIn,
-            el("button", { class: "btn btn-sm", type: "button", text: "Search", onclick: loadIam }),
-          ),
-        ),
-        users.length ? buildTable(
+      if (privNoMfa.length) {
+        slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
+          el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Enforce TOTP on Flagged",
+            onclick: async () => {
+              try {
+                for (const pu of privNoMfa) {
+                  await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
+                }
+                toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
+                loadIam();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ));
+      }
+
+      const grpFilter = el("select", { style: "max-width:170px" },
+        el("option", { value: "", text: "All groups" }),
+        ...cachedGroups.map((g) => el("option", { value: g.name, text: `${g.name} (${g.memberCount})` })),
+      );
+      const mfaFilter = el("select", { style: "max-width:150px" },
+        el("option", { value: "", text: "All MFA states" }),
+        el("option", { value: "totp", text: "TOTP Active" }),
+        el("option", { value: "none", text: "Missing TOTP" }),
+      );
+      const usersTableSlot = el("div");
+      function renderUsersTable() {
+        const gf = grpFilter.value;
+        const mf = mfaFilter.value;
+        const filtered = users.filter((u) => {
+          if (gf && !(u.groups || []).some((g) => g.name === gf)) return false;
+          if (mf === "totp" && !u.totp) return false;
+          if (mf === "none" && u.totp) return false;
+          return true;
+        });
+        usersTableSlot.textContent = "";
+        usersTableSlot.appendChild(filtered.length ? buildTable(
           ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
-          users.map((u) => [
+          filtered.map((u) => [
             el("div", null, el("strong", { text: u.username }), el("div", { class: "card-sub", text: u.email || "—" })),
             `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
             el("span", { class: `pill ${u.enabled ? "pill-ok" : "pill-err"}`, text: u.enabled ? "Enabled" : "Disabled" }),
@@ -8010,7 +8041,40 @@ async function renderLiveIam(container) {
               }),
             ),
           ]),
-        ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }),
+        ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }));
+      }
+      grpFilter.addEventListener("change", renderUsersTable);
+      mfaFilter.addEventListener("change", renderUsersTable);
+      renderUsersTable();
+
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Keycloak Users (${users.length})` }),
+            el("div", { class: "card-sub", text: "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only)." }),
+          ),
+          el("div", { class: "check-row", style: "flex-wrap:wrap" },
+            grpFilter,
+            mfaFilter,
+            searchIn,
+            el("button", { class: "btn btn-sm", type: "button", text: "Search", onclick: loadIam }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv(
+                "swirl-live-iam-users.csv",
+                ["Username", "Email", "Name", "Enabled", "TOTP", "RequiredActions", "Groups"],
+                users.map((u) => [
+                  u.username, u.email || "", `${u.firstName || ""} ${u.lastName || ""}`.trim(),
+                  u.enabled ? "yes" : "no", u.totp ? "yes" : "no",
+                  (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";"),
+                ]),
+              ),
+            }),
+          ),
+        ),
+        usersTableSlot,
       ));
 
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
