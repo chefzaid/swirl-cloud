@@ -189,6 +189,24 @@ Run these from the installation folder on a control plane.
 | `scripts/configure-node-cost.sh` | Record a server's monthly cost | `--monthly-cost`, `--currency`, `--shared ITEM=AMOUNT`, `--price-date`, `--price-source`, `--show`, `--remove` |
 | `scripts/deploy-application.py` | Start an application's deployment pipeline | `list`; `deploy --application --environment int\|uat\|prod`, `--ref`, `--release-version`, `--yes`, `--timeout`, `--approve-manual` |
 | `scripts/validate-repository.sh` | Validate inputs and rendering before a change | `--live` (server-side dry-run, installs nothing) |
+| `./install.sh --export` | Export all 11 platform domains (encrypted Vault inventory + Git/DB/K8s/manifest) | `--output DIR`, `--passphrase-file FILE`, `--verify-only DIR` |
+| `scripts/configure-vault-db-access.py` | Configure layered short-lived Vault dynamic PostgreSQL roles (non-prod RW/RO, prod RO only) | `--token-file FILE` |
+
+## Swirl Cloud Console CLI & Read-Only MCP
+
+Authenticate with a hashed project API key via `SWIRL_CLOUD_API_KEY` (never passed as a CLI argument).
+
+| Tool | Subcommands / Tools | Notes |
+| --- | --- | --- |
+| `scripts/swirl-cli.py --api-url URL live ...` | `summary`, `workloads`, `pod-detail`, `logs`, `exec`, `restart`, `scale`, `cronjobs`, `trigger-cronjob`, `routing`, `netpols`, `quotas`, `alerts`, `vulnerabilities`, `hotspots`, `pipelines`, `pipeline-jobs`, `job-trace`, `argocd`, `db-roles`, `db-creds --export-env`, `db-restore`, `metering`, `invoices`, `compliance`, `posture`, `audit`, `credential-ages`, `export-readiness` | Live cluster & platform operations through the Console `/v1/live/*` API with full RBAC & audit trail |
+| `scripts/cloud-mcp.py --api-url URL` | 17 strictly read-only `swirl_live_*` MCP JSON-RPC tools over stdio | Safe AI operations inspection for Claude Code, Codex, and Cursor; zero cluster mutations permitted |
+
+```bash
+export SWIRL_CLOUD_API_KEY="swirl_k_..."
+scripts/swirl-cli.py --api-url https://cloud.<domain> live summary
+scripts/swirl-cli.py --api-url https://cloud.<domain> live db-creds app-shop_int-rw --export-env
+scripts/swirl-cli.py --api-url https://cloud.<domain> live alerts
+```
 
 ```bash
 scripts/export-recovery-kit.sh --verify /media/usb/swirl-cloud-recovery-kit-<time>.enc

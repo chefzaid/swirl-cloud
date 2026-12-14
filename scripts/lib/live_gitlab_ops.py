@@ -440,7 +440,7 @@ class LiveGitLabClient:
                     "createdAt": str(pl.get("created_at") or ""),
                     "updatedAt": str(pl.get("updated_at") or ""),
                 })
-        pipelines.sort(key=lambda x: x["updatedAt"] or x["createdAt"], reverse=True)
+        pipelines.sort(key=lambda x: (x["createdAt"] or x["updatedAt"], int(x["pipelineId"] or 0)), reverse=True)
         return {
             "available": True,
             "group": self.group_path,
