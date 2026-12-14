@@ -425,6 +425,7 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/ai/rag/simulate": {
                 "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
+            "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
@@ -1134,6 +1135,92 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 f"Mutation blocked by active Release Freeze on {freeze['org_id']}/{freeze['project_id']} ({freeze['env']}): {freeze['reason']}"
                             )
 
+                    if parsed.path == "/v1/live/status" and method == "GET":
+                        driver_name = (
+                            "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+                        )
+                        backends = {}
+
+                        def _probe_backend(name, configured, fn):
+                            if not configured:
+                                backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
+                                return
+                            t0 = time.monotonic()
+                            try:
+                                detail = fn()
+                                backends[name] = {
+                                    "configured": True,
+                                    "healthy": True,
+                                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+                                    "detail": detail,
+                                }
+                            except Exception as exc:
+                                backends[name] = {
+                                    "configured": True,
+                                    "healthy": False,
+                                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+                                    "error": str(exc)[:180],
+                                }
+
+                        def _probe_k8s():
+                            cs = k8s_client.get_cluster_summary()
+                            cnts = cs.get("counts") or {}
+                            return (
+                                f"{cnts.get('nodesReady', 0)}/{cnts.get('nodesTotal', 0)} nodes · "
+                                f"{cnts.get('podsRunning', 0)}/{cnts.get('podsTotal', 0)} pods"
+                            )
+
+                        def _probe_prom():
+                            with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
+                                txt = resp.read().decode("utf-8", errors="replace").strip()
+                                return txt[:80] or f"HTTP {resp.status}"
+
+                        def _probe_am():
+                            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
+                                data = json.loads(resp.read().decode("utf-8"))
+                                ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
+                                st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
+                                return f"v{ver} · {st_str}" if ver else st_str
+
+                        def _probe_vault():
+                            status_code, data = vault_client._raw_request("GET", "/v1/sys/health")
+                            if status_code not in (200, 429, 472, 473):
+                                raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
+                            ver = data.get("version") or ""
+                            sealed = "sealed" if data.get("sealed") else "unsealed"
+                            return f"v{ver} · {sealed}" if ver else sealed
+
+                        def _probe_kc():
+                            gs = kc_client.list_groups()
+                            cnt = len(gs.get("groups") or []) if isinstance(gs, dict) else 0
+                            return f"{cnt} realm groups"
+
+                        def _probe_gl():
+                            ps = gl_client.list_projects()
+                            cnt = len(ps.get("projects") or []) if isinstance(ps, dict) else 0
+                            return f"{cnt} projects"
+
+                        _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
+                        _probe_backend("prometheus", bool(prom_base), _probe_prom)
+                        _probe_backend("alertmanager", bool(am_base), _probe_am)
+                        _probe_backend("vault", vault_client.available, _probe_vault)
+                        _probe_backend("keycloak", kc_client.available, _probe_kc)
+                        _probe_backend("gitlab", gl_client.available, _probe_gl)
+
+                        configured_cnt = sum(1 for b in backends.values() if b["configured"])
+                        healthy_cnt = sum(1 for b in backends.values() if b["healthy"])
+                        audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
+                        audit_total = int(audit_row["cnt"]) if audit_row else 0
+                        return self._send(200, {
+                            "available": True,
+                            "driver": driver_name,
+                            "openapiPaths": len((openapi_spec() or {}).get("paths") or {}),
+                            "auditEventsTotal": audit_total,
+                            "configuredBackends": configured_cnt,
+                            "healthyBackends": healthy_cnt,
+                            "backends": backends,
+                            "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                        })
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
                     if parsed.path == "/v1/live/security/vulnerabilities" and method == "GET":

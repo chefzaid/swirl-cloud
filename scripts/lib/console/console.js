@@ -761,6 +761,7 @@ function openCommandPalette() {
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
     { label: "Live OpenAPI Explorer — Search & Test 225+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Console Status & Keyboard Shortcuts — Backend Latency Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -8198,6 +8199,42 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   }
 }
 
+async function openConsoleStatusModal() {
+  const holder = el("div", { class: "card-sub", text: "Probing live control plane backend integrations…" });
+  openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  const shortcuts = [
+    ["Ctrl / Cmd + K", "Open Live Command Palette (search views, docs, live pods, deployments, Argo CD apps)"],
+    ["Esc", "Close active modal or slide-over drawer"],
+    ["?", "Open contextual Help Drawer for the current view"],
+    ["g then o / l / i", "Jump to Overview / Live Cluster Ops / Live IAM"],
+    ["g then f / c / t", "Jump to FinOps / Compliance / Live Topology SVG Map"],
+    ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
+  ];
+  try {
+    const st = await apiGet("/v1/live/status");
+    holder.textContent = "";
+    const bk = (st && st.backends) || {};
+    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
+      kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),
+      kpiCard("Append-Only Audit", String(st.auditEventsTotal ?? 0), "Recorded events in SQLite"),
+    ));
+    holder.appendChild(el("div", { style: "margin-bottom:14px" }, buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v.healthy ? "pill-ok" : (v.configured ? "pill-err" : "pill-muted")}`, text: v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured") }),
+      v.latencyMs != null ? `${v.latencyMs} ms` : "—",
+      el("span", { class: "mono", style: "font-size:12px", text: v.detail || v.error || "—" }),
+    ]))));
+    holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));
+    holder.appendChild(buildTable(["Shortcut", "Action"], shortcuts.map(([k, d]) => [el("kbd", { text: k }), d])));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function openLiveRouteTraceModal(namespace, host, serviceName) {
   const holder = el("div", { class: "card-sub", text: `Tracing live serving path for ${host || serviceName} in ${namespace}…` });
   openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
@@ -10688,7 +10725,7 @@ document.getElementById("project-select").addEventListener("change", async (e) =
 });
 document.getElementById("btn-new-proj").addEventListener("click", openNewProjectModal);
 document.getElementById("cmd-trigger").addEventListener("click", openCommandPalette);
-document.getElementById("mode-pill").addEventListener("click", () => { state.bannerDismissed = false; renderTopbarMeta(); });
+document.getElementById("mode-pill").addEventListener("click", () => { openConsoleStatusModal(); });
 document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
 document.getElementById("help-toggle").addEventListener("click", () => openHelpDrawer(state.view));
 if (typeof window !== "undefined") { window.SwirlConsoleI18n = { registerLocale, t }; }

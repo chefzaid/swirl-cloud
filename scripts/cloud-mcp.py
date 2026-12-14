@@ -328,6 +328,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_status",
+        "description": "Read-only control plane backend integration connectivity, latency matrix (Kubernetes, Prometheus, Alertmanager, Vault, Keycloak, GitLab), OpenAPI surface count, and audit ledger count (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -440,6 +445,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_rightsizing": "/v1/live/finops/rightsizing",
     "swirl_live_configmaps": "/v1/live/configmaps",
     "swirl_live_triage": "/v1/live/incidents/triage",
+    "swirl_live_status": "/v1/live/status",
 }
 
 

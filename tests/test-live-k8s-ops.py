@@ -869,6 +869,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(len(rtr["ingresses"]), 1)
         self.assertEqual(rtr["serviceName"], "cloud-control-plane")
 
+        code, st = self.req("GET", "/v1/live/status", token="viewer-tok")
+        self.assertEqual(200, code, st)
+        self.assertTrue(st["available"])
+        self.assertGreaterEqual(st["openapiPaths"], 220)
+        self.assertTrue(st["backends"]["kubernetes"]["healthy"])
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)
