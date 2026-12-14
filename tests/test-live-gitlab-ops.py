@@ -211,6 +211,28 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertEqual(201, code, mr)
         self.assertTrue(mr["sourceBranch"].startswith("console/alert-rule-shop-nightly-"))
 
+    def test_list_and_retry_gitlab_pipelines(self) -> None:
+        def tx(method, path, body, headers):
+            if method == "GET" and "/groups/" in path and "/projects" in path:
+                return 200, json.dumps([{"id": 2, "name": "swirl-cloud", "path_with_namespace": "swirl/swirl-cloud", "default_branch": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud"}])
+            if method == "GET" and path.startswith("/projects/2/pipelines"):
+                return 200, json.dumps([
+                    {"id": 901, "iid": 90, "status": "success", "ref": "main", "sha": "abcdef1234567890", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/901", "created_at": "2026-12-14T18:00:00Z", "updated_at": "2026-12-14T18:05:00Z"},
+                    {"id": 900, "iid": 89, "status": "failed", "ref": "main", "sha": "1111222233334444", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/900", "created_at": "2026-12-14T17:00:00Z", "updated_at": "2026-12-14T17:02:00Z"},
+                ])
+            if method == "POST" and path == "/projects/2/pipelines/900/retry":
+                return 201, json.dumps({"id": 900, "status": "pending", "ref": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/900"})
+            return 404, "{}"
+
+        gl = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx)
+        res = gl.list_pipelines(per_project=4)
+        self.assertTrue(res["available"])
+        self.assertEqual(res["summary"]["total"], 2)
+        self.assertEqual(res["summary"]["success"], 1)
+        self.assertEqual(res["summary"]["failed"], 1)
+        ret = gl.retry_pipeline(2, 900)
+        self.assertEqual(ret["status"], "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

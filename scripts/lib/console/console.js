@@ -7075,6 +7075,7 @@ async function renderLiveCluster(container) {
     { id: "routing", label: "Ingresses & TLS" },
     { id: "alerts", label: "Live Alerts" },
     { id: "cves", label: "Security CVEs (Trivy)" },
+    { id: "pipelines", label: "GitLab CI Pipelines" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
     { id: "db-access", label: "DB Access (Vault)" },
@@ -7471,6 +7472,81 @@ async function renderLiveCluster(container) {
           el("span", { class: "mono", text: h.installedVersion }),
           el("span", { class: "mono", text: h.fixedVersion || "—" }),
         ])) : el("div", { class: "callout ok", text: "Zero host package vulnerabilities reported." }),
+      ));
+      return;
+    }
+
+    if (state.liveTab === "pipelines") {
+      const plRes = await apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} }));
+      if (!plRes.available) {
+        slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: "Live GitLab API credentials not configured." })));
+        return;
+      }
+      const sm = plRes.summary || {};
+      const pls = plRes.pipelines || [];
+      const projNames = Array.from(new Set(pls.map((p) => p.projectPath))).sort();
+      const pSel = el("select", { style: "max-width:220px" },
+        el("option", { value: "", text: "All repositories" }),
+        ...projNames.map((n) => el("option", { value: n, text: n })),
+      );
+      const pSlot = el("div");
+      const statusBadge = (st) => {
+        if (st === "success") return el("span", { class: "pill pill-ok", text: "success" });
+        if (st === "running" || st === "pending" || st === "created") return el("span", { class: "pill pill-info", text: st });
+        if (st === "failed") return el("span", { class: "pill pill-err", text: "failed" });
+        return el("span", { class: "pill pill-muted", text: st || "—" });
+      };
+      function paintPipelines() {
+        const pf = pSel.value;
+        const rows = pls.filter((p) => !pf || p.projectPath === pf);
+        pSlot.textContent = "";
+        pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
+          const acts = el("div", { class: "page-actions" });
+          if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
+            acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
+          }
+          if (p.status === "failed" || p.status === "canceled") {
+            acts.appendChild(el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Retry",
+              onclick: async () => {
+                try {
+                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/retry`, {});
+                  toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          return [
+            el("strong", { text: p.projectPath }),
+            el("span", { class: "mono", text: `#${p.pipelineId}` }),
+            statusBadge(p.status),
+            el("span", { class: "mono", text: `${p.ref} · ${p.sha}` }),
+            formatDate(p.updatedAt || p.createdAt),
+            acts,
+          ];
+        })) : el("div", { class: "card-sub", text: "No matching pipelines." }));
+      }
+      pSel.addEventListener("change", paintPipelines);
+      paintPipelines();
+
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Recent Pipelines", String(sm.total || 0), `Group: ${plRes.group || "—"}`),
+        kpiCard("Passing", String(sm.success || 0), "status=success"),
+        kpiCard("Running / Pending", String(sm.running || 0), "Active CI runners"),
+        kpiCard("Failed", String(sm.failed || 0), sm.failed ? "1-click retry ready" : "0 failed pipelines"),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live GitLab CI/CD Pipelines (${pls.length})` }),
+            el("div", { class: "card-sub", text: "Real-time CI pipeline runs across all platform & application repositories in GitLab." }),
+          ),
+          pSel,
+        ),
+        pSlot,
       ));
       return;
     }

@@ -479,6 +479,8 @@ def openapi_spec():
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
+            "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
+            "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
             "/v1/live/gitlab/observability-mr": {"post": {"summary": "Open a real GitLab GitOps Merge Request committing a validated Prometheus alert-rule or log-drain YAML"}},
@@ -2213,6 +2215,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if parsed.path == "/v1/live/gitlab/merge-requests" and method == "GET":
                             st_f = (parse_qs(parsed.query).get("state", ["opened"])[0] or "opened").strip()
                             return self._send(200, gl_client.list_merge_requests(state=st_f))
+                        if parsed.path == "/v1/live/gitlab/pipelines" and method == "GET":
+                            pp = int((parse_qs(parsed.query).get("per_project", ["4"])[0] or "4"))
+                            return self._send(200, gl_client.list_pipelines(per_project=pp))
+                        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "retry" and method == "POST":
+                            _require_live_dev_or_admin()
+                            res = gl_client.retry_pipeline(int(parts[4]), int(parts[5]))
+                            plane._record_audit(
+                                actor, role, "live.gitlab.pipeline.retry", "cluster", "gitlab",
+                                f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", "retried live GitLab CI pipeline", None,
+                            )
+                            plane.conn.commit()
+                            return self._send(200, res)
                         if parsed.path == "/v1/live/gitlab/module-mr" and method == "POST":
                             _require_live_admin()
                             _check_any_active_freeze("prod")

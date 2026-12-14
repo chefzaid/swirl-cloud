@@ -409,3 +409,59 @@ class LiveGitLabClient:
                 "status": "insufficient_token_scope" if exc.status_code == 403 else "removal_failed",
                 "note": "Keycloak OIDC sign-in is disabled and active SSO sessions terminated; Developer-scoped Console token cannot remove direct GitLab members" if exc.status_code == 403 else str(exc),
             }
+
+    def list_pipelines(self, *, per_project: int = 4) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "pipelines": [], "summary": {}}
+        limit = min(max(int(per_project), 1), 10)
+        proj_res = self.list_projects()
+        pipelines: list[dict[str, Any]] = []
+        for p in (proj_res.get("projects") or [])[:20]:
+            pid = p.get("id")
+            if not pid:
+                continue
+            try:
+                rows = self._api("GET", f"/projects/{pid}/pipelines?per_page={limit}")
+            except LiveGitLabError:
+                continue
+            for pl in (rows or []):
+                pipelines.append({
+                    "projectId": pid,
+                    "projectName": p.get("name", ""),
+                    "projectPath": p.get("pathWithNamespace", ""),
+                    "pipelineId": pl.get("id"),
+                    "iid": pl.get("iid"),
+                    "status": str(pl.get("status") or ""),
+                    "ref": str(pl.get("ref") or ""),
+                    "sha": str(pl.get("sha") or "")[:12],
+                    "source": str(pl.get("source") or ""),
+                    "webUrl": str(pl.get("web_url") or ""),
+                    "createdAt": str(pl.get("created_at") or ""),
+                    "updatedAt": str(pl.get("updated_at") or ""),
+                })
+        pipelines.sort(key=lambda x: x["updatedAt"] or x["createdAt"], reverse=True)
+        return {
+            "available": True,
+            "group": self.group_path,
+            "summary": {
+                "total": len(pipelines),
+                "success": sum(1 for x in pipelines if x["status"] == "success"),
+                "running": sum(1 for x in pipelines if x["status"] in ("running", "pending", "created")),
+                "failed": sum(1 for x in pipelines if x["status"] == "failed"),
+            },
+            "pipelines": pipelines[:60],
+        }
+
+    def retry_pipeline(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
+        pid = int(project_id)
+        plid = int(pipeline_id)
+        if pid <= 0 or plid <= 0:
+            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        res = self._api("POST", f"/projects/{pid}/pipelines/{plid}/retry")
+        return {
+            "projectId": pid,
+            "pipelineId": res.get("id", plid),
+            "status": str(res.get("status") or ""),
+            "ref": str(res.get("ref") or ""),
+            "webUrl": str(res.get("web_url") or ""),
+        }
