@@ -294,7 +294,7 @@ TOOLS = [
     },
     {
         "name": "swirl_live_host_maintenance",
-        "description": "Read-only live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE/rkhunter integrity, and Postfix mail relay health from Prometheus (--api-url).",
+        "description": "Read-only live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -321,6 +321,11 @@ TOOLS = [
         "name": "swirl_live_configmaps",
         "description": "Read-only list of non-secret application ConfigMaps across apps/apps-int/apps-uat/corp (--api-url).",
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_triage",
+        "description": "Read-only automated live cluster incident triage and health score (0-100) across alerts, pods, Argo CD, ExternalSecrets, Services, OOM risk, storage fill runway, host timers, and TLS certs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "swirl_live_pipeline_jobs",
@@ -421,6 +426,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_apps": "/v1/live/apps",
     "swirl_live_rightsizing": "/v1/live/finops/rightsizing",
     "swirl_live_configmaps": "/v1/live/configmaps",
+    "swirl_live_triage": "/v1/live/incidents/triage",
 }
 
 

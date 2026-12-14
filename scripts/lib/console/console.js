@@ -759,6 +759,7 @@ function openCommandPalette() {
     { label: "Live TLS & K3s PKI Certificate Inventory", key: "certs", run: () => { state.liveTab = "routing"; navigate("live-cluster"); } },
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
+    { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -1594,6 +1595,7 @@ function renderOverview(container) {
           el("div", { class: "card-sub", text: "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails." }),
         ),
         el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+          el("button", { class: "btn btn-sm", type: "button", text: "Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
           buildAutoRefreshControl(),
           el("span", { class: `pill ${me.live_k8s ? "pill-ok" : "pill-muted"}`, text: me.live_k8s ? "K8s LIVE" : "K8s Offline" }),
           el("span", { class: `pill ${me.live_vault ? "pill-ok" : "pill-muted"}`, text: me.live_vault ? "Vault LIVE" : "Vault Offline" }),
@@ -8088,6 +8090,63 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   }
 }
 
+async function openLiveIncidentTriageModal() {
+  const holder = el("div", { class: "card-sub", text: "Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…" });
+  openModal("Live Automated Incident Triage & Health Score", holder, [
+    el("button", { class: "btn btn-sm", type: "button", text: "Download Diagnostic Snapshot", onclick: () => downloadLiveDiagnosticsSnapshot() }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const tr = await apiGet("/v1/live/incidents/triage");
+    holder.textContent = "";
+    if (!tr || !tr.available) {
+      holder.appendChild(el("div", { class: "callout warn", text: "Live triage unavailable." }));
+      return;
+    }
+    const sm = tr.summary || {};
+    const rows = tr.findings || [];
+    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
+      kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
+      kpiCard("Warnings / Watch", String(sm.warning || 0), "Proactive maintenance"),
+    ));
+    if (!rows.length) {
+      holder.appendChild(el("div", { class: "callout ok", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
+      return;
+    }
+    holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Export Triage CSV",
+        onclick: () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail])),
+      }),
+    ));
+    holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
+      let btn = el("span", { class: "card-sub", text: "—" });
+      if (f.actionKind === "pod" && f.namespace && f.name) {
+        btn = el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }) });
+      } else if (f.actionKind === "argocd" && f.name) {
+        btn = el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(f.name) });
+      } else if (f.actionKind === "rightsizing") {
+        btn = el("button", { class: "btn btn-sm", type: "button", text: "Right-Sizing", onclick: () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); } });
+      } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
+        btn = el("button", { class: "btn btn-sm", type: "button", text: "Open Tab", onclick: () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); } });
+      }
+      return [
+        el("span", { class: `pill ${f.severity === "critical" ? "pill-err" : "pill-warn"}`, text: f.severity }),
+        el("span", { class: "pill pill-muted", text: f.category }),
+        el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
+        el("div", null, el("strong", { text: f.title }), el("div", { class: "card-sub", text: f.detail })),
+        btn,
+      ];
+    })));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function openLiveAppTimelineModal(appName) {
   const holder = el("div", { class: "card-sub", text: `Loading unified change & incident timeline for ${appName}…` });
   openModal(`Change & Incident Timeline — ${appName}`, holder, [
@@ -9883,7 +9942,6 @@ async function renderLiveCluster(container) {
           kpiCard("Lynis Hardening", hp.lynisHardeningIndex != null ? `${hp.lynisHardeningIndex}/100` : "—", "Host CIS score"),
           kpiCard("Disk SMART", hp.smartHealthy === 1 ? "Healthy" : (hp.smartHealthy === 0 ? "Alert" : "—"), "Bare-metal SSD"),
           kpiCard("Security Updates", hp.securityUpdatesPending != null ? String(hp.securityUpdatesPending) : "—", "Pending packages"),
-          kpiCard("rkhunter Warnings", hp.rkhunterWarnings != null ? String(hp.rkhunterWarnings) : "—", "Rootkit check"),
           kpiCard(
             "Mail Relay",
             hp.mailRelayUp === 1 ? "Up" : (hp.mailRelayUp === 0 ? "Down" : "—"),
@@ -10211,7 +10269,6 @@ async function renderLiveCluster(container) {
         el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
           kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
           kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
-          kpiCard("rkhunter Rootkit Scan", mInt.rkhunterWarnings != null ? `${mInt.rkhunterWarnings} warnings` : "—", mInt.rkhunterExitCode != null ? `Exit code ${mInt.rkhunterExitCode}` : "No scan reported"),
           kpiCard("Postfix Mail Relay", mMail.up ? "UP" : "DOWN", `${mMail.queueMessages || 0} queued · ${mMail.configuredSenders || 0} senders`),
         ),
         mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [

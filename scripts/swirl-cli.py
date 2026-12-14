@@ -347,7 +347,7 @@ def build_parser():
     lpq.add_argument("--range", dest="is_range", action="store_true", help="Run a query_range time-series query")
     lpq.add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
     live_sub.add_parser("certificates", help="Show live HTTPS endpoint TLS certificates, Traefik TLS certificates, and K3s PKI certificate expiration inventory")
-    live_sub.add_parser("host-maintenance", help="Show live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE/rkhunter integrity, and mail relay health")
+    live_sub.add_parser("host-maintenance", help="Show live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE file integrity, and mail relay health")
     lsv = live_sub.add_parser("services", help="List live Kubernetes Services and ready/not-ready Endpoint counts")
     lsv.add_argument("--namespace", help="Filter Services by namespace")
     live_sub.add_parser("quotas", help="List live Kubernetes Namespace ResourceQuotas (used vs hard limits)")
@@ -414,6 +414,7 @@ def build_parser():
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     ldiag = live_sub.add_parser("diagnostics", help="Export a redacted SHA-256 checksummed live platform diagnostic snapshot")
     ldiag.add_argument("--output", help="Optional output file path (prints JSON to stdout if omitted)")
+    live_sub.add_parser("triage", help="Run automated live cluster incident triage and health score across alerts, pods, Argo CD, storage runway, OOM risk, and host timers")
     return parser
 
 
@@ -819,6 +820,9 @@ def _run_remote(args):
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "triage":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/incidents/triage"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

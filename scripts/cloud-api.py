@@ -531,11 +531,12 @@ def openapi_spec():
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
+            "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
-            "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE/rkhunter integrity, and Postfix mail relay health from Prometheus"}},
+            "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1291,6 +1292,128 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
                         plane.conn.commit()
                         return self._send(200, snap_payload)
+                    if parsed.path == "/v1/live/incidents/triage" and method == "GET":
+                        findings = []
+                        score = 100
+
+                        def _add_finding(sev, cat, target, title, detail, *, action_kind="", namespace="", name=""):
+                            nonlocal score
+                            penalty = 20 if sev == "critical" else (8 if sev == "warning" else 2)
+                            score = max(0, score - penalty)
+                            findings.append({
+                                "severity": sev,
+                                "category": cat,
+                                "target": target,
+                                "title": title,
+                                "detail": detail,
+                                "actionKind": action_kind,
+                                "namespace": namespace,
+                                "name": name,
+                            })
+
+                        if k8s_client.available:
+                            try:
+                                wl = k8s_client.list_workloads()
+                                for p in wl.get("pods") or []:
+                                    pns, pname = str(p.get("namespace") or ""), str(p.get("name") or "")
+                                    phase = str(p.get("phase") or "")
+                                    restarts = int(p.get("restarts") or 0)
+                                    if phase not in ("Running", "Succeeded") or (phase == "Running" and not p.get("ready")):
+                                        _add_finding("critical", "pod", f"{pns}/{pname}", f"Pod not ready ({phase})", f"Ready={p.get('ready')} · restarts={restarts}", action_kind="pod", namespace=pns, name=pname)
+                                    elif restarts >= 5:
+                                        _add_finding("warning", "pod", f"{pns}/{pname}", f"High container restarts ({restarts})", "Inspect --previous logs to diagnose crash loop", action_kind="pod", namespace=pns, name=pname)
+                            except Exception:
+                                pass
+                            try:
+                                argo = k8s_client.list_argocd_applications()
+                                for a in argo.get("applications") or []:
+                                    aname = str(a.get("name") or "")
+                                    if a.get("healthStatus") not in ("Healthy", "Progressing"):
+                                        _add_finding("critical", "argocd", aname, f"Argo CD app {a.get('healthStatus')}", f"Sync={a.get('syncStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
+                                    elif a.get("syncStatus") != "Synced":
+                                        _add_finding("warning", "argocd", aname, f"Argo CD app {a.get('syncStatus')}", f"Health={a.get('healthStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
+                            except Exception:
+                                pass
+                            try:
+                                csum = k8s_client.get_cluster_summary()
+                                for e in csum.get("externalSecrets") or []:
+                                    if not e.get("ready"):
+                                        _add_finding("critical", "externalsecret", f"{e.get('namespace')}/{e.get('name')}", "ExternalSecret sync failed", str(e.get("reason") or "SecretSyncError"), action_kind="externalsecret", namespace=str(e.get("namespace") or ""), name=str(e.get("name") or ""))
+                            except Exception:
+                                pass
+                            try:
+                                svcs = k8s_client.list_services_and_endpoints()
+                                for s in svcs.get("services") or []:
+                                    if not s.get("healthy"):
+                                        _add_finding("warning", "service", f"{s.get('namespace')}/{s.get('name')}", "Service has 0 ready endpoints", f"NotReady={s.get('notReadyEndpoints', 0)}", action_kind="routing", namespace=str(s.get("namespace") or ""), name=str(s.get("name") or ""))
+                            except Exception:
+                                pass
+
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant('ALERTS{alertstate="firing"}') or []):
+                                    m = r.get("metric") or {}
+                                    an = str(m.get("alertname") or "Alert")
+                                    sev = "critical" if str(m.get("severity") or "").lower() == "critical" else "warning"
+                                    _add_finding(sev, "alert", f"{m.get('namespace') or 'cluster'}/{an}", f"Firing Prometheus alert: {an}", f"severity={m.get('severity') or 'warning'} · instance={m.get('instance') or '—'}", action_kind="alerts")
+                            except Exception:
+                                pass
+                            try:
+                                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
+                                    if float(r["value"][1]) < 1.0:
+                                        m = r.get("metric") or {}
+                                        unit = str(m.get("unit") or "systemd-unit")
+                                        _add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
+                            except Exception:
+                                pass
+                            try:
+                                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
+                                    days = round(float(r["value"][1]), 1)
+                                    if days <= 14.0:
+                                        m = r.get("metric") or {}
+                                        pvc = f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}"
+                                        _add_finding("critical" if days <= 3.0 else "warning", "storage", pvc, f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
+                            except Exception:
+                                pass
+                            try:
+                                now_ts = time.time()
+                                for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                                    days = round((float(r["value"][1]) - now_ts) / 86400.0, 1)
+                                    if days <= 30.0:
+                                        inst = str((r.get("metric") or {}).get("instance") or "")
+                                        _add_finding("critical" if days <= 14.0 else "warning", "certificate", inst, f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
+                            except Exception:
+                                pass
+                            try:
+                                if k8s_client.available:
+                                    mem_m = {
+                                        (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(float(r["value"][1]) / (1024 * 1024), 1)
+                                        for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+                                    }
+                                    rs = k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m)
+                                    for c in rs.get("containers") or []:
+                                        if c["status"] == "oom-risk":
+                                            _add_finding("warning", "oom-risk", f"{c['namespace']}/{c['pod']} ({c['container']})", f"Container near OOM limit ({c['memLimitPct']}%)", c["advice"], action_kind="rightsizing", namespace=c["namespace"], name=c["pod"])
+                            except Exception:
+                                pass
+
+                        sev_rank = {"critical": 0, "warning": 1, "info": 2}
+                        findings.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["target"]))
+                        crit_c = sum(1 for f in findings if f["severity"] == "critical")
+                        warn_c = sum(1 for f in findings if f["severity"] == "warning")
+                        overall = "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy")
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "healthScore": score,
+                            "status": overall,
+                            "summary": {
+                                "totalFindings": len(findings),
+                                "critical": crit_c,
+                                "warning": warn_c,
+                            },
+                            "findings": findings,
+                        })
                     if parsed.path == "/v1/live/datastores" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
@@ -1862,9 +1985,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             aide_rows = _query_prom_instant("swirl_cloud_aide_entries") or []
                             aide_counts = {str((r.get("metric") or {}).get("change") or ""): int(float(r["value"][1])) for r in aide_rows}
                             aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
-                            rk_warn = _one_f("swirl_cloud_rkhunter_warnings")
-                            rk_exit = _one_f("swirl_cloud_rkhunter_exit_code")
-                            rk_ts = _one_f("swirl_cloud_rkhunter_last_run_timestamp_seconds")
 
                             seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
                             seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
@@ -1886,7 +2006,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "systemdUnitsTotal": len(units),
                                     "systemdUnitsHealthy": len(units) - failed_units,
                                     "systemdUnitsFailed": failed_units,
-                                    "rkhunterWarnings": int(rk_warn) if rk_warn is not None else 0,
                                     "aideChangedTotal": sum(aide_counts.values()),
                                     "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
                                     "mailQueueMessages": int(mail_q) if mail_q is not None else 0,
@@ -1896,9 +2015,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "aideReportAt": _iso_or_empty(aide_ts),
                                     "aideAgeHours": _age_h(aide_ts),
                                     "aideEntries": aide_counts,
-                                    "rkhunterWarnings": int(rk_warn) if rk_warn is not None else None,
-                                    "rkhunterExitCode": int(rk_exit) if rk_exit is not None else None,
-                                    "rkhunterRunAt": _iso_or_empty(rk_ts),
                                 },
                                 "backups": {
                                     "auditSealLastSuccessAt": _iso_or_empty(seal_ts),
@@ -3025,7 +3141,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
                                     "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
                                     "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
-                                    "rkhunterWarnings": _one_val("swirl_cloud_rkhunter_warnings"),
                                     "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
                                     "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
                                     "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),

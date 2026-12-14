@@ -996,9 +996,6 @@ class LiveK8sOpsTests(unittest.TestCase):
                 {"metric": {"change": "changed"}, "value": [now, "2"]},
             ],
             "swirl_cloud_aide_report_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 7200)]}],
-            "swirl_cloud_rkhunter_warnings": [{"metric": {}, "value": [now, "0"]}],
-            "swirl_cloud_rkhunter_exit_code": [{"metric": {}, "value": [now, "0"]}],
-            "swirl_cloud_rkhunter_last_run_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 10800)]}],
             "swirl_cloud_audit_seal_last_success_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 14400)]}],
             "swirl_cloud_audit_seal_day_documents": [{"metric": {}, "value": [now, "420"]}],
             "swirl_cloud_evidence_pack_last_success_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 3 * 86400)]}],
@@ -1087,6 +1084,13 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(pqr["available"])
             self.assertEqual(pqr["mode"], "range")
             self.assertEqual(pqr["results"][0]["current"], 28.0)
+
+            code, tri = req2("/v1/live/incidents/triage")
+            self.assertEqual(200, code, tri)
+            self.assertTrue(tri["available"])
+            self.assertIn("healthScore", tri)
+            self.assertGreaterEqual(tri["summary"]["warning"], 1)
+            self.assertTrue(any(f["category"] == "host-maintenance" for f in tri["findings"]))
         finally:
             srv2.shutdown()
             srv2.server_close()
