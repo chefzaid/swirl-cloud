@@ -465,3 +465,26 @@ class LiveGitLabClient:
             "ref": str(res.get("ref") or ""),
             "webUrl": str(res.get("web_url") or ""),
         }
+
+    def list_pipeline_jobs(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
+        pid = int(project_id)
+        plid = int(pipeline_id)
+        if pid <= 0 or plid <= 0:
+            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        rows = self._api("GET", f"/projects/{pid}/pipelines/{plid}/jobs?per_page=50")
+        jobs = [
+            {
+                "id": j.get("id"),
+                "name": str(j.get("name") or ""),
+                "stage": str(j.get("stage") or ""),
+                "status": str(j.get("status") or ""),
+                "durationSeconds": round(float(j.get("duration") or 0.0), 1),
+                "allowFailure": bool(j.get("allow_failure")),
+                "runner": str((j.get("runner") or {}).get("description") or ""),
+                "webUrl": str(j.get("web_url") or ""),
+                "startedAt": str(j.get("started_at") or ""),
+                "finishedAt": str(j.get("finished_at") or ""),
+            }
+            for j in (rows or [])
+        ]
+        return {"available": True, "projectId": pid, "pipelineId": plid, "count": len(jobs), "jobs": jobs}

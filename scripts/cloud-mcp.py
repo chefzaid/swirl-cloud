@@ -228,6 +228,15 @@ TOOLS = [
         "description": "Read-only list of live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture (--api-url).",
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
     },
+    {
+        "name": "swirl_live_pipeline_jobs",
+        "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["project_id", "pipeline_id"],
+            "properties": {"project_id": {"type": "integer"}, "pipeline_id": {"type": "integer"}},
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -294,6 +303,14 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_pipeline_jobs":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            pid = int(args.get("project_id") or 0)
+            plid = int(args.get("pipeline_id") or 0)
+            if pid <= 0 or plid <= 0:
+                raise ValueError("project_id and pipeline_id must be positive integers")
+            return _live_api_get(self.api_url, f"/v1/live/gitlab/pipelines/{pid}/{plid}/jobs", token=self.api_token)
         if name == "swirl_live_pod_detail":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

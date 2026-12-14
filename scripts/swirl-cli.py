@@ -338,6 +338,9 @@ def build_parser():
     live_sub.add_parser("vulnerabilities", help="Show live Trivy container image and host package CVE summary from Prometheus")
     live_sub.add_parser("hotspots", help="Show live top CPU and RAM consuming Kubernetes pods from Prometheus")
     live_sub.add_parser("pipelines", help="Show recent live GitLab CI/CD pipelines across all group repositories")
+    lpj = live_sub.add_parser("pipeline-jobs", help="List individual CI jobs and durations for a live GitLab pipeline")
+    lpj.add_argument("project_id", type=int)
+    lpj.add_argument("pipeline_id", type=int)
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
@@ -630,6 +633,9 @@ def _run_remote(args):
             return 0
         if args.action == "pipelines":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/pipelines"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "pipeline-jobs":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"), indent=2, sort_keys=True))
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))

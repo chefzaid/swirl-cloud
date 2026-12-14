@@ -7619,7 +7619,33 @@ async function renderLiveCluster(container) {
         const rows = pls.filter((p) => !pf || p.projectPath === pf);
         pSlot.textContent = "";
         pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
-          const acts = el("div", { class: "page-actions" });
+          const acts = el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Jobs",
+              onclick: async () => {
+                const jSlot = el("div", { text: t("loading") });
+                openModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, jSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const jr = await apiGet(`/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/jobs`);
+                  const jlist = jr.jobs || [];
+                  jSlot.textContent = "";
+                  jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
+                    j.stage,
+                    el("strong", { class: "mono", text: j.name }),
+                    statusBadge(j.status),
+                    `${j.durationSeconds || 0}s`,
+                    j.webUrl && /^https:\/\//.test(j.webUrl)
+                      ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab Log" })
+                      : "—",
+                  ])) : el("div", { class: "card-sub", text: "No jobs reported for this pipeline." }));
+                } catch (e) { jSlot.textContent = ""; jSlot.appendChild(renderActionableError(e)); }
+              },
+            }),
+          );
           if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
             acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
           }

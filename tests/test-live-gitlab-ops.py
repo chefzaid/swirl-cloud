@@ -215,7 +215,9 @@ class LiveGitLabOpsTests(unittest.TestCase):
         def tx(method, path, body, headers):
             if method == "GET" and "/groups/" in path and "/projects" in path:
                 return 200, json.dumps([{"id": 2, "name": "swirl-cloud", "path_with_namespace": "swirl/swirl-cloud", "default_branch": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud"}])
-            if method == "GET" and path.startswith("/projects/2/pipelines"):
+            if method == "GET" and path.startswith("/projects/2/pipelines/901/jobs"):
+                return 200, json.dumps([{"id": 5001, "name": "validate:repository", "stage": "validate", "status": "success", "duration": 182.4, "allow_failure": False, "runner": {"description": "swirl-runner"}, "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/jobs/5001"}])
+            if method == "GET" and path.startswith("/projects/2/pipelines?"):
                 return 200, json.dumps([
                     {"id": 901, "iid": 90, "status": "success", "ref": "main", "sha": "abcdef1234567890", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/901", "created_at": "2026-12-14T18:00:00Z", "updated_at": "2026-12-14T18:05:00Z"},
                     {"id": 900, "iid": 89, "status": "failed", "ref": "main", "sha": "1111222233334444", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/900", "created_at": "2026-12-14T17:00:00Z", "updated_at": "2026-12-14T17:02:00Z"},
@@ -232,6 +234,9 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertEqual(res["summary"]["failed"], 1)
         ret = gl.retry_pipeline(2, 900)
         self.assertEqual(ret["status"], "pending")
+        jobs = gl.list_pipeline_jobs(2, 901)
+        self.assertEqual(jobs["count"], 1)
+        self.assertEqual(jobs["jobs"][0]["name"], "validate:repository")
 
 
 if __name__ == "__main__":
