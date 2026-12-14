@@ -626,6 +626,7 @@ data:
         \"enabled\":true,
         \"protocol\":\"openid-connect\",
         \"publicClient\":false,
+        \"clientAuthenticatorType\":\"client-secret\",
         \"secret\":\"$ccp_secret_json\",
         \"standardFlowEnabled\":false,
         \"implicitFlowEnabled\":false,
