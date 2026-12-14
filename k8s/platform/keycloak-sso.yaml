@@ -642,6 +642,19 @@ data:
         ccp_role_json="$(tr -d '\n' < "$response_file")"
         expect_success "$(request POST "realms/$realm/users/$ccp_sa_user_id/role-mappings/clients/$realm_management_id" "[$ccp_role_json]")"
       done
+      # Keycloak 26.8+ requires the built-in kc-admin-api client scope for Admin REST calls.
+      expect_success "$(request GET "realms/$realm/client-scopes")"
+      kc_admin_scope_id="$(
+        tr -d '\n' < "$response_file" |
+          sed 's/},{/}\n{/g' |
+          grep -E '^\[?\{"id":"[^"]+","name":"kc-admin-api"([,}])' |
+          grep -Ev '^\[?\{"id":"[^"]+","name":"[^"]+","protocol":"[^"]+","protocolMapper":"' |
+          sed -E 's/^\[?\{"id":"([^"]+)".*/\1/' |
+          head -n 1
+      )"
+      if [ -n "$kc_admin_scope_id" ]; then
+        expect_success "$(request PUT "realms/$realm/clients/$ccp_client_id/default-client-scopes/$kc_admin_scope_id")"
+      fi
     fi
 
     expect_success "$(request GET "realms/$realm/users?username=$SSO_BOOTSTRAP_USERNAME&exact=true")"
