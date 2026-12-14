@@ -123,6 +123,18 @@ def make_mock_k8s():
             return 200, json.dumps({"metadata": {"name": "foreign-job", "namespace": "apps-int", "labels": {}}})
         if method == "DELETE" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs/ok-job":
             return 200, json.dumps({"status": "Success"})
+        if method == "GET" and path.startswith("/api/v1/namespaces?labelSelector="):
+            return 200, json.dumps({"items": [{"metadata": {"name": "preview-shop-mr-7", "labels": {"swirl-cloud.io/ephemeral-preview": "true", "swirl-cloud.io/preview-app": "shop", "swirl-cloud.io/preview-mr": "7"}}, "status": {"phase": "Active"}}]})
+        if method == "POST" and path == "/api/v1/namespaces":
+            return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
+        if method == "POST" and path.endswith("/resourcequotas"):
+            return 201, json.dumps({"metadata": {"name": "preview-quota"}})
+        if method == "POST" and path.endswith("/networkpolicies"):
+            return 201, json.dumps({"metadata": {"name": "default-deny-ingress"}})
+        if method == "GET" and path == "/api/v1/namespaces/preview-shop-mr-7":
+            return 200, json.dumps({"metadata": {"name": "preview-shop-mr-7", "labels": {"swirl-cloud.io/ephemeral-preview": "true"}}})
+        if method == "DELETE" and path == "/api/v1/namespaces/preview-shop-mr-7":
+            return 200, json.dumps({"status": "Success"})
         return 404, json.dumps({"message": f"Unhandled mock path {method} {path}"})
 
     return live_k8s_ops.LiveK8sClient(transport=transport), calls
@@ -266,6 +278,23 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, ok_del = self.req("DELETE", "/v1/live/apply/cronjob/apps-int/ok-job")
         self.assertEqual(200, code, ok_del)
         self.assertTrue(ok_del["deleted"])
+
+        # Live ephemeral MR preview namespaces (create + list + delete; refuse non-preview)
+        code, prv_c = self.req("POST", "/v1/live/previews", {"app_name": "shop", "mr_number": 7, "ttl_hours": 24}, token="dev-tok")
+        self.assertEqual(201, code, prv_c)
+        self.assertEqual(prv_c["namespace"], "preview-shop-mr-7")
+        self.assertEqual(prv_c["pssProfile"], "restricted")
+
+        code, prv_l = self.req("GET", "/v1/live/previews", token="dev-tok")
+        self.assertEqual(200, code, prv_l)
+        self.assertEqual(prv_l["previews"][0]["namespace"], "preview-shop-mr-7")
+
+        code, bad_prv_d = self.req("DELETE", "/v1/live/previews/infra", token="admin-tok")
+        self.assertEqual(403, code, bad_prv_d)
+
+        code, ok_prv_d = self.req("DELETE", "/v1/live/previews/preview-shop-mr-7", token="dev-tok")
+        self.assertEqual(200, code, ok_prv_d)
+        self.assertTrue(ok_prv_d["deleted"])
 
         # Release freeze blocks live mutations
         self.plane.set_release_freeze("acme", "web", env="int", frozen=True, reason="Maintenance", actor="alice@example.eu", role="admin")

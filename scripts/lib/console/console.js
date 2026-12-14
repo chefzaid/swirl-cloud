@@ -3499,6 +3499,65 @@ async function renderAppsMarketplace(container) {
       ),
       prvTblSlot,
     ));
+
+    if (state.me && state.me.live_k8s) {
+      const livePrvSlot = el("div", { class: "card-sub", text: t("loading") });
+      const loadLivePreviews = async () => {
+        try {
+          const lr = await apiGet("/v1/live/previews");
+          const rows = lr.previews || [];
+          livePrvSlot.textContent = "";
+          livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
+            el("span", { class: "mono", text: p.namespace }),
+            p.app || "—",
+            p.mrNumber ? `!${p.mrNumber}` : "—",
+            el("span", { class: `pill ${p.phase === "Active" ? "pill-ok" : "pill-warn"}`, text: p.phase || "Active" }),
+            formatDate(p.expiresAt),
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Delete Live Namespace",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`);
+                  toast(`Deleted live preview namespace ${p.namespace}`, "warn");
+                  loadLivePreviews();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: "No live K3s preview-* namespaces active." }));
+        } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
+      };
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live K3s Ephemeral MR Preview Namespaces" }),
+            el("div", { class: "card-sub", text: "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress." }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: "pill pill-ok", text: "LIVE K3s" }),
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "+ Create Live Preview Namespace",
+              onclick: async () => {
+                try {
+                  const res = await apiRequest("POST", "/v1/live/previews", {
+                    app_name: prvAppIn.value.trim(),
+                    mr_number: Number(prvMrIn.value) || 1,
+                    ttl_hours: Number(prvTtlIn.value) || 48,
+                  });
+                  toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
+                  loadLivePreviews();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ),
+        ),
+        livePrvSlot,
+      ));
+      loadLivePreviews();
+    }
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

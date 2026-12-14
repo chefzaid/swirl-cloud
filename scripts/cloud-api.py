@@ -460,6 +460,11 @@ def openapi_spec():
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
+            "/v1/live/previews": {
+                "get": {"summary": "List live ephemeral MR preview Kubernetes namespaces (PSS restricted)"},
+                "post": {"summary": "Provision a live PSS-restricted ephemeral MR preview namespace with ResourceQuota and default-deny-ingress"},
+            },
+            "/v1/live/previews/{namespace}": {"delete": {"summary": "Tear down a live ephemeral MR preview namespace (strictly refuses non-preview namespaces)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1472,6 +1477,39 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
                             plane.conn.commit()
                             return self._send(201, res)
+                    # Live Ephemeral MR Preview Namespaces (PSS restricted + ResourceQuota + default-deny)
+                    if parsed.path == "/v1/live/previews":
+                        if method == "GET":
+                            return self._send(200, k8s_client.list_ephemeral_preview_namespaces())
+                        if method == "POST":
+                            _require_live_dev_or_admin()
+                            _check_any_active_freeze("int")
+                            body = self._read_json()
+                            res = k8s_client.create_ephemeral_preview_namespace(
+                                str(body.get("app_name") or ""),
+                                int(body.get("mr_number", 0)),
+                                ttl_hours=int(body.get("ttl_hours", 48)),
+                                actor=actor,
+                            )
+                            plane._record_audit(actor, role, "live.preview.create", "cluster", "live", res["namespace"], None, res, "allowed", f"created live ephemeral preview namespace {res['namespace']}", None)
+                            plane.conn.commit()
+                            live_webhook_worker.dispatch_matching_webhooks(
+                                plane, event="preview.created", env="int", app=res["app"], actor=actor,
+                                message=f"Created ephemeral preview namespace {res['namespace']} (expires {res['expiresAt']})",
+                                transport=webhook_transport,
+                            )
+                            return self._send(201, res)
+                    if len(parts) == 4 and parts[2] == "previews" and method == "DELETE":
+                        _require_live_dev_or_admin()
+                        res = k8s_client.delete_ephemeral_preview_namespace(parts[3])
+                        plane._record_audit(actor, role, "live.preview.delete", "cluster", "live", res["namespace"], None, res, "allowed", f"deleted live ephemeral preview namespace {res['namespace']}", None)
+                        plane.conn.commit()
+                        live_webhook_worker.dispatch_matching_webhooks(
+                            plane, event="preview.removed", env="int", app=res["namespace"], actor=actor,
+                            message=f"Deleted ephemeral preview namespace {res['namespace']}",
+                            transport=webhook_transport,
+                        )
+                        return self._send(200, res)
                 if parsed.path == "/v1/me/ssh-keys":
                     if method == "GET":
                         return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})

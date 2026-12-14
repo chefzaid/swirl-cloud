@@ -989,3 +989,123 @@ class LiveK8sClient:
             self._request("DELETE", path)
             deleted.append(f"{ns}/{rb_name}")
         return {"deleted": deleted, "grantId": grant_id}
+
+    # ------------------------------------------------------------------
+    # Live Ephemeral MR Preview Namespaces (PSS Restricted + Quota + NetPol)
+    # ------------------------------------------------------------------
+    def list_ephemeral_preview_namespaces(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "previews": []}
+        raw = self._request("GET", "/api/v1/namespaces?labelSelector=swirl-cloud.io%2Fephemeral-preview%3Dtrue")
+        items = []
+        for ns in raw.get("items") or []:
+            meta = ns.get("metadata") or {}
+            lbls = meta.get("labels") or {}
+            ann = meta.get("annotations") or {}
+            st = ns.get("status") or {}
+            items.append({
+                "namespace": meta.get("name", ""),
+                "app": lbls.get("swirl-cloud.io/preview-app", ""),
+                "mrNumber": lbls.get("swirl-cloud.io/preview-mr", ""),
+                "phase": st.get("phase", ""),
+                "expiresAt": ann.get("swirl-cloud.io/expires-at", ""),
+                "createdBy": ann.get("swirl-cloud.io/created-by", ""),
+                "createdAt": meta.get("creationTimestamp", ""),
+            })
+        items.sort(key=lambda x: x["createdAt"], reverse=True)
+        return {"available": True, "previews": items}
+
+    def create_ephemeral_preview_namespace(
+        self,
+        app_name: str,
+        mr_number: int,
+        *,
+        ttl_hours: int = 48,
+        actor: str = "developer",
+    ) -> dict[str, Any]:
+        app = _valid_name(app_name, "app_name")
+        mr = int(mr_number)
+        if mr < 1 or mr > 999999:
+            raise LiveK8sError(f"Invalid MR number: {mr}", status_code=400)
+        ttl = max(1, min(int(ttl_hours), 168))
+        ns_name = _valid_name(f"preview-{app[:36]}-mr-{mr}", "preview_namespace")
+        expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        ns_manifest = {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": ns_name,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/ephemeral-preview": "true",
+                    "swirl-cloud.io/preview-app": app[:63],
+                    "swirl-cloud.io/preview-mr": str(mr),
+                    "pod-security.kubernetes.io/enforce": "restricted",
+                    "pod-security.kubernetes.io/audit": "restricted",
+                    "pod-security.kubernetes.io/warn": "restricted",
+                },
+                "annotations": {
+                    "swirl-cloud.io/expires-at": expires,
+                    "swirl-cloud.io/created-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                },
+            },
+        }
+        try:
+            self._request("POST", "/api/v1/namespaces", ns_manifest)
+            action = "created"
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+            action = "existing"
+
+        # Enforce hard ResourceQuota & default-deny-ingress inside the preview namespace
+        quota = {
+            "apiVersion": "v1",
+            "kind": "ResourceQuota",
+            "metadata": {"name": "preview-quota", "namespace": ns_name},
+            "spec": {"hard": {"pods": "10", "requests.cpu": "2", "requests.memory": "2Gi", "limits.cpu": "4", "limits.memory": "4Gi"}},
+        }
+        try:
+            self._request("POST", f"/api/v1/namespaces/{ns_name}/resourcequotas", quota)
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+
+        netpol = {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "default-deny-ingress", "namespace": ns_name},
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
+        }
+        try:
+            self._request("POST", f"/apis/networking.k8s.io/v1/namespaces/{ns_name}/networkpolicies", netpol)
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+
+        return {
+            "action": action,
+            "namespace": ns_name,
+            "app": app,
+            "mrNumber": mr,
+            "pssProfile": "restricted",
+            "quotaEnforced": True,
+            "defaultDenyIngress": True,
+            "expiresAt": expires,
+            "createdAt": _utc_now_iso(),
+        }
+
+    def delete_ephemeral_preview_namespace(self, ns_name: str) -> dict[str, Any]:
+        ns = _valid_name(ns_name, "preview_namespace")
+        if not ns.startswith("preview-"):
+            raise LiveK8sError(f"Refusing to delete non-preview namespace {ns!r}", status_code=403)
+        existing = self._request("GET", f"/api/v1/namespaces/{ns}")
+        labels = (existing.get("metadata") or {}).get("labels") or {}
+        if labels.get("swirl-cloud.io/ephemeral-preview") != "true":
+            raise LiveK8sError(
+                f"Refusing to delete namespace {ns!r}: missing label swirl-cloud.io/ephemeral-preview=true",
+                status_code=403,
+            )
+        self._request("DELETE", f"/api/v1/namespaces/{ns}")
+        return {"deleted": True, "namespace": ns}
