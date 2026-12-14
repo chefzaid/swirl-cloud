@@ -317,6 +317,7 @@ def build_parser():
     live_sub.add_parser("metering", help="Show live per-namespace Prometheus resource & EUR metering")
     live_sub.add_parser("invoices", help="List sealed monthly metered EUR invoices")
     live_sub.add_parser("compliance", help="Show live Prometheus compliance proof scores and check statuses")
+    live_sub.add_parser("posture", help="Show live bare-metal NVMe SMART, Lynis, TLS cert expiry, SLOs, and 14 governance duties")
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
@@ -566,6 +567,9 @@ def _run_remote(args):
             return 0
         if args.action == "compliance":
             print(json.dumps(_remote_request(base, "GET", "/v1/compliance/live"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "posture":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/telemetry/posture"), indent=2, sort_keys=True))
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))

@@ -2274,7 +2274,10 @@ async function renderFinops(container) {
     }
 
     try {
-      const m = await apiGet("/v1/live/metering");
+      const [m, posture] = await Promise.all([
+        apiGet("/v1/live/metering"),
+        apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+      ]);
       mSlot.textContent = "";
       if (!m.available) {
         mSlot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}` })));
@@ -2283,6 +2286,7 @@ async function renderFinops(container) {
       }
       const tot = m.totals || {};
       const rows = m.namespaces || [];
+      const fc = (posture && posture.available && posture.finopsComparison) || {};
       const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
       mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
@@ -2290,6 +2294,17 @@ async function renderFinops(container) {
         kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
         kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
       ));
+      if (fc.awsEuWest3AllocatedEur || fc.gridCarbonGco2PerKwh) {
+        const bareMetalEur = Number(tot.estimatedMonthlyEur || 0);
+        const awsAlloc = Number(fc.awsEuWest3AllocatedEur || 0);
+        const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
+        mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
+          el("strong", { text: "Live Hyperscaler Savings & Carbon Benchmark (Prometheus): " }),
+          el("span", {
+            text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`,
+          }),
+        ));
+      }
       mSlot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,
@@ -4024,9 +4039,10 @@ async function renderCompliance(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [data, live] = await Promise.all([
+    const [data, live, posture] = await Promise.all([
       apiGet("/compliance/controls"),
       apiGet("/compliance/live").catch(() => ({ available: false, frameworks: {}, controls: {}, checks: {} })),
+      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, duties: [] })),
     ]);
     const frameworks = data.frameworks || {};
     const counts = data.framework_counts || {};
@@ -4073,6 +4089,31 @@ async function renderCompliance(container) {
         el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
       );
     })));
+
+    if (posture && posture.available && (posture.duties || []).length) {
+      const ds = posture.duties;
+      const okCnt = ds.filter((d) => d.status === "ok").length;
+      const dutyBadge = (st) => {
+        if (st === "ok") return el("span", { class: "pill pill-ok", text: "On Track" });
+        if (st === "overdue") return el("span", { class: "pill pill-err", text: "Overdue" });
+        return el("span", { class: "pill pill-warn", text: "Awaiting First Record" });
+      };
+      slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
+        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
+            el("div", { class: "card-sub", text: "Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics." }),
+          ),
+          el("span", { class: "pill pill-info", text: "Expand 14 Duties" }),
+        ),
+        buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
+          el("strong", { class: "mono", text: d.duty }),
+          d.periodDays ? `Every ${d.periodDays}d` : "—",
+          d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet",
+          dutyBadge(d.status),
+        ])),
+      ));
+    }
 
     const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
     searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
@@ -7513,7 +7554,35 @@ async function renderLiveCluster(container) {
       return;
     }
 
-    // Tab 4: Nodes, ExternalSecrets & Warning Events
+    // Tab 4: Nodes, Hardware/SLO Posture, ExternalSecrets & Warning Events
+    const posture = await apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false }));
+    if (posture && posture.available) {
+      const hw = posture.hardware || {};
+      const slo = posture.slo || {};
+      const ca = posture.credentialAge || {};
+      const ds = slo.datastores || [];
+      const dsUp = ds.filter((d) => d.up).length;
+      const nvmes = hw.nvmeDevices || [];
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)" }),
+            el("div", { class: "card-sub", text: `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)` }),
+          ),
+          el("span", { class: `pill ${dsUp === ds.length && ds.length ? "pill-ok" : "pill-warn"}`, text: `Datastores ${dsUp}/${ds.length} UP` }),
+        ),
+        el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+          kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
+          kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
+          kpiCard("Intrusion Protection", `${hw.crowdsecDecisions || 0} CS · ${hw.fail2banBanned || 0} F2B`, `${hw.securityUpdatesPending || 0} pending sec updates`),
+          kpiCard("NVMe SMART Health", nvmes.length ? `${nvmes.filter((n) => n.smartHealthy).length}/${nvmes.length} Healthy` : "—", nvmes.map((n) => `${n.device.replace("/dev/", "")}: ${n.wearPct ?? "—"}% wear`).join(" · ") || "No NVMe metrics"),
+        ),
+        ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [
+          el("strong", { text: d.service }),
+          el("span", { class: `pill ${d.up ? "pill-ok" : "pill-err"}`, text: d.up ? "UP" : "DOWN" }),
+        ])) : null,
+      ));
+    }
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Live Kubernetes Nodes (${(summary.nodes || []).length})` })),
       buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [

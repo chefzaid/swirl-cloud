@@ -169,6 +169,11 @@ TOOLS = [
         "description": "Read-only live 11-domain sovereign exit export readiness matrix from the live Swirl Cloud API (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_posture",
+        "description": "Read-only live Prometheus bare-metal NVMe SMART, Lynis hardening, K3s TLS cert expiry, datastore SLIs, 14 governance duties, and AWS cost savings benchmark (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -179,6 +184,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_metering": "/v1/live/metering",
     "swirl_live_db_roles": "/v1/live/db-access/roles",
     "swirl_live_export_readiness": "/v1/live/export/readiness",
+    "swirl_live_posture": "/v1/live/telemetry/posture",
 }
 
 

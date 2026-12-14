@@ -481,6 +481,7 @@ def openapi_spec():
             },
             "/v1/live/previews/{namespace}": {"delete": {"summary": "Tear down a live ephemeral MR preview namespace (strictly refuses non-preview namespaces)"}},
             "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
+            "/v1/live/telemetry/posture": {"get": {"summary": "Live Prometheus bare-metal hardware/NVMe health, SLO/SLI ratios, 14 periodic governance duties, Vault credential age, and AWS savings benchmark"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1077,6 +1078,130 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/telemetry/posture" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
+                        try:
+                            now_ts = time.time()
+
+                            def _one(expr):
+                                rows = _query_prom_instant(expr) or []
+                                return float(rows[0]["value"][1]) if rows else None
+
+                            # 1. SLO & Datastore SLIs
+                            datastores = sorted(
+                                [
+                                    {"service": (r.get("metric") or {}).get("service", ""), "up": float(r["value"][1]) >= 1.0}
+                                    for r in (_query_prom_instant("swirl_cloud_sli:datastore_up") or [])
+                                ],
+                                key=lambda x: x["service"],
+                            )
+                            probes = sorted(
+                                [
+                                    {
+                                        "target": (r.get("metric") or {}).get("instance") or (r.get("metric") or {}).get("service") or "probe",
+                                        "ratio": round(float(r["value"][1]), 5),
+                                    }
+                                    for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
+                                ],
+                                key=lambda x: x["target"],
+                            )
+
+                            # 2. Bare-metal hardware, NVMe SMART, TLS cert expiry, intrusion posture
+                            smart_map = {
+                                (r.get("metric") or {}).get("device", ""): float(r["value"][1]) >= 1.0
+                                for r in (_query_prom_instant("swirl_cloud_smart_healthy") or [])
+                            }
+                            wear_map = {
+                                (r.get("metric") or {}).get("device", ""): int(float(r["value"][1]))
+                                for r in (_query_prom_instant("swirl_cloud_nvme_percentage_used") or [])
+                            }
+                            nvme_devices = [
+                                {"device": dev, "smartHealthy": smart_map.get(dev, True), "wearPct": wear_map.get(dev)}
+                                for dev in sorted(set(smart_map) | set(wear_map))
+                            ]
+                            cert_rows = _query_prom_instant("swirl_cloud_k3s_certificate_expiry_timestamp_seconds") or []
+                            earliest_cert_ts = min((float(r["value"][1]) for r in cert_rows if float(r["value"][1]) > 0), default=None)
+                            earliest_cert_days = round((earliest_cert_ts - now_ts) / 86400.0, 1) if earliest_cert_ts else None
+
+                            # 3. Periodic Governance Duties (14 duties)
+                            duty_done = {
+                                (r.get("metric") or {}).get("duty", ""): float(r["value"][1])
+                                for r in (_query_prom_instant("swirl_cloud_duty_last_done_timestamp_seconds") or [])
+                            }
+                            duty_period = {
+                                (r.get("metric") or {}).get("duty", ""): float(r["value"][1])
+                                for r in (_query_prom_instant("swirl_cloud_duty_period_seconds") or [])
+                            }
+                            duties = []
+                            for dname in sorted(set(duty_done) | set(duty_period)):
+                                last_ts = duty_done.get(dname, 0.0)
+                                period_s = duty_period.get(dname, 0.0)
+                                period_days = int(round(period_s / 86400.0)) if period_s > 0 else 0
+                                if last_ts <= 0:
+                                    status, last_iso = "unrecorded", ""
+                                else:
+                                    last_iso = datetime.fromtimestamp(last_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                                    status = "overdue" if (period_s > 0 and (now_ts - last_ts) > period_s) else "ok"
+                                duties.append({"duty": dname, "periodDays": period_days, "lastDoneIso": last_iso, "status": status})
+
+                            # 4. Hyperscaler savings benchmark & grid carbon intensity
+                            hs_rows = _query_prom_instant('swirl_cloud_hyperscaler_equivalent_monthly{currency="EUR"}') or []
+                            hs_cap, hs_alloc, hs_fx, hs_date = None, None, "", ""
+                            for r in hs_rows:
+                                m = r.get("metric") or {}
+                                val = round(float(r["value"][1]), 2)
+                                if m.get("basis") == "capacity":
+                                    hs_cap = val
+                                elif m.get("basis") == "allocated":
+                                    hs_alloc = val
+                                hs_fx = hs_fx or m.get("exchange_rate", "")
+                                hs_date = hs_date or m.get("price_date", "")
+                            carbon_rows = _query_prom_instant("swirl_cloud_grid_carbon_intensity_gco2_per_kwh") or []
+                            carbon_val = float(carbon_rows[0]["value"][1]) if carbon_rows else None
+                            carbon_src = (carbon_rows[0].get("metric") or {}).get("source", "") if carbon_rows else ""
+
+                            # 5. Vault credential age (metadata only, zero secret values)
+                            cred_rows = _query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []
+                            cred_ts = [float(r["value"][1]) for r in cred_rows if float(r["value"][1]) > 0]
+                            oldest_cred_days = round((now_ts - min(cred_ts)) / 86400.0, 1) if cred_ts else None
+
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": cp.iso_now(),
+                                "slo": {
+                                    "objective": _one("swirl_cloud_slo:objective"),
+                                    "datastores": datastores,
+                                    "probeAvailability6h": probes,
+                                    "ciQueueP90Seconds": _one("swirl_cloud_sli:ci_queue_seconds:p90_6h"),
+                                    "argocdSyncFailureRatio": _one("swirl_cloud_sli:argocd_sync_failures:ratio_rate6h"),
+                                },
+                                "hardware": {
+                                    "lynisHardeningIndex": _one("swirl_cloud_lynis_hardening_index"),
+                                    "hostFirewallActive": (_one("swirl_cloud_host_firewall_active") or 0) >= 1.0,
+                                    "securityUpdatesPending": int(_one("swirl_cloud_security_updates_pending") or 0),
+                                    "rebootRequired": (_one("swirl_cloud_reboot_required") or 0) >= 1.0,
+                                    "crowdsecDecisions": int(_one("sum(swirl_cloud_crowdsec_decisions)") or 0),
+                                    "fail2banBanned": int(_one("sum(swirl_cloud_fail2ban_banned)") or 0),
+                                    "earliestCertDaysRemaining": earliest_cert_days,
+                                    "nvmeDevices": nvme_devices,
+                                },
+                                "duties": duties,
+                                "finopsComparison": {
+                                    "awsEuWest3CapacityEur": hs_cap,
+                                    "awsEuWest3AllocatedEur": hs_alloc,
+                                    "exchangeRate": hs_fx,
+                                    "priceDate": hs_date,
+                                    "gridCarbonGco2PerKwh": carbon_val,
+                                    "gridCarbonSource": carbon_src,
+                                },
+                                "credentialAge": {
+                                    "trackedSecrets": len(cred_rows),
+                                    "oldestDays": oldest_cred_days,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
                     if parsed.path == "/v1/live/export/readiness" and method == "GET":
                         summary = k8s_client.get_cluster_summary() if k8s_client.available else {}
                         argo = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
