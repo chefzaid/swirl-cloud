@@ -316,6 +316,8 @@ def build_parser():
     ltcj.add_argument("name")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("quotas", help="List live Kubernetes Namespace ResourceQuotas (used vs hard limits)")
+    lnp = live_sub.add_parser("netpols", help="List live Kubernetes NetworkPolicies and Zero-Trust default-deny posture")
+    lnp.add_argument("--namespace", help="Filter NetworkPolicies by namespace")
     live_sub.add_parser("db-roles", help="List layered Vault dynamic PostgreSQL database roles")
     ldc = live_sub.add_parser("db-creds", help="Mint short-lived personal PostgreSQL credentials from Vault")
     ldc.add_argument("role", help="Vault database role name (e.g. app-swirl_demo_app_int-rw)")
@@ -569,6 +571,9 @@ def _run_remote(args):
             return 0
         if args.action == "quotas":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/quotas"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "netpols":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/networkpolicies", query={"namespace": args.namespace}), indent=2, sort_keys=True))
             return 0
         if args.action == "db-roles":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/db-access/roles"), indent=2, sort_keys=True))

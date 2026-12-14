@@ -540,6 +540,63 @@ class LiveK8sClient:
         quotas.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "quotas": quotas, "count": len(quotas)}
 
+    def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "policies": [], "namespaceSummary": []}
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            raw = self._request("GET", f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies")
+        else:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+
+        policies = []
+        ns_map: dict[str, dict[str, Any]] = {}
+        for np in raw.get("items") or []:
+            meta = np.get("metadata") or {}
+            p_ns = meta.get("namespace", "")
+            if p_ns not in READABLE_NAMESPACES:
+                continue
+            spec = np.get("spec") or {}
+            sel = spec.get("podSelector") or {}
+            match_labels = sel.get("matchLabels") or {}
+            match_exprs = sel.get("matchExpressions") or []
+            if not match_labels and not match_exprs:
+                selector_str = "all pods (*)"
+            else:
+                parts = [f"{k}={v}" for k, v in sorted(match_labels.items())]
+                parts += [f"{e.get('key')} {e.get('operator')} {','.join(e.get('values') or [])}" for e in match_exprs]
+                selector_str = ", ".join(parts)
+            ptypes = list(spec.get("policyTypes") or [])
+            ing_rules = spec.get("ingress") or []
+            egr_rules = spec.get("egress") or []
+            is_default_deny_in = ("Ingress" in ptypes) and not match_labels and not match_exprs and len(ing_rules) == 0
+            is_default_deny_eg = ("Egress" in ptypes) and not match_labels and not match_exprs and len(egr_rules) == 0
+
+            rec = ns_map.setdefault(p_ns, {"namespace": p_ns, "policyCount": 0, "defaultDenyIngress": False, "defaultDenyEgress": False})
+            rec["policyCount"] += 1
+            if is_default_deny_in:
+                rec["defaultDenyIngress"] = True
+            if is_default_deny_eg:
+                rec["defaultDenyEgress"] = True
+
+            ports_in = sorted({f"{p.get('protocol','TCP')}/{p.get('port')}" for r in ing_rules for p in (r.get("ports") or [])})
+            ports_eg = sorted({f"{p.get('protocol','TCP')}/{p.get('port')}" for r in egr_rules for p in (r.get("ports") or [])})
+            policies.append({
+                "namespace": p_ns,
+                "name": meta.get("name", ""),
+                "selector": selector_str,
+                "policyTypes": ptypes,
+                "ingressRuleCount": len(ing_rules),
+                "egressRuleCount": len(egr_rules),
+                "ingressPorts": ports_in[:8],
+                "egressPorts": ports_eg[:8],
+            })
+        policies.sort(key=lambda x: (x["namespace"], x["name"]))
+        ns_summary = sorted(ns_map.values(), key=lambda x: x["namespace"])
+        return {"available": True, "count": len(policies), "namespaceSummary": ns_summary, "policies": policies}
+
     def list_platform_workload_health(self) -> dict[str, dict[str, Any]]:
         """Map live Deployment/StatefulSet names in platform namespaces to readiness counts."""
         if not self.available:

@@ -7137,7 +7137,7 @@ async function renderLiveCluster(container) {
   const tabs = [
     { id: "workloads", label: "Workloads & Pod Logs" },
     { id: "cronjobs", label: "CronJobs" },
-    { id: "routing", label: "Ingresses & TLS" },
+    { id: "routing", label: "Networking, Ingresses & TLS" },
     { id: "alerts", label: "Live Alerts" },
     { id: "cves", label: "Security CVEs (Trivy)" },
     { id: "pipelines", label: "GitLab CI Pipelines" },
@@ -7384,14 +7384,35 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "routing") {
-      const rt = await apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] }));
+      const [rt, npRes] = await Promise.all([
+        apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
+        apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
+      ]);
       const ings = rt.ingresses || [];
       const certs = rt.certificates || [];
+      const npSum = npRes.namespaceSummary || [];
+      const nps = npRes.policies || [];
       const flatRoutes = [];
       for (const ing of ings) {
         for (const r of (ing.routes || [])) {
           flatRoutes.push({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls });
         }
+      }
+      if (npSum.length) {
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)` }),
+              el("div", { class: "card-sub", text: "Verified live from networking.k8s.io/v1 NetworkPolicy objects." }),
+            ),
+          ),
+          buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+            el("strong", { text: s.namespace }),
+            String(s.policyCount),
+            el("span", { class: `pill ${s.defaultDenyIngress ? "pill-ok" : "pill-warn"}`, text: s.defaultDenyIngress ? "Enforced" : "Open" }),
+            el("span", { class: `pill ${s.defaultDenyEgress ? "pill-ok" : "pill-muted"}`, text: s.defaultDenyEgress ? "Enforced" : "Allow-All" }),
+          ])),
+        ));
       }
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
@@ -7421,6 +7442,35 @@ async function renderLiveCluster(container) {
           c.notAfter ? formatDate(c.notAfter) : "—",
         ])) : el("div", { class: "card-sub", text: "No cert-manager Certificate objects found." }),
       ));
+      if (nps.length) {
+        const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
+        const npSlot = el("div");
+        function paintNps() {
+          const q = npSearch.value.trim().toLowerCase();
+          const rows = nps.filter((p) => !q || `${p.namespace} ${p.name} ${p.selector}`.toLowerCase().includes(q));
+          npSlot.textContent = "";
+          npSlot.appendChild(buildTable(["Namespace", "NetworkPolicy", "Target Pods", "Types", "Ports"], rows.map((p) => [
+            p.namespace,
+            el("strong", { class: "mono", text: p.name }),
+            el("span", { class: "mono", text: p.selector }),
+            (p.policyTypes || []).join(", "),
+            el("span", { class: "mono", text: [...(p.ingressPorts || []), ...(p.egressPorts || [])].slice(0, 6).join(", ") || "deny / any" }),
+          ])));
+        }
+        npSearch.addEventListener("input", paintNps);
+        paintNps();
+        slot.appendChild(el("details", { class: "card" },
+          el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
+              el("div", { class: "card-sub", text: "Expand to inspect pod selectors, policyTypes, and admitted ports." }),
+            ),
+            el("span", { class: "pill pill-info", text: "Expand Policies" }),
+          ),
+          el("div", { style: "margin:8px 0" }, npSearch),
+          npSlot,
+        ));
+      }
       return;
     }
 

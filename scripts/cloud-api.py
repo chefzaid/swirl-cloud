@@ -434,6 +434,7 @@ def openapi_spec():
             "/v1/live/cronjobs/{namespace}/{name}/trigger": {"post": {"summary": "Trigger an audited manual one-off Job from an existing GitOps-managed CronJob template"}},
             "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
+            "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
@@ -1806,6 +1807,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.list_ingresses_and_certs())
                     if parsed.path == "/v1/live/quotas" and method == "GET":
                         return self._send(200, k8s_client.list_resource_quotas())
+                    if parsed.path == "/v1/live/networkpolicies" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.list_network_policies(namespace=ns))
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
                         return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":

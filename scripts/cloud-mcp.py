@@ -223,6 +223,11 @@ TOOLS = [
             "properties": {"namespace": {"type": "string"}, "pod": {"type": "string"}},
         },
     },
+    {
+        "name": "swirl_live_network_policies",
+        "description": "Read-only list of live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -242,6 +247,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_hotspots": "/v1/live/workloads/hotspots",
     "swirl_live_pipelines": "/v1/live/gitlab/pipelines",
     "swirl_live_quotas": "/v1/live/quotas",
+    "swirl_live_network_policies": "/v1/live/networkpolicies",
 }
 
 
@@ -300,7 +306,7 @@ class McpServer:
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs") else None
+            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies") else None
             return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
