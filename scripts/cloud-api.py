@@ -1563,6 +1563,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "rkhunterWarnings": _one_val("swirl_cloud_rkhunter_warnings"),
                                     "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
                                     "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
+                                    "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),
+                                    "mailRelayDeferredQueue": _one_val('swirl_cloud_mail_relay_queue_messages{queue="deferred"}'),
+                                    "mailRelayConfiguredSenders": _one_val("swirl_cloud_mail_relay_configured_senders"),
                                 },
                             })
                         except Exception as exc:

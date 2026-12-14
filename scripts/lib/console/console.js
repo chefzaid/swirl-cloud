@@ -7215,6 +7215,11 @@ async function renderLiveCluster(container) {
           kpiCard("Disk SMART", hp.smartHealthy === 1 ? "Healthy" : (hp.smartHealthy === 0 ? "Alert" : "—"), "Bare-metal SSD"),
           kpiCard("Security Updates", hp.securityUpdatesPending != null ? String(hp.securityUpdatesPending) : "—", "Pending packages"),
           kpiCard("rkhunter Warnings", hp.rkhunterWarnings != null ? String(hp.rkhunterWarnings) : "—", "Rootkit check"),
+          kpiCard(
+            "Mail Relay",
+            hp.mailRelayUp === 1 ? "Up" : (hp.mailRelayUp === 0 ? "Down" : "—"),
+            `${hp.mailRelayDeferredQueue ?? 0} deferred · ${hp.mailRelayConfiguredSenders ?? 0} senders`,
+          ),
         ));
         if ((pb.restoreChecks || []).length) {
           platBkSlot.appendChild(buildTable(["Verified Restore Check", "Target DB", "Last Verified", "Measured RTO"], pb.restoreChecks.map((rc) => [
