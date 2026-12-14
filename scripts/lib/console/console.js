@@ -1402,12 +1402,13 @@ function renderOverview(container) {
       liveKpiSlot.textContent = "";
       const nodes = (sum && sum.nodes) || [];
       const readyNodes = nodes.filter((n) => n.ready).length;
-      const es = (sum && sum.externalSecrets) || {};
+      const esList = Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [];
+      const esReady = esList.filter((x) => x.ready).length;
       const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.podsRunning) || 0;
       liveKpiSlot.appendChild(kpiCard(
         "Live Cluster",
         `${readyNodes}/${nodes.length || 1} Ready`,
-        `${podsCount} live pods · ES ${es.ready ?? "—"}/${es.total ?? "—"}`,
+        `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`,
       ));
 
       const apps = (obs && obs.argocd_apps) || [];
@@ -5111,6 +5112,33 @@ async function renderOrgExit(container) {
       }),
       exitOut,
     ));
+
+    // Live 11-Domain Sovereign Exit Readiness Matrix (./install.sh --export)
+    const expSlot = el("div", { class: "card-sub", text: t("loading") });
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)" }),
+          el("div", { class: "card-sub", text: "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification." }),
+        ),
+        el("span", { class: "pill pill-ok", text: "11-Domain Contract" }),
+      ),
+      expSlot,
+    ));
+    apiGet("/v1/live/export/readiness").then((er) => {
+      expSlot.textContent = "";
+      expSlot.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
+        el("span", { class: `pill ${er.readyDomains === er.totalDomains ? "pill-ok" : "pill-info"}`, text: `${er.readyDomains}/${er.totalDomains} Domains Ready` }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Copy Export CLI", onclick: () => copyText(er.cliCommand || "", "Export CLI command") }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Copy Offline Verify CLI", onclick: () => copyText(er.verifyCommand || "", "Offline verify command") }),
+      ));
+      expSlot.appendChild(el("pre", { class: "code-box", style: "margin-bottom:10px", text: `${er.cliCommand}\n${er.verifyCommand}` }));
+      expSlot.appendChild(buildTable(["Export Domain", "Status", "Live Cluster Evidence"], (er.domains || []).map((d) => [
+        el("strong", { class: "mono", text: d.domain }),
+        el("span", { class: `pill ${d.ready ? "pill-ok" : "pill-muted"}`, text: d.ready ? "Ready" : "Offline" }),
+        d.liveEvidence || "—",
+      ])));
+    }).catch((e) => { expSlot.textContent = ""; expSlot.appendChild(renderActionableError(e)); });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

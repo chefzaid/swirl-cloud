@@ -579,6 +579,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         finally:
             self.k8s._request = orig_req
 
+    def test_live_export_readiness_lists_all_11_domains(self) -> None:
+        code, res = self.req("GET", "/v1/live/export/readiness", token="viewer-tok")
+        self.assertEqual(200, code, res)
+        self.assertEqual(res["totalDomains"], 11)
+        self.assertIn("--export", res["cliCommand"])
+
 
 if __name__ == "__main__":
     unittest.main()

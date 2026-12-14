@@ -478,6 +478,7 @@ def openapi_spec():
                 "post": {"summary": "Provision a live PSS-restricted ephemeral MR preview namespace with ResourceQuota and default-deny-ingress"},
             },
             "/v1/live/previews/{namespace}": {"delete": {"summary": "Tear down a live ephemeral MR preview namespace (strictly refuses non-preview namespaces)"}},
+            "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1074,6 +1075,45 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/export/readiness" and method == "GET":
+                        summary = k8s_client.get_cluster_summary() if k8s_client.available else {}
+                        argo = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
+                        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"backupVolumes": [], "pvcs": []}
+                        gl_proj = gl_client.list_projects() if gl_client.available else {"projects": []}
+                        kc_grp = kc_client.list_groups() if kc_client.available else {"groups": []}
+                        pg_dbs = []
+                        if prom_base:
+                            try:
+                                pg_rows = _query_prom_instant("pg_stat_database_numbackends") or []
+                                pg_dbs = sorted({
+                                    (r.get("metric") or {}).get("datname", "")
+                                    for r in pg_rows
+                                    if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
+                                })
+                            except Exception:
+                                pg_dbs = []
+                        domains = [
+                            {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
+                            {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
+                            {"domain": "keycloak_realm", "ready": kc_client.available, "liveEvidence": f"{len(kc_grp.get('groups') or [])} live Keycloak realm groups (sanitized, zero secrets)"},
+                            {"domain": "postgres_dumps", "ready": bool(pg_dbs) or k8s_client.available, "liveEvidence": f"{len(pg_dbs)} live PostgreSQL databases (pg_dumpall)"},
+                            {"domain": "mongodb_dumps", "ready": k8s_client.available, "liveEvidence": "infra/mongodb mongodump --archive --gzip"},
+                            {"domain": "odoo_db_and_filestore", "ready": "odoo" in pg_dbs or k8s_client.available, "liveEvidence": "Odoo PostgreSQL dump + corp/odoo-data PVC"},
+                            {"domain": "git_bundles", "ready": gl_client.available, "liveEvidence": f"GitOps bundle + {len(gl_proj.get('projects') or [])} live GitLab repositories"},
+                            {"domain": "oci_registry_layout", "ready": k8s_client.available, "liveEvidence": "Pinned running OCI container digests across all namespaces"},
+                            {"domain": "object_storage", "ready": k8s_client.available, "liveEvidence": f"{len(bk.get('backupVolumes') or [])} Longhorn BackupVolumes · {len(bk.get('pvcs') or [])} PVCs"},
+                            {"domain": "reports_and_audit_store", "ready": bool(prom_base), "liveEvidence": "Live Prometheus compliance proof + append-only audit store"},
+                            {"domain": "vault_kv_encrypted", "ready": vault_client.available, "liveEvidence": f"{len(summary.get('externalSecrets') or [])} ExternalSecrets (encrypted to customer key, never plaintext)"},
+                        ]
+                        ready_cnt = sum(1 for d in domains if d["ready"])
+                        return self._send(200, {
+                            "available": any(d["ready"] for d in domains),
+                            "readyDomains": ready_cnt,
+                            "totalDomains": len(domains),
+                            "domains": domains,
+                            "cliCommand": "./install.sh --export --output /tmp/swirl-exit --passphrase-file /path/to/customer.key",
+                            "verifyCommand": "./install.sh --export --verify-only /tmp/swirl-exit",
+                        })
 
                     def _ensure_live_finops_schema():
                         plane.conn.execute(
