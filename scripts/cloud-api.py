@@ -500,6 +500,7 @@ def openapi_spec():
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
+            "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/jobs": {"get": {"summary": "List individual CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline"}},
             "/v1/live/gitlab/projects/{project_id}/jobs/{job_id}/trace": {"get": {"summary": "Fetch ANSI-stripped tail log trace for a live GitLab CI/CD job"}},
             "/v1/live/gitlab/registry": {"get": {"summary": "List OCI container image repositories in the live GitLab Container Registry with Prometheus online-GC health"}},
@@ -3338,6 +3339,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             plane.conn.commit()
                             return self._send(200, res)
+                        if len(parts) == 6 and parts[3] == "projects" and parts[5] == "pipeline" and method == "POST":
+                            _require_live_dev_or_admin()
+                            body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                            ref = str((body or {}).get("ref") or "main").strip()
+                            res = gl_client.trigger_pipeline(int(parts[4]), ref=ref)
+                            plane._record_audit(
+                                actor, role, "live.gitlab.pipeline.trigger", "cluster", "gitlab",
+                                f"project:{parts[4]}@{ref}", None, res, "allowed", f"triggered live GitLab CI pipeline #{res.get('pipelineId')}", None,
+                            )
+                            plane.conn.commit()
+                            return self._send(201, res)
                         if parsed.path == "/v1/live/gitlab/module-mr" and method == "POST":
                             _require_live_admin()
                             _check_any_active_freeze("prod")

@@ -481,6 +481,23 @@ class LiveGitLabClient:
             "webUrl": str(res.get("web_url") or ""),
         }
 
+    def trigger_pipeline(self, project_id: int, ref: str = "main") -> dict[str, Any]:
+        pid = int(project_id)
+        branch = str(ref or "").strip()
+        if pid <= 0:
+            raise LiveGitLabError("project_id must be a positive integer", status_code=400)
+        if not branch or not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", branch) or ".." in branch:
+            raise LiveGitLabError(f"Invalid Git ref {branch!r}", status_code=400)
+        res = self._api("POST", f"/projects/{pid}/pipeline", body={"ref": branch})
+        return {
+            "projectId": pid,
+            "pipelineId": res.get("id"),
+            "status": str(res.get("status") or ""),
+            "ref": str(res.get("ref") or branch),
+            "sha": str(res.get("sha") or "")[:12],
+            "webUrl": str(res.get("web_url") or ""),
+        }
+
     def list_pipeline_jobs(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
         pid = int(project_id)
         plid = int(pipeline_id)

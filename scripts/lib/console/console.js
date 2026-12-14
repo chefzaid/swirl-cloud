@@ -9575,16 +9575,82 @@ async function renderLiveCluster(container) {
         kpiCard("Running / Pending", String(sm.running || 0), "Active CI runners"),
         kpiCard("Failed", String(sm.failed || 0), sm.failed ? "1-click retry ready" : "0 failed pipelines"),
       ));
+      const projMap = new Map();
+      for (const p of pls) {
+        if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath);
+      }
+      const runPipeBtn = el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: "+ Run Pipeline",
+        onclick: () => {
+          const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => el("option", { value: String(pid), text: ppath })));
+          const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
+          const errS = el("div");
+          openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null,
+            errS,
+            el("div", { class: "field" }, el("label", { text: "Repository" }), rSel),
+            el("div", { class: "field" }, el("label", { text: "Branch or Tag (ref)" }), refIn),
+          ), [
+            el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+            el("button", {
+              class: "btn btn-primary",
+              type: "button",
+              text: "Run Pipeline Now",
+              onclick: async () => {
+                errS.textContent = "";
+                try {
+                  const r = await apiRequest("POST", `/v1/live/gitlab/projects/${encodeURIComponent(rSel.value)}/pipeline`, { ref: refIn.value.trim() || "main" });
+                  closeModal();
+                  toast(`Triggered pipeline #${r.pipelineId} on ${r.ref} (${r.status})`, "ok");
+                  renderView();
+                } catch (e) { errS.appendChild(renderActionableError(e)); }
+              },
+            }),
+          ]);
+        },
+      });
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live GitLab CI/CD Pipelines (${pls.length})` }),
             el("div", { class: "card-sub", text: "Real-time CI pipeline runs across all platform & application repositories in GitLab." }),
           ),
-          pSel,
+          el("div", { class: "page-actions" },
+            pSel,
+            projMap.size ? runPipeBtn : null,
+          ),
         ),
         pSlot,
       ));
+
+      const mrRes = await apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] }));
+      if (mrRes && mrRes.available) {
+        const mrs = mrRes.mergeRequests || [];
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Open GitLab Merge Requests (${mrs.length})` }),
+              el("div", { class: "card-sub", text: "Active GitOps & application change proposals across the platform group." }),
+            ),
+            mrs.length ? el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "SourceBranch", "TargetBranch", "Author", "URL"], mrs.map((m) => [m.iid, m.title, m.sourceBranch, m.targetBranch, m.author, m.webUrl])),
+            }) : null,
+          ),
+          mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
+            el("span", { class: "mono", text: `!${m.iid}` }),
+            el("strong", { text: m.title }),
+            el("span", { class: "mono", style: "font-size:12px", text: `${m.sourceBranch} → ${m.targetBranch}` }),
+            m.author || "—",
+            m.webUrl && /^https:\/\//.test(m.webUrl)
+              ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" })
+              : "—",
+          ])) : el("div", { class: "card-sub", text: "Zero open Merge Requests in the group." }),
+        ));
+      }
 
       const regRes = await apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] }));
       if (regRes && regRes.available) {

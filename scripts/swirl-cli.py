@@ -325,7 +325,7 @@ def build_parser():
     live_sub.add_parser("argocd", help="List live Argo CD GitOps Applications")
     live_sub.add_parser("apps", help="Show Live Application 360 Service Catalog (Argo CD + Deployments + Pods + CPU/RAM + HTTPS URLs + 6h SLO)")
     lat = live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application")
-    lat.add_argument("application", help="Application name (e.g. indezy, thoughty, swirl-demo-app-prod)")
+    lat.add_argument("application", help="Application name (e.g. shop, orders-prod)")
     p_ad = live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history")
     p_ad.add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
     lcj = live_sub.add_parser("cronjobs", help="List live Kubernetes CronJobs and recent Job status")
@@ -395,6 +395,9 @@ def build_parser():
     lpj = live_sub.add_parser("pipeline-jobs", help="List individual CI jobs and durations for a live GitLab pipeline")
     lpj.add_argument("project_id", type=int)
     lpj.add_argument("pipeline_id", type=int)
+    ltp = live_sub.add_parser("trigger-pipeline", help="Trigger a new live GitLab CI/CD pipeline on a repository ref")
+    ltp.add_argument("project_id", type=int)
+    ltp.add_argument("--ref", default="main")
     ljt = live_sub.add_parser("job-trace", help="Fetch ANSI-stripped tail log trace for a live GitLab CI job")
     ljt.add_argument("project_id", type=int)
     ljt.add_argument("job_id", type=int)
@@ -788,6 +791,9 @@ def _run_remote(args):
             return 0
         if args.action == "pipeline-jobs":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "trigger-pipeline":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/gitlab/projects/{args.project_id}/pipeline", payload={"ref": args.ref}), indent=2, sort_keys=True))
             return 0
         if args.action == "job-trace":
             res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")

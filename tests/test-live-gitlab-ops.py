@@ -226,6 +226,10 @@ class LiveGitLabOpsTests(unittest.TestCase):
                 ])
             if method == "POST" and path == "/projects/2/pipelines/900/retry":
                 return 201, json.dumps({"id": 900, "status": "pending", "ref": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/900"})
+            if method == "POST" and path == "/projects/2/pipelines/901/cancel":
+                return 200, json.dumps({"id": 901, "status": "canceled", "ref": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/901"})
+            if method == "POST" and path == "/projects/2/pipeline":
+                return 201, json.dumps({"id": 902, "status": "created", "ref": body["ref"], "sha": "fedcba9876543210", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/902"})
             return 404, "{}"
 
         gl = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx)
@@ -241,6 +245,13 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertEqual(jobs["jobs"][0]["name"], "validate:repository")
         tr = gl.get_job_trace(2, 5001)
         self.assertEqual(tr["trace"], "ALL 356 TESTS PASSED\n")
+        can = gl.cancel_pipeline(2, 901)
+        self.assertEqual(can["status"], "canceled")
+        trg = gl.trigger_pipeline(2, ref="main")
+        self.assertEqual(trg["pipelineId"], 902)
+        self.assertEqual(trg["status"], "created")
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            gl.trigger_pipeline(2, ref="../bad")
 
     def test_list_registry_repositories_and_tags(self) -> None:
         def tx(method, path, body, headers):
