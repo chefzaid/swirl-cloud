@@ -1643,12 +1643,26 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
 
                             pg_up = _fval(pg_up_r) >= 1.0
+                            pg_max_conns = int(_fval(_query_prom_instant("pg_settings_max_connections") or []))
+                            pg_cache_hit_r = _query_prom_instant("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
+                            pg_cache_hit = round(float(pg_cache_hit_r[0]["value"][1]), 2) if pg_cache_hit_r else None
+                            pg_tx_r = _query_prom_instant("sum(rate(pg_stat_database_xact_commit[5m]))") or []
+                            pg_tx_s = round(float(pg_tx_r[0]["value"][1]), 1) if pg_tx_r else None
+                            pg_dl_r = _query_prom_instant("sum(pg_stat_database_deadlocks)") or []
+                            pg_deadlocks = int(float(pg_dl_r[0]["value"][1])) if pg_dl_r else 0
+                            pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
+                            pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
                             redis_up = _fval(redis_up_r) >= 1.0
                             kafka_brokers = int(_fval(kafka_br_r))
                             mongo_up = _fval(mongo_up_r) >= 1.0
                             es_up = es_color in ("green", "yellow")
+                            pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"
+                            if pg_cache_hit is not None:
+                                pg_det += f" · {pg_cache_hit}% cache hit"
+                            if pg_tx_s is not None:
+                                pg_det += f" · {pg_tx_s} tx/s"
                             services = [
-                                {"name": "PostgreSQL", "up": pg_up, "detail": f"{len(pg_dbs)} DBs · {sum(d['activeConnections'] for d in pg_dbs)} active conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"},
+                                {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
                                 {"name": "Redis", "up": redis_up, "detail": f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB used"},
                                 {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
                                 {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
@@ -1662,7 +1676,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "servicesTotal": len(services),
                                     "postgresDatabases": len(pg_dbs),
                                     "postgresTotalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1),
-                                    "postgresConnections": sum(d["activeConnections"] for d in pg_dbs),
+                                    "postgresConnections": pg_active_conns,
+                                    "postgresMaxConnections": pg_max_conns,
+                                    "postgresConnPct": pg_conn_pct,
+                                    "postgresCacheHitPct": pg_cache_hit,
+                                    "postgresTxPerSec": pg_tx_s,
+                                    "postgresDeadlocks": pg_deadlocks,
                                     "redisClients": int(_fval(redis_cl_r)),
                                     "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
                                     "kafkaBrokers": kafka_brokers,
@@ -1675,7 +1694,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "minVolumeDaysUntilFull": min_vol_days,
                                 },
                                 "services": services,
-                                "postgres": {"up": pg_up, "databases": pg_dbs},
+                                "postgres": {
+                                    "up": pg_up,
+                                    "maxConnections": pg_max_conns,
+                                    "connectionPct": pg_conn_pct,
+                                    "cacheHitPct": pg_cache_hit,
+                                    "txPerSec": pg_tx_s,
+                                    "deadlocks": pg_deadlocks,
+                                    "databases": pg_dbs,
+                                },
                                 "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
                                 "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
                                 "mongodb": {"up": mongo_up},

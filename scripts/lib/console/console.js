@@ -760,6 +760,7 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
+    { label: "Live OpenAPI Explorer — Search & Test 225+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -6864,6 +6865,7 @@ function renderDevStudio(container) {
     ["clones", "GDPR Env Clone Planner"],
     ["exec", "Audited Pod Shell / Logs & Prod JIT"],
     ["runners", "Disposable CI Runners & Debug SSH"],
+    ["api-explorer", "Live OpenAPI Explorer"],
   ];
   container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
     el("button", {
@@ -7175,6 +7177,82 @@ function renderDevStudio(container) {
         },
       }),
     ), outSlot);
+    return;
+  }
+
+  // Tab 7: Live Zero-CDN Interactive OpenAPI Explorer
+  if (state.devTab === "api-explorer") {
+    const expCard = el("div", { class: "card", text: t("loading") });
+    container.appendChild(expCard);
+    apiGet("/openapi.json").then((spec) => {
+      expCard.textContent = "";
+      const paths = (spec && spec.paths) || {};
+      const entries = [];
+      for (const [p, ops] of Object.entries(paths)) {
+        for (const [m, meta] of Object.entries(ops || {})) {
+          entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
+        }
+      }
+      entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+      const mSel = el("select", { style: "max-width:120px" },
+        el("option", { value: "", text: `All (${entries.length})` }),
+        ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => el("option", { value: mm, text: mm })),
+      );
+      const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:300px" });
+      const tblSlot = el("div");
+      const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
+      function paintApi() {
+        const mf = mSel.value;
+        const q = qIn.value.trim().toLowerCase();
+        const rows = entries.filter((e) => (!mf || e.method === mf) && (!q || `${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q)));
+        tblSlot.textContent = "";
+        tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 120).map((e) => {
+          const canTryGet = e.method === "GET" && !e.path.includes("{");
+          const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
+          return [
+            el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
+            el("strong", { class: "mono", style: "font-size:12px", text: e.path }),
+            el("span", { style: "font-size:12.5px", text: e.summary }),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy curl", onclick: () => copyText(curlCmd, e.path) }),
+              canTryGet ? el("button", {
+                class: "btn btn-sm btn-primary",
+                type: "button",
+                text: "Try GET",
+                onclick: async () => {
+                  const resSlot = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto", text: "Executing live GET…" });
+                  openModal(`Live API Response — GET ${e.path}`, resSlot, [
+                    el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(resSlot.textContent, e.path) }),
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const out = await apiGet(e.path);
+                    resSlot.textContent = JSON.stringify(out, null, 2);
+                  } catch (err) {
+                    resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
+                  }
+                },
+              }) : null,
+            ),
+          ];
+        })) : el("div", { class: "card-sub", text: "No matching OpenAPI endpoints." }));
+      }
+      mSel.addEventListener("change", paintApi);
+      qIn.addEventListener("input", paintApi);
+      paintApi();
+      expCard.appendChild(el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)` }),
+          el("div", { class: "card-sub", text: "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Click Try GET to execute any parameterless read endpoint." }),
+        ),
+        el("div", { class: "page-actions" },
+          mSel,
+          qIn,
+          el("button", { class: "btn btn-sm", type: "button", text: "Download openapi.json", onclick: () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json") }),
+        ),
+      ));
+      expCard.appendChild(tblSlot);
+    }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
     return;
   }
 
@@ -9526,7 +9604,12 @@ async function renderLiveCluster(container) {
       ));
       slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
         el("div", { class: "card" },
-          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `PostgreSQL Live Databases (${pgDbs.length})` })),
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `PostgreSQL Live Databases (${pgDbs.length})` }),
+              el("div", { class: "card-sub", text: `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}` }),
+            ),
+          ),
           pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
             el("strong", { class: "mono", text: d.database }),
             `${d.sizeMiB} MiB`,
@@ -10627,7 +10710,9 @@ window.addEventListener("keydown", (e) => {
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
       state.gPrefixAt = 0;
       const gMap = { o: "overview", l: "live-cluster", i: "live-iam", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
-      if (gMap[k]) navigate(gMap[k]);
+      if (k === "e") { state.devTab = "api-explorer"; navigate("dev-studio"); }
+      else if (k === "x") { openLiveIncidentTriageModal(); }
+      else if (gMap[k]) navigate(gMap[k]);
     }
   }
 });

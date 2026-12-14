@@ -275,6 +275,9 @@ vm.runInContext(src, context);
       api.navigate(liveView);
       await sleep(50);
     }
+    api.state.devTab = "api-explorer";
+    api.navigate("dev-studio");
+    await sleep(60);
     // Exercise live modals, live-aware Cmd+K, CSV exporter, and redacted diagnostic download helper
     api.openCommandPalette();
     await sleep(40);
