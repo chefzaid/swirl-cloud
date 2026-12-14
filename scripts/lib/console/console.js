@@ -3461,6 +3461,48 @@ async function renderKeys(container) {
     ),
   ));
 
+  const liveKeySlot = el("div");
+  container.appendChild(liveKeySlot);
+  if (state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak)) {
+    Promise.all([
+      apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
+      apiGet("/v1/live/vault/db-roles").catch(() => ({ available: false, roles: [] })),
+      apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, counts: {} })),
+      apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
+    ]).then(([oidc, dbr, cs, certs]) => {
+      const hasAny = (oidc && oidc.available) || (dbr && dbr.available) || (cs && cs.available) || (certs && certs.available);
+      if (!hasAny) return;
+      const jwks = (oidc && oidc.keys) || [];
+      const roles = (dbr && dbr.roles) || [];
+      const c = (cs && cs.counts) || {};
+      const cm = (certs && certs.summary) || {};
+      liveKeySlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Platform Cryptographic Identity, Vault KMS & PKI Posture" }),
+            el("div", { class: "card-sub", text: "Live Keycloak OIDC JWKS signing keys, Vault dynamic JIT DB roles, ExternalSecrets sync health, and TLS/PKI certs (zero plaintext secret reads)." }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Vault DB Access", onclick: () => { state.liveTab = "db-access"; navigate("live-cluster"); } }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Live IAM / OIDC", onclick: () => navigate("live-iam") }),
+          ),
+        ),
+        el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+          kpiCard("OIDC JWKS Signing Keys", String(jwks.length), (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak OIDC"),
+          kpiCard("Vault Dynamic DB Roles", String(roles.length), roles.length ? roles.map((r) => r.name || r).slice(0, 3).join(", ") : "Short-lived JIT DB creds"),
+          kpiCard("Vault ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, "Synced via ESO without raw reads"),
+          kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
+        ),
+        jwks.length ? buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
+          el("span", { class: "mono", text: String(k.kid || "—").slice(0, 24) }),
+          el("span", { class: "pill pill-info", text: k.alg || "—" }),
+          el("span", { class: "mono", text: k.kty || "—" }),
+          k.use || "—",
+        ])) : null,
+      ));
+    });
+  }
+
   const slot = el("div", { class: "card", text: t("loading") });
   container.appendChild(slot);
   try {
@@ -6707,6 +6749,73 @@ async function renderSecurityTrust(container) {
           kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
         ),
       ));
+
+      const hardList = (hardRes && hardRes.workloads) || [];
+      if (hardList.length) {
+        let hMode = "gaps";
+        const hNsSet = Array.from(new Set(hardList.map((w) => w.namespace))).sort();
+        const hNsSel = el("select", { style: "max-width:160px" },
+          el("option", { value: "", text: `All namespaces (${hardList.length})` }),
+          ...hNsSet.map((n) => el("option", { value: n, text: n })),
+        );
+        const hPills = el("div", { class: "filter-pills" });
+        const hTblSlot = el("div");
+        function paintHardening() {
+          const nf = hNsSel.value;
+          const vis = hardList.filter((w) => {
+            if (nf && w.namespace !== nf) return false;
+            if (hMode === "gaps") return !w.hardened;
+            if (hMode === "ok") return Boolean(w.hardened);
+            return true;
+          });
+          hPills.textContent = "";
+          for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) {
+            hPills.appendChild(el("button", {
+              class: `filter-pill${hMode === id ? " active" : ""}`,
+              type: "button",
+              text: lbl,
+              onclick: () => { hMode = id; paintHardening(); },
+            }));
+          }
+          hTblSlot.textContent = "";
+          hTblSlot.appendChild(vis.length ? buildTable(
+            ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
+            vis.slice(0, 50).map((w) => [
+              el("span", { class: "pill pill-muted mono", text: w.namespace }),
+              el("div", null, el("strong", { class: "mono", text: w.name }), el("div", { class: "card-sub", text: w.kind })),
+              String(w.containerCount || 0),
+              el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)` }),
+              w.hardened
+                ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
+                : el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
+              ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind)
+                ? el("button", { class: "btn btn-sm", type: "button", text: "Spec", onclick: () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name) })
+                : "—",
+            ]),
+          ) : el("div", { class: "card-sub", text: "No workloads match the selected PSS filter." }));
+        }
+        hNsSel.addEventListener("change", paintHardening);
+        paintHardening();
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)` }),
+              el("div", { class: "card-sub", text: `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}` }),
+            ),
+            el("div", { class: "page-actions" },
+              hPills,
+              hNsSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export PSS CSV",
+                onclick: () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")])),
+              }),
+            ),
+          ),
+          hTblSlot,
+        ));
+      }
     }
 
     // 1. Customer-Approved Time-Limited Support Access (<=8h)
