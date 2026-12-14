@@ -1282,7 +1282,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             redis_cl_r = _query_prom_instant("redis_connected_clients") or []
                             redis_mem_r = _query_prom_instant("redis_memory_used_bytes") or []
                             kafka_br_r = _query_prom_instant("kafka_brokers") or []
-                            kafka_tp_r = _query_prom_instant("count(kafka_topic_partitions)") or []
+                            kafka_tp_rows = _query_prom_instant("kafka_topic_partitions") or []
                             kafka_lag_r = _query_prom_instant("sum by (consumergroup) (kafka_consumergroup_lag)") or []
                             mongo_up_r = _query_prom_instant("mongodb_up") or []
                             es_health_r = _query_prom_instant("elasticsearch_cluster_health_status == 1") or []
@@ -1313,6 +1313,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(float(r["value"][1]))
                             pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
 
+                            kafka_topics_list = sorted(
+                                [
+                                    {
+                                        "topic": str((r.get("metric") or {}).get("topic") or ""),
+                                        "partitions": int(float(r["value"][1])),
+                                    }
+                                    for r in kafka_tp_rows
+                                    if (r.get("metric") or {}).get("topic")
+                                ],
+                                key=lambda x: (x["topic"].startswith("__"), x["topic"]),
+                            )
                             kafka_groups = sorted(
                                 [
                                     {
@@ -1367,7 +1378,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             services = [
                                 {"name": "PostgreSQL", "up": pg_up, "detail": f"{len(pg_dbs)} DBs · {sum(d['activeConnections'] for d in pg_dbs)} active conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"},
                                 {"name": "Redis", "up": redis_up, "detail": f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB used"},
-                                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {int(_fval(kafka_tp_r))} topics · {len(kafka_groups)} consumer groups"},
+                                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
                                 {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
                                 {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
                             ]
@@ -1383,7 +1394,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "redisClients": int(_fval(redis_cl_r)),
                                     "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
                                     "kafkaBrokers": kafka_brokers,
-                                    "kafkaTopics": int(_fval(kafka_tp_r)),
+                                    "kafkaTopics": len(kafka_topics_list),
                                     "longhornVolumes": len(lh_list),
                                     "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
                                     "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
@@ -1393,7 +1404,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "services": services,
                                 "postgres": {"up": pg_up, "databases": pg_dbs},
                                 "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
-                                "kafka": {"brokers": kafka_brokers, "topics": int(_fval(kafka_tp_r)), "consumerGroups": kafka_groups},
+                                "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
                                 "mongodb": {"up": mongo_up},
                                 "elasticsearch": {"up": es_up, "color": es_color},
                                 "longhorn": {

@@ -8011,6 +8011,7 @@ async function renderLiveCluster(container) {
       const svcs = ds.services || [];
       const pgDbs = (ds.postgres && ds.postgres.databases) || [];
       const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
+      const kfTopics = (ds.kafka && ds.kafka.topicList) || [];
       const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
       slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
@@ -8041,11 +8042,15 @@ async function renderLiveCluster(container) {
           ])) : el("div", { class: "card-sub", text: "No PostgreSQL metrics reported." }),
         ),
         el("div", { class: "card" },
-          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Kafka Consumer Groups (${kfGroups.length})` })),
+          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})` })),
           kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
             el("span", { class: "mono", text: g.group }),
             el("span", { class: `pill ${g.lag > 100 ? "pill-warn" : "pill-ok"}`, text: String(g.lag) }),
           ])) : el("div", { class: "card-sub", text: "No active Kafka consumer groups reported." }),
+          kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
+            el("span", { class: "mono", text: tp.topic }),
+            String(tp.partitions),
+          ]))) : null,
         ),
       ));
       const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();

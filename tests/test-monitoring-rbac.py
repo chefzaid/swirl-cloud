@@ -122,13 +122,17 @@ class Alertmanager(unittest.TestCase):
                 continue
             text = path.read_text()
             if "alertmanager." in text and ":9093" in text:
-                for doc in yaml.safe_load_all(re.sub(r"^( *)# swirl-cloud:file .*$", r"\1{}", text, flags=re.M)):
+                cleaned = re.sub(r"^( *)# swirl-cloud:file .*$", r"\1{}", text, flags=re.M)
+                if "templates" in path.parts:
+                    cleaned = re.sub(r"^\s*\{\{.*\}\}\s*$", "", cleaned, flags=re.M)
+                    cleaned = re.sub(r"\{\{[^}]*\}\}", '"template"', cleaned)
+                for doc in yaml.safe_load_all(cleaned):
                     if isinstance(doc, dict) and doc.get("kind") in ("Deployment", "CronJob", "Job", "StatefulSet") \
-                            and "alertmanager." in json.dumps(doc):
+                            and ("alertmanager." in json.dumps(doc) or "ALERTMANAGER_URL" in json.dumps(doc)):
                         clients.append(doc["metadata"]["name"])
                         with self.subTest(path=path.name, workload=doc["metadata"]["name"]):
                             self.assertEqual("infra", doc["metadata"].get("namespace"))
-        self.assertLessEqual({"security-detection", "token-expiry"}, set(clients))
+        self.assertLessEqual({"security-detection", "token-expiry", "cloud-control-plane"}, set(clients))
 
 
 class LonghornUi(unittest.TestCase):
