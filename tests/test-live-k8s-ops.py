@@ -697,6 +697,18 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, ds)
         self.assertIn("available", ds)
 
+        code, cap = self.req("GET", "/v1/live/capacity", token="viewer-tok")
+        self.assertEqual(200, code, cap)
+        self.assertTrue(cap["available"])
+        self.assertIn("headroomStatus", cap["totals"])
+
+        code, evs = self.req("GET", "/v1/live/events?type=Warning", token="viewer-tok")
+        self.assertEqual(200, code, evs)
+        self.assertTrue(evs["available"])
+        self.assertIn("events", evs)
+        code, evs_forbid = self.req("GET", "/v1/live/events?namespace=kube-system", token="viewer-tok")
+        self.assertEqual(403, code, evs_forbid)
+
 
 if __name__ == "__main__":
     unittest.main()

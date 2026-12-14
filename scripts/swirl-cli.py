@@ -339,6 +339,11 @@ def build_parser():
     lhard = live_sub.add_parser("hardening", help="Audit live Kubernetes workloads against PSS-Restricted and resource-limit controls")
     lhard.add_argument("--namespace", help="Filter hardening audit by namespace")
     live_sub.add_parser("datastores", help="Show live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage telemetry")
+    live_sub.add_parser("capacity", help="Show live Kubernetes node and per-namespace CPU/RAM/pod headroom budget")
+    lev = live_sub.add_parser("events", help="List recent live Kubernetes cluster events with namespace and type filters")
+    lev.add_argument("--namespace", help="Filter events by namespace")
+    lev.add_argument("--type", dest="event_type", choices=("Warning", "Normal"), help="Filter by event type")
+    lev.add_argument("--limit", type=int, default=100)
     live_sub.add_parser("hotspots", help="Show live top CPU and RAM consuming Kubernetes pods from Prometheus")
     live_sub.add_parser("pipelines", help="Show recent live GitLab CI/CD pipelines across all group repositories")
     lpj = live_sub.add_parser("pipeline-jobs", help="List individual CI jobs and durations for a live GitLab pipeline")
@@ -640,6 +645,12 @@ def _run_remote(args):
             return 0
         if args.action == "datastores":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/datastores"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "capacity":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/capacity"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "events":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/events", query={"namespace": args.namespace, "type": args.event_type, "limit": args.limit}), indent=2, sort_keys=True))
             return 0
         if args.action == "hotspots":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/hotspots"), indent=2, sort_keys=True))

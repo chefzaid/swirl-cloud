@@ -239,6 +239,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_capacity",
+        "description": "Read-only live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_events",
+        "description": "Read-only live Kubernetes Warning and Normal cluster events with optional namespace and type filter (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}, "type": {"type": "string", "enum": ["Warning", "Normal"]}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -278,6 +288,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_network_policies": "/v1/live/networkpolicies",
     "swirl_live_hardening": "/v1/live/security/hardening",
     "swirl_live_datastores": "/v1/live/datastores",
+    "swirl_live_capacity": "/v1/live/capacity",
+    "swirl_live_events": "/v1/live/events",
 }
 
 
@@ -352,7 +364,11 @@ class McpServer:
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening") else None
+            query = None
+            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening"):
+                query = {"namespace": args.get("namespace")}
+            elif name == "swirl_live_events":
+                query = {"namespace": args.get("namespace"), "type": args.get("type")}
             return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")

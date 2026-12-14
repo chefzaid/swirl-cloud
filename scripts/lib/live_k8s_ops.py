@@ -2308,3 +2308,189 @@ class LiveK8sClient:
             },
             "workloads": workloads,
         }
+
+    @staticmethod
+    def _parse_cpu_cores(qty: Any) -> float:
+        s = str(qty or "").strip()
+        if not s:
+            return 0.0
+        try:
+            if s.endswith("n"):
+                return float(s[:-1]) / 1e9
+            if s.endswith("u"):
+                return float(s[:-1]) / 1e6
+            if s.endswith("m"):
+                return float(s[:-1]) / 1000.0
+            return float(s)
+        except ValueError:
+            return 0.0
+
+    @staticmethod
+    def _parse_mem_gib(qty: Any) -> float:
+        s = str(qty or "").strip()
+        if not s:
+            return 0.0
+        units = {
+            "Ki": 1024, "Mi": 1024 ** 2, "Gi": 1024 ** 3, "Ti": 1024 ** 4,
+            "K": 1000, "M": 1000 ** 2, "G": 1000 ** 3, "T": 1000 ** 4,
+            "k": 1000,
+        }
+        try:
+            for suf, mult in units.items():
+                if s.endswith(suf):
+                    return (float(s[:-len(suf)]) * mult) / (1024 ** 3)
+            return float(s) / (1024 ** 3)
+        except ValueError:
+            return 0.0
+
+    def get_cluster_capacity(self) -> dict[str, Any]:
+        """Compute live cluster CPU/RAM/pod allocatable vs requested headroom per node and namespace."""
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "totals": {}, "nodes": [], "namespaces": []}
+        nodes_raw = self._request("GET", "/api/v1/nodes")
+        pods_raw = self._request("GET", "/api/v1/pods")
+        node_map: dict[str, dict[str, Any]] = {}
+        for n in (nodes_raw.get("items") or []):
+            name = (n.get("metadata") or {}).get("name", "")
+            alloc = (n.get("status") or {}).get("allocatable") or {}
+            node_map[name] = {
+                "name": name,
+                "allocatableCpuCores": round(self._parse_cpu_cores(alloc.get("cpu")), 2),
+                "allocatableMemoryGiB": round(self._parse_mem_gib(alloc.get("memory")), 2),
+                "allocatablePods": int(float(alloc.get("pods") or 110)),
+                "requestedCpuCores": 0.0,
+                "requestedMemoryGiB": 0.0,
+                "limitCpuCores": 0.0,
+                "limitMemoryGiB": 0.0,
+                "activePods": 0,
+            }
+
+        ns_map: dict[str, dict[str, Any]] = {}
+        for p in (pods_raw.get("items") or []):
+            phase = (p.get("status") or {}).get("phase", "")
+            if phase in ("Succeeded", "Failed"):
+                continue
+            ns = (p.get("metadata") or {}).get("namespace", "")
+            node_name = (p.get("spec") or {}).get("nodeName", "")
+            req_cpu = req_mem = lim_cpu = lim_mem = 0.0
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                res = c.get("resources") or {}
+                reqs = res.get("requests") or {}
+                lims = res.get("limits") or {}
+                req_cpu += self._parse_cpu_cores(reqs.get("cpu"))
+                req_mem += self._parse_mem_gib(reqs.get("memory"))
+                lim_cpu += self._parse_cpu_cores(lims.get("cpu"))
+                lim_mem += self._parse_mem_gib(lims.get("memory"))
+            slot = ns_map.setdefault(ns, {
+                "namespace": ns,
+                "activePods": 0,
+                "requestedCpuCores": 0.0,
+                "requestedMemoryGiB": 0.0,
+                "limitCpuCores": 0.0,
+                "limitMemoryGiB": 0.0,
+            })
+            slot["activePods"] += 1
+            slot["requestedCpuCores"] += req_cpu
+            slot["requestedMemoryGiB"] += req_mem
+            slot["limitCpuCores"] += lim_cpu
+            slot["limitMemoryGiB"] += lim_mem
+            if node_name in node_map:
+                nd = node_map[node_name]
+                nd["activePods"] += 1
+                nd["requestedCpuCores"] += req_cpu
+                nd["requestedMemoryGiB"] += req_mem
+                nd["limitCpuCores"] += lim_cpu
+                nd["limitMemoryGiB"] += lim_mem
+
+        nodes_out = []
+        for nd in sorted(node_map.values(), key=lambda x: x["name"]):
+            nd["requestedCpuCores"] = round(nd["requestedCpuCores"], 2)
+            nd["requestedMemoryGiB"] = round(nd["requestedMemoryGiB"], 2)
+            nd["limitCpuCores"] = round(nd["limitCpuCores"], 2)
+            nd["limitMemoryGiB"] = round(nd["limitMemoryGiB"], 2)
+            nd["cpuRequestPct"] = round((nd["requestedCpuCores"] / nd["allocatableCpuCores"]) * 100.0, 1) if nd["allocatableCpuCores"] > 0 else 0.0
+            nd["memoryRequestPct"] = round((nd["requestedMemoryGiB"] / nd["allocatableMemoryGiB"]) * 100.0, 1) if nd["allocatableMemoryGiB"] > 0 else 0.0
+            nodes_out.append(nd)
+
+        ns_out = []
+        for s in sorted(ns_map.values(), key=lambda x: (-x["requestedMemoryGiB"], x["namespace"])):
+            ns_out.append({
+                "namespace": s["namespace"],
+                "activePods": s["activePods"],
+                "requestedCpuCores": round(s["requestedCpuCores"], 2),
+                "requestedMemoryGiB": round(s["requestedMemoryGiB"], 2),
+                "limitCpuCores": round(s["limitCpuCores"], 2),
+                "limitMemoryGiB": round(s["limitMemoryGiB"], 2),
+            })
+
+        alloc_cpu = round(sum(n["allocatableCpuCores"] for n in nodes_out), 2)
+        alloc_mem = round(sum(n["allocatableMemoryGiB"] for n in nodes_out), 2)
+        alloc_pods = sum(n["allocatablePods"] for n in nodes_out)
+        req_cpu_tot = round(sum(s["requestedCpuCores"] for s in ns_out), 2)
+        req_mem_tot = round(sum(s["requestedMemoryGiB"] for s in ns_out), 2)
+        active_pods_tot = sum(s["activePods"] for s in ns_out)
+        cpu_pct = round((req_cpu_tot / alloc_cpu) * 100.0, 1) if alloc_cpu > 0 else 0.0
+        mem_pct = round((req_mem_tot / alloc_mem) * 100.0, 1) if alloc_mem > 0 else 0.0
+        pod_pct = round((active_pods_tot / alloc_pods) * 100.0, 1) if alloc_pods > 0 else 0.0
+        peak_pct = max(cpu_pct, mem_pct, pod_pct)
+        status = "tight" if peak_pct >= 85.0 else ("watch" if peak_pct >= 70.0 else "healthy")
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "totals": {
+                "allocatableCpuCores": alloc_cpu,
+                "requestedCpuCores": req_cpu_tot,
+                "cpuRequestPct": cpu_pct,
+                "allocatableMemoryGiB": alloc_mem,
+                "requestedMemoryGiB": req_mem_tot,
+                "memoryRequestPct": mem_pct,
+                "allocatablePods": alloc_pods,
+                "activePods": active_pods_tot,
+                "podUsagePct": pod_pct,
+                "headroomStatus": status,
+            },
+            "nodes": nodes_out,
+            "namespaces": ns_out,
+        }
+
+    def list_events(self, *, namespace: str | None = None, event_type: str | None = None, limit: int = 100) -> dict[str, Any]:
+        """List recent live Kubernetes cluster events with optional namespace and type filters."""
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "warningCount": 0, "events": []}
+        lim = min(max(int(limit or 100), 1), 250)
+        if namespace:
+            ns_clean = _valid_name(namespace, "namespace")
+            if ns_clean not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
+            path = f"/api/v1/namespaces/{quote(ns_clean)}/events?limit={lim}"
+        else:
+            path = f"/api/v1/events?limit={lim}"
+        raw = self._request("GET", path)
+        ev_type = (event_type or "").strip()
+        out = []
+        for ev in (raw.get("items") or []):
+            ns_val = (ev.get("metadata") or {}).get("namespace", "")
+            if ns_val and ns_val not in READABLE_NAMESPACES:
+                continue
+            t_val = str(ev.get("type") or "Normal")
+            if ev_type and t_val.lower() != ev_type.lower():
+                continue
+            inv = ev.get("involvedObject") or {}
+            out.append({
+                "namespace": ns_val,
+                "type": t_val,
+                "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
+                "reason": str(ev.get("reason") or ""),
+                "message": str(ev.get("message") or "")[:300],
+                "count": int(ev.get("count") or 1),
+                "lastTimestamp": str(ev.get("lastTimestamp") or ev.get("eventTime") or (ev.get("metadata") or {}).get("creationTimestamp") or ""),
+            })
+        out.sort(key=lambda e: e["lastTimestamp"], reverse=True)
+        out = out[:lim]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "count": len(out),
+            "warningCount": sum(1 for e in out if e["type"] == "Warning"),
+            "events": out,
+        }

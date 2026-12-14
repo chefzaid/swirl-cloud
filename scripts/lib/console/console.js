@@ -8280,11 +8280,38 @@ async function renderLiveCluster(container) {
       return;
     }
 
-    // Tab 4: Nodes, Hardware/SLO Posture, Quotas, ExternalSecrets & Warning Events
-    const [posture, quotasRes] = await Promise.all([
+    // Tab 4: Nodes, Hardware/SLO Posture, Capacity Budget, Quotas, ExternalSecrets & Events Explorer
+    const [posture, quotasRes, capRes, eventsRes] = await Promise.all([
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
       apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
+      apiGet("/v1/live/capacity").catch(() => ({ available: false })),
+      apiGet("/v1/live/events?limit=120").catch(() => ({ available: false, events: [] })),
     ]);
+    if (capRes && capRes.available && capRes.totals) {
+      const ct = capRes.totals;
+      const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Server Capacity & Resource Headroom Budget" }),
+            el("div", { class: "card-sub", text: "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight)." }),
+          ),
+          el("span", { class: `pill ${pillCls}`, text: `Headroom: ${ct.headroomStatus}` }),
+        ),
+        el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+          kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
+          kpiCard("Memory Requested", `${ct.requestedMemoryGiB} / ${ct.allocatableMemoryGiB} GiB`, `${ct.memoryRequestPct}% of allocatable`),
+          kpiCard("Active Pod Slots", `${ct.activePods} / ${ct.allocatablePods}`, `${ct.podUsagePct}% of node cap`),
+          kpiCard("Tracked Namespaces", String((capRes.namespaces || []).length), "Sorted by RAM requests"),
+        ),
+        (capRes.namespaces || []).length ? buildTable(["Namespace", "Active Pods", "CPU Req / Limit", "RAM Req / Limit"], capRes.namespaces.map((ns) => [
+          el("strong", { class: "mono", text: ns.namespace }),
+          String(ns.activePods),
+          `${ns.requestedCpuCores}c / ${ns.limitCpuCores}c`,
+          `${ns.requestedMemoryGiB} / ${ns.limitMemoryGiB} GiB`,
+        ])) : null,
+      ));
+    }
     if (posture && posture.available) {
       const hw = posture.hardware || {};
       const slo = posture.slo || {};
@@ -8340,11 +8367,47 @@ async function renderLiveCluster(container) {
         e.reason || "—",
       ])),
     ));
+    const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));
+    const evNsSet = Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort();
+    const evTypeSel = el("select", { style: "max-width:140px" },
+      el("option", { value: "", text: `All (${allEvents.length})` }),
+      el("option", { value: "Warning", text: `Warning (${allEvents.filter((e) => e.type === "Warning").length})` }),
+      el("option", { value: "Normal", text: `Normal (${allEvents.filter((e) => e.type !== "Warning").length})` }),
+    );
+    const evNsSel = el("select", { style: "max-width:170px" },
+      el("option", { value: "", text: "All namespaces" }),
+      ...evNsSet.map((n) => el("option", { value: n, text: n })),
+    );
+    const evSlot = el("div");
+    function paintEvents() {
+      const tf = evTypeSel.value;
+      const nf = evNsSel.value;
+      const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf));
+      evSlot.textContent = "";
+      evSlot.appendChild(rows.length
+        ? buildTable(["Type", "Namespace", "Object", "Reason", "Count", "Last Seen", "Message"], rows.slice(0, 80).map((ev) => [
+          el("span", { class: `pill ${ev.type === "Warning" ? "pill-warn" : "pill-muted"}`, text: ev.type || "Normal" }),
+          ev.namespace || "—",
+          el("span", { class: "mono", text: ev.object }),
+          ev.reason,
+          String(ev.count || 1),
+          formatDate(ev.lastTimestamp),
+          ev.message,
+        ]))
+        : el("div", { class: "card-sub", text: "Zero matching Kubernetes events." }));
+    }
+    evTypeSel.addEventListener("change", paintEvents);
+    evNsSel.addEventListener("change", paintEvents);
+    paintEvents();
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Recent Cluster Warning Events (${(summary.warningEvents || []).length})` })),
-      (summary.warningEvents || []).length
-        ? buildTable(["Namespace", "Object", "Reason", "Count", "Message"], (summary.warningEvents || []).map((ev) => [ev.namespace, ev.object, ev.reason, String(ev.count), ev.message]))
-        : el("div", { class: "card-sub", text: "Zero Kubernetes Warning events reported." }),
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Cluster Events Explorer (${allEvents.length})` }),
+          el("div", { class: "card-sub", text: "Newest-first Warning and Normal events across all readable namespaces." }),
+        ),
+        el("div", { class: "page-actions" }, evTypeSel, evNsSel),
+      ),
+      evSlot,
     ));
   } catch (err) {
     slot.textContent = "";
