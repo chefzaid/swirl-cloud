@@ -535,6 +535,7 @@ def openapi_spec():
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
+            "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
@@ -1316,6 +1317,125 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.list_services(namespace=ns_filter))
+                    if parsed.path == "/v1/live/routing/traffic" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "summary": {}, "services": []})
+                        try:
+                            q = parse_qs(parsed.query)
+                            win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
+                            if win not in ("1h", "6h", "24h"):
+                                win = "1h"
+
+                            def _parse_traefik_svc(raw_svc):
+                                clean = str(raw_svc or "").split("@", 1)[0]
+                                parts_s = clean.split("-")
+                                known_ns = sorted(live_k8s_ops.READABLE_NAMESPACES, key=len, reverse=True)
+                                ns_found = ""
+                                rest = clean
+                                for n in known_ns:
+                                    if clean.startswith(f"{n}-"):
+                                        ns_found = n
+                                        rest = clean[len(n) + 1:]
+                                        break
+                                port_s = ""
+                                if "-" in rest and rest.rsplit("-", 1)[1].isdigit():
+                                    rest, port_s = rest.rsplit("-", 1)
+                                return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
+
+                            svc_map = {}
+
+                            def _rec(raw_svc):
+                                r = svc_map.get(raw_svc)
+                                if r is None:
+                                    ns_s, nm_s, pt_s = _parse_traefik_svc(raw_svc)
+                                    r = {
+                                        "traefikService": raw_svc,
+                                        "namespace": ns_s,
+                                        "serviceName": nm_s,
+                                        "port": pt_s,
+                                        "rps5m": 0.0,
+                                        "requestsWindow": 0,
+                                        "count2xx": 0,
+                                        "count3xx": 0,
+                                        "count4xx": 0,
+                                        "count5xx": 0,
+                                        "error5xxPct": 0.0,
+                                        "p95LatencyMs": None,
+                                    }
+                                    svc_map[raw_svc] = r
+                                return r
+
+                            for row in (_query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []):
+                                s = str((row.get("metric") or {}).get("service") or "")
+                                if not s:
+                                    continue
+                                try:
+                                    _rec(s)["rps5m"] = round(float(row["value"][1]), 3)
+                                except (ValueError, TypeError):
+                                    pass
+
+                            for row in (_query_prom_instant(f"sum by (service, code) (increase(traefik_service_requests_total[{win}]))") or []):
+                                m = row.get("metric") or {}
+                                s = str(m.get("service") or "")
+                                code_s = str(m.get("code") or "")
+                                if not s:
+                                    continue
+                                try:
+                                    cnt = int(round(float(row["value"][1])))
+                                except (ValueError, TypeError):
+                                    continue
+                                if cnt <= 0:
+                                    continue
+                                rec = _rec(s)
+                                rec["requestsWindow"] += cnt
+                                if code_s.startswith("2"):
+                                    rec["count2xx"] += cnt
+                                elif code_s.startswith("3"):
+                                    rec["count3xx"] += cnt
+                                elif code_s.startswith("4"):
+                                    rec["count4xx"] += cnt
+                                elif code_s.startswith("5"):
+                                    rec["count5xx"] += cnt
+
+                            for row in (_query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
+                                s = str((row.get("metric") or {}).get("service") or "")
+                                if not s:
+                                    continue
+                                try:
+                                    ms = float(row["value"][1])
+                                    if ms == ms and ms not in (float("inf"), float("-inf")):
+                                        _rec(s)["p95LatencyMs"] = round(ms, 1)
+                                except (ValueError, TypeError):
+                                    pass
+
+                            services_out = []
+                            for rec in svc_map.values():
+                                tot = rec["requestsWindow"]
+                                rec["error5xxPct"] = round((rec["count5xx"] / tot) * 100.0, 2) if tot > 0 else 0.0
+                                if tot > 0 or rec["rps5m"] > 0:
+                                    services_out.append(rec)
+                            services_out.sort(key=lambda x: (-x["count5xx"], -x["requestsWindow"], -x["rps5m"], x["traefikService"]))
+
+                            tot_req = sum(x["requestsWindow"] for x in services_out)
+                            tot_4xx = sum(x["count4xx"] for x in services_out)
+                            tot_5xx = sum(x["count5xx"] for x in services_out)
+                            tot_rps = round(sum(x["rps5m"] for x in services_out), 2)
+                            return self._send(200, {
+                                "available": True,
+                                "window": win,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "servicesObserved": len(services_out),
+                                    "totalRps5m": tot_rps,
+                                    "totalRequestsWindow": tot_req,
+                                    "total4xx": tot_4xx,
+                                    "total5xx": tot_5xx,
+                                    "error5xxPct": round((tot_5xx / tot_req) * 100.0, 2) if tot_req > 0 else 0.0,
+                                },
+                                "services": services_out[:50],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "window": "1h", "summary": {}, "services": []})
                     if parsed.path == "/v1/live/routing/trace" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns = (q.get("namespace") or [""])[0].strip()

@@ -9492,12 +9492,73 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "routing") {
-      const [rt, npRes, probeRes, certInv] = await Promise.all([
+      const [rt, npRes, probeRes, certInv, trfRes] = await Promise.all([
         apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
         apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
         apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
         apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] })),
+        apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, summary: {}, services: [] })),
       ]);
+      if (trfRes && trfRes.available) {
+        const trfSlot = el("div", { class: "card", style: "margin-bottom:14px" });
+        slot.appendChild(trfSlot);
+        function paintTrafficCard(data) {
+          const ts = (data && data.summary) || {};
+          const svcs = (data && data.services) || [];
+          const wSel = el("div", { class: "filter-pills" },
+            ...["1h", "6h", "24h"].map((wopt) => el("button", {
+              class: `filter-pill${(data.window || "1h") === wopt ? " active" : ""}`,
+              type: "button",
+              text: wopt,
+              onclick: async () => {
+                const next = await apiGet(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`).catch(() => null);
+                if (next && next.available) paintTrafficCard(next);
+              },
+            })),
+          );
+          trfSlot.textContent = "";
+          trfSlot.appendChild(el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})` }),
+              el("div", { class: "card-sub", text: `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.` }),
+            ),
+            el("div", { class: "page-actions" },
+              wSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""])),
+              }),
+            ),
+          ));
+          trfSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
+            kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
+            kpiCard("4xx Client Errors", String(ts.total4xx || 0), "Auth / Not-Found / Rate-Limit"),
+            kpiCard("Active Backends", String(ts.servicesObserved || 0), "Traefik Kubernetes Services"),
+          ));
+          trfSlot.appendChild(svcs.length ? buildTable(
+            ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
+            svcs.slice(0, 25).map((s) => [
+              el("span", { class: "pill pill-muted mono", text: s.namespace || "—" }),
+              el("strong", { class: "mono", text: `${s.serviceName}${s.port ? `:${s.port}` : ""}` }),
+              el("span", { class: "mono", text: `${s.rps5m}/s` }),
+              el("span", { class: "mono", text: String(s.requestsWindow) }),
+              el("span", { class: "mono", style: "font-size:12px", text: `${s.count2xx} / ${s.count3xx}` }),
+              el("div", { style: "display:flex;gap:4px;align-items:center" },
+                el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
+                el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
+              ),
+              el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
+              s.namespace && s.serviceName
+                ? el("button", { class: "btn btn-sm", type: "button", text: "Trace", onclick: () => openLiveRouteTraceModal(s.namespace, "", s.serviceName) })
+                : "—",
+            ]),
+          ) : el("div", { class: "card-sub", text: "No Traefik ingress traffic recorded in this window." }));
+        }
+        paintTrafficCard(trfRes);
+      }
       if (probeRes && probeRes.available) {
         const ps = probeRes.summary || {};
         const avs = probeRes.availabilityProbes || [];

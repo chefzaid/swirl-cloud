@@ -348,6 +348,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
     },
     {
+        "name": "swirl_live_traffic",
+        "description": "Read-only live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, request counts, 2xx/3xx/4xx/5xx error rates, and P95 latency ms (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"window": {"type": "string", "enum": ["1h", "6h", "24h"]}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -464,6 +469,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_app_matrix": "/v1/live/apps/environments",
     "swirl_live_dr_readiness": "/v1/live/dr/readiness",
     "swirl_live_top": "/v1/live/metrics/top",
+    "swirl_live_traffic": "/v1/live/routing/traffic",
 }
 
 
