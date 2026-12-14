@@ -610,7 +610,7 @@ data:
     # Dedicated least-privilege service-account client for Swirl Cloud Console IAM (TODO §63/§67 B):
     # granted ONLY view-users, manage-users, query-users, query-groups (never realm-admin or master).
     if [ -n "${CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET:-}" ]; then
-      ccp_secret_json="$(json_escape "$CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET")"
+      ccp_secret_json="$(printf '%s' "$CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET" | json_escape)"
       expect_success "$(request GET "realms/$realm/clients?clientId=cloud-control-plane-iam")"
       ccp_client_id="$(extract_id)"
       if [ -z "$ccp_client_id" ]; then
