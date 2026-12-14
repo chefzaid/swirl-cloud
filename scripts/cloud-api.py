@@ -539,6 +539,7 @@ def openapi_spec():
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
+            "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
@@ -1897,6 +1898,42 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
+                    if parsed.path == "/v1/live/metrics/top" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topCpu": [], "topMemory": [], "topNetwork": [], "topRestarts": []})
+                        try:
+                            q = parse_qs(parsed.query)
+                            lim = max(3, min(30, int(q.get("limit", ["10"])[0] or "10")))
+
+                            def _top_list(expr, val_key, digits=1):
+                                out = []
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    ns = str(m.get("namespace") or "")
+                                    pod = str(m.get("pod") or "")
+                                    if not ns or not pod:
+                                        continue
+                                    try:
+                                        v = float(r["value"][1])
+                                        if v != v or v in (float("inf"), float("-inf")):
+                                            continue
+                                    except (ValueError, TypeError):
+                                        continue
+                                    out.append({"namespace": ns, "pod": pod, val_key: int(round(v)) if digits == 0 else round(v, digits)})
+                                out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
+                                return out[:lim]
+
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "limit": lim,
+                                "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
+                                "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
+                                "topNetwork": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_network_receive_bytes_total{{pod!=""}}[5m]) + rate(container_network_transmit_bytes_total{{pod!=""}}[5m])) / 1024)', "networkKiBs", 2),
+                                "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "topCpu": [], "topMemory": [], "topNetwork": [], "topRestarts": []})
                     if parsed.path == "/v1/live/metrics/trends" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "6h", "series": []})

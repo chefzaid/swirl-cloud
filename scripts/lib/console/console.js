@@ -1658,6 +1658,82 @@ function renderOverview(container) {
     container.appendChild(trendsCard);
     loadTrends(state.trendWindow);
 
+    const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+    container.appendChild(topCard);
+    apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
+      if (!topData || !topData.available) return;
+      const modes = [
+        { id: "topCpu", label: "Top CPU", field: "cpuMillicores", unit: "m", color: "#6a33a6" },
+        { id: "topMemory", label: "Top Memory", field: "memoryMiB", unit: "MiB", color: "#e8650f" },
+        { id: "topNetwork", label: "Top Network", field: "networkKiBs", unit: "KiB/s", color: "#16a34a" },
+        { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
+      ];
+      let activeMode = "topCpu";
+      const tabsEl = el("div", { class: "filter-pills" });
+      const bodyEl = el("div");
+      function paintTop() {
+        const m = modes.find((x) => x.id === activeMode) || modes[0];
+        tabsEl.textContent = "";
+        for (const opt of modes) {
+          const cnt = (topData[opt.id] || []).length;
+          tabsEl.appendChild(el("button", {
+            class: `filter-pill${activeMode === opt.id ? " active" : ""}`,
+            type: "button",
+            text: `${opt.label} (${cnt})`,
+            onclick: () => { activeMode = opt.id; paintTop(); },
+          }));
+        }
+        const rows = topData[m.id] || [];
+        const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
+        bodyEl.textContent = "";
+        if (!rows.length) {
+          bodyEl.appendChild(el("div", { class: "card-sub", text: `No pods reported for ${m.label}.` }));
+          return;
+        }
+        bodyEl.appendChild(buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => {
+          const val = Number(r[m.field] || 0);
+          const pct = Math.min(100, Math.round((val / maxVal) * 100));
+          const podRef = { namespace: r.namespace, name: r.pod };
+          return [
+            el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
+            el("span", { class: "pill pill-muted mono", text: r.namespace }),
+            el("strong", { class: "mono", text: r.pod }),
+            el("div", { style: "min-width:160px" },
+              el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
+              el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+                el("div", { style: `height:100%;width:${pct}%;background:${m.color}` }),
+              ),
+            ),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Inspect + Charts", onclick: () => openLivePodDetailModal(podRef) }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal(podRef) }),
+            ),
+          ];
+        })));
+      }
+      paintTop();
+      topCard.style.display = "";
+      topCard.appendChild(el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live SRE Top-Consumers Leaderboard (kubectl top)" }),
+          el("div", { class: "card-sub", text: "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01." }),
+        ),
+        el("div", { class: "page-actions" },
+          tabsEl,
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => {
+              const m = modes.find((x) => x.id === activeMode) || modes[0];
+              downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
+            },
+          }),
+        ),
+      ));
+      topCard.appendChild(bodyEl);
+    }).catch(() => {});
+
     Promise.all([
       apiGet("/v1/live/cluster/summary").catch(() => null),
       apiGet("/v1/live/capacity").catch(() => null),

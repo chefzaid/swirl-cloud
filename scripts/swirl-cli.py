@@ -426,6 +426,8 @@ def build_parser():
     lpm.add_argument("pod")
     lpm.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     live_sub.add_parser("dr-readiness", help="Compute live Disaster Recovery & RPO Confidence Scorecard across Longhorn backups, restore drills, audit seal, and backup timers")
+    ltop = live_sub.add_parser("top", help="Show live SRE top-consuming pods by CPU, memory, network I/O, and restarts from Prometheus")
+    ltop.add_argument("--limit", type=int, default=10)
     return parser
 
 
@@ -849,6 +851,9 @@ def _run_remote(args):
             return 0
         if args.action == "dr-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/dr/readiness"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "top":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/metrics/top?limit={args.limit}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

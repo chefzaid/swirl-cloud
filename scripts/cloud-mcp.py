@@ -343,6 +343,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_top",
+        "description": "Read-only live SRE top-consuming pods leaderboard by CPU millicores, memory working set MiB, network I/O KiB/s, and restart count from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -458,6 +463,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_status": "/v1/live/status",
     "swirl_live_app_matrix": "/v1/live/apps/environments",
     "swirl_live_dr_readiness": "/v1/live/dr/readiness",
+    "swirl_live_top": "/v1/live/metrics/top",
 }
 
 
