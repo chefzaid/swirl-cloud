@@ -199,7 +199,7 @@ const context = vm.createContext(Object.assign({}, windowObj, {
 }));
 
 // Expose internal console helpers for E2E verification without mutating shipped code
-const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, openLivePodDetailModal, openLivePodLogsModal, openLivePodExecModal, openLiveArgocdDetailsModal, downloadLiveDiagnosticsSnapshot, downloadCsv, renderView, refreshCoreData, apiGet };\n";
+const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, openLivePodDetailModal, openLivePodLogsModal, openLivePodExecModal, openLiveDeploymentLogsModal, openLiveWorkloadDetailModal, openLiveAppTimelineModal, openLiveArgocdDetailsModal, renderTrendChartCard, downloadLiveDiagnosticsSnapshot, downloadCsv, renderView, refreshCoreData, apiGet };\n";
 vm.runInContext(src, context);
 
 (async () => {
@@ -286,6 +286,13 @@ vm.runInContext(src, context);
     await sleep(20);
     await api.openLiveArgocdDetailsModal("swirl-cloud");
     await sleep(20);
+    api.openLiveDeploymentLogsModal("apps-int", "demo-api");
+    await sleep(20);
+    await api.openLiveWorkloadDetailModal("apps-int", "deployment", "demo-api");
+    await sleep(20);
+    await api.openLiveAppTimelineModal("swirl-cloud");
+    await sleep(20);
+    api.renderTrendChartCard({ label: "CPU", unit: "%", color: "#e8650f", current: 42, min: 10, max: 60, avg: 35, points: [[1, 10], [2, 42], [3, 60]] });
     api.downloadCsv("test.csv", ["A", "B"], [["hello, \"world\"", 42]]);
     await api.downloadLiveDiagnosticsSnapshot();
     api.state.me = origMe;
