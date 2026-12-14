@@ -18,6 +18,8 @@ const I18N = {
     grpSecurity: "Security & Docs",
     navOverview: "Overview",
     navLiveCluster: "Live Cluster Ops",
+    navLiveIam: "People & Access (IAM)",
+    liveIamDesc: "Manage real Keycloak realm users, group memberships, password resets, and MFA (TOTP) enrollment without a terminal — every mutation is audited.",
     navDirectory: "Projects & Orgs",
     navResources: "Resources",
     navSnapshots: "Snapshots",
@@ -709,6 +711,7 @@ function renderSidebar() {
       items: [
         { id: "overview", icon: "OV", label: t("navOverview") },
         { id: "live-cluster", icon: "K8", label: t("navLiveCluster"), badge: (state.me && state.me.live_k8s) ? "LIVE" : null },
+        { id: "live-iam", icon: "ID", label: t("navLiveIam"), badge: (state.me && state.me.live_keycloak) ? "LIVE" : null },
         { id: "directory", icon: "PR", label: t("navDirectory"), badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null },
       ],
     },
@@ -5910,6 +5913,204 @@ function openLivePodLogsModal(pod) {
   fetchLogs();
 }
 
+async function renderLiveIam(container) {
+  const isLiveKc = Boolean(state.me && state.me.live_keycloak);
+  const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
+  const slot = el("div", { text: t("loading") });
+  let cachedGroups = [];
+
+  function openInviteModal() {
+    const uIn = el("input", { type: "text", placeholder: "e.g. jane.doe" });
+    const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
+    const fnIn = el("input", { type: "text", placeholder: "Jane" });
+    const lnIn = el("input", { type: "text", placeholder: "Doe" });
+    const totpCb = el("input", { type: "checkbox", checked: "checked" });
+    const mailCb = el("input", { type: "checkbox", checked: "checked" });
+    const gChecks = cachedGroups.map((g) => {
+      const cb = el("input", { type: "checkbox", value: g.id });
+      return { cb, row: el("label", { class: "check-row" }, cb, el("span", { text: `${g.name} (${g.memberCount})` })) };
+    });
+    const mErr = el("div");
+    openModal("Invite User to Live Keycloak Realm", el("div", null,
+      mErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Username" }), uIn),
+        el("div", { class: "field" }, el("label", { text: "Email" }), eIn),
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "First Name" }), fnIn),
+        el("div", { class: "field" }, el("label", { text: "Last Name" }), lnIn),
+      ),
+      el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
+      el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
+      gChecks.length ? el("div", { class: "field" }, el("label", { text: "Assign Realm Groups" }), el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
+    ), [
+      el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Create & Invite User",
+        onclick: async () => {
+          mErr.textContent = "";
+          try {
+            const gIds = gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value);
+            const res = await apiRequest("POST", "/v1/live/iam/users", {
+              username: uIn.value.trim(),
+              email: eIn.value.trim(),
+              firstName: fnIn.value.trim(),
+              lastName: lnIn.value.trim(),
+              groupIds: gIds,
+              requireTotp: totpCb.checked,
+              sendEmail: mailCb.checked,
+            });
+            closeModal();
+            toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");
+            loadIam();
+          } catch (err) { mErr.appendChild(renderActionableError(err)); }
+        },
+      }),
+    ]);
+  }
+
+  function openGroupEditor(user) {
+    const memberIds = new Set((user.groups || []).map((g) => g.id));
+    const listWrap = el("div");
+    cachedGroups.forEach((g) => {
+      const isMem = memberIds.has(g.id);
+      const btn = el("button", {
+        class: isMem ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary",
+        type: "button",
+        text: isMem ? "Remove" : "Add",
+        onclick: async () => {
+          try {
+            if (isMem) {
+              await apiRequest("DELETE", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`);
+              toast(`Removed ${user.username} from ${g.name}`, "warn");
+            } else {
+              await apiRequest("PUT", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`, {});
+              toast(`Added ${user.username} to ${g.name}`, "ok");
+            }
+            closeModal();
+            loadIam();
+          } catch (err) { toast(err.message, "err"); }
+        },
+      });
+      listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
+        el("div", null, el("strong", { text: g.name }), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
+        btn,
+      ));
+    });
+    openModal(`Manage Groups — ${user.username}`, listWrap, [
+      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    ]);
+  }
+
+  container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
+    isLiveKc ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+ Invite User", onclick: openInviteModal }) : null,
+    el("button", { class: "btn btn-sm", type: "button", text: t("refresh"), onclick: () => loadIam() }),
+  ].filter(Boolean)));
+
+  if (!isLiveKc) {
+    container.appendChild(el("div", { class: "card" },
+      el("div", { class: "callout info", text: "Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management." }),
+    ));
+    return;
+  }
+
+  container.appendChild(slot);
+
+  async function loadIam() {
+    slot.textContent = t("loading");
+    try {
+      const q = searchIn.value.trim();
+      const [uRes, gRes] = await Promise.all([
+        apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
+        apiGet("/v1/live/iam/groups"),
+      ]);
+      const users = uRes.users || [];
+      cachedGroups = gRes.groups || [];
+      const enabledCount = users.filter((u) => u.enabled).length;
+      const totpCount = users.filter((u) => u.totp).length;
+
+      slot.textContent = "";
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
+        kpiCard("Users", String(users.length), `${enabledCount} enabled`),
+        kpiCard("MFA / TOTP", `${totpCount}/${users.length}`, "Enrolled accounts"),
+        kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
+      ));
+
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Keycloak Users (${users.length})` }),
+            el("div", { class: "card-sub", text: "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only)." }),
+          ),
+          el("div", { class: "check-row" },
+            searchIn,
+            el("button", { class: "btn btn-sm", type: "button", text: "Search", onclick: loadIam }),
+          ),
+        ),
+        users.length ? buildTable(
+          ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
+          users.map((u) => [
+            el("div", null, el("strong", { text: u.username }), el("div", { class: "card-sub", text: u.email || "—" })),
+            `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
+            el("span", { class: `pill ${u.enabled ? "pill-ok" : "pill-err"}`, text: u.enabled ? "Enabled" : "Disabled" }),
+            el("div", null,
+              el("span", { class: `pill ${u.totp ? "pill-ok" : "pill-warn"}`, text: u.totp ? "TOTP Active" : "No TOTP" }),
+              (u.requiredActions || []).length ? el("div", { class: "card-sub", text: `Pending: ${u.requiredActions.join(", ")}` }) : null,
+            ),
+            el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" },
+              ...(u.groups || []).map((g) => el("span", { class: "pill pill-info", text: g.name })),
+              !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null,
+            ),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Groups", onclick: () => openGroupEditor(u) }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Reset PW/MFA",
+                onclick: async () => {
+                  try {
+                    const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
+                    toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
+                    loadIam();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+              el("button", {
+                class: `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`,
+                type: "button",
+                text: u.enabled ? "Disable" : "Enable",
+                onclick: async () => {
+                  try {
+                    await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
+                    toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
+                    loadIam();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+            ),
+          ]),
+        ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }),
+      ));
+
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Realm Groups & Service Access (${cachedGroups.length})` }),
+          el("span", { class: "pill pill-ok", text: "LIVE KEYCLOAK" }),
+        ),
+        cachedGroups.length ? buildTable(
+          ["Group", "Path", "Members"],
+          cachedGroups.map((g) => [el("strong", { text: g.name }), el("span", { class: "mono", text: g.path }), String(g.memberCount)]),
+        ) : el("div", { class: "card-sub", text: "No groups found in realm." }),
+      ));
+    } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+  }
+  loadIam();
+}
+
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
@@ -6177,6 +6378,7 @@ function renderView() {
   const views = {
     overview: renderOverview,
     "live-cluster": renderLiveCluster,
+    "live-iam": renderLiveIam,
     directory: renderDirectory,
     resources: renderResources,
     topology: renderTopology,
@@ -6317,7 +6519,7 @@ window.addEventListener("keydown", (e) => {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
       state.gPrefixAt = 0;
-      const gMap = { o: "overview", l: "live-cluster", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
+      const gMap = { o: "overview", l: "live-cluster", i: "live-iam", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
       if (gMap[k]) navigate(gMap[k]);
     }
   }

@@ -8,6 +8,7 @@
 {{- $internalZone := required "internalDnsZone is required" .Values.internalDnsZone -}}
 {{- $tlsSecret := get $identity "__TLS_SECRET_NAME__" -}}
 {{- $portalLang := get $identity "__PORTAL_LANGUAGE__" -}}
+{{- $keycloakRealm := get $identity "__KEYCLOAK_REALM__" -}}
 {{- $orgSlug := get $identity "__ORGANIZATION_SLUG__" -}}
 {{- $orgName := .Values.organizationName | default $orgSlug | toString -}}
 {{- $brandName := printf "%s Cloud" $orgName -}}
@@ -28,6 +29,28 @@ metadata:
   name: cloud-control-plane
   namespace: infra
 automountServiceAccountToken: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloud-control-plane-iam-secret
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: cloud-control-plane-iam-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: client_secret
+      remoteRef:
+        key: infra/cloud-control-plane-iam
+        property: client_secret
 ---
 # Least-privilege live read-only ClusterRole for Console observability, pod logs,
 # workload inventory, ExternalSecret health, and Longhorn backup visibility.
@@ -258,6 +281,18 @@ spec:
               value: "/app:/app-docs"
             - name: VAULT_ADDR
               value: {{ printf "http://vault.%s:8200" $internalZone | quote }}
+            - name: KEYCLOAK_URL
+              value: {{ printf "http://keycloak.%s:8080/auth" $internalZone | quote }}
+            - name: KEYCLOAK_REALM
+              value: {{ $keycloakRealm | quote }}
+            - name: KEYCLOAK_CLIENT_ID
+              value: "cloud-control-plane-iam"
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-control-plane-iam-secret
+                  key: client_secret
+                  optional: true
           command:
             - python3
             - /app/cloud-api.py

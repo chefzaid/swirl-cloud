@@ -607,6 +607,42 @@ data:
     realm_admin_role="$(tr -d '\n' < "$response_file")"
     expect_success "$(request POST "realms/$realm/groups/$group_id/role-mappings/clients/$realm_management_id" "[$realm_admin_role]")"
 
+    # Dedicated least-privilege service-account client for Swirl Cloud Console IAM (TODO §63/§67 B):
+    # granted ONLY view-users, manage-users, query-users, query-groups (never realm-admin or master).
+    if [ -n "${CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET:-}" ]; then
+      ccp_secret_json="$(json_escape "$CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET")"
+      expect_success "$(request GET "realms/$realm/clients?clientId=cloud-control-plane-iam")"
+      ccp_client_id="$(extract_id)"
+      if [ -z "$ccp_client_id" ]; then
+        expect_success "$(request POST "realms/$realm/clients" "{\"clientId\":\"cloud-control-plane-iam\",\"enabled\":true,\"protocol\":\"openid-connect\"}")"
+        expect_success "$(request GET "realms/$realm/clients?clientId=cloud-control-plane-iam")"
+        ccp_client_id="$(extract_id)"
+      fi
+      test -n "$ccp_client_id"
+      ccp_client_body="{
+        \"id\":\"$ccp_client_id\",
+        \"clientId\":\"cloud-control-plane-iam\",
+        \"name\":\"Swirl Cloud Console IAM Service Account\",
+        \"enabled\":true,
+        \"protocol\":\"openid-connect\",
+        \"publicClient\":false,
+        \"secret\":\"$ccp_secret_json\",
+        \"standardFlowEnabled\":false,
+        \"implicitFlowEnabled\":false,
+        \"directAccessGrantsEnabled\":false,
+        \"serviceAccountsEnabled\":true
+      }"
+      expect_success "$(request PUT "realms/$realm/clients/$ccp_client_id" "$ccp_client_body")"
+      expect_success "$(request GET "realms/$realm/clients/$ccp_client_id/service-account-user")"
+      ccp_sa_user_id="$(extract_id)"
+      test -n "$ccp_sa_user_id"
+      for ccp_role in view-users manage-users query-users query-groups; do
+        expect_success "$(request GET "realms/$realm/clients/$realm_management_id/roles/$ccp_role")"
+        ccp_role_json="$(tr -d '\n' < "$response_file")"
+        expect_success "$(request POST "realms/$realm/users/$ccp_sa_user_id/role-mappings/clients/$realm_management_id" "[$ccp_role_json]")"
+      done
+    fi
+
     expect_success "$(request GET "realms/$realm/users?username=$SSO_BOOTSTRAP_USERNAME&exact=true")"
     user_id="$(extract_id)"
     user_is_federated=false
@@ -796,6 +832,12 @@ spec:
           env:
             - name: ORGANIZATION_NAME
               value: __ORGANIZATION_NAME_JSON__
+            - name: CLOUD_CONTROL_PLANE_IAM_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-control-plane-iam-secret
+                  key: client_secret
+                  optional: true
           envFrom:
             - secretRef:
                 name: keycloak-admin-secret

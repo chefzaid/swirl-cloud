@@ -46,7 +46,7 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertEqual(
             kinds,
             {
-                "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding",
+                "ServiceAccount", "ExternalSecret", "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding",
                 "PersistentVolumeClaim", "Deployment", "Service", "Middleware", "Ingress", "NetworkPolicy",
             },
         )

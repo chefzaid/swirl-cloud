@@ -58,6 +58,7 @@ import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
 import jml_lifecycle  # noqa: E402
 import live_k8s_ops  # noqa: E402
+import live_keycloak_ops  # noqa: E402
 import live_vault_ops  # noqa: E402
 import live_webhook_worker  # noqa: E402
 import office_hours  # noqa: E402
@@ -419,12 +420,23 @@ def openapi_spec():
                 "post": {"summary": "Write or patch application secrets directly into HashiCorp Vault KV v2 (write-only)"},
             },
             "/v1/live/vault/apps/{app}/{env}/{subkey}": {"delete": {"summary": "Delete an application secret path from HashiCorp Vault KV v2"}},
+            "/v1/live/iam/users": {
+                "get": {"summary": "List and search live Keycloak realm users with group memberships and TOTP status"},
+                "post": {"summary": "Invite a new user in live Keycloak with group memberships and required password/TOTP actions"},
+            },
+            "/v1/live/iam/groups": {"get": {"summary": "List live Keycloak realm groups and member counts"}},
+            "/v1/live/iam/users/{id}/enabled": {"post": {"summary": "Enable or disable a live Keycloak user account (blocks self-disable)"}},
+            "/v1/live/iam/users/{id}/actions": {"post": {"summary": "Trigger live Keycloak password reset and/or MFA (TOTP) reconfiguration"}},
+            "/v1/live/iam/users/{id}/groups/{groupId}": {
+                "put": {"summary": "Add a live Keycloak user to a realm group"},
+                "delete": {"summary": "Remove a live Keycloak user from a realm group (blocks removing self from platform-admins)"},
+            },
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
         },
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, webhook_transport=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, webhook_transport=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -439,6 +451,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     prom_base = (prometheus_url or "").rstrip("/")
     k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
     vault_client = live_vault if live_vault is not None else live_vault_ops.LiveVaultClient()
+    kc_client = live_keycloak if live_keycloak is not None else live_keycloak_ops.LiveKeycloakClient()
     console_files = {
         "index.html": "text/html; charset=utf-8",
         "console.css": "text/css; charset=utf-8",
@@ -926,13 +939,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "driver": driver_name,
                         "live_k8s": k8s_client.available,
                         "live_vault": vault_client.available,
+                        "live_keycloak": kc_client.available,
                         "api_version": "1.2.0",
                         "capabilities": [
                             "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
                             "postgres-pitr", "snapshots", "peerings", "approvals",
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                             "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
-                            "live-vault-secrets", "live-webhooks",
+                            "live-vault-secrets", "live-webhooks", "live-keycloak-iam",
                         ],
                     })
                 # ------------------------------------------------------------------
@@ -1090,6 +1104,51 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.vault.secret.delete", "cluster", "live", res["path"], None, res, "allowed", "deleted Vault application secret path", None)
                         plane.conn.commit()
                         return self._send(200, res)
+                    # Live Keycloak Realm User, Group & MFA Administration (TODO §63 / §67 B)
+                    if len(parts) >= 4 and parts[2] == "iam":
+                        _require_live_admin()
+                        if parsed.path == "/v1/live/iam/groups" and method == "GET":
+                            return self._send(200, kc_client.list_groups())
+                        if parsed.path == "/v1/live/iam/users" and method == "GET":
+                            q = parse_qs(parsed.query)
+                            search = (q.get("search", [""])[0] or "").strip()
+                            limit = int(q.get("limit", ["100"])[0] or "100")
+                            return self._send(200, kc_client.list_users(search=search, limit=limit))
+                        if parsed.path == "/v1/live/iam/users" and method == "POST":
+                            body = self._read_json()
+                            res = kc_client.invite_user(
+                                username=str(body.get("username") or ""),
+                                email=str(body.get("email") or ""),
+                                first_name=str(body.get("firstName") or ""),
+                                last_name=str(body.get("lastName") or ""),
+                                group_ids=list(body.get("groupIds") or []),
+                                require_totp=bool(body.get("requireTotp", True)),
+                                send_email=bool(body.get("sendEmail", True)),
+                            )
+                            plane._record_audit(actor, role, "live.iam.user.invite", "cluster", "live", res["username"], None, res, "allowed", "invited user in live Keycloak", None)
+                            plane.conn.commit()
+                            return self._send(201, res)
+                        if len(parts) == 6 and parts[3] == "users" and parts[5] == "enabled" and method == "POST":
+                            body = self._read_json()
+                            res = kc_client.set_user_enabled(parts[4], bool(body.get("enabled", True)), actor_email=actor)
+                            plane._record_audit(actor, role, "live.iam.user.enabled", "cluster", "live", res["username"] or parts[4], None, res, "allowed", f"set Keycloak user enabled={res['enabled']}", None)
+                            plane.conn.commit()
+                            return self._send(200, res)
+                        if len(parts) == 6 and parts[3] == "users" and parts[5] == "actions" and method == "POST":
+                            body = self._read_json()
+                            res = kc_client.trigger_user_actions(
+                                parts[4], list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]),
+                                send_email=bool(body.get("sendEmail", True)),
+                            )
+                            plane._record_audit(actor, role, "live.iam.user.actions", "cluster", "live", res["username"] or parts[4], None, res, "allowed", "triggered Keycloak required actions", None)
+                            plane.conn.commit()
+                            return self._send(200, res)
+                        if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
+                            member = method == "PUT"
+                            res = kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=actor)
+                            plane._record_audit(actor, role, "live.iam.group.membership", "cluster", "live", f"{parts[4]}/{parts[6]}", None, res, "allowed", f"{'added' if member else 'removed'} user group membership in Keycloak", None)
+                            plane.conn.commit()
+                            return self._send(200, res)
                 if parsed.path == "/v1/me/ssh-keys":
                     if method == "GET":
                         return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})
@@ -2673,7 +2732,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             role_filter=role_filter, actor=actor, role=role,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
-            except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError) as exc:
+            except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError) as exc:
                 return self._send(exc.status_code, {"error": str(exc)})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})

@@ -73,6 +73,7 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/api_gateway_service.py",
     "scripts/lib/auditor_room.py",
     "scripts/lib/data_act_exit.py",
+    "scripts/lib/live_keycloak_ops.py",
     "scripts/lib/live_vault_ops.py",
     "scripts/lib/live_webhook_worker.py",
     "scripts/lib/oscal.py",

@@ -424,6 +424,12 @@ if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/mongodb >/dev
     root_password "$(generate_secret)" >/dev/null
 fi
 
+if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/cloud-control-plane-iam >/dev/null 2>&1; then
+  info "Seeding Vault secret: infra/cloud-control-plane-iam"
+  vault_kv_write "$root_token" put secret/infra/cloud-control-plane-iam \
+    client_secret "$(generate_secret)" >/dev/null
+fi
+
 if ! vault_cmd_auth "$root_token" kv get -format=json secret/infra/odoo >/dev/null 2>&1; then
   info "Seeding Vault secret: infra/odoo"
   vault_kv_write "$root_token" put secret/infra/odoo database_username "odoo" \

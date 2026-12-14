@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Least-privilege pure-stdlib Keycloak Admin REST API client (TODO §63 / §67 B).
+
+Authenticates via OAuth2 `client_credentials` using the dedicated realm-scoped
+service-account client (`cloud-control-plane-iam`), granted ONLY the
+`realm-management` roles `view-users`, `manage-users`, `query-users`, and
+`query-groups` (never `realm-admin` and never `master` realm).
+
+Provides everyday administration without a terminal:
+  - List / search users with their group memberships and TOTP status
+  - Invite new users (temporary password / required actions email + group assignment)
+  - Enable / disable user accounts (blocks self-disable lockout)
+  - Trigger password reset and/or MFA (TOTP) reconfiguration
+  - List realm groups and add/remove user group memberships (blocks removing self
+    from `platform-admins`)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+UUID_RE = re.compile(r"^[a-fA-F0-9-]{8,64}$")
+ALLOWED_ACTIONS = frozenset({"UPDATE_PASSWORD", "CONFIGURE_TOTP", "VERIFY_EMAIL", "UPDATE_PROFILE"})
+
+
+class LiveKeycloakError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class LiveKeycloakClient:
+    """Pure-stdlib Keycloak Admin REST client scoped to the application realm."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str | None = None,
+        realm: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        transport: Callable[[str, str, bytes | None, dict[str, str]], tuple[int, str]] | None = None,
+        timeout: int = 10,
+    ):
+        self._transport = transport
+        self._timeout = timeout
+        self.base_url = (base_url or os.environ.get("KEYCLOAK_URL") or "").rstrip("/")
+        self.realm = (realm or os.environ.get("KEYCLOAK_REALM") or "").strip()
+        self.client_id = (client_id or os.environ.get("KEYCLOAK_CLIENT_ID") or "cloud-control-plane-iam").strip()
+        self._client_secret = (client_secret if client_secret is not None else os.environ.get("KEYCLOAK_CLIENT_SECRET") or "").strip()
+        self._token: str = ""
+        self._token_expires_at: float = 0.0
+
+    @property
+    def available(self) -> bool:
+        if self._transport is not None:
+            return True
+        return bool(self.base_url and self.realm and self.client_id and self._client_secret)
+
+    def _raw(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        hdrs = dict(headers or {})
+        if self._transport is not None:
+            return self._transport(method, path, body, hdrs)
+        if not self.base_url:
+            raise LiveKeycloakError("KEYCLOAK_URL is not configured", status_code=503)
+        url = f"{self.base_url}{path}"
+        req = Request(url, data=body, headers=hdrs, method=method)
+        try:
+            with urlopen(req, timeout=self._timeout) as resp:
+                return resp.status, resp.read().decode("utf-8", errors="replace")
+        except HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8", errors="replace")
+        except URLError as exc:
+            raise LiveKeycloakError(f"Keycloak unreachable: {exc.reason}", status_code=503) from exc
+
+    def _ensure_token(self) -> str:
+        if not self.available:
+            raise LiveKeycloakError("Keycloak Admin service account is not configured", status_code=503)
+        now = time.monotonic()
+        if self._token and now < self._token_expires_at:
+            return self._token
+        form = urlencode({
+            "grant_type": "client_credentials",
+            "client_id": self.client_id,
+            "client_secret": self._client_secret,
+        }).encode("utf-8")
+        status, text = self._raw(
+            "POST",
+            f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/token",
+            body=form,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        )
+        if status >= 400:
+            raise LiveKeycloakError(f"Keycloak token exchange failed ({status}): {text[:200]}", status_code=502 if status >= 500 else 403)
+        payload = json.loads(text) if text else {}
+        tok = payload.get("access_token") or ""
+        if not tok:
+            raise LiveKeycloakError("Keycloak token response missing access_token", status_code=502)
+        ttl = int(payload.get("expires_in") or 60)
+        self._token = tok
+        self._token_expires_at = now + max(10, ttl - 15)
+        return tok
+
+    def _admin_json(self, method: str, subpath: str, body: Any = None) -> tuple[int, Any]:
+        tok = self._ensure_token()
+        headers = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        path = f"/admin/realms/{quote(self.realm, safe='')}{subpath}"
+        status, text = self._raw(method, path, body=data, headers=headers)
+        if status >= 400:
+            try:
+                msg = json.loads(text).get("errorMessage") or json.loads(text).get("error") or text[:240]
+            except Exception:
+                msg = text[:240] or f"HTTP {status}"
+            raise LiveKeycloakError(f"Keycloak API {method} {subpath} failed ({status}): {msg}", status_code=status)
+        if not text:
+            return status, None
+        try:
+            return status, json.loads(text)
+        except Exception:
+            return status, text
+
+    def list_groups(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "realm": self.realm, "groups": []}
+        _, raw_groups = self._admin_json("GET", "/groups?briefRepresentation=true&max=200")
+        groups = []
+        for g in raw_groups or []:
+            gid = g.get("id", "")
+            member_count = 0
+            if gid:
+                try:
+                    _, members = self._admin_json("GET", f"/groups/{quote(gid, safe='')}/members?max=200")
+                    member_count = len(members or [])
+                except LiveKeycloakError:
+                    member_count = 0
+            groups.append({
+                "id": gid,
+                "name": g.get("name", ""),
+                "path": g.get("path", ""),
+                "memberCount": member_count,
+            })
+        groups.sort(key=lambda x: x["name"].lower())
+        return {"available": True, "realm": self.realm, "groups": groups}
+
+    def list_users(self, *, search: str = "", limit: int = 100) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "realm": self.realm, "users": []}
+        max_n = max(1, min(int(limit), 200))
+        q = f"?max={max_n}"
+        if search.strip():
+            q += f"&search={quote(search.strip(), safe='')}"
+        _, raw_users = self._admin_json("GET", f"/users{q}")
+        users = []
+        for u in raw_users or []:
+            uid = u.get("id", "")
+            # Skip internal service-account-* technical identities in human user view
+            uname = u.get("username", "")
+            if uname.startswith("service-account-"):
+                continue
+            ugroups = []
+            if uid:
+                try:
+                    _, glist = self._admin_json("GET", f"/users/{quote(uid, safe='')}/groups?briefRepresentation=true")
+                    ugroups = [{"id": g.get("id", ""), "name": g.get("name", "")} for g in (glist or [])]
+                except LiveKeycloakError:
+                    ugroups = []
+            users.append({
+                "id": uid,
+                "username": uname,
+                "email": u.get("email", ""),
+                "firstName": u.get("firstName", ""),
+                "lastName": u.get("lastName", ""),
+                "enabled": bool(u.get("enabled", False)),
+                "emailVerified": bool(u.get("emailVerified", False)),
+                "totp": bool(u.get("totp", False)),
+                "requiredActions": list(u.get("requiredActions") or []),
+                "createdTimestamp": u.get("createdTimestamp"),
+                "groups": sorted(ugroups, key=lambda x: x["name"].lower()),
+            })
+        users.sort(key=lambda x: (x["username"] or "").lower())
+        return {"available": True, "realm": self.realm, "users": users}
+
+    def invite_user(
+        self,
+        *,
+        username: str,
+        email: str,
+        first_name: str = "",
+        last_name: str = "",
+        group_ids: list[str] | None = None,
+        require_totp: bool = True,
+        send_email: bool = True,
+    ) -> dict[str, Any]:
+        uname = (username or "").strip().lower()
+        mail = (email or "").strip().lower()
+        if not USERNAME_RE.fullmatch(uname):
+            raise LiveKeycloakError(f"Invalid username {uname!r} (2-64 alphanumeric/._-)", status_code=400)
+        if not EMAIL_RE.fullmatch(mail):
+            raise LiveKeycloakError(f"Invalid email address {mail!r}", status_code=400)
+        req_actions = ["UPDATE_PASSWORD"] + (["CONFIGURE_TOTP"] if require_totp else [])
+        self._admin_json(
+            "POST",
+            "/users",
+            {
+                "username": uname,
+                "email": mail,
+                "firstName": (first_name or "").strip(),
+                "lastName": (last_name or "").strip(),
+                "enabled": True,
+                "emailVerified": False,
+                "requiredActions": req_actions,
+            },
+        )
+        _, found = self._admin_json("GET", f"/users?username={quote(uname, safe='')}&exact=true")
+        if not found:
+            raise LiveKeycloakError("User created in Keycloak but could not be resolved by username", status_code=502)
+        uid = found[0]["id"]
+        assigned = []
+        for gid in group_ids or []:
+            g = str(gid).strip()
+            if g and UUID_RE.fullmatch(g):
+                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/groups/{quote(g, safe='')}", {})
+                assigned.append(g)
+        email_sent = False
+        email_note = ""
+        if send_email:
+            try:
+                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/execute-actions-email", req_actions)
+                email_sent = True
+            except LiveKeycloakError as exc:
+                email_note = f"User created with required actions {req_actions}; invite email skipped ({exc})"
+        return {
+            "id": uid,
+            "username": uname,
+            "email": mail,
+            "requiredActions": req_actions,
+            "assignedGroupIds": assigned,
+            "emailSent": email_sent,
+            "emailNote": email_note,
+        }
+
+    def set_user_enabled(self, user_id: str, enabled: bool, *, actor_email: str = "") -> dict[str, Any]:
+        uid = (user_id or "").strip()
+        if not UUID_RE.fullmatch(uid):
+            raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
+        _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
+        if not enabled and actor_email and (user.get("email") or "").lower() == actor_email.strip().lower():
+            raise LiveKeycloakError("Refusing to disable your own administrator account", status_code=403)
+        self._admin_json("PUT", f"/users/{quote(uid, safe='')}", {"enabled": bool(enabled)})
+        return {"id": uid, "username": user.get("username", ""), "enabled": bool(enabled)}
+
+    def trigger_user_actions(self, user_id: str, actions: list[str], *, send_email: bool = True) -> dict[str, Any]:
+        uid = (user_id or "").strip()
+        if not UUID_RE.fullmatch(uid):
+            raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
+        cleaned = [a.strip() for a in (actions or []) if a and a.strip() in ALLOWED_ACTIONS]
+        if not cleaned:
+            raise LiveKeycloakError(f"At least one valid action required ({sorted(ALLOWED_ACTIONS)})", status_code=400)
+        _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
+        merged = sorted(set(user.get("requiredActions") or []) | set(cleaned))
+        self._admin_json("PUT", f"/users/{quote(uid, safe='')}", {"requiredActions": merged})
+        email_sent = False
+        email_note = ""
+        if send_email:
+            try:
+                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/execute-actions-email", cleaned)
+                email_sent = True
+            except LiveKeycloakError as exc:
+                email_note = f"Required actions set for next sign-in; email skipped ({exc})"
+        return {
+            "id": uid,
+            "username": user.get("username", ""),
+            "requiredActions": merged,
+            "emailSent": email_sent,
+            "emailNote": email_note,
+        }
+
+    def set_user_group(
+        self,
+        user_id: str,
+        group_id: str,
+        *,
+        member: bool,
+        actor_email: str = "",
+    ) -> dict[str, Any]:
+        uid = (user_id or "").strip()
+        gid = (group_id or "").strip()
+        if not UUID_RE.fullmatch(uid) or not UUID_RE.fullmatch(gid):
+            raise LiveKeycloakError("Invalid Keycloak user or group id", status_code=400)
+        if not member and actor_email:
+            _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
+            _, group = self._admin_json("GET", f"/groups/{quote(gid, safe='')}")
+            if (user.get("email") or "").lower() == actor_email.strip().lower() and group.get("name") == "platform-admins":
+                raise LiveKeycloakError("Refusing to remove your own account from platform-admins", status_code=403)
+        if member:
+            self._admin_json("PUT", f"/users/{quote(uid, safe='')}/groups/{quote(gid, safe='')}", {})
+        else:
+            self._admin_json("DELETE", f"/users/{quote(uid, safe='')}/groups/{quote(gid, safe='')}")
+        return {"userId": uid, "groupId": gid, "member": bool(member)}
