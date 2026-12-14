@@ -1040,6 +1040,18 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(tr["series"][0]["current"], 28.0)
             self.assertEqual(tr["series"][0]["min"], 24.5)
             self.assertEqual(tr["series"][0]["max"], 31.2)
+
+            code, pqi = req2("/v1/live/prometheus/query?query=swirl_cloud_mail_relay_up&mode=instant")
+            self.assertEqual(200, code, pqi)
+            self.assertTrue(pqi["available"])
+            self.assertEqual(pqi["count"], 1)
+            self.assertEqual(pqi["results"][0]["value"], 1.0)
+
+            code, pqr = req2("/v1/live/prometheus/query?query=up&mode=range&window=6h")
+            self.assertEqual(200, code, pqr)
+            self.assertTrue(pqr["available"])
+            self.assertEqual(pqr["mode"], "range")
+            self.assertEqual(pqr["results"][0]["current"], 28.0)
         finally:
             srv2.shutdown()
             srv2.server_close()

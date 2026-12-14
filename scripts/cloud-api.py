@@ -527,6 +527,7 @@ def openapi_spec():
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
+            "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE/rkhunter integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
@@ -1609,6 +1610,95 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+                    if parsed.path == "/v1/live/prometheus/query" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "resultType": "vector", "results": []})
+                        q_params = parse_qs(parsed.query)
+                        expr = (q_params.get("query") or [""])[0].strip()
+                        if not expr or len(expr) > 600:
+                            return self._send(400, {"error": "query parameter is required and must be <= 600 characters"})
+                        mode = (q_params.get("mode") or ["instant"])[0].strip().lower()
+                        if mode not in ("instant", "range"):
+                            mode = "instant"
+                        try:
+                            if mode == "range":
+                                win = (q_params.get("window") or ["6h"])[0].strip().lower()
+                                win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
+                                mins, step = win_cfg.get(win, (360, 600))
+                                end_ts = int(time.time())
+                                start_ts = end_ts - mins * 60
+                                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+                                with urlopen(u, timeout=8) as r_pr:
+                                    pl = json.loads(r_pr.read().decode("utf-8"))
+                                if pl.get("status") != "success":
+                                    return self._send(400, {"error": pl.get("error") or "Prometheus query_range failed"})
+                                rows_out = []
+                                for item in ((pl.get("data") or {}).get("result") or [])[:12]:
+                                    pts = []
+                                    for ts_v, vs in (item.get("values") or []):
+                                        try:
+                                            fv = round(float(vs), 4)
+                                            if fv == fv:
+                                                pts.append([int(float(ts_v)), fv])
+                                        except (TypeError, ValueError):
+                                            continue
+                                    vals = [p[1] for p in pts]
+                                    rows_out.append({
+                                        "metric": item.get("metric") or {},
+                                        "current": vals[-1] if vals else None,
+                                        "min": min(vals) if vals else None,
+                                        "max": max(vals) if vals else None,
+                                        "avg": round(sum(vals) / len(vals), 4) if vals else None,
+                                        "points": pts,
+                                    })
+                                return self._send(200, {
+                                    "available": True,
+                                    "mode": "range",
+                                    "window": win,
+                                    "query": expr,
+                                    "resultType": "matrix",
+                                    "count": len(rows_out),
+                                    "results": rows_out,
+                                })
+                            u = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
+                            with urlopen(u, timeout=8) as r_pr:
+                                pl = json.loads(r_pr.read().decode("utf-8"))
+                            if pl.get("status") != "success":
+                                return self._send(400, {"error": pl.get("error") or "Prometheus query failed"})
+                            data_obj = pl.get("data") or {}
+                            rtype = str(data_obj.get("resultType") or "vector")
+                            raw_res = data_obj.get("result") or []
+                            rows_out = []
+                            if rtype == "scalar" and isinstance(raw_res, list) and len(raw_res) == 2:
+                                rows_out.append({"metric": {}, "timestamp": int(float(raw_res[0])), "value": round(float(raw_res[1]), 4)})
+                            elif isinstance(raw_res, list):
+                                for item in raw_res[:100]:
+                                    v = item.get("value") or [0, "0"]
+                                    try:
+                                        fv = round(float(v[1]), 4)
+                                    except (TypeError, ValueError):
+                                        fv = str(v[1])
+                                    rows_out.append({
+                                        "metric": item.get("metric") or {},
+                                        "timestamp": int(float(v[0])) if v else 0,
+                                        "value": fv,
+                                    })
+                            return self._send(200, {
+                                "available": True,
+                                "mode": "instant",
+                                "query": expr,
+                                "resultType": rtype,
+                                "count": len(rows_out),
+                                "results": rows_out,
+                            })
+                        except HTTPError as err:
+                            try:
+                                detail = json.loads(err.read().decode("utf-8")).get("error", str(err))
+                            except Exception:
+                                detail = str(err)
+                            return self._send(400, {"error": f"PromQL error: {detail}"})
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "results": []})
                     if parsed.path == "/v1/live/certificates" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})

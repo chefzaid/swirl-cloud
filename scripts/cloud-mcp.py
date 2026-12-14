@@ -352,6 +352,19 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "swirl_live_promql",
+        "description": "Read-only live Prometheus PromQL instant or range query (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "mode": {"type": "string", "enum": ["instant", "range"]},
+                "window": {"type": "string", "enum": ["1h", "6h", "24h", "7d"]},
+            },
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -433,6 +446,18 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_promql":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            q_expr = str(args.get("query") or "").strip()
+            if not q_expr:
+                raise ValueError("query is required")
+            return _live_api_get(
+                self.api_url,
+                "/v1/live/prometheus/query",
+                token=self.api_token,
+                query={"query": q_expr, "mode": str(args.get("mode") or "instant"), "window": str(args.get("window") or "6h")},
+            )
         if name == "swirl_live_workload_inspect":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

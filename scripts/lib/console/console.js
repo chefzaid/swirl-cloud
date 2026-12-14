@@ -7869,7 +7869,7 @@ async function renderLiveCluster(container) {
     { id: "workloads", label: "Workloads & Pod Logs" },
     { id: "cronjobs", label: "CronJobs" },
     { id: "routing", label: "Networking, Ingresses & TLS" },
-    { id: "alerts", label: "Live Alerts" },
+    { id: "alerts", label: "Alerts & PromQL" },
     { id: "cves", label: "Security CVEs & Hardening" },
     { id: "datastores", label: "Datastores & Storage" },
     { id: "pipelines", label: "GitLab CI & Registry" },
@@ -8724,6 +8724,105 @@ async function renderLiveCluster(container) {
           ])) : el("div", { class: "card-sub", text: "Zero active or pending Alertmanager silences." }),
         ));
       }
+      // Live Read-Only PromQL SRE Query Workbench
+      const presets = [
+        { label: "Top 10 RAM Pods (MiB)", expr: 'topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}) / 1048576)' },
+        { label: "Top 10 CPU Pods (cores)", expr: 'topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))' },
+        { label: "PVC Fill % (desc)", expr: 'sort_desc((kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100)' },
+        { label: "Traefik RPS by Service", expr: 'topk(10, sum by (service) (rate(traefik_service_requests_total[5m])))' },
+        { label: "Traefik 5xx Rate", expr: 'sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))' },
+        { label: "PostgreSQL Conns by DB", expr: 'pg_stat_database_numbackends{datname!=""}' },
+        { label: "Kafka Consumer Lag", expr: 'sum by (consumergroup) (kafka_consumergroup_lag)' },
+        { label: "Node CPU Utilization %", expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)' },
+      ];
+      const pqIn = el("input", { type: "text", class: "mono", value: presets[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
+      const pqMode = el("select", { style: "max-width:130px" },
+        el("option", { value: "instant", text: "Instant Table" }),
+        el("option", { value: "range", text: "Range Chart" }),
+      );
+      const pqWin = el("select", { style: "max-width:95px" },
+        ...["1h", "6h", "24h", "7d"].map((wopt) => {
+          const o = el("option", { value: wopt, text: wopt });
+          if (wopt === "6h") o.selected = true;
+          return o;
+        }),
+      );
+      const pqOut = el("div", { class: "card-sub", style: "margin-top:10px", text: "Click Run Query or select any curated SRE preset above." });
+      let lastPqRows = [];
+      async function runPromql() {
+        const expr = pqIn.value.trim();
+        if (!expr) return;
+        pqOut.textContent = "Querying live Prometheus…";
+        try {
+          const qs = new URLSearchParams({ query: expr, mode: pqMode.value, window: pqWin.value });
+          const res = await apiGet(`/v1/live/prometheus/query?${qs.toString()}`);
+          pqOut.textContent = "";
+          if (!res.available) {
+            pqOut.appendChild(el("div", { class: "callout warn", text: res.reason || "Prometheus unavailable" }));
+            return;
+          }
+          const rows = res.results || [];
+          lastPqRows = rows;
+          if (!rows.length) {
+            pqOut.appendChild(el("div", { class: "callout info", text: "Query succeeded with 0 matching series." }));
+            return;
+          }
+          if (res.mode === "range") {
+            const palette = ["#e8650f", "#6a33a6", "#22c55e", "#38bdf8", "#a855f7", "#f59e0b"];
+            pqOut.appendChild(el("div", { class: "grid-2" }, rows.slice(0, 8).map((r, idx) => {
+              const lbl = Object.entries(r.metric || {}).filter(([k]) => k !== "__name__").map(([k, v]) => `${k}=${v}`).join(", ") || expr.slice(0, 40);
+              return renderTrendChartCard({
+                label: lbl,
+                unit: "",
+                color: palette[idx % palette.length],
+                current: r.current,
+                min: r.min,
+                max: r.max,
+                avg: r.avg,
+                points: r.points,
+              });
+            })));
+          } else {
+            pqOut.appendChild(buildTable(["Metric / Labels", "Value"], rows.map((r) => [
+              el("span", { class: "mono", style: "font-size:12px", text: Object.entries(r.metric || {}).map(([k, v]) => `${k}="${v}"`).join(" ") || "(scalar)" }),
+              el("strong", { class: "mono", text: String(r.value) }),
+            ])));
+          }
+        } catch (e) {
+          pqOut.textContent = "";
+          pqOut.appendChild(el("div", { class: "err-callout", text: e.message }));
+        }
+      }
+      pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
+      slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Read-Only PromQL SRE Query Workbench" }),
+            el("div", { class: "card-sub", text: "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus." }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])),
+          }),
+        ),
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
+          ...presets.map((pr) => el("button", {
+            class: "filter-pill",
+            type: "button",
+            text: pr.label,
+            onclick: () => { pqIn.value = pr.expr; runPromql(); },
+          })),
+        ),
+        el("div", { class: "page-actions", style: "flex-wrap:wrap" },
+          pqIn,
+          pqMode,
+          pqWin,
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run Query", onclick: runPromql }),
+        ),
+        pqOut,
+      ));
       return;
     }
 
