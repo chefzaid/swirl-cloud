@@ -490,6 +490,8 @@ def openapi_spec():
             "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
             "/v1/live/telemetry/posture": {"get": {"summary": "Live Prometheus bare-metal hardware/NVMe health, SLO/SLI ratios, 14 periodic governance duties, Vault credential age, and AWS savings benchmark"}},
             "/v1/live/alerts": {"get": {"summary": "Live firing and pending Prometheus alerts, severity breakdown, runbook links, and alert rule-group health"}},
+            "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
+            "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1086,6 +1088,69 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/audit" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
+                        action_prefix = str((q.get("action") or [""])[0] or "").strip()
+                        role_filter = str((q.get("role") or [""])[0] or "").strip()
+                        clauses = []
+                        params = []
+                        if role not in ("admin", "owner", "operator"):
+                            clauses.append("actor = ?")
+                            params.append(actor)
+                        if action_prefix:
+                            clauses.append("action LIKE ?")
+                            params.append(f"{action_prefix}%")
+                        if role_filter:
+                            clauses.append("role = ?")
+                            params.append(role_filter)
+                        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+                        rows = plane.conn.execute(
+                            f"SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+                            f"FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT ?",
+                            (*params, limit),
+                        ).fetchall()
+                        items = [dict(r) for r in rows]
+                        return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
+                    if parsed.path == "/v1/live/vault/credential-ages" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "secrets": [], "summary": {}})
+                        try:
+                            now_ts = time.time()
+                            ts_rows = _query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []
+                            ver_map = {
+                                (r.get("metric") or {}).get("path", ""): int(float(r["value"][1]))
+                                for r in (_query_prom_instant("swirl_cloud_vault_secret_version") or [])
+                            }
+                            secrets_out = []
+                            for r in ts_rows:
+                                path_str = str((r.get("metric") or {}).get("path") or "")
+                                ts_val = float(r["value"][1])
+                                age_days = round((now_ts - ts_val) / 86400.0, 1) if ts_val > 0 else None
+                                iso_str = datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else ""
+                                st_lbl = "fresh" if (age_days is not None and age_days < 90) else ("aging" if (age_days is not None and age_days < 300) else "rotation-due")
+                                secrets_out.append({
+                                    "path": path_str,
+                                    "version": ver_map.get(path_str),
+                                    "lastRotatedIso": iso_str,
+                                    "ageDays": age_days,
+                                    "status": st_lbl,
+                                })
+                            secrets_out.sort(key=lambda x: -(x["ageDays"] or 0.0))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "total": len(secrets_out),
+                                    "fresh": sum(1 for s in secrets_out if s["status"] == "fresh"),
+                                    "aging": sum(1 for s in secrets_out if s["status"] == "aging"),
+                                    "rotationDue": sum(1 for s in secrets_out if s["status"] == "rotation-due"),
+                                    "oldestDays": secrets_out[0]["ageDays"] if secrets_out else None,
+                                },
+                                "secrets": secrets_out,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "secrets": [], "summary": {}})
                     if parsed.path == "/v1/live/alerts" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": [], "ruleGroups": []})

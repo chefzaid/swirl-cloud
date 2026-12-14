@@ -2926,33 +2926,70 @@ async function renderKeys(container) {
 }
 
 async function renderAudit(container) {
+  const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
     el("button", {
-      class: `filter-pill${!state.auditOnlyAgents ? " active" : ""}`,
+      class: `filter-pill${mode === "live" ? " active" : ""}`,
       type: "button",
-      text: "All Events",
-      onclick: () => { state.auditOnlyAgents = false; renderView(); },
+      text: "Live Platform & Cluster Ops",
+      onclick: () => { state.auditMode = "live"; state.auditOnlyAgents = false; renderView(); },
     }),
     el("button", {
-      class: `filter-pill${state.auditOnlyAgents ? " active" : ""}`,
+      class: `filter-pill${mode === "project" ? " active" : ""}`,
+      type: "button",
+      text: "Project Events",
+      onclick: () => { state.auditMode = "project"; state.auditOnlyAgents = false; renderView(); },
+    }),
+    el("button", {
+      class: `filter-pill${mode === "agents" ? " active" : ""}`,
       type: "button",
       text: "AI Agents Only (role=agent)",
-      onclick: () => { state.auditOnlyAgents = true; renderView(); },
+      onclick: () => { state.auditMode = "agents"; state.auditOnlyAgents = true; renderView(); },
     }),
   ]));
   const slot = el("div", { class: "card", text: t("loading") });
   container.appendChild(slot);
   try {
-    const url = state.auditOnlyAgents ? `${scopeBase()}/events?role=agent` : `${scopeBase()}/events?limit=100`;
+    const url = mode === "live"
+      ? "/v1/live/audit?limit=150"
+      : (mode === "agents" ? "/v1/live/audit?limit=150&role=agent" : `${scopeBase()}/events?limit=100`);
     const data = await apiGet(url);
     const items = data.items || [];
     slot.textContent = "";
-    if (!items.length) {
-      slot.appendChild(el("div", { class: "empty-state", text: state.auditOnlyAgents ? "No AI agent actions recorded in this project." : "No audit events yet." }));
-      return;
+    const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:260px" });
+    const tblSlot = el("div");
+    function paintAudit() {
+      const q = qIn.value.trim().toLowerCase();
+      const rows = items.filter((e) => !q || `${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q));
+      tblSlot.textContent = "";
+      if (!rows.length) {
+        tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
+        return;
+      }
+      tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason"],
+        rows.map((e) => [
+          formatDate(e.timestamp),
+          el("strong", { text: e.actor }),
+          el("span", { class: "pill pill-info", text: e.role }),
+          el("span", { class: "mono", text: e.action }),
+          el("span", { class: "mono", text: e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—" }),
+          statusPill(e.result),
+          e.reason || "—",
+        ])));
     }
-    slot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"],
-      items.map((e) => [e.timestamp, e.actor, el("span", { class: "pill pill-info", text: e.role }), e.action, el("span", { class: "mono", text: e.resource_id || "—" }), statusPill(e.result), e.reason])));
+    qIn.addEventListener("input", paintAudit);
+    paintAudit();
+    slot.appendChild(el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: `Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})` }),
+        el("div", { class: "card-sub", text: "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded." }),
+      ),
+      el("div", { class: "page-actions" },
+        qIn,
+        el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(items, null, 2), "application/json") }),
+      ),
+    ));
+    slot.appendChild(tblSlot);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -5987,6 +6024,43 @@ async function renderSecurityTrust(container) {
       ),
       jmlOut,
     ));
+
+    // 5. Live Vault Credential Rotation Hygiene (Metadata Only, Zero Secret Values)
+    const credRes = await apiGet("/v1/live/vault/credential-ages").catch(() => ({ available: false, secrets: [], summary: {} }));
+    if (credRes && credRes.available && (credRes.secrets || []).length) {
+      const cSum = credRes.summary || {};
+      const cList = credRes.secrets || [];
+      const cSearch = el("input", { type: "search", placeholder: "Filter Vault path…", style: "max-width:220px" });
+      const cSlot = el("div");
+      function paintCreds() {
+        const q = cSearch.value.trim().toLowerCase();
+        const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
+        cSlot.textContent = "";
+        cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
+          el("span", { class: "mono", text: s.path }),
+          s.version != null ? `v${s.version}` : "—",
+          s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—",
+          s.ageDays != null ? `${s.ageDays}d` : "—",
+          el("span", {
+            class: `pill ${s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")}`,
+            text: s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"),
+          }),
+        ])));
+      }
+      cSearch.addEventListener("input", paintCreds);
+      paintCreds();
+      slot.appendChild(el("details", { class: "card" },
+        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
+            el("div", { class: "card-sub", text: `Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.` }),
+          ),
+          el("span", { class: `pill ${(cSum.rotationDue || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due` }),
+        ),
+        el("div", { style: "margin:8px 0" }, cSearch),
+        cSlot,
+      ));
+    }
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

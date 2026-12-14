@@ -325,6 +325,10 @@ def build_parser():
     live_sub.add_parser("compliance", help="Show live Prometheus compliance proof scores and check statuses")
     live_sub.add_parser("posture", help="Show live bare-metal NVMe SMART, Lynis, TLS cert expiry, SLOs, and 14 governance duties")
     live_sub.add_parser("alerts", help="Show live firing and pending Prometheus alerts and rule-group health")
+    laud = live_sub.add_parser("audit", help="Show platform-wide append-only live cluster & control-plane audit log")
+    laud.add_argument("--limit", type=int, default=100)
+    laud.add_argument("--action-prefix", help="Filter audit events by action prefix (e.g. live.)")
+    live_sub.add_parser("credential-ages", help="Show live Vault secret rotation ages from Prometheus (metadata only)")
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
@@ -591,6 +595,12 @@ def _run_remote(args):
             return 0
         if args.action == "alerts":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/audit", query={"limit": args.limit, "action": args.action_prefix}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "credential-ages":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/vault/credential-ages"), indent=2, sort_keys=True))
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))

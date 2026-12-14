@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import threading
 
 import cloud_placement
 import cloud_sizes
@@ -397,6 +398,91 @@ def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None,
     return False, f"Unknown action {action!r}"
 
 
+class _BufferedCursor:
+    """Thread-safe materialized cursor snapshot returned by _ThreadSafeConnection."""
+
+    def __init__(self, rows, rowcount, lastrowid, description):
+        self._rows = rows
+        self._idx = 0
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid
+        self.description = description
+
+    def fetchone(self):
+        if self._idx >= len(self._rows):
+            return None
+        row = self._rows[self._idx]
+        self._idx += 1
+        return row
+
+    def fetchall(self):
+        rest = self._rows[self._idx:]
+        self._idx = len(self._rows)
+        return rest
+
+    def fetchmany(self, size=1):
+        end = min(self._idx + max(int(size), 0), len(self._rows))
+        chunk = self._rows[self._idx:end]
+        self._idx = end
+        return chunk
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _ThreadSafeConnection:
+    """Serialize SQLite C-API calls across ThreadingHTTPServer worker threads."""
+
+    def __init__(self, raw_conn):
+        self._raw = raw_conn
+        self._lock = threading.RLock()
+
+    def execute(self, sql, parameters=()):
+        with self._lock:
+            cur = self._raw.execute(sql, parameters)
+            rows = cur.fetchall() if cur.description is not None else []
+            return _BufferedCursor(rows, cur.rowcount, cur.lastrowid, cur.description)
+
+    def executemany(self, sql, seq_of_parameters):
+        with self._lock:
+            cur = self._raw.executemany(sql, seq_of_parameters)
+            return _BufferedCursor([], cur.rowcount, cur.lastrowid, cur.description)
+
+    def executescript(self, sql_script):
+        with self._lock:
+            return self._raw.executescript(sql_script)
+
+    def commit(self):
+        with self._lock:
+            return self._raw.commit()
+
+    def rollback(self):
+        with self._lock:
+            return self._raw.rollback()
+
+    def backup(self, target, *args, **kwargs):
+        with self._lock:
+            raw_target = getattr(target, "_raw", target)
+            return self._raw.backup(raw_target, *args, **kwargs)
+
+    def close(self):
+        with self._lock:
+            return self._raw.close()
+
+    def __enter__(self):
+        self._lock.acquire()
+        return self._raw.__enter__()
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return self._raw.__exit__(exc_type, exc, tb)
+        finally:
+            self._lock.release()
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
 class CloudControlPlane:
     """Durable relational control plane for cloud resources and jobs."""
 
@@ -406,8 +492,9 @@ class CloudControlPlane:
         self.catalog_path = Path(catalog_path)
         self.catalog = cloud_sizes.load_catalogue(self.catalog_path)
         self.driver = driver if driver is not None else cozystack_driver.InMemoryCozystackDriver()
-        self.conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+        raw_conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
+        raw_conn.row_factory = sqlite3.Row
+        self.conn = _ThreadSafeConnection(raw_conn)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA_SQL)

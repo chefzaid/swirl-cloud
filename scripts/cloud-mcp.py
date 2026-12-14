@@ -189,6 +189,11 @@ TOOLS = [
         "description": "Read-only list of live firing and pending Prometheus alerts, severity breakdown, and rule-group health (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_credential_ages",
+        "description": "Read-only Vault secret rotation ages and versions from Prometheus (metadata only, zero secret values) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -203,6 +208,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_cronjobs": "/v1/live/cronjobs",
     "swirl_live_routing": "/v1/live/routing",
     "swirl_live_alerts": "/v1/live/alerts",
+    "swirl_live_credential_ages": "/v1/live/vault/credential-ages",
 }
 
 
