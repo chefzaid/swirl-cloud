@@ -3208,6 +3208,32 @@ async function renderTransparency(container) {
 
 function renderRegions(container) {
   container.appendChild(pageHeader(t("navRegions"), t("regionsDesc"), "overview", []));
+  const liveRegSlot = el("div");
+  container.appendChild(liveRegSlot);
+  Promise.all([
+    apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
+    apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, finopsComparison: {} })),
+    apiGet("/v1/live/capacity").catch(() => ({ available: false, totals: {} })),
+  ]).then(([sum, post, cap]) => {
+    if (!sum || !sum.available || !(sum.nodes || []).length) return;
+    const fc = (post && post.finopsComparison) || {};
+    const ct = (cap && cap.totals) || {};
+    liveRegSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Sovereign Bare-Metal Cluster Footprint (${sum.nodes.length} Active Node${sum.nodes.length === 1 ? "" : "s"})` }),
+          el("div", { class: "card-sub", text: `Nodes: ${sum.nodes.map((n) => `${n.name} (${n.kubeletVersion})`).join(", ")} · EU Jurisdiction · Zero US-cloud control-plane dependency.` }),
+        ),
+        el("span", { class: "pill pill-ok", text: `Headroom: ${ct.headroomStatus || "healthy"}` }),
+      ),
+      el("div", { class: "kpi-grid" },
+        kpiCard("Active Compute", `${ct.requestedCpuCores ?? "—"} / ${ct.allocatableCpuCores ?? "—"} CPU`, `${ct.requestedMemoryGiB ?? "—"} / ${ct.allocatableMemoryGiB ?? "—"} GiB RAM`),
+        kpiCard("Grid Carbon Intensity", fc.gridCarbonGco2PerKwh != null ? `${Math.round(fc.gridCarbonGco2PerKwh)} gCO2/kWh` : "—", fc.gridCarbonSource || "EU low-carbon grid"),
+        kpiCard("AWS eu-west-3 Equiv.", fc.awsEuWest3CapacityEur != null ? `${fc.awsEuWest3CapacityEur} EUR/mo` : "—", fc.awsEuWest3AllocatedEur != null ? `Allocated equiv: ${fc.awsEuWest3AllocatedEur} EUR/mo` : "Hyperscaler benchmark"),
+        kpiCard("Active Pods", `${ct.activePods ?? "—"} / ${ct.allocatablePods ?? "—"}`, `${ct.podUsagePct ?? "—"}% of cluster slots`),
+      ),
+    ));
+  }).catch(() => {});
   const grid = el("div", { class: "grid-3" }, Object.entries(state.regions).map(([rid, r]) =>
     el("div", { class: "card" },
       el("div", { class: "card-header" },
@@ -6009,15 +6035,46 @@ async function renderConfigWebhooks(container) {
 
 /* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
 async function renderSecurityTrust(container) {
-  container.appendChild(pageHeader(t("navSecurityTrust"), t("securityTrustDesc"), "security-trust", []));
+  container.appendChild(pageHeader(t("navSecurityTrust"), t("securityTrustDesc"), "security-trust", [
+    el("button", { class: "btn btn-sm", type: "button", text: "Download Diagnostic Snapshot (SHA-256)", onclick: () => downloadLiveDiagnosticsSnapshot() }),
+  ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [supRes, hyokRes] = await Promise.all([
+    const [supRes, hyokRes, certRes, hardRes, imgRes, postRes] = await Promise.all([
       apiGet(`/orgs/${encodeURIComponent(state.org)}/support-access`).catch(() => ({ items: [] })),
       apiGet(`/orgs/${encodeURIComponent(state.org)}/hyok`).catch(() => ({ binding: null })),
+      apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
+      apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {} })),
+      apiGet("/v1/live/images").catch(() => ({ available: false, summary: {} })),
+      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
     ]);
     slot.textContent = "";
+
+    if ((certRes && certRes.available) || (hardRes && hardRes.available) || (imgRes && imgRes.available)) {
+      const cs = (certRes && certRes.summary) || {};
+      const hs = (hardRes && hardRes.summary) || {};
+      const isum = (imgRes && imgRes.summary) || {};
+      const hw = (postRes && postRes.hardware) || {};
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Sovereign Security & Cryptographic Trust Scorecard" }),
+            el("div", { class: "card-sub", text: "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access)." }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "CVEs & Supply Chain", onclick: () => { state.liveTab = "cves"; navigate("live-cluster"); } }),
+            el("button", { class: "btn btn-sm", type: "button", text: "TLS & PKI Certs", onclick: () => { state.liveTab = "routing"; navigate("live-cluster"); } }),
+          ),
+        ),
+        el("div", { class: "kpi-grid" },
+          kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
+          kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
+          kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`),
+          kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
+        ),
+      ));
+    }
 
     // 1. Customer-Approved Time-Limited Support Access (<=8h)
     const grants = supRes.items || [];

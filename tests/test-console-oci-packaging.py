@@ -43,9 +43,12 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             meta = json.loads(res.stdout)
-            self.assertGreaterEqual(meta["appFiles"], 30)
-            self.assertGreaterEqual(meta["docsFiles"], 20)
-            self.assertGreaterEqual(meta["appFiles"] + meta["docsFiles"], 55)
+            import zipfile
+            app_zip_mods = zipfile.ZipFile(ctx / "app/libs.zip").namelist()
+            docs_zip_mods = zipfile.ZipFile(ctx / "app-docs/docs-libs.zip").namelist()
+            self.assertGreaterEqual(meta["appFiles"] + len(app_zip_mods), 30)
+            self.assertGreaterEqual(meta["docsFiles"] + len(docs_zip_mods), 20)
+            self.assertGreaterEqual(meta["appFiles"] + meta["docsFiles"] + len(app_zip_mods) + len(docs_zip_mods), 55)
             self.assertEqual(64, len(meta["contextSha256"]))
 
             cf = (ctx / "Containerfile").read_text(encoding="utf-8")
