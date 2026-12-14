@@ -308,6 +308,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"window": {"type": "string", "enum": ["1h", "6h", "24h", "7d"]}}},
     },
     {
+        "name": "swirl_live_apps",
+        "description": "Read-only Live Application 360 Service Catalog joining deployed Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -381,6 +386,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_host_maintenance": "/v1/live/host/maintenance",
     "swirl_live_images": "/v1/live/images",
     "swirl_live_trends": "/v1/live/metrics/trends",
+    "swirl_live_apps": "/v1/live/apps",
 }
 
 

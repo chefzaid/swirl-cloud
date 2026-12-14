@@ -7865,6 +7865,7 @@ async function renderLiveCluster(container) {
   ]));
 
   const tabs = [
+    { id: "apps360", label: "Applications (360°)" },
     { id: "workloads", label: "Workloads & Pod Logs" },
     { id: "cronjobs", label: "CronJobs" },
     { id: "routing", label: "Networking, Ingresses & TLS" },
@@ -7911,6 +7912,110 @@ async function renderLiveCluster(container) {
       kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"),
       kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`),
     ));
+
+    if (state.liveTab === "apps360") {
+      const a360 = await apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] }));
+      if (!a360.available) {
+        slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: "Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access." })));
+        return;
+      }
+      const sm = a360.summary || {};
+      const list = a360.applications || [];
+      const envSel = el("select", { style: "max-width:160px" },
+        el("option", { value: "", text: `All envs (${list.length})` }),
+        el("option", { value: "prod", text: "Production" }),
+        el("option", { value: "uat", text: "UAT" }),
+        el("option", { value: "int", text: "Integration" }),
+        el("option", { value: "corp", text: "Corp" }),
+      );
+      const qIn = el("input", { type: "search", placeholder: "Search applications or URLs…", style: "max-width:240px" });
+      const cardsGrid = el("div", { class: "grid-2" });
+      function paintApps360() {
+        const ef = envSel.value;
+        const q = qIn.value.trim().toLowerCase();
+        const rows = list.filter((a) => (!ef || a.environment === ef) && (!q || `${a.name} ${a.namespace} ${(a.urls || []).join(" ")}`.toLowerCase().includes(q)));
+        cardsGrid.textContent = "";
+        if (!rows.length) {
+          cardsGrid.appendChild(el("div", { class: "card-sub", text: "No deployed applications match the current filter." }));
+          return;
+        }
+        for (const a of rows) {
+          const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
+          const primaryUrl = (a.urls && a.urls[0]) || "";
+          const firstPod = (a.pods && a.pods[0]) || null;
+          const firstDep = (a.deployments && a.deployments[0]) || null;
+          const cardActions = el("div", { class: "page-actions", style: "margin-top:10px;flex-wrap:wrap" });
+          if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
+            cardActions.appendChild(el("a", { class: "btn btn-sm btn-primary", href: primaryUrl, target: "_blank", rel: "noopener noreferrer", text: "Open App ↗" }));
+          }
+          if (firstPod) {
+            cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(firstPod) }));
+          }
+          if (firstDep) {
+            cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Inspect Spec", onclick: () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name) }));
+          }
+          cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Argo CD Tree", onclick: () => openLiveArgocdDetailsModal(a.name) }));
+          cardActions.appendChild(el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Sync GitOps",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
+                toast(`Triggered live Argo CD sync on ${a.name}`, "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }));
+          cardsGrid.appendChild(el("div", { class: "card", style: "margin-bottom:0" },
+            el("div", { class: "card-header" },
+              el("div", null,
+                el("h3", { class: "card-title", text: a.name }),
+                el("div", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: `${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources` }),
+              ),
+              el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+                el("span", { class: `pill ${a.environment === "prod" ? "pill-info" : "pill-muted"}`, text: a.environment.toUpperCase() }),
+                el("span", { class: `pill ${isSynced ? "pill-ok" : "pill-warn"}`, text: `${a.syncStatus} / ${a.healthStatus}` }),
+                a.slo6hPct != null ? el("span", { class: `pill ${a.slo6hPct >= 99.5 ? "pill-ok" : "pill-warn"}`, text: `${a.slo6hPct}% SLO` }) : null,
+              ),
+            ),
+            el("div", { class: "mono", style: "font-size:12px;margin-bottom:8px;color:var(--muted)" },
+              `Pods: ${a.podsReady}/${a.podsTotal} Ready (${a.restartsTotal || 0} restarts) · CPU: ${a.cpuMillicores != null ? `${a.cpuMillicores}m` : "—"} · RAM: ${a.memoryMiB != null ? `${a.memoryMiB} MiB` : "—"} · Vault ES: ${a.externalSecretsReady}/${a.externalSecretsTotal}`,
+            ),
+            (a.urls && a.urls.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
+              ...a.urls.map((u) => el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })),
+            ) : null,
+            (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+              ...a.deployments.map((d) => el("span", { class: `pill ${d.readyReplicas >= d.replicas && d.replicas > 0 ? "pill-ok" : "pill-warn"} mono`, text: `${d.name} (${d.readyReplicas}/${d.replicas})` })),
+            ) : null,
+            cardActions,
+          ));
+        }
+      }
+      envSel.addEventListener("change", paintApps360);
+      qIn.addEventListener("input", paintApps360);
+      paintApps360();
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Deployed Applications 360° (${sm.totalApps || 0} apps)` }),
+            el("div", { class: "card-sub", text: `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}` }),
+          ),
+          el("div", { class: "page-actions" },
+            envSel,
+            qIn,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-apps-360.csv", ["Application", "Environment", "Namespace", "Sync", "Health", "Revision", "PodsReady", "PodsTotal", "CpuMillicores", "MemoryMiB", "Slo6hPct", "URLs"], list.map((a) => [a.name, a.environment, a.namespace, a.syncStatus, a.healthStatus, a.revision, a.podsReady, a.podsTotal, a.cpuMillicores ?? "", a.memoryMiB ?? "", a.slo6hPct ?? "", (a.urls || []).join(";")])),
+            }),
+          ),
+        ),
+        cardsGrid,
+      ));
+      return;
+    }
 
     if (state.liveTab === "workloads") {
       const deps = workloads.deployments || [];

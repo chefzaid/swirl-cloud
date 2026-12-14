@@ -1605,6 +1605,102 @@ class LiveK8sClient:
             "history": list(reversed(hist)),
         }
 
+    def list_live_applications_360(self) -> dict[str, Any]:
+        """Join Argo CD Applications with their exact managed Deployments, Pods, HTTPS Ingresses, and ExternalSecrets."""
+        if not self.available:
+            return {"available": False, "summary": {}, "applications": []}
+        argo_raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
+        wl = self.list_workloads()
+        rt = self.list_ingresses_and_certs()
+        es_raw = self._request("GET", "/apis/external-secrets.io/v1/externalsecrets")
+
+        dep_map = {(d["namespace"], d["name"]): d for d in (wl.get("deployments") or [])}
+        pods_all = wl.get("pods") or []
+        ing_map = {(i["namespace"], i["name"]): i for i in (rt.get("ingresses") or [])}
+        es_map = {}
+        for item in es_raw.get("items") or []:
+            em = item.get("metadata") or {}
+            ens = str(em.get("namespace") or "")
+            ename = str(em.get("name") or "")
+            conds = (item.get("status") or {}).get("conditions") or []
+            ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conds)
+            es_map[(ens, ename)] = {"namespace": ens, "name": ename, "ready": ready}
+
+        apps_out = []
+        for a in argo_raw.get("items") or []:
+            meta = a.get("metadata") or {}
+            spec = a.get("spec") or {}
+            st = a.get("status") or {}
+            name = str(meta.get("name") or "")
+            dest_ns = str((spec.get("destination") or {}).get("namespace") or "")
+            if dest_ns == "infra" and name == "swirl-cloud":
+                continue
+            sync = st.get("sync") or {}
+            health = st.get("health") or {}
+            op = st.get("operationState") or {}
+            src = spec.get("source") or {}
+            res_list = st.get("resources") or []
+
+            app_deps = []
+            app_urls = []
+            app_es = []
+            dep_prefixes: set[tuple[str, str]] = set()
+            for r in res_list:
+                rk = str(r.get("kind") or "")
+                rns = str(r.get("namespace") or dest_ns)
+                rname = str(r.get("name") or "")
+                if rk == "Deployment" and (rns, rname) in dep_map:
+                    app_deps.append(dep_map[(rns, rname)])
+                    dep_prefixes.add((rns, rname))
+                elif rk == "Ingress" and (rns, rname) in ing_map:
+                    for route in ing_map[(rns, rname)].get("routes") or []:
+                        h = str(route.get("host") or "").strip()
+                        if h:
+                            u = f"https://{h}"
+                            if u not in app_urls:
+                                app_urls.append(u)
+                elif rk == "ExternalSecret" and (rns, rname) in es_map:
+                    app_es.append(es_map[(rns, rname)])
+
+            app_pods = [
+                p for p in pods_all
+                if any(p["namespace"] == dns and p["name"].startswith(f"{dname}-") for dns, dname in dep_prefixes)
+            ]
+            env_lbl = "int" if dest_ns == "apps-int" else ("uat" if dest_ns == "apps-uat" else ("corp" if dest_ns == "corp" else "prod"))
+            apps_out.append({
+                "name": name,
+                "namespace": dest_ns,
+                "environment": env_lbl,
+                "repoURL": str(src.get("repoURL") or ""),
+                "targetRevision": str(src.get("targetRevision") or ""),
+                "syncStatus": str(sync.get("status") or "Unknown"),
+                "healthStatus": str(health.get("status") or "Unknown"),
+                "revision": str(sync.get("revision") or "")[:12],
+                "finishedAt": str(op.get("finishedAt") or ""),
+                "urls": app_urls,
+                "deployments": app_deps,
+                "pods": app_pods,
+                "podsReady": sum(1 for p in app_pods if p.get("ready")),
+                "podsTotal": len(app_pods),
+                "restartsTotal": sum(int(p.get("restarts") or 0) for p in app_pods),
+                "externalSecretsReady": sum(1 for e in app_es if e["ready"]),
+                "externalSecretsTotal": len(app_es),
+                "managedResourcesTotal": len(res_list),
+            })
+        apps_out.sort(key=lambda x: (x["environment"] != "prod", x["name"]))
+        return {
+            "available": True,
+            "summary": {
+                "totalApps": len(apps_out),
+                "healthyApps": sum(1 for x in apps_out if x["syncStatus"] == "Synced" and x["healthStatus"] == "Healthy"),
+                "outOfSyncApps": sum(1 for x in apps_out if x["syncStatus"] != "Synced"),
+                "totalPods": sum(x["podsTotal"] for x in apps_out),
+                "totalPodsReady": sum(x["podsReady"] for x in apps_out),
+                "totalDeployments": sum(len(x["deployments"]) for x in apps_out),
+            },
+            "applications": apps_out,
+        }
+
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
         patch: dict[str, Any] = {

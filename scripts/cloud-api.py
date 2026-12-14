@@ -441,6 +441,7 @@ def openapi_spec():
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
+            "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
@@ -2682,6 +2683,44 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/argocd/applications" and method == "GET":
                         return self._send(200, k8s_client.list_argocd_applications())
+                    if parsed.path == "/v1/live/apps" and method == "GET":
+                        apps_res = k8s_client.list_live_applications_360()
+                        if apps_res.get("available") and prom_base and apps_res.get("applications"):
+                            try:
+                                mem_map = {
+                                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) / (1024 * 1024), 1)
+                                    for r in (_query_prom_instant('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+                                }
+                                cpu_map = {
+                                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) * 1000.0, 1)
+                                    for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or [])
+                                }
+                                slo_map = {
+                                    str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(float(r["value"][1]) * 100.0, 2)
+                                    for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
+                                }
+                                total_cpu, total_mem = 0.0, 0.0
+                                for app in apps_res["applications"]:
+                                    a_cpu, a_mem = 0.0, 0.0
+                                    for p in app.get("pods") or []:
+                                        k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                                        if k_np in mem_map:
+                                            p["memoryMiB"] = mem_map[k_np]
+                                            a_mem += mem_map[k_np]
+                                        if k_np in cpu_map:
+                                            p["cpuMillicores"] = cpu_map[k_np]
+                                            a_cpu += cpu_map[k_np]
+                                    app["cpuMillicores"] = round(a_cpu, 1)
+                                    app["memoryMiB"] = round(a_mem, 1)
+                                    total_cpu += a_cpu
+                                    total_mem += a_mem
+                                    slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
+                                    app["slo6hPct"] = min(slos) if slos else None
+                                apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
+                                apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
+                            except Exception:
+                                pass
+                        return self._send(200, apps_res)
                     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
                         return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
                     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
