@@ -2128,7 +2128,113 @@ function renderResources(container) {
 
   if (state.createOpen) renderCreatePanel(container);
 
-  const card = el("div", { class: "card" });
+  const liveResSlot = el("div");
+  container.appendChild(liveResSlot);
+  if (state.me && state.me.live_k8s) {
+    liveResSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" }, el("div", { class: "card-sub", text: "Loading live Kubernetes workloads & namespace quotas…" })));
+    Promise.all([
+      apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], pods: [] })),
+      apiGet("/v1/live/statefulsets").catch(() => ({ available: false, statefulsets: [], daemonsets: [] })),
+      apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
+    ]).then(([wl, sts, qt]) => {
+      liveResSlot.textContent = "";
+      if (!wl || !wl.available) return;
+      const deps = wl.deployments || [];
+      const stsList = (sts && sts.statefulsets) || [];
+      const dsList = (sts && sts.daemonsets) || [];
+      const quotas = (qt && qt.quotas) || [];
+      const rowsAll = [
+        ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
+        ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
+        ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.numberReady, desired: d.desiredNumberScheduled, canRestart: false, images: d.images || [] })),
+      ];
+      const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
+      const nsSel = el("select", { style: "max-width:160px" },
+        el("option", { value: "", text: `All namespaces (${rowsAll.length})` }),
+        ...nsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const qLive = el("input", { type: "search", placeholder: "Search live workloads…", style: "max-width:220px" });
+      const tblHost = el("div");
+      function paintLiveWorkloads() {
+        const nf = nsSel.value;
+        const ql = qLive.value.trim().toLowerCase();
+        const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
+        tblHost.textContent = "";
+        tblHost.appendChild(vis.length ? buildTable(
+          ["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"],
+          vis.slice(0, 60).map((r) => {
+            const ok = r.ready >= r.desired && r.desired > 0;
+            const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
+            return [
+              el("span", { class: "pill pill-muted mono", text: r.namespace }),
+              el("span", { class: "pill pill-info", text: r.kind }),
+              el("strong", { class: "mono", text: r.name }),
+              el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
+              el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
+              el("div", { class: "page-actions" },
+                el("button", { class: "btn btn-sm", type: "button", text: "Spec", onclick: () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name) }),
+                r.kind === "Deployment" ? el("button", { class: "btn btn-sm", type: "button", text: "All Logs", onclick: () => openLiveDeploymentLogsModal(r.namespace, r.name) }) : null,
+                r.canRestart ? el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "Restart",
+                  onclick: async () => {
+                    try {
+                      await apiRequest("POST", `/v1/live/workloads/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}/restart`, {});
+                      toast(`Triggered live rollout restart on ${r.namespace}/${r.name}`, "ok");
+                    } catch (e) { toast(e.message, "err"); }
+                  },
+                }) : null,
+              ),
+            ];
+          }),
+        ) : el("div", { class: "card-sub", text: "No live workloads match the filter." }));
+      }
+      nsSel.addEventListener("change", paintLiveWorkloads);
+      qLive.addEventListener("input", paintLiveWorkloads);
+      paintLiveWorkloads();
+
+      const quotaStrip = quotas.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" },
+        ...quotas.map((q) => {
+          const usedPods = (q.used && q.used.pods) || "0";
+          const hardPods = (q.hard && q.hard.pods) || "∞";
+          const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
+          return el("span", { class: `pill ${pct >= 85 ? "pill-warn" : "pill-muted"} mono`, text: `${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)` });
+        }),
+      ) : null;
+
+      liveResSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)` }),
+            el("div", { class: "card-sub", text: "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly." }),
+          ),
+          el("div", { class: "page-actions" },
+            nsSel,
+            qLive,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""])),
+            }),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open Live Cluster Ops", onclick: () => navigate("live-cluster") }),
+          ),
+        ),
+        quotaStrip,
+        tblHost,
+      ));
+    });
+  }
+
+  const card = el("div", { class: "card" },
+    el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: `Project IaaS Resources & Blueprints (${state.resources.length})` }),
+        el("div", { class: "card-sub", text: "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project." }),
+      ),
+    ),
+  );
   const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
   const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
   searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
@@ -3482,19 +3588,64 @@ async function renderAudit(container) {
 
 async function renderTransparency(container) {
   container.appendChild(pageHeader(t("navTransparency"), t("transparencyDesc"), "transparency", []));
-  const slot = el("div", { class: "card", text: t("loading") });
+  const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const doc = await apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`);
+    const [doc, maint, liveAud] = await Promise.all([
+      apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`),
+      apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, backups: {} })),
+      apiGet("/v1/live/audit?limit=100").catch(() => ({ items: [] })),
+    ]);
     const entries = doc.entries || [];
+    const bk = (maint && maint.backups) || {};
+    const liveOps = (liveAud && liveAud.items) || [];
     slot.textContent = "";
-    slot.appendChild(el("div", { class: "callout ok", text: `Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}` }));
-    if (!entries.length) {
-      slot.appendChild(el("div", { class: "empty-state", text: "Zero platform-operator actions recorded on this organization." }));
-      return;
+    if (maint && maint.available) {
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Daily Audit Log Seal", bk.auditSealAgeHours != null ? `${bk.auditSealAgeHours}h ago` : "—", bk.auditSealDayDocuments != null ? `${bk.auditSealDayDocuments} sealed docs` : "SHA-256 hash chain"),
+        kpiCard("Weekly Evidence Pack", bk.evidencePackAgeDays != null ? `${bk.evidencePackAgeDays}d ago` : "—", formatDate(bk.evidencePackLastSuccessAt)),
+        kpiCard("Live Audited Actions", String(liveOps.length), "Recorded in SQLite ledger"),
+        kpiCard("Org Hash Chain", doc.chain_valid !== false ? "VERIFIED" : "BROKEN", `${entries.length} org entries`),
+      ));
     }
-    slot.appendChild(buildTable(["Seq", "Timestamp", "Operator", "Action", "Target", "Ticket / Reason", "Hash"],
-      entries.map((e) => [e.seq, e.timestamp, e.operator, e.action, e.target_resource, e.reason_or_ticket, el("span", { class: "mono", text: String(e.entry_hash || "").slice(0, 14) })])));
+    if (liveOps.length) {
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Platform Operator Action Ledger (${liveOps.length} recent)` }),
+            el("div", { class: "card-sub", text: "Immutable record of every authenticated live cluster, GitOps, Vault, IAM, and ConfigMap action." }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-transparency-live-actions.csv", ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], liveOps.map((a) => [a.timestamp, a.actor, a.role, a.action, a.resource_id, a.result, a.reason])),
+          }),
+        ),
+        buildTable(["Timestamp", "Actor", "Role", "Action", "Target", "Result", "Detail"], liveOps.slice(0, 35).map((a) => [
+          formatDate(a.timestamp),
+          el("span", { class: "mono", text: a.actor || "—" }),
+          el("span", { class: "pill pill-muted", text: a.role || "—" }),
+          el("span", { class: "mono", text: a.action || "—" }),
+          el("span", { class: "mono", text: a.resource_id || "—" }),
+          el("span", { class: `pill ${a.result === "allowed" ? "pill-ok" : "pill-err"}`, text: a.result || "—" }),
+          a.reason || "—",
+        ])),
+      ));
+    }
+    const orgCard = el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: `Organization Cryptographic Transparency Log (${state.org})` }),
+      ),
+      el("div", { class: "callout ok", text: `Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}` }),
+    );
+    if (!entries.length) {
+      orgCard.appendChild(el("div", { class: "card-sub", style: "margin-top:8px", text: "Zero break-glass organization interventions recorded on this tenant." }));
+    } else {
+      orgCard.appendChild(buildTable(["Seq", "Timestamp", "Operator", "Action", "Target", "Ticket / Reason", "Hash"],
+        entries.map((e) => [e.seq, e.timestamp, e.operator, e.action, e.target_resource, e.reason_or_ticket, el("span", { class: "mono", text: String(e.entry_hash || "").slice(0, 14) })])));
+    }
+    slot.appendChild(orgCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

@@ -41,6 +41,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     oscal_pack = get_json("/v1/compliance/oscal", auth=True)
     vanta = get_json("/v1/compliance/connector?target=vanta", auth=True)
     obs = get_json("/v1/observability/cluster", auth=True)
+    live_status = get_json("/v1/live/status", auth=True)
+    live_triage = get_json("/v1/live/incidents/triage", auth=True)
+    live_apps = get_json("/v1/live/apps", auth=True)
+    live_matrix = get_json("/v1/live/apps/environments", auth=True)
+    live_dr = get_json("/v1/live/dr/readiness", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -65,14 +70,22 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "vanta_controls": int(vanta.get("total_controls") or 0),
         "live_prometheus_observability": bool(obs.get("available")),
         "argocd_apps": len(obs.get("argocd_apps") or []),
+        "live_backends_healthy": int(live_status.get("healthyBackends") or 0),
+        "live_backends_configured": int(live_status.get("configuredBackends") or 0),
+        "live_triage_score": int(live_triage.get("healthScore") or 0),
+        "live_apps_360": len(live_apps.get("applications") or []),
+        "live_env_families": len(live_matrix.get("families") or []),
+        "live_dr_score": int(live_dr.get("drScore") or 0),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 115
+    assert checks["openapi_paths"] >= 225
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
     assert checks["vanta_controls"] >= 27
+    assert checks["live_backends_healthy"] >= 1
+    assert checks["live_apps_360"] >= 1
     return checks
 
 
@@ -109,8 +122,10 @@ def main(argv=None) -> int:
     else:
         print(
             f"[PASS] Live Swirl Cloud Console verified: {result['openapi_paths']} OpenAPI paths, "
-            f"{result['help_articles']} offline docs, {result['marketplace_apps']} marketplace apps, "
-            f"OSCAL SSP={result['oscal_has_ssp']}, Argo CD apps={result['argocd_apps']}, "
+            f"{result['live_backends_healthy']}/{result['live_backends_configured']} live backends, "
+            f"{result['live_apps_360']} live apps360 ({result['live_env_families']} families), "
+            f"DR={result['live_dr_score']}/100, triage={result['live_triage_score']}/100, "
+            f"{result['help_articles']} offline docs, Argo CD apps={result['argocd_apps']}, "
             f"console.js={result['console_js_bytes']}B"
         )
     return 0
