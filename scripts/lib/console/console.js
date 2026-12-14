@@ -753,6 +753,12 @@ function openCommandPalette() {
     { label: "Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", key: "live-nodes", run: () => goLiveTab("nodes") },
     { label: "Live Cluster Ops — Download Redacted Diagnostic Snapshot JSON", key: "live-diagnostics", run: () => downloadLiveDiagnosticsSnapshot() },
     { label: `${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, key: "live-iam", run: () => navigate("live-iam") },
+    { label: "Live Applications (360°) — Deployed Apps, SLO & Quick Actions", key: "live-apps", run: () => { state.liveTab = "apps360"; navigate("live-cluster"); } },
+    { label: "Live PromQL Workbench — Read-Only Prometheus Queries & Charts", key: "promql", run: () => { state.liveTab = "alerts"; navigate("live-cluster"); } },
+    { label: "Live FinOps Right-Sizing — OOM Risk & Reclaimable CPU/RAM", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
+    { label: "Live TLS & K3s PKI Certificate Inventory", key: "certs", run: () => { state.liveTab = "routing"; navigate("live-cluster"); } },
+    { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
+    { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -975,6 +981,47 @@ function renderTopbarMeta() {
     badge.textContent = `${state.me.actor} (${state.me.role})`;
   } else {
     badge.textContent = "Guest / API key";
+  }
+
+  if (liveK8s && pill && pill.parentNode && !document.getElementById("live-pulse-pill")) {
+    const pulseBtn = el("button", {
+      id: "live-pulse-pill",
+      class: "pill pill-ok",
+      type: "button",
+      style: "cursor:pointer;border:none;font-size:11.5px",
+      text: "Cluster: Checking…",
+      onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
+    });
+    pill.parentNode.insertBefore(pulseBtn, badge);
+    const updatePulse = async () => {
+      try {
+        const [al, a3] = await Promise.all([
+          apiGet("/v1/live/alerts").catch(() => null),
+          apiGet("/v1/live/apps").catch(() => null),
+        ]);
+        const firing = (al && al.available && al.summary && al.summary.firing) || 0;
+        const crit = (al && al.available && al.summary && al.summary.critical) || 0;
+        const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
+        const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
+        state._pulseFiring = firing > 0;
+        if (crit > 0) {
+          pulseBtn.className = "pill pill-err";
+          pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
+        } else if (firing > 0) {
+          pulseBtn.className = "pill pill-warn";
+          pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
+        } else {
+          pulseBtn.className = "pill pill-ok";
+          pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
+        }
+      } catch (_) {
+        pulseBtn.textContent = "Live K8s";
+      }
+    };
+    updatePulse();
+    if (!state._pulseInterval) {
+      state._pulseInterval = setInterval(updatePulse, 60_000);
+    }
   }
 
   const banner = document.getElementById("mode-banner");
