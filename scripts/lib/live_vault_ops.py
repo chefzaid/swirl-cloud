@@ -259,3 +259,111 @@ class LiveVaultClient:
             errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
             raise LiveVaultError(f"Vault secret delete failed: {errs}", status_code=status)
         return {"deleted": True, "path": f"apps/{a}/{e}/{s}"}
+
+    # ------------------------------------------------------------------
+    # Live HYOK Vault Transit Key Lifecycle & Cryptographic Kill-Switch
+    # Scoped strictly to transit/keys/hyok-* (NO export, NO decrypt/encrypt).
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _hyok_key_name(org_id: str) -> str:
+        slug = (org_id or "").strip().lower()
+        if not SLUG_RE.fullmatch(slug):
+            raise LiveVaultError(f"Invalid organization slug for HYOK key: {org_id!r}", status_code=400)
+        return f"hyok-{slug}"
+
+    @staticmethod
+    def _format_transit_key(key_name: str, data: dict[str, Any]) -> dict[str, Any]:
+        latest = int(data.get("latest_version") or 1)
+        min_dec = int(data.get("min_decryption_version") or 1)
+        return {
+            "available": True,
+            "exists": True,
+            "keyName": key_name,
+            "type": data.get("type", "aes256-gcm96"),
+            "exportable": bool(data.get("exportable", False)),
+            "latestVersion": latest,
+            "minDecryptionVersion": min_dec,
+            "cryptographicallyLocked": bool(latest > 1 and min_dec >= latest),
+        }
+
+    def get_hyok_transit_key(self, org_id: str) -> dict[str, Any]:
+        """Inspect live Vault Transit HYOK key status (metadata only, never key material)."""
+        if not self.available:
+            return {"available": False, "exists": False, "reason": "Vault JWT or VAULT_ADDR not configured"}
+        key_name = self._hyok_key_name(org_id)
+        tok = self._ensure_token()
+        status, payload = self._raw_request("GET", f"/v1/transit/keys/{key_name}", token=tok)
+        if status == 404:
+            return {"available": True, "exists": False, "keyName": key_name, "cryptographicallyLocked": False}
+        if status >= 400:
+            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
+            raise LiveVaultError(f"Vault Transit HYOK read failed: {errs}", status_code=status)
+        return self._format_transit_key(key_name, payload.get("data") or {})
+
+    def ensure_hyok_transit_key(self, org_id: str) -> dict[str, Any]:
+        """Ensure a non-exportable AES-256-GCM96 Vault Transit HYOK key exists for the org."""
+        if not self.available:
+            return {"available": False, "exists": False, "reason": "Vault JWT or VAULT_ADDR not configured"}
+        key_name = self._hyok_key_name(org_id)
+        tok = self._ensure_token()
+        status, payload = self._raw_request(
+            "POST",
+            f"/v1/transit/keys/{key_name}",
+            {"type": "aes256-gcm96", "exportable": False},
+            token=tok,
+        )
+        if status >= 400:
+            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
+            raise LiveVaultError(f"Vault Transit HYOK create failed: {errs}", status_code=status)
+        return self.get_hyok_transit_key(org_id)
+
+    def withdraw_hyok_transit_key(self, org_id: str) -> dict[str, Any]:
+        """Trigger real Vault Transit HYOK kill-switch: rotate key & raise min_decryption_version.
+
+        Rotating to V_new and setting min_decryption_version=V_new makes all existing
+        ciphertexts (encrypted under v1..V_new-1) immediately undecryptable until restored.
+        """
+        if not self.available:
+            return {"available": False, "exists": False, "reason": "Vault JWT or VAULT_ADDR not configured"}
+        key_name = self._hyok_key_name(org_id)
+        self.ensure_hyok_transit_key(org_id)
+        tok = self._ensure_token()
+        rot_st, rot_payload = self._raw_request("POST", f"/v1/transit/keys/{key_name}/rotate", {}, token=tok)
+        if rot_st >= 400:
+            errs = "; ".join(rot_payload.get("errors") or [f"HTTP {rot_st}"])
+            raise LiveVaultError(f"Vault Transit HYOK rotate failed: {errs}", status_code=rot_st)
+        latest = int((rot_payload.get("data") or {}).get("latest_version") or 0)
+        if latest < 2:
+            info = self.get_hyok_transit_key(org_id)
+            latest = int(info.get("latestVersion") or 2)
+        cfg_st, cfg_payload = self._raw_request(
+            "POST",
+            f"/v1/transit/keys/{key_name}/config",
+            {"min_decryption_version": latest},
+            token=tok,
+        )
+        if cfg_st >= 400:
+            errs = "; ".join(cfg_payload.get("errors") or [f"HTTP {cfg_st}"])
+            raise LiveVaultError(f"Vault Transit HYOK lock failed: {errs}", status_code=cfg_st)
+        res = self.get_hyok_transit_key(org_id)
+        res["action"] = "withdrawn"
+        return res
+
+    def restore_hyok_transit_key(self, org_id: str) -> dict[str, Any]:
+        """Restore decryptability of prior ciphertext versions by resetting min_decryption_version=1."""
+        if not self.available:
+            return {"available": False, "exists": False, "reason": "Vault JWT or VAULT_ADDR not configured"}
+        key_name = self._hyok_key_name(org_id)
+        tok = self._ensure_token()
+        cfg_st, cfg_payload = self._raw_request(
+            "POST",
+            f"/v1/transit/keys/{key_name}/config",
+            {"min_decryption_version": 1},
+            token=tok,
+        )
+        if cfg_st >= 400:
+            errs = "; ".join(cfg_payload.get("errors") or [f"HTTP {cfg_st}"])
+            raise LiveVaultError(f"Vault Transit HYOK restore failed: {errs}", status_code=cfg_st)
+        res = self.get_hyok_transit_key(org_id)
+        res["action"] = "restored"
+        return res

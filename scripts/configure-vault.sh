@@ -368,9 +368,15 @@ vault_cmd_auth "$root_token" write auth/kubernetes/role/credential-age \
   token_ttl=5m \
   token_max_ttl=15m >/dev/null
 
-# Cloud Console write-only + metadata application secrets (TODO §67 B):
-# strictly scoped to secret/data/apps/* (no read!) and secret/metadata/apps/*.
+# Cloud Console write-only + metadata application secrets & HYOK Transit kill-switch (TODO §67 B):
+# strictly scoped to secret/data/apps/* (no read!), secret/metadata/apps/*, and
+# transit/keys/hyok-* lifecycle/config (NO export, NO encrypt/decrypt).
 # Never grants access to secret/data/infra/* or reading plaintext values.
+if ! vault_cmd_auth "$root_token" secrets list -format=json 2>/dev/null | jq -e 'has("transit/")' >/dev/null 2>&1; then
+  info "Enabling Vault transit secrets engine for HYOK and field encryption"
+  vault_cmd_auth "$root_token" secrets enable transit >/dev/null
+fi
+
 cat <<'EOF' | vault_stdin_auth "$root_token" policy write cloud-control-plane-apps-kv >/dev/null
 path "secret/data/apps/*" {
   capabilities = ["create", "update", "patch", "delete"]
@@ -378,6 +384,18 @@ path "secret/data/apps/*" {
 
 path "secret/metadata/apps/*" {
   capabilities = ["create", "update", "read", "list", "delete"]
+}
+
+path "transit/keys/hyok-*" {
+  capabilities = ["create", "read", "update"]
+}
+
+path "transit/keys/hyok-*/config" {
+  capabilities = ["update"]
+}
+
+path "transit/keys/hyok-*/rotate" {
+  capabilities = ["update"]
 }
 EOF
 

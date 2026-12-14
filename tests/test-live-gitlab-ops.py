@@ -164,6 +164,44 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertEqual(200, code, mrs)
         self.assertEqual(len(mrs["mergeRequests"]), 2)
 
+    def test_offboard_user_by_email_handles_removal_403_and_absent(self) -> None:
+        # 1. Direct removal succeeds
+        def tx_ok(method, path, body, headers):
+            if method == "GET" and "/members/all" in path:
+                return 200, json.dumps([{"id": 77, "username": "claire", "email": "claire@example.eu", "access_level": 30}])
+            if method == "DELETE" and path.endswith("/members/77"):
+                return 204, ""
+            return 404, "{}"
+
+        gl1 = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx_ok)
+        r1 = gl1.offboard_user_by_email("claire@example.eu")
+        self.assertTrue(r1["found"])
+        self.assertTrue(r1["removed"])
+        self.assertEqual(r1["status"], "removed")
+
+        # 2. Developer-scoped 403 reports honestly
+        def tx_403(method, path, body, headers):
+            if method == "GET" and "/members/all" in path:
+                return 200, json.dumps([{"id": 88, "username": "bob", "access_level": 30}])
+            if method == "DELETE":
+                return 403, json.dumps({"message": "403 Forbidden"})
+            return 404, "{}"
+
+        gl2 = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx_403)
+        r2 = gl2.offboard_user_by_email("bob@example.eu")
+        self.assertTrue(r2["found"])
+        self.assertFalse(r2["removed"])
+        self.assertEqual(r2["status"], "insufficient_token_scope")
+
+        # 3. Absent member
+        def tx_none(method, path, body, headers):
+            return 200, "[]"
+
+        gl3 = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx_none)
+        r3 = gl3.offboard_user_by_email("nobody@example.eu")
+        self.assertFalse(r3["found"])
+        self.assertEqual(r3["status"], "no_direct_group_membership")
+
 
 if __name__ == "__main__":
     unittest.main()

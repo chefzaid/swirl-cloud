@@ -302,3 +302,62 @@ class LiveGitLabClient:
             actions=actions,
             target_branch=target_branch,
         )
+
+    def offboard_user_by_email(self, email: str) -> dict[str, Any]:
+        """Audit and revoke direct GitLab group membership for a JML leaver (graceful on Developer scope)."""
+        if not self.available:
+            return {"available": False, "found": False, "removed": False, "status": "gitlab_unconfigured"}
+        target = (email or "").strip().lower()
+        if not target or "@" not in target:
+            return {"available": True, "found": False, "removed": False, "status": "invalid_email"}
+        local_part = target.split("@", 1)[0]
+        try:
+            members = self._api(
+                "GET",
+                f"/groups/{quote(self.group_path, safe='')}/members/all?query={quote(local_part, safe='')}&per_page=50",
+            )
+        except LiveGitLabError as exc:
+            return {"available": True, "found": False, "removed": False, "status": "lookup_failed", "error": str(exc)}
+
+        matched = None
+        for m in (members or []):
+            m_email = str(m.get("email") or "").strip().lower()
+            m_user = str(m.get("username") or "").strip().lower()
+            if (m_email and m_email == target) or (m_user and m_user == local_part):
+                matched = m
+                break
+        if not matched:
+            return {
+                "available": True,
+                "group": self.group_path,
+                "found": False,
+                "removed": False,
+                "status": "no_direct_group_membership",
+            }
+        uid = matched.get("id")
+        username = matched.get("username", "")
+        level = matched.get("access_level")
+        try:
+            self._api("DELETE", f"/groups/{quote(self.group_path, safe='')}/members/{uid}")
+            return {
+                "available": True,
+                "group": self.group_path,
+                "found": True,
+                "userId": uid,
+                "username": username,
+                "accessLevel": level,
+                "removed": True,
+                "status": "removed",
+            }
+        except LiveGitLabError as exc:
+            return {
+                "available": True,
+                "group": self.group_path,
+                "found": True,
+                "userId": uid,
+                "username": username,
+                "accessLevel": level,
+                "removed": False,
+                "status": "insufficient_token_scope" if exc.status_code == 403 else "removal_failed",
+                "note": "Keycloak OIDC sign-in is disabled and active SSO sessions terminated; Developer-scoped Console token cannot remove direct GitLab members" if exc.status_code == 403 else str(exc),
+            }

@@ -5495,14 +5495,24 @@ async function renderSecurityTrust(container) {
         ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." }),
     ));
 
-    // 2. HYOK External Customer KMS Binding & Kill-Switch
+    // 2. HYOK External Customer KMS Binding & Kill-Switch (Live Vault Transit backed)
     const bind = hyokRes.binding;
+    const liveVk = hyokRes.live_vault_key;
     const hErr = el("div");
     const provSel = el("select", null,
       ...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })),
     );
     const kmsUrlIn = el("input", { type: "text", value: (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit" });
     const keyRefIn = el("input", { type: "text", value: (bind && bind.key_ref) || `kek-${state.org}-prod` });
+    const vkBanner = liveVk && liveVk.available && liveVk.exists
+      ? el("div", {
+          class: `callout ${liveVk.cryptographicallyLocked ? "err" : "ok"}`,
+          style: "margin-bottom:10px",
+          text: liveVk.cryptographicallyLocked
+            ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
+            : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
+        })
+      : null;
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : el("span", { class: "pill pill-muted", text: "Platform Vault Managed" })),
@@ -5513,11 +5523,11 @@ async function renderSecurityTrust(container) {
             text: "Trigger HYOK Kill-Switch (Withdraw Key)",
             onclick: () => openConfirmModal(
               `Withdraw HYOK Key for ${state.org}`,
-              `Type "${bind.key_ref}" to withdraw external KMS custody. Bound DEKs are evicted and volumes become unreadable until restored.`,
+              `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
               bind.key_ref,
               async () => {
                 await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/withdraw`, { reason: "customer kill-switch" });
-                toast("HYOK key WITHDRAWN — kill-switch active", "warn");
+                toast("HYOK key WITHDRAWN — live Vault Transit kill-switch active", "warn");
                 renderView();
               },
             ),
@@ -5528,13 +5538,14 @@ async function renderSecurityTrust(container) {
             onclick: async () => {
               try {
                 await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/restore`, { reason: "customer restore" });
-                toast("HYOK KMS custody restored", "ok");
+                toast("HYOK Vault Transit key restored (min_decryption_version=1)", "ok");
                 renderView();
               } catch (e) { toast(e.message, "err"); }
             },
           }),
         ) : null,
       ),
+      vkBanner,
       hErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "External KMS Provider" }), provSel),
@@ -5764,7 +5775,7 @@ async function renderSecurityTrust(container) {
             const target = jmlEmailIn.value.trim();
             const confIn = el("input", { type: "text", placeholder: target });
             openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
-              el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, and revokes Console SSH/API keys.` }),
+              el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.` }),
               el("div", { class: "field" }, el("label", { text: `Type ${target} to confirm` }), confIn),
             ), [
               el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),

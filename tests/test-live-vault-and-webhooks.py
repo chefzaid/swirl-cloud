@@ -241,6 +241,47 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
         self.assertIn("VAULT_ADDR", tpl)
         self.assertIn("audience: vault", tpl)
         self.assertIn("/var/run/secrets/vault", tpl)
+        # HYOK Transit policy grants lifecycle/config ONLY (NEVER export or decrypt)
+        full_policy = cfg_sh[idx:idx + 650]
+        self.assertIn('path "transit/keys/hyok-*"', full_policy)
+        self.assertNotIn("transit/export", full_policy)
+        self.assertNotIn("transit/decrypt", full_policy)
+
+    def test_live_hyok_vault_transit_kill_switch_and_restore(self) -> None:
+        keys: dict[str, dict] = {}
+
+        def fake_transport(method: str, path: str, body, headers):
+            if path == "/v1/auth/kubernetes/login":
+                return 200, json.dumps({"auth": {"client_token": "vt-hyok", "lease_duration": 300}})
+            if path == "/v1/transit/keys/hyok-acme" and method == "POST":
+                keys.setdefault("hyok-acme", {"type": "aes256-gcm96", "exportable": False, "latest_version": 1, "min_decryption_version": 1})
+                return 204, ""
+            if path == "/v1/transit/keys/hyok-acme" and method == "GET":
+                if "hyok-acme" not in keys:
+                    return 404, json.dumps({"errors": []})
+                return 200, json.dumps({"data": keys["hyok-acme"]})
+            if path == "/v1/transit/keys/hyok-acme/rotate" and method == "POST":
+                keys["hyok-acme"]["latest_version"] += 1
+                return 200, json.dumps({"data": keys["hyok-acme"]})
+            if path == "/v1/transit/keys/hyok-acme/config" and method == "POST":
+                keys["hyok-acme"]["min_decryption_version"] = int(body["min_decryption_version"])
+                return 204, ""
+            return 403, json.dumps({"errors": ["permission denied"]})
+
+        vc = live_vault_ops.LiveVaultClient(vault_addr="http://vault.internal:8200", transport=fake_transport)
+        created = vc.ensure_hyok_transit_key("acme")
+        self.assertTrue(created["exists"])
+        self.assertFalse(created["exportable"])
+        self.assertFalse(created["cryptographicallyLocked"])
+
+        withdrawn = vc.withdraw_hyok_transit_key("acme")
+        self.assertEqual(withdrawn["latestVersion"], 2)
+        self.assertEqual(withdrawn["minDecryptionVersion"], 2)
+        self.assertTrue(withdrawn["cryptographicallyLocked"])
+
+        restored = vc.restore_hyok_transit_key("acme")
+        self.assertEqual(restored["minDecryptionVersion"], 1)
+        self.assertFalse(restored["cryptographicallyLocked"])
 
 
 if __name__ == "__main__":

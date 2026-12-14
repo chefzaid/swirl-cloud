@@ -1541,6 +1541,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ).rowcount
                         out = {
                             "keycloak": kc_res,
+                            "gitlab": gl_client.offboard_user_by_email(target_email),
                             "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
                         }
                         plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
@@ -2269,7 +2270,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"grant": g, "live_rbac_revoked": live_rbac_revoked})
                     if sub == "hyok":
                         if len(parts) == 4 and method == "GET":
-                            return self._send(200, {"binding": console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role)})
+                            live_vk = None
+                            if vault_client.available:
+                                try:
+                                    live_vk = vault_client.get_hyok_transit_key(target_org)
+                                except live_vault_ops.LiveVaultError as exc:
+                                    live_vk = {"available": True, "error": str(exc)}
+                            return self._send(200, {
+                                "binding": console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role),
+                                "live_vault_key": live_vk,
+                            })
                         if len(parts) == 4 and method == "PUT":
                             body = self._read_json()
                             b = console_governance.bind_hyok_kms(
@@ -2279,7 +2289,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 key_ref=body["key_ref"],
                                 actor=actor, role=role,
                             )
-                            return self._send(200, {"binding": b})
+                            live_vk = None
+                            if vault_client.available:
+                                try:
+                                    live_vk = vault_client.ensure_hyok_transit_key(target_org)
+                                except live_vault_ops.LiveVaultError as exc:
+                                    live_vk = {"available": True, "error": str(exc)}
+                            return self._send(200, {"binding": b, "live_vault_key": live_vk})
                         if len(parts) == 5 and parts[4] in ("withdraw", "restore") and method == "POST":
                             body = self._read_json()
                             new_st = "withdrawn" if parts[4] == "withdraw" else "active"
@@ -2287,7 +2303,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 plane, org_id=target_org, new_status=new_st,
                                 reason=body.get("reason", ""), actor=actor, role=role,
                             )
-                            return self._send(200, {"binding": b})
+                            live_vk = None
+                            if vault_client.available:
+                                try:
+                                    live_vk = (
+                                        vault_client.withdraw_hyok_transit_key(target_org)
+                                        if parts[4] == "withdraw"
+                                        else vault_client.restore_hyok_transit_key(target_org)
+                                    )
+                                except live_vault_ops.LiveVaultError as exc:
+                                    live_vk = {"available": True, "error": str(exc)}
+                            return self._send(200, {"binding": b, "live_vault_key": live_vk})
                     if sub == "auditor-room" and len(parts) == 5 and parts[4] == "tokens":
                         plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                         if method == "GET":
