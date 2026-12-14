@@ -4594,6 +4594,36 @@ async function renderCompliance(container) {
       );
     })));
 
+    if (liveOk && Object.keys(liveChks).length) {
+      const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+      const failChks = chkEntries.filter(([, v]) => v === 0);
+      const passChks = chkEntries.filter(([, v]) => v === 2);
+      slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px", open: failChks.length > 0 ? "open" : null },
+        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)` }),
+            el("div", { class: "card-sub", text: failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing." }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export Checks CSV",
+              onclick: (ev) => {
+                ev.preventDefault();
+                downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
+              },
+            }),
+            el("span", { class: `pill ${failChks.length ? "pill-err" : "pill-ok"}`, text: failChks.length ? `${failChks.length} Failing` : "All Passing" }),
+          ),
+        ),
+        buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
+          el("strong", { class: "mono", text: k }),
+          el("span", { class: `pill ${v === 2 ? "pill-ok" : (v === 0 ? "pill-err" : "pill-warn")}`, text: v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`) }),
+        ])),
+      ));
+    }
+
     if (posture && posture.available && (posture.duties || []).length) {
       const ds = posture.duties;
       const okCnt = ds.filter((d) => d.status === "ok").length;
@@ -9059,6 +9089,13 @@ async function renderLiveCluster(container) {
       const sm = al.summary || {};
       const list = al.alerts || [];
       const silences = (silRes && silRes.silences) || [];
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
+        el("div", null,
+          el("strong", { text: "Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?" }),
+          el("div", { class: "card-sub", text: "Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns." }),
+        ),
+        el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
+      ));
       function openSilenceModal(presetAlert) {
         const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
         const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });

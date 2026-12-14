@@ -1444,11 +1444,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                         if prom_base:
                             try:
+                                alert_groups = {}
                                 for r in (_query_prom_instant('ALERTS{alertstate="firing"}') or []):
                                     m = r.get("metric") or {}
                                     an = str(m.get("alertname") or "Alert")
-                                    sev = "critical" if str(m.get("severity") or "").lower() == "critical" else "warning"
-                                    _add_finding(sev, "alert", f"{m.get('namespace') or 'cluster'}/{an}", f"Firing Prometheus alert: {an}", f"severity={m.get('severity') or 'warning'} · instance={m.get('instance') or '—'}", action_kind="alerts")
+                                    raw_sev = str(m.get("severity") or "warning").lower()
+                                    if an == "ControlCalendarDutyOverdue":
+                                        sev = "info"
+                                    else:
+                                        sev = "critical" if raw_sev == "critical" else "warning"
+                                    gk = (an, sev)
+                                    grp = alert_groups.setdefault(gk, {"count": 0, "targets": set()})
+                                    grp["count"] += 1
+                                    lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
+                                    if lbl:
+                                        grp["targets"].add(lbl)
+                                for (an, sev), grp in sorted(alert_groups.items()):
+                                    t_sample = sorted(grp["targets"])
+                                    cnt = grp["count"]
+                                    suffix = f" ({cnt} active)" if cnt > 1 else ""
+                                    det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
+                                    _add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{suffix}", det_str, action_kind="alerts")
                             except Exception:
                                 pass
                             try:

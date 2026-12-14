@@ -1099,6 +1099,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertIn("healthScore", tri)
             self.assertGreaterEqual(tri["summary"]["warning"], 1)
             self.assertTrue(any(f["category"] == "host-maintenance" for f in tri["findings"]))
+            self.assertGreater(tri["healthScore"], 50)
         finally:
             srv2.shutdown()
             srv2.server_close()
