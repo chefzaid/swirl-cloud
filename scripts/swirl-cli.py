@@ -421,6 +421,10 @@ def build_parser():
     live_sub.add_parser("triage", help="Run automated live cluster incident triage and health score across alerts, pods, Argo CD, storage runway, OOM risk, and host timers")
     live_sub.add_parser("status", help="Probe live control plane backend integrations (Kubernetes, Prometheus, Alertmanager, Vault, Keycloak, GitLab) and latencies")
     live_sub.add_parser("app-matrix", help="Compare live application Git revisions and container image tags across int/uat/prod/corp environments")
+    lpm = live_sub.add_parser("pod-metrics", help="Fetch live Prometheus CPU, memory, and network time-series metrics for a specific pod")
+    lpm.add_argument("namespace")
+    lpm.add_argument("pod")
+    lpm.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     return parser
 
 
@@ -838,6 +842,9 @@ def _run_remote(args):
             return 0
         if args.action == "app-matrix":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/apps/environments"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "pod-metrics":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/metrics?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

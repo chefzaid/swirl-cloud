@@ -432,6 +432,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
+            "/v1/live/pods/{namespace}/{pod}/metrics": {"get": {"summary": "Fetch live Prometheus CPU millicores, memory working set MiB, and network KiB/s time-series trends for a specific Kubernetes pod (1h/6h/24h)"}},
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/pods/{namespace}/{pod}": {"delete": {"summary": "Safely delete (recreate) a controller-owned pod in apps/apps-int/apps-uat/corp (refuses infra and standalone pods)"}},
             "/v1/live/externalsecrets/{namespace}/{name}/sync": {"post": {"summary": "Trigger an immediate External Secrets Operator Vault sync via force-sync annotation (application namespaces only, zero Secret reads)"}},
@@ -3090,6 +3091,63 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
                         return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
+                    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "metrics" and method == "GET":
+                        p_ns = live_k8s_ops._valid_name(parts[3], "namespace")
+                        p_name = live_k8s_ops._valid_name(parts[4], "pod")
+                        if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
+                            raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
+                        if not prom_base:
+                            return self._send(200, {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"})
+                        q = parse_qs(parsed.query)
+                        win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
+                        win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
+                        if win not in win_cfg:
+                            win = "1h"
+                        span_s, step_s = win_cfg[win]
+                        now_ts = int(time.time())
+                        start_ts = now_ts - span_s
+                        pod_specs = [
+                            ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
+                            ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
+                            ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
+                        ]
+                        pod_series = []
+                        for key, label, unit, color, expr in pod_specs:
+                            pts = []
+                            try:
+                                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
+                                with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
+                                    res_p = (json.loads(resp_p.read().decode("utf-8")).get("data") or {}).get("result") or []
+                                if res_p:
+                                    for ts_v, val_v in res_p[0].get("values") or []:
+                                        try:
+                                            fv = float(val_v)
+                                            if fv == fv and fv not in (float("inf"), float("-inf")):
+                                                pts.append([int(float(ts_v)), round(fv, 2)])
+                                        except (ValueError, TypeError):
+                                            pass
+                            except Exception:
+                                pass
+                            vals = [p[1] for p in pts]
+                            pod_series.append({
+                                "key": key,
+                                "label": label,
+                                "unit": unit,
+                                "color": color,
+                                "current": vals[-1] if vals else None,
+                                "min": min(vals) if vals else None,
+                                "max": max(vals) if vals else None,
+                                "avg": round(sum(vals) / len(vals), 2) if vals else None,
+                                "points": pts,
+                            })
+                        return self._send(200, {
+                            "available": True,
+                            "namespace": p_ns,
+                            "pod": p_name,
+                            "window": win,
+                            "stepSeconds": step_s,
+                            "series": pod_series,
+                        })
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["200"])[0] or "200")

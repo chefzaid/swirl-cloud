@@ -880,6 +880,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(mat["available"])
         self.assertGreaterEqual(mat["summary"]["familiesTotal"], 1)
 
+        code, pm = self.req("GET", "/v1/live/pods/apps-int/demo-api-abc/metrics?window=6h", token="viewer-tok")
+        self.assertEqual(200, code, pm)
+        self.assertEqual(pm["namespace"], "apps-int")
+        self.assertEqual(pm["pod"], "demo-api-abc")
+        code, pm_forbid = self.req("GET", "/v1/live/pods/kube-system/coredns-1/metrics", token="viewer-tok")
+        self.assertEqual(403, code, pm_forbid)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)
