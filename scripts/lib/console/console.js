@@ -7566,10 +7566,58 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "routing") {
-      const [rt, npRes] = await Promise.all([
+      const [rt, npRes, probeRes] = await Promise.all([
         apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
         apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
+        apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
       ]);
+      if (probeRes && probeRes.available) {
+        const ps = probeRes.summary || {};
+        const avs = probeRes.availabilityProbes || [];
+        const pgs = probeRes.pageProbes || [];
+        const sis = probeRes.signinProbes || [];
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: "Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor" }),
+              el("div", { class: "card-sub", text: `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).` }),
+            ),
+            el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` }),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
+            kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
+            kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
+            kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
+          ),
+          sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
+            el("strong", { class: "mono", text: s.target }),
+            el("span", { class: `pill ${s.up ? "pill-ok" : "pill-err"}`, text: s.up ? "PASS" : "FAIL" }),
+            `${s.durationSeconds}s`,
+            el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
+          ]))) : null,
+          avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO"], avs.map((a) => [
+            /^https:\/\//.test(a.url)
+              ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
+              : el("span", { class: "mono", text: a.url }),
+            el("span", { class: `pill ${a.up ? "pill-ok" : "pill-err"}`, text: a.up ? "UP" : "DOWN" }),
+            String(a.statusCode || "—"),
+            `${a.latencyMs} ms`,
+            a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
+          ])) : null,
+          pgs.length ? el("details", { style: "margin-top:10px" },
+            el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
+            el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
+              el("span", { class: "mono", text: `${p.host}${p.path}` }),
+              p.namespace || "—",
+              el("span", { class: `pill ${p.up ? "pill-ok" : "pill-err"}`, text: p.up ? "OK" : "FAIL" }),
+              String(p.statusCode || "—"),
+              `${p.latencyMs} ms`,
+              `${p.bodyBytes} B`,
+            ]))),
+          ) : null,
+        ));
+      }
       const ings = rt.ingresses || [];
       const certs = rt.certificates || [];
       const npSum = npRes.namespaceSummary || [];

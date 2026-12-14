@@ -278,6 +278,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_probes",
+        "description": "Read-only live synthetic HTTPS availability probes, 6h SLO uptime ratios, rendered page probes, and Keycloak SSO sign-in probes from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -323,6 +328,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_registry": "/v1/live/gitlab/registry",
     "swirl_live_services": "/v1/live/services",
     "swirl_live_diagnostics": "/v1/live/diagnostics/snapshot",
+    "swirl_live_probes": "/v1/live/probes",
 }
 
 

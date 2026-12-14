@@ -512,6 +512,7 @@ def openapi_spec():
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
+            "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1395,6 +1396,98 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
+                    if parsed.path == "/v1/live/probes" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
+                        try:
+                            av_up_r = _query_prom_instant("probe_success") or []
+                            av_code_r = _query_prom_instant("probe_http_status_code") or []
+                            av_dur_r = _query_prom_instant("probe_duration_seconds") or []
+                            av_slo_r = _query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []
+                            pg_up_r = _query_prom_instant("swirl_page_probe_success") or []
+                            pg_code_r = _query_prom_instant("swirl_page_probe_status_code") or []
+                            pg_dur_r = _query_prom_instant("swirl_page_probe_duration_seconds") or []
+                            pg_bytes_r = _query_prom_instant("swirl_page_probe_body_bytes") or []
+                            si_up_r = _query_prom_instant("swirl_signin_probe_success") or []
+                            si_dur_r = _query_prom_instant("swirl_signin_probe_duration_seconds") or []
+                            si_unexp_r = _query_prom_instant("swirl_signin_probe_unexpected_access") or []
+                            ci_q_r = _query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
+
+                            code_map = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in av_code_r}
+                            dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_dur_r}
+                            slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 100.0, 2) for r in av_slo_r}
+                            av_list = []
+                            for r in av_up_r:
+                                m = r.get("metric") or {}
+                                inst = str(m.get("instance") or "")
+                                if not inst:
+                                    continue
+                                av_list.append({
+                                    "url": inst,
+                                    "namespace": str(m.get("namespace") or ""),
+                                    "job": str(m.get("job") or ""),
+                                    "up": float(r["value"][1]) >= 1.0,
+                                    "statusCode": code_map.get(inst, 0),
+                                    "latencyMs": dur_map.get(inst, 0.0),
+                                    "slo6hPct": slo_map.get(inst),
+                                })
+                            av_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["url"]))
+
+                            pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_code_r}
+                            pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in pg_dur_r}
+                            pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_bytes_r}
+                            pg_list = []
+                            for r in pg_up_r:
+                                m = r.get("metric") or {}
+                                inst = str(m.get("instance") or "")
+                                pg_list.append({
+                                    "instance": inst,
+                                    "host": str(m.get("host") or ""),
+                                    "path": str(m.get("path") or "/"),
+                                    "namespace": str(m.get("namespace") or ""),
+                                    "up": float(r["value"][1]) >= 1.0,
+                                    "statusCode": pg_code_m.get(inst, 0),
+                                    "latencyMs": pg_dur_m.get(inst, 0.0),
+                                    "bodyBytes": pg_bytes_m.get(inst, 0),
+                                })
+                            pg_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["host"], x["path"]))
+
+                            si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(float(r["value"][1]), 2) for r in si_dur_r}
+                            si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(float(r["value"][1])) for r in si_unexp_r}
+                            si_list = sorted(
+                                [
+                                    {
+                                        "target": str((r.get("metric") or {}).get("target") or ""),
+                                        "up": float(r["value"][1]) >= 1.0,
+                                        "durationSeconds": si_dur_m.get(str((r.get("metric") or {}).get("target") or ""), 0.0),
+                                        "unexpectedAccess": si_un_m.get(str((r.get("metric") or {}).get("target") or ""), 0),
+                                    }
+                                    for r in si_up_r
+                                ],
+                                key=lambda x: x["target"],
+                            )
+                            avg_lat = round(sum(x["latencyMs"] for x in av_list) / len(av_list), 1) if av_list else 0.0
+                            ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "availabilityUp": sum(1 for x in av_list if x["up"]),
+                                    "availabilityTotal": len(av_list),
+                                    "avgLatencyMs": avg_lat,
+                                    "pageProbesUp": sum(1 for x in pg_list if x["up"]),
+                                    "pageProbesTotal": len(pg_list),
+                                    "signinProbesUp": sum(1 for x in si_list if x["up"]),
+                                    "signinProbesTotal": len(si_list),
+                                    "signinUnexpectedAccess": sum(x["unexpectedAccess"] for x in si_list),
+                                    "ciQueueP90Seconds": ci_p90,
+                                },
+                                "availabilityProbes": av_list,
+                                "pageProbes": pg_list,
+                                "signinProbes": si_list,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
                     if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topMemory": [], "topCpu": []})

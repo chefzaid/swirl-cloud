@@ -732,6 +732,10 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("capacity", diag)
         self.assertIn("hardeningSummary", diag)
 
+        code, probes = self.req("GET", "/v1/live/probes", token="viewer-tok")
+        self.assertEqual(200, code, probes)
+        self.assertIn("available", probes)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)
