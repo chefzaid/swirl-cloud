@@ -26,8 +26,12 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+if (HERE / "libs.zip").is_file():
+    sys.path.insert(0, str(HERE / "libs.zip"))
 if Path("/app-docs").is_dir():
     sys.path.insert(0, "/app-docs")
+    if Path("/app-docs/docs-libs.zip").is_file():
+        sys.path.insert(0, "/app-docs/docs-libs.zip")
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import ai_gateway_policy  # noqa: E402
 import ai_model_catalogue  # noqa: E402

@@ -52,6 +52,12 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
         target.write_text(content, encoding="utf-8")
         checksums[f"app/{fname}"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
+    for fname, b64 in sorted((bundle_cm.get("binaryData") or {}).items()):
+        raw = base64.b64decode(b64)
+        target = app_dir / fname
+        target.write_bytes(raw)
+        checksums[f"app/{fname}"] = hashlib.sha256(raw).hexdigest()
+
     for fname, content in sorted(docs_cm["data"].items()):
         target = docs_dir / fname
         target.write_text(content, encoding="utf-8")
@@ -67,7 +73,7 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
         f"FROM {BASE_IMAGE}",
         "LABEL org.opencontainers.image.title=\"swirl-cloud-control-plane\"",
         "LABEL org.opencontainers.image.description=\"Swirl Cloud Control Plane and Zero-CDN Web Console\"",
-        "ENV PYTHONPATH=\"/app:/app-docs\"",
+        "ENV PYTHONPATH=\"/app:/app/libs.zip:/app-docs:/app-docs/docs-libs.zip\"",
         "COPY --chown=10001:10001 app/ /app/",
         "COPY --chown=10001:10001 app-docs/ /app-docs/",
         "USER 10001:10001",
@@ -81,8 +87,8 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     manifest = {
         "schemaVersion": 1,
         "baseImage": BASE_IMAGE,
-        "appFiles": len(bundle_cm["data"]),
-        "docsFiles": len(docs_cm["data"]),
+        "appFiles": len(bundle_cm["data"]) + len(bundle_cm.get("binaryData") or {}),
+        "docsFiles": len(docs_cm["data"]) + len(docs_cm.get("binaryData") or {}),
         "totalBytes": sum(len(v.encode("utf-8")) for v in bundle_cm["data"].values())
         + sum(len(v.encode("utf-8")) for v in docs_cm["data"].values()),
         "files": checksums,

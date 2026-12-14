@@ -416,7 +416,7 @@ spec:
           image: {{ $runtimeImage }}
           env:
             - name: PYTHONPATH
-              value: "/app:/app-docs"
+              value: "/app:/app/libs.zip:/app-docs:/app-docs/docs-libs.zip"
             - name: CONSOLE_RUNTIME_IMAGE
               value: {{ $runtimeImage | quote }}
             - name: POSTGRES_RESTORE_IMAGE

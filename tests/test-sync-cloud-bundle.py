@@ -63,6 +63,8 @@ class SyncCloudBundleTest(unittest.TestCase):
             docs_dir.mkdir()
             for key, content in cm["data"].items():
                 (app_dir / key).write_text(content, encoding="utf-8")
+            for key, b64 in (cm.get("binaryData") or {}).items():
+                (app_dir / key).write_bytes(base64.b64decode(b64))
             for key, content in docs_cm["data"].items():
                 (docs_dir / key).write_text(content, encoding="utf-8")
             for key, b64 in (docs_cm.get("binaryData") or {}).items():
@@ -74,6 +76,7 @@ import os, sys
 os.environ['SWIRL_CONSOLE_ASSETS_DIR'] = {str(docs_dir)!r}
 sys.modules['yaml'] = None
 sys.modules['cryptography'] = None
+sys.path.insert(0, {str(app_dir / 'libs.zip')!r})
 sys.path.insert(0, {str(app_dir)!r})
 import importlib.util
 spec = importlib.util.spec_from_file_location('rc', {str(app_dir / 'render-cloud-console.py')!r})
@@ -90,7 +93,9 @@ assert res['files'] == ['index.html', 'console.css', 'console.js']
 import sys
 sys.modules['yaml'] = None
 sys.modules['cryptography'] = None
+sys.path.insert(0, {str(docs_dir / 'docs-libs.zip')!r})
 sys.path.insert(0, {str(docs_dir)!r})
+sys.path.insert(0, {str(app_dir / 'libs.zip')!r})
 sys.path.insert(0, {str(app_dir)!r})
 import importlib.util
 spec = importlib.util.spec_from_file_location('ca', {str(app_dir / 'cloud-api.py')!r})

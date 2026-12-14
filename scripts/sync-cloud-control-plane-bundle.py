@@ -13,10 +13,12 @@ import base64
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 import yaml
 
@@ -271,14 +273,47 @@ def _make_configmap(
     return cm
 
 
+# Pure-logic Python modules packed into deterministic DEFLATE zipimport archives
+# (libs.zip / docs-libs.zip) to keep both ConfigMaps far below Kubernetes's 1 MiB ceiling.
+BUNDLE_ZIP_LIBS = frozenset({
+    "cloud_control_plane.py",
+    "console_governance.py",
+    "cozystack_driver.py",
+})
+DOCS_ZIP_LIBS = frozenset({
+    "live_k8s_ops.py",
+    "live_vault_ops.py",
+    "live_gitlab_ops.py",
+    "live_keycloak_ops.py",
+})
+
+
+def _pack_deterministic_zip(entries: list[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for fname, raw in sorted(entries, key=lambda x: x[0]):
+            zi = zipfile.ZipInfo(fname, date_time=(2026, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            zf.writestr(zi, raw)
+    return buf.getvalue()
+
+
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
     """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
     data: dict[str, str] = {}
+    binary_data: dict[str, str] = {}
+    zip_entries: list[tuple[str, bytes]] = []
     for rel in BUNDLE_SCRIPTS:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
-        data[src.name] = src.read_text(encoding="utf-8")
+        if src.name in BUNDLE_ZIP_LIBS:
+            zip_entries.append((src.name, src.read_bytes()))
+        else:
+            data[src.name] = src.read_text(encoding="utf-8")
+    if zip_entries:
+        binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
 
     for rel_yaml, json_name in YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
@@ -287,7 +322,7 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         parsed = yaml.safe_load(src.read_text(encoding="utf-8"))
         data[json_name] = json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n"
 
-    return _make_configmap(data, namespace=namespace, name=name)
+    return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data or None)
 
 
 def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
@@ -305,11 +340,17 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         else:
             data[src.name] = raw_bytes.decode("utf-8")
 
+    docs_zip_entries: list[tuple[str, bytes]] = []
     for rel in DOCS_PYTHON_LIBS:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing docs Python library: {src}")
-        data[src.name] = src.read_text(encoding="utf-8")
+        if src.name in DOCS_ZIP_LIBS:
+            docs_zip_entries.append((src.name, src.read_bytes()))
+        else:
+            data[src.name] = src.read_text(encoding="utf-8")
+    if docs_zip_entries:
+        binary_data["docs-libs.zip"] = base64.b64encode(_pack_deterministic_zip(docs_zip_entries)).decode("ascii")
 
     for rel_yaml, json_name in DOCS_YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
