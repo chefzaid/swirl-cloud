@@ -599,6 +599,7 @@ metadata:
     app: cloud-control-plane
   annotations:
     swirl-cloud.io/page-probe-backend: "cloud-control-plane:8090"
+    swirl-cloud.io/page-probe-path: "/console"
     traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-cloud-console@kubernetescrd,infra-platform-body-limit@kubernetescrd
 spec:
   ingressClassName: traefik

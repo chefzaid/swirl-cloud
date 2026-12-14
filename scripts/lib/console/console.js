@@ -1395,29 +1395,33 @@ function renderOverview(container) {
 
     Promise.all([
       apiGet("/v1/live/cluster/summary").catch(() => null),
-      apiGet("/v1/observability/cluster").catch(() => null),
+      apiGet("/v1/live/argocd/applications").catch(() => null),
+      apiGet("/v1/live/alerts").catch(() => null),
       apiGet("/v1/compliance/live").catch(() => null),
       apiGet("/v1/live/metering").catch(() => null),
-    ]).then(([sum, obs, comp, met]) => {
+    ]).then(([sum, argoRes, alertsRes, comp, met]) => {
       liveKpiSlot.textContent = "";
       const nodes = (sum && sum.nodes) || [];
       const readyNodes = nodes.filter((n) => n.ready).length;
       const esList = Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [];
       const esReady = esList.filter((x) => x.ready).length;
-      const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.podsRunning) || 0;
+      const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.counts && sum.counts.podsRunning) || 0;
       liveKpiSlot.appendChild(kpiCard(
         "Live Cluster",
         `${readyNodes}/${nodes.length || 1} Ready`,
         `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`,
       ));
 
-      const apps = (obs && obs.argocd_apps) || [];
-      const healthyApps = apps.filter((a) => a.sync === "Synced" && a.health === "Healthy").length;
-      const firing = ((obs && obs.firing_alerts) || []).length;
+      const apps = (argoRes && argoRes.applications) || [];
+      const healthyApps = apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length;
+      const alSum = (alertsRes && alertsRes.available && alertsRes.summary) || null;
+      const alertMeta = alSum
+        ? `${alSum.critical || 0} critical · ${alSum.firing || 0} firing (${alSum.totalRules || 0} rules)`
+        : "Prometheus alerts";
       liveKpiSlot.appendChild(kpiCard(
         "Argo CD & Alerts",
         apps.length ? `${healthyApps}/${apps.length} Synced` : "—",
-        firing ? `${firing} firing alert(s)` : "0 firing Prometheus alerts",
+        alertMeta,
       ));
 
       const chkMap = (comp && comp.checks) || {};
@@ -6995,6 +6999,7 @@ async function renderLiveCluster(container) {
     { id: "workloads", label: "Workloads & Pod Logs" },
     { id: "cronjobs", label: "CronJobs" },
     { id: "routing", label: "Ingresses & TLS" },
+    { id: "alerts", label: "Live Alerts" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
     { id: "db-access", label: "DB Access (Vault)" },
@@ -7246,6 +7251,58 @@ async function renderLiveCluster(container) {
           el("span", { class: `pill ${c.ready ? "pill-ok" : "pill-err"}`, text: c.ready ? "Ready" : (c.reason || "NotReady") }),
           c.notAfter ? formatDate(c.notAfter) : "—",
         ])) : el("div", { class: "card-sub", text: "No cert-manager Certificate objects found." }),
+      ));
+      return;
+    }
+
+    if (state.liveTab === "alerts") {
+      const al = await apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] }));
+      if (!al.available) {
+        slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}` })));
+        return;
+      }
+      const sm = al.summary || {};
+      const list = al.alerts || [];
+      const sevSel = el("select", { style: "max-width:150px" },
+        el("option", { value: "", text: "All severities" }),
+        el("option", { value: "critical", text: "Critical only" }),
+        el("option", { value: "warning", text: "Warning only" }),
+        el("option", { value: "info", text: "Info only" }),
+      );
+      const tblSlot = el("div");
+      function paintAlerts() {
+        const sv = sevSel.value;
+        const rows = list.filter((a) => !sv || a.severity === sv);
+        tblSlot.textContent = "";
+        tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Runbook"], rows.map((a) => [
+          el("span", { class: `pill ${a.state === "firing" ? "pill-err" : "pill-warn"}`, text: a.state }),
+          el("span", { class: `pill ${a.severity === "critical" ? "pill-err" : (a.severity === "warning" ? "pill-warn" : "pill-info")}`, text: a.severity }),
+          el("strong", { class: "mono", text: a.alertname }),
+          el("span", { class: "mono", text: [a.namespace, a.target].filter(Boolean).join(" / ") || "cluster" }),
+          el("span", { text: a.summary || a.description || "—" }),
+          a.runbookUrl && /^https:\/\//.test(a.runbookUrl)
+            ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" })
+            : "—",
+        ])) : el("div", { class: "callout ok", text: "Zero matching active Prometheus alerts." }));
+      }
+      sevSel.addEventListener("change", paintAlerts);
+      paintAlerts();
+
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
+        kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
+        kpiCard("Warning", String(sm.warning || 0), `${sm.info || 0} info`),
+        kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Prometheus Firing & Pending Alerts (${list.length})` }),
+            el("div", { class: "card-sub", text: `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.` }),
+          ),
+          sevSel,
+        ),
+        tblSlot,
       ));
       return;
     }

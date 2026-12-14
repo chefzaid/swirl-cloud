@@ -489,6 +489,7 @@ def openapi_spec():
             "/v1/live/previews/{namespace}": {"delete": {"summary": "Tear down a live ephemeral MR preview namespace (strictly refuses non-preview namespaces)"}},
             "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
             "/v1/live/telemetry/posture": {"get": {"summary": "Live Prometheus bare-metal hardware/NVMe health, SLO/SLI ratios, 14 periodic governance duties, Vault credential age, and AWS savings benchmark"}},
+            "/v1/live/alerts": {"get": {"summary": "Live firing and pending Prometheus alerts, severity breakdown, runbook links, and alert rule-group health"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
             "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
@@ -1085,6 +1086,71 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/alerts" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": [], "ruleGroups": []})
+                        try:
+                            with urlopen(f"{prom_base}/api/v1/alerts", timeout=8) as r_al:
+                                raw_alerts = (json.loads(r_al.read().decode("utf-8")).get("data") or {}).get("alerts") or []
+                            with urlopen(f"{prom_base}/api/v1/rules?type=alert", timeout=8) as r_rl:
+                                raw_groups = (json.loads(r_rl.read().decode("utf-8")).get("data") or {}).get("groups") or []
+
+                            sev_rank = {"critical": 0, "error": 1, "warning": 2, "info": 3}
+                            state_rank = {"firing": 0, "pending": 1}
+                            alerts = []
+                            for a in raw_alerts:
+                                lbl = a.get("labels") or {}
+                                ann = a.get("annotations") or {}
+                                st = str(a.get("state") or "firing").lower()
+                                sev = str(lbl.get("severity") or "warning").lower()
+                                alerts.append({
+                                    "alertname": str(lbl.get("alertname") or ""),
+                                    "state": st,
+                                    "severity": sev,
+                                    "owner": str(lbl.get("owner") or ""),
+                                    "namespace": str(lbl.get("namespace") or ""),
+                                    "target": str(lbl.get("duty") or lbl.get("check") or lbl.get("instance") or lbl.get("pod") or lbl.get("job") or ""),
+                                    "summary": str(ann.get("summary") or ""),
+                                    "description": str(ann.get("description") or "")[:300],
+                                    "runbookUrl": str(ann.get("runbook_url") or ""),
+                                    "activeAt": str(a.get("activeAt") or ""),
+                                })
+                            alerts.sort(key=lambda x: (state_rank.get(x["state"], 9), sev_rank.get(x["severity"], 9), x["alertname"], x["target"]))
+
+                            rule_groups = []
+                            total_rules = 0
+                            unhealthy_rules = 0
+                            for g in raw_groups:
+                                rules = g.get("rules") or []
+                                bad = sum(1 for rl in rules if rl.get("health") not in ("ok", "unknown", None))
+                                total_rules += len(rules)
+                                unhealthy_rules += bad
+                                rule_groups.append({
+                                    "name": str(g.get("name") or ""),
+                                    "ruleCount": len(rules),
+                                    "evaluationTime": round(float(g.get("evaluationTime") or 0.0), 4),
+                                    "healthy": bad == 0,
+                                })
+                            rule_groups.sort(key=lambda x: x["name"])
+
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "firing": sum(1 for a in alerts if a["state"] == "firing"),
+                                    "pending": sum(1 for a in alerts if a["state"] == "pending"),
+                                    "critical": sum(1 for a in alerts if a["severity"] == "critical"),
+                                    "warning": sum(1 for a in alerts if a["severity"] == "warning"),
+                                    "info": sum(1 for a in alerts if a["severity"] == "info"),
+                                    "ruleGroups": len(rule_groups),
+                                    "totalRules": total_rules,
+                                    "unhealthyRules": unhealthy_rules,
+                                },
+                                "alerts": alerts,
+                                "ruleGroups": rule_groups,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": [], "ruleGroups": []})
                     if parsed.path == "/v1/live/telemetry/posture" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
