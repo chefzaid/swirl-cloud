@@ -446,6 +446,7 @@ def openapi_spec():
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
+            "/v1/live/apps/environments": {"get": {"summary": "Live Multi-Environment Promotion & Rollout Drift Matrix comparing int/uat/prod/corp Git revisions, container image tags, replica readiness, and Argo CD sync parity"}},
             "/v1/live/apps/{name}/timeline": {"get": {"summary": "Unified newest-first change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events"}},
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
@@ -3199,6 +3200,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 pass
                         return self._send(200, apps_res)
+                    if parsed.path == "/v1/live/apps/environments" and method == "GET":
+                        return self._send(200, k8s_client.list_app_environment_matrix())
                     if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
                         app_name = parts[3]
                         det = k8s_client.get_argocd_application_details(app_name)

@@ -1846,6 +1846,99 @@ class LiveK8sClient:
             "applications": apps_out,
         }
 
+    def list_app_environment_matrix(self) -> dict[str, Any]:
+        """Compare live Argo CD applications side-by-side across int/uat/prod/corp to detect rollout & image tag drift."""
+        a360 = self.list_live_applications_360()
+        if not a360.get("available"):
+            return {"available": False, "summary": {}, "families": []}
+
+        def _family_key(app: dict[str, Any]) -> str:
+            name = str(app.get("name") or "").strip()
+            for suffix in ("-int", "-uat", "-prod", "-corp"):
+                if name.endswith(suffix) and len(name) > len(suffix):
+                    return name[: -len(suffix)]
+            return name
+
+        def _extract_tags(app: dict[str, Any]) -> list[str]:
+            tags: list[str] = []
+            for dep in app.get("deployments") or []:
+                for img in dep.get("images") or []:
+                    s = str(img or "").strip()
+                    if not s:
+                        continue
+                    base = s.split("@", 1)[0]
+                    tag = base.rsplit(":", 1)[1] if ":" in base.rsplit("/", 1)[-1] else "latest"
+                    short_name = base.rsplit("/", 1)[-1].split(":", 1)[0]
+                    label = f"{short_name}:{tag}"
+                    if label not in tags:
+                        tags.append(label)
+            return sorted(tags)
+
+        grouped: dict[str, dict[str, Any]] = {}
+        for app in a360.get("applications") or []:
+            fam = _family_key(app)
+            env = str(app.get("environment") or "prod")
+            rec = grouped.setdefault(fam, {"family": fam, "repoURL": app.get("repoURL") or "", "environments": {}})
+            rec["environments"][env] = {
+                "appName": app.get("name") or "",
+                "namespace": app.get("namespace") or "",
+                "revision": app.get("revision") or "",
+                "targetRevision": app.get("targetRevision") or "",
+                "syncStatus": app.get("syncStatus") or "Unknown",
+                "healthStatus": app.get("healthStatus") or "Unknown",
+                "podsReady": int(app.get("podsReady") or 0),
+                "podsTotal": int(app.get("podsTotal") or 0),
+                "restartsTotal": int(app.get("restartsTotal") or 0),
+                "imageTags": _extract_tags(app),
+                "finishedAt": app.get("finishedAt") or "",
+                "urls": app.get("urls") or [],
+            }
+
+        families_out = []
+        env_order = ("int", "uat", "prod", "corp")
+        for fam, rec in sorted(grouped.items()):
+            envs = rec["environments"]
+            present = [e for e in env_order if e in envs]
+            drift_reasons: list[str] = []
+            if len(present) <= 1:
+                parity = "single-env"
+            else:
+                revs = {envs[e]["revision"] for e in present if envs[e]["revision"]}
+                tag_sets = {tuple(envs[e]["imageTags"]) for e in present if envs[e]["imageTags"]}
+                if len(revs) > 1:
+                    rev_desc = " vs ".join(f"{e}={envs[e]['revision'] or '?'}" for e in present)
+                    drift_reasons.append(f"Git revision drift: {rev_desc}")
+                if len(tag_sets) > 1:
+                    tag_desc = " vs ".join(f"{e}=[{', '.join(envs[e]['imageTags'][:2])}]" for e in present)
+                    drift_reasons.append(f"Image tag drift: {tag_desc}")
+                for e in present:
+                    if envs[e]["syncStatus"] != "Synced" or envs[e]["healthStatus"] != "Healthy":
+                        drift_reasons.append(f"{e} is {envs[e]['syncStatus']}/{envs[e]['healthStatus']}")
+                parity = "drift" if drift_reasons else "in-sync"
+            families_out.append({
+                "family": fam,
+                "repoURL": rec["repoURL"],
+                "envCount": len(present),
+                "presentEnvironments": present,
+                "parity": parity,
+                "driftReasons": drift_reasons,
+                "environments": envs,
+            })
+
+        families_out.sort(key=lambda x: (x["parity"] != "drift", x["envCount"] < 2, x["family"]))
+        multi = [f for f in families_out if f["envCount"] >= 2]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "familiesTotal": len(families_out),
+                "multiEnvFamilies": len(multi),
+                "driftedFamilies": sum(1 for f in multi if f["parity"] == "drift"),
+                "inSyncMultiEnv": sum(1 for f in multi if f["parity"] == "in-sync"),
+            },
+            "families": families_out,
+        }
+
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
         patch: dict[str, Any] = {

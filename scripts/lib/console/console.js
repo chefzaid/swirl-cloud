@@ -8511,10 +8511,89 @@ async function renderLiveCluster(container) {
     ));
 
     if (state.liveTab === "apps360") {
-      const a360 = await apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] }));
+      const [a360, envMat] = await Promise.all([
+        apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] })),
+        apiGet("/v1/live/apps/environments").catch(() => ({ available: false, summary: {}, families: [] })),
+      ]);
       if (!a360.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: "Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access." })));
         return;
+      }
+      if (envMat && envMat.available && (envMat.families || []).length) {
+        const ms = envMat.summary || {};
+        const renderEnvCell = (cell) => {
+          if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
+          const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
+          const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
+          return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
+            el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
+              el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
+              el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
+            ),
+            tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--text-dim)", text: tagsTxt }) : null,
+            el("div", { style: "display:flex;gap:4px;margin-top:2px" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Timeline", onclick: () => openLiveAppTimelineModal(cell.appName) }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Sync",
+                onclick: async () => {
+                  try {
+                    await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
+                    toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
+                    renderView();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+            ),
+          );
+        };
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)` }),
+              el("div", { class: "card-sub", text: `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod` }),
+            ),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export Matrix CSV",
+              onclick: () => downloadCsv(
+                "swirl-env-promotion-matrix.csv",
+                ["Family", "Parity", "INT_Rev", "INT_Tags", "UAT_Rev", "UAT_Tags", "PROD_Rev", "PROD_Tags", "CORP_Rev", "DriftReasons"],
+                (envMat.families || []).map((f) => {
+                  const e = f.environments || {};
+                  return [
+                    f.family, f.parity,
+                    e.int ? e.int.revision : "", e.int ? (e.int.imageTags || []).join(";") : "",
+                    e.uat ? e.uat.revision : "", e.uat ? (e.uat.imageTags || []).join(";") : "",
+                    e.prod ? e.prod.revision : "", e.prod ? (e.prod.imageTags || []).join(";") : "",
+                    e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
+                  ];
+                }),
+              ),
+            }),
+          ),
+          buildTable(
+            ["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"],
+            (envMat.families || []).map((f) => {
+              const e = f.environments || {};
+              const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
+              const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
+              return [
+                el("strong", { class: "mono", text: f.family }),
+                renderEnvCell(e.int),
+                renderEnvCell(e.uat),
+                renderEnvCell(e.prod),
+                renderEnvCell(e.corp),
+                el("div", { style: "display:flex;flex-direction:column;gap:4px" },
+                  el("span", { class: `pill ${pillCls}`, text: parityLbl }),
+                  ...(f.driftReasons || []).slice(0, 2).map((r) => el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r })),
+                ),
+              ];
+            }),
+          ),
+        ));
       }
       const sm = a360.summary || {};
       const list = a360.applications || [];

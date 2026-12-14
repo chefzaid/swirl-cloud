@@ -333,6 +333,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_app_matrix",
+        "description": "Read-only multi-environment promotion & rollout drift matrix comparing live application Git revisions, container image tags, and replica readiness across int/uat/prod/corp (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -446,6 +451,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_configmaps": "/v1/live/configmaps",
     "swirl_live_triage": "/v1/live/incidents/triage",
     "swirl_live_status": "/v1/live/status",
+    "swirl_live_app_matrix": "/v1/live/apps/environments",
 }
 
 

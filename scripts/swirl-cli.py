@@ -420,6 +420,7 @@ def build_parser():
     ldiag.add_argument("--output", help="Optional output file path (prints JSON to stdout if omitted)")
     live_sub.add_parser("triage", help="Run automated live cluster incident triage and health score across alerts, pods, Argo CD, storage runway, OOM risk, and host timers")
     live_sub.add_parser("status", help="Probe live control plane backend integrations (Kubernetes, Prometheus, Alertmanager, Vault, Keycloak, GitLab) and latencies")
+    live_sub.add_parser("app-matrix", help="Compare live application Git revisions and container image tags across int/uat/prod/corp environments")
     return parser
 
 
@@ -834,6 +835,9 @@ def _run_remote(args):
             return 0
         if args.action == "status":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/status"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "app-matrix":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/apps/environments"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
