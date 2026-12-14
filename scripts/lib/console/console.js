@@ -2535,10 +2535,13 @@ async function renderSnapshots(container) {
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Manage Backups & Restores", onclick: () => { state.liveTab = "backups"; navigate("live-cluster"); } }),
           ),
         ),
-        bvs.length ? buildTable(["Longhorn Volume", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
-          const sz = b.dataStoredBytes ?? b.dataStored ?? 0;
+        bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
+          const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
           return [
-            el("strong", { class: "mono", text: b.name }),
+            el("div", null,
+              el("strong", { class: "mono", text: b.pvcRef || b.name }),
+              b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
+            ),
             el("span", { class: "mono", text: b.lastBackupName || "—" }),
             el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
               el("span", { text: formatDate(b.lastBackupAt) }),
@@ -2715,11 +2718,12 @@ async function renderHosts(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [data, liveSum, liveCap, livePost] = await Promise.all([
+    const [data, liveSum, liveCap, livePost, liveGov] = await Promise.all([
       apiGet("/hosts").catch(() => ({ items: [] })),
       apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+      apiGet("/v1/live/governance").catch(() => ({ available: false, summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] })),
     ]);
     const items = data.items || [];
     slot.textContent = "";
@@ -2747,6 +2751,72 @@ async function renderHosts(container) {
           `${n.cpu} CPU · ${n.memory}`,
           hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)}/100 · ${hw.hostFirewallActive ? "FW Active" : "FW Check"}` : "—",
         ])),
+      ));
+    }
+    if (liveGov && liveGov.available && ((liveGov.priorityClasses || []).length || (liveGov.podDisruptionBudgets || []).length || (liveGov.storageClasses || []).length)) {
+      const gs = liveGov.summary || {};
+      const pcs = liveGov.priorityClasses || [];
+      const pdbs = liveGov.podDisruptionBudgets || [];
+      const lrs = liveGov.limitRanges || [];
+      const scs = liveGov.storageClasses || [];
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Cluster Scheduling Governance, Disruption Guards & Storage Classes" }),
+            el("div", { class: "card-sub", text: `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export Governance CSV",
+            onclick: () => downloadCsv(
+              "swirl-cluster-governance.csv",
+              ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"],
+              [
+                ...pcs.map((p) => ["PriorityClass", "cluster", p.name, String(p.value), `${p.activePods} pods (${p.preemptionPolicy})`]),
+                ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
+                ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
+              ],
+            ),
+          }),
+        ),
+        pcs.length ? el("div", { style: "margin-bottom:12px" },
+          el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
+          buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
+            el("strong", { class: "mono", text: p.name }),
+            el("span", { class: `pill ${p.value >= 500000 ? "pill-info" : (p.value < 0 ? "pill-muted" : "pill-ok")} mono`, text: String(p.value) }),
+            p.preemptionPolicy,
+            el("span", { class: "mono", text: String(p.activePods) }),
+          ])),
+        ) : null,
+        pdbs.length ? el("div", { style: "margin-bottom:12px" },
+          el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }),
+          buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
+            el("span", { class: "pill pill-muted mono", text: p.namespace }),
+            el("strong", { class: "mono", text: p.name }),
+            el("span", { class: "mono", text: p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}` }),
+            `${p.currentHealthy} / ${p.desiredHealthy}`,
+            el("span", { class: `pill ${p.disruptionsAllowed > 0 ? "pill-ok" : "pill-info"}`, text: String(p.disruptionsAllowed) }),
+          ])),
+        ) : null,
+        scs.length ? el("div", { style: "margin-bottom:10px" },
+          el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }),
+          buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
+            el("div", { style: "display:flex;gap:6px;align-items:center" }, el("strong", { class: "mono", text: s.name }), s.isDefault ? el("span", { class: "pill pill-info", text: "default" }) : null),
+            el("span", { class: "mono", text: s.provisioner }),
+            `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
+            el("span", { class: `pill ${s.allowVolumeExpansion ? "pill-ok" : "pill-muted"}`, text: s.allowVolumeExpansion ? "Online Expand" : "Fixed" }),
+            el("span", { class: `pill ${s.encrypted ? "pill-ok" : "pill-muted"}`, text: s.encrypted ? "LUKS Encrypted" : "Standard" }),
+          ])),
+        ) : null,
+        lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+          ...lrs.map((lr) => {
+            const first = (lr.limits && lr.limits[0]) || {};
+            const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+            const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+            return el("span", { class: "pill pill-muted mono", text: `LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})` });
+          }),
+        ) : null,
       ));
     }
     const hvCard = el("div", { class: "card" },

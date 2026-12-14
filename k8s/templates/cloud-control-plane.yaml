@@ -92,7 +92,16 @@ metadata:
     app.kubernetes.io/part-of: swirl-cloud
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods", "pods/log", "persistentvolumeclaims", "events", "services", "endpoints"]
+    resources: ["nodes", "pods", "pods/log", "persistentvolumeclaims", "events", "services", "endpoints", "limitranges"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["scheduling.k8s.io"]
+    resources: ["priorityclasses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
     verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["namespaces"]

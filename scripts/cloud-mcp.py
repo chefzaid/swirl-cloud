@@ -353,6 +353,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"window": {"type": "string", "enum": ["1h", "6h", "24h"]}}},
     },
     {
+        "name": "swirl_live_governance",
+        "description": "Read-only live Kubernetes cluster governance & resilience posture: PriorityClasses (with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -470,6 +475,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_dr_readiness": "/v1/live/dr/readiness",
     "swirl_live_top": "/v1/live/metrics/top",
     "swirl_live_traffic": "/v1/live/routing/traffic",
+    "swirl_live_governance": "/v1/live/governance",
 }
 
 

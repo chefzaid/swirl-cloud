@@ -1939,6 +1939,126 @@ class LiveK8sClient:
             "families": families_out,
         }
 
+    def get_cluster_governance(self) -> dict[str, Any]:
+        """Inspect live Kubernetes PriorityClasses (joined with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses."""
+        if not self.available:
+            return {"available": False, "summary": {}, "priorityClasses": [], "podDisruptionBudgets": [], "limitRanges": [], "storageClasses": []}
+
+        # Count live pods per priorityClassName
+        pod_pc_counts: dict[str, int] = {}
+        try:
+            pods_raw = self._request("GET", "/api/v1/pods")
+            for p in pods_raw.get("items") or []:
+                st = (p.get("status") or {}).get("phase") or ""
+                if st in ("Succeeded", "Failed"):
+                    continue
+                pc_name = str((p.get("spec") or {}).get("priorityClassName") or "(default)")
+                pod_pc_counts[pc_name] = pod_pc_counts.get(pc_name, 0) + 1
+        except LiveK8sError:
+            pass
+
+        pcs = []
+        try:
+            pc_raw = self._request("GET", "/apis/scheduling.k8s.io/v1/priorityclasses")
+            for item in pc_raw.get("items") or []:
+                meta = item.get("metadata") or {}
+                nm = str(meta.get("name") or "")
+                pcs.append({
+                    "name": nm,
+                    "value": int(item.get("value") or 0),
+                    "globalDefault": bool(item.get("globalDefault")),
+                    "preemptionPolicy": str(item.get("preemptionPolicy") or "PreemptLowerPriority"),
+                    "description": str(item.get("description") or "")[:140],
+                    "activePods": pod_pc_counts.get(nm, 0),
+                })
+            pcs.sort(key=lambda x: (-x["value"], x["name"]))
+        except LiveK8sError:
+            pcs = []
+
+        pdbs = []
+        try:
+            pdb_raw = self._request("GET", "/apis/policy/v1/poddisruptionbudgets")
+            for item in pdb_raw.get("items") or []:
+                meta = item.get("metadata") or {}
+                spec = item.get("spec") or {}
+                st = item.get("status") or {}
+                pdbs.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "name": str(meta.get("name") or ""),
+                    "minAvailable": spec.get("minAvailable"),
+                    "maxUnavailable": spec.get("maxUnavailable"),
+                    "currentHealthy": int(st.get("currentHealthy") or 0),
+                    "desiredHealthy": int(st.get("desiredHealthy") or 0),
+                    "disruptionsAllowed": int(st.get("disruptionsAllowed") or 0),
+                    "expectedPods": int(st.get("expectedPods") or 0),
+                })
+            pdbs.sort(key=lambda x: (x["namespace"], x["name"]))
+        except LiveK8sError:
+            pdbs = []
+
+        lrs = []
+        try:
+            lr_raw = self._request("GET", "/api/v1/limitranges")
+            for item in lr_raw.get("items") or []:
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                limits = []
+                for lim in (item.get("spec") or {}).get("limits") or []:
+                    limits.append({
+                        "type": str(lim.get("type") or ""),
+                        "default": lim.get("default") or {},
+                        "defaultRequest": lim.get("defaultRequest") or {},
+                        "max": lim.get("max") or {},
+                        "min": lim.get("min") or {},
+                    })
+                lrs.append({
+                    "namespace": ns,
+                    "name": str(meta.get("name") or ""),
+                    "limits": limits,
+                })
+            lrs.sort(key=lambda x: (x["namespace"], x["name"]))
+        except LiveK8sError:
+            lrs = []
+
+        scs = []
+        try:
+            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+            for item in sc_raw.get("items") or []:
+                meta = item.get("metadata") or {}
+                anns = meta.get("annotations") or {}
+                params = item.get("parameters") or {}
+                scs.append({
+                    "name": str(meta.get("name") or ""),
+                    "provisioner": str(item.get("provisioner") or ""),
+                    "reclaimPolicy": str(item.get("reclaimPolicy") or "Delete"),
+                    "volumeBindingMode": str(item.get("volumeBindingMode") or "Immediate"),
+                    "allowVolumeExpansion": bool(item.get("allowVolumeExpansion")),
+                    "isDefault": anns.get("storageclass.kubernetes.io/is-default-class") == "true",
+                    "encrypted": str(params.get("encrypted") or "").lower() == "true" or "encrypt" in str(meta.get("name") or "").lower(),
+                })
+            scs.sort(key=lambda x: (not x["isDefault"], x["name"]))
+        except LiveK8sError:
+            scs = []
+
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "priorityClassesTotal": len(pcs),
+                "pdbsTotal": len(pdbs),
+                "pdbsGuardedZeroDisruption": sum(1 for p in pdbs if p["disruptionsAllowed"] == 0),
+                "limitRangesTotal": len(lrs),
+                "storageClassesTotal": len(scs),
+                "encryptedStorageClasses": sum(1 for s in scs if s["encrypted"]),
+            },
+            "priorityClasses": pcs,
+            "podDisruptionBudgets": pdbs,
+            "limitRanges": lrs,
+            "storageClasses": scs,
+        }
+
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
         patch: dict[str, Any] = {
