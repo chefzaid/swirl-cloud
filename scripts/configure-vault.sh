@@ -397,6 +397,18 @@ path "transit/keys/hyok-*/config" {
 path "transit/keys/hyok-*/rotate" {
   capabilities = ["update"]
 }
+
+path "database/creds/app-*" {
+  capabilities = ["read"]
+}
+
+path "database/roles" {
+  capabilities = ["list"]
+}
+
+path "database/roles/app-*" {
+  capabilities = ["read"]
+}
 EOF
 
 vault_cmd_auth "$root_token" write auth/kubernetes/role/cloud-control-plane \

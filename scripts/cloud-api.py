@@ -448,6 +448,8 @@ def openapi_spec():
                 "post": {"summary": "Write or patch application secrets directly into HashiCorp Vault KV v2 (write-only)"},
             },
             "/v1/live/vault/apps/{app}/{env}/{subkey}": {"delete": {"summary": "Delete an application secret path from HashiCorp Vault KV v2"}},
+            "/v1/live/db-access/roles": {"get": {"summary": "List layered Vault dynamic PostgreSQL database roles (non-prod RW/RO, prod RO only, zero platform DBs)"}},
+            "/v1/live/db-access/issue": {"post": {"summary": "Mint short-lived (1h) personal PostgreSQL credentials from HashiCorp Vault database/ secrets engine"}},
             "/v1/live/iam/users": {
                 "get": {"summary": "List and search live Keycloak realm users with group memberships and TOTP status"},
                 "post": {"summary": "Invite a new user in live Keycloak with group memberships and required password/TOTP actions"},
@@ -1691,6 +1693,29 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
                         plane.conn.commit()
                         return self._send(200, res)
+                    # Live Layered Per-Person Short-Lived PostgreSQL Access (Vault database/ engine)
+                    if parts[2] == "db-access":
+                        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
+                            return self._send(200, vault_client.list_db_access_roles())
+                        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
+                            _require_live_dev_or_admin()
+                            body = self._read_json()
+                            try:
+                                res = vault_client.issue_db_access_credentials(
+                                    str(body.get("role") or ""),
+                                    actor=actor,
+                                    caller_role=role,
+                                )
+                            except live_vault_ops.LiveVaultError as exc:
+                                return self._send(exc.status_code, {"error": str(exc)})
+                            audit_safe = {k: v for k, v in res.items() if k != "password"}
+                            plane._record_audit(
+                                actor, role, "live.db_access.issue", "cluster", "live",
+                                res["role"], None, audit_safe, "allowed",
+                                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
+                            )
+                            plane.conn.commit()
+                            return self._send(201, res)
                     # Live HashiCorp Vault KV v2 write-only application secrets (apps/<app>/<env>/<subkey>)
                     if len(parts) == 6 and parts[2] == "vault" and parts[3] == "apps":
                         app_slug, env_slug = parts[4], parts[5]

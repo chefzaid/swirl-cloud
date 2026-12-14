@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Configure HashiCorp Vault dynamic layered PostgreSQL database access (TODO §18, §46).
+
+Enforces database-level isolation directly inside PostgreSQL and HashiCorp Vault:
+  1. Revokes PUBLIC CONNECT on every non-template PostgreSQL database (granting
+     explicit CONNECT to each database's owner so existing services keep working
+     while newly minted dynamic roles can ONLY connect to their assigned database).
+  2. Enables Vault's `database/` secrets engine.
+  3. Configures per-database `postgresql-database-plugin` connections for application
+     databases ONLY (strictly excluding platform DBs: keycloak, odoo, vaultwarden,
+     sonarqube, zammad, unleash, postgres).
+  4. Creates short-lived (1h default / 4h max) dynamic Vault roles:
+       - Non-prod (`*_int`, `*_uat`): `app-<db>-rw` (read/write) + `app-<db>-ro` (read-only)
+       - Production application DBs: `app-<db>-ro` ONLY (strictly read-only SELECT)
+  5. Passes all credentials strictly over stdin/env, never in CLI arguments or logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+PLATFORM_EXCLUDED_DBS = frozenset({
+    "postgres",
+    "template0",
+    "template1",
+    "keycloak",
+    "odoo",
+    "sonarqube",
+    "vaultwarden",
+    "zammad",
+    "unleash",
+})
+DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def _run(cmd: list[str], *, input_text: str | None = None, env: dict[str, str] | None = None) -> str:
+    proc = subprocess.run(
+        cmd,
+        input=input_text,
+        text=True,
+        capture_output=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd[:5])}: {proc.stderr[:300]}")
+    return proc.stdout
+
+
+def _vault_exec(root_token: str, args: list[str], *, stdin_text: str | None = None) -> str:
+    # Pass VAULT_TOKEN via stdin shell wrapper or env inside pod — never in outer argv if avoidable;
+    # here we pass via kubectl exec stdin/env without echoing.
+    env = dict(os.environ)
+    cmd = [
+        "kubectl", "-n", "infra", "exec", "-i", "statefulset/vault", "-c", "vault", "--",
+        "sh", "-c",
+        'read -r VAULT_TOKEN; export VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN; exec vault "$@"',
+        "_",
+        *args,
+    ]
+    payload = root_token.strip() + "\n" + (stdin_text or "")
+    return _run(cmd, input_text=payload, env=env)
+
+
+def _psql_exec(sql: str, *, database: str = "postgres") -> str:
+    return _run(
+        [
+            "kubectl", "-n", "infra", "exec", "-i", "deploy/postgres", "-c", "postgres", "--",
+            "sh", "-c", f'psql -U "$POSTGRES_USER" -d "{database}" -v ON_ERROR_STOP=1 -tAc "$(cat)"',
+        ],
+        input_text=sql,
+    )
+
+
+def build_role_statements(database: str, owner: str, *, mode: str) -> tuple[list[str], list[str]]:
+    """Build SQL creation and revocation statements enforcing database-level isolation."""
+    if not DB_IDENT_RE.fullmatch(database) or not DB_IDENT_RE.fullmatch(owner):
+        raise ValueError(f"Unsafe SQL identifier: database={database!r}, owner={owner!r}")
+    if mode not in ("ro", "rw"):
+        raise ValueError(f"Unsupported mode: {mode!r}")
+
+    if mode == "ro":
+        grants = [
+            'GRANT USAGE ON SCHEMA public TO "{{name}}";',
+            'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{{name}}";',
+        ]
+    else:
+        grants = [
+            'GRANT USAGE, CREATE ON SCHEMA public TO "{{name}}";',
+            'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "{{name}}";',
+            'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO "{{name}}";',
+        ]
+
+    creation = [
+        'CREATE ROLE "{{name}}" WITH LOGIN PASSWORD \'{{password}}\' VALID UNTIL \'{{expiration}}\' CONNECTION LIMIT 5;',
+        f'GRANT CONNECT ON DATABASE "{database}" TO "{{{{name}}}}";',
+        *grants,
+    ]
+    revocation = [
+        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = \'{{name}}\';',
+        f'REASSIGN OWNED BY "{{{{name}}}}" TO "{owner}";',
+        'DROP OWNED BY "{{name}}";',
+        'DROP ROLE IF EXISTS "{{name}}";',
+    ]
+    return creation, revocation
+
+
+def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
+    root_token = _run(["sudo", "cat", str(token_file)]).strip()
+    if not root_token:
+        raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
+
+    # 1. Discover all live databases and their owners
+    rows_raw = _psql_exec(
+        "SELECT d.datname || ':' || pg_get_userbyid(d.datdba) "
+        "FROM pg_database d WHERE d.datistemplate = false ORDER BY d.datname;"
+    )
+    db_owners: dict[str, str] = {}
+    for line in rows_raw.splitlines():
+        if ":" in line:
+            dn, ow = line.strip().split(":", 1)
+            if DB_IDENT_RE.fullmatch(dn) and DB_IDENT_RE.fullmatch(ow):
+                db_owners[dn] = ow
+
+    # 2. Hardening: revoke PUBLIC CONNECT on every non-template DB while preserving owner CONNECT
+    revoke_sql_lines = []
+    for dn, ow in sorted(db_owners.items()):
+        revoke_sql_lines.append(f'GRANT CONNECT ON DATABASE "{dn}" TO "{ow}";')
+        if dn == "postgres" and "odoo" in db_owners.values():
+            revoke_sql_lines.append('GRANT CONNECT ON DATABASE "postgres" TO "odoo";')
+        revoke_sql_lines.append(f'REVOKE CONNECT ON DATABASE "{dn}" FROM PUBLIC;')
+    _psql_exec("\n".join(revoke_sql_lines))
+
+    # 3. Enable Vault database/ secrets engine idempotently
+    mounts = json.loads(_vault_exec(root_token, ["secrets", "list", "-format=json"]))
+    if "database/" not in mounts:
+        _vault_exec(root_token, ["secrets", "enable", "database"])
+
+    # 4. Read Postgres superuser credentials directly from Vault KV (never printed)
+    pg_kv = json.loads(_vault_exec(root_token, ["kv", "get", "-format=json", "secret/infra/postgres"]))
+    pg_data = (pg_kv.get("data") or {}).get("data") or {}
+    pg_user = str(pg_data.get("username") or "").strip()
+    pg_pass = str(pg_data.get("password") or "").strip()
+    if not pg_user or not pg_pass:
+        raise RuntimeError("Missing username/password in Vault secret/infra/postgres")
+
+    # 5. Configure per-database Vault connections & layered dynamic roles for app DBs ONLY
+    app_dbs = sorted(dn for dn in db_owners if dn not in PLATFORM_EXCLUDED_DBS)
+    configured_roles: list[str] = []
+
+    for db in app_dbs:
+        owner = db_owners[db]
+        is_non_prod = db.endswith("_int") or db.endswith("_uat")
+        modes = ["rw", "ro"] if is_non_prod else ["ro"]
+        role_names = [f"app-{db}-{m}" for m in modes]
+
+        cfg_payload = {
+            "plugin_name": "postgresql-database-plugin",
+            "allowed_roles": role_names,
+            "connection_url": f"postgresql://{{{{username}}}}:{{{{password}}}}@{internal_host}:5432/{db}?sslmode=disable",
+            "username": pg_user,
+            "password": pg_pass,
+        }
+        _vault_exec(root_token, ["write", f"database/config/{db}", "-"], stdin_text=json.dumps(cfg_payload))
+
+        for mode in modes:
+            rname = f"app-{db}-{mode}"
+            creation, revocation = build_role_statements(db, owner, mode=mode)
+            role_payload = {
+                "db_name": db,
+                "creation_statements": creation,
+                "revocation_statements": revocation,
+                "default_ttl": "1h",
+                "max_ttl": "4h",
+            }
+            _vault_exec(root_token, ["write", f"database/roles/{rname}", "-"], stdin_text=json.dumps(role_payload))
+            configured_roles.append(rname)
+
+    return {
+        "hardenedDatabases": sorted(db_owners.keys()),
+        "appDatabases": app_dbs,
+        "excludedPlatformDatabases": sorted(dn for dn in db_owners if dn in PLATFORM_EXCLUDED_DBS),
+        "configuredRoles": sorted(configured_roles),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Configure layered Vault PostgreSQL dynamic DB roles (TODO §18/§46)")
+    parser.add_argument("--token-file", default="/var/lib/swirl-cloud/vault-bootstrap-token")
+    parser.add_argument("--postgres-host", default="postgres.infra.svc.cluster.local")
+    args = parser.parse_args(argv)
+    res = configure_live(token_file=Path(args.token_file), internal_host=args.postgres_host)
+    print(json.dumps(res, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

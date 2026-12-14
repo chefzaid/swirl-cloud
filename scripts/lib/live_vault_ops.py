@@ -367,3 +367,101 @@ class LiveVaultClient:
         res = self.get_hyok_transit_key(org_id)
         res["action"] = "restored"
         return res
+
+    # ------------------------------------------------------------------
+    # Live Layered Per-Person Dynamic PostgreSQL Access (Vault database/ engine)
+    # Scoped strictly to database/creds/app-* (ZERO platform DBs, ZERO database/config/*).
+    # ------------------------------------------------------------------
+    _DB_ROLE_RE = re.compile(r"^app-([a-z][a-z0-9_]{0,39})-(ro|rw)$")
+    _EXCLUDED_PLATFORM_DBS = frozenset({
+        "postgres", "template0", "template1", "keycloak", "odoo",
+        "sonarqube", "vaultwarden", "zammad", "unleash",
+    })
+
+    def list_db_access_roles(self) -> dict[str, Any]:
+        """List configured Vault dynamic application database roles (metadata only)."""
+        if not self.available:
+            return {"available": False, "roles": [], "reason": "Vault JWT or VAULT_ADDR not configured"}
+        tok = self._ensure_token()
+        status, payload = self._raw_request("LIST", "/v1/database/roles", token=tok)
+        if status == 404:
+            return {"available": True, "roles": []}
+        if status >= 400:
+            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
+            raise LiveVaultError(f"Vault database role list failed: {errs}", status_code=status)
+        keys = sorted((payload.get("data") or {}).get("keys") or [])
+        roles: list[dict[str, Any]] = []
+        for rname in keys:
+            m = self._DB_ROLE_RE.fullmatch(rname)
+            if not m:
+                continue
+            db_name, mode = m.group(1), m.group(2)
+            if db_name in self._EXCLUDED_PLATFORM_DBS:
+                continue
+            env_name = "int" if db_name.endswith("_int") else ("uat" if db_name.endswith("_uat") else "prod")
+            roles.append({
+                "role": rname,
+                "database": db_name,
+                "environment": env_name,
+                "mode": mode,
+                "privilege": "READ-WRITE" if mode == "rw" else "READ-ONLY",
+                "defaultTtl": "1h",
+                "maxTtl": "4h",
+            })
+        return {"available": True, "roles": roles}
+
+    def issue_db_access_credentials(
+        self,
+        role_name: str,
+        *,
+        actor: str,
+        caller_role: str,
+    ) -> dict[str, Any]:
+        """Mint short-lived personal PostgreSQL credentials from Vault database/creds/app-*."""
+        rname = (role_name or "").strip()
+        m = self._DB_ROLE_RE.fullmatch(rname)
+        if not m:
+            raise LiveVaultError(
+                f"Invalid dynamic DB role {rname!r}; expected app-<database>-(ro|rw)",
+                status_code=400,
+            )
+        db_name, mode = m.group(1), m.group(2)
+        if db_name in self._EXCLUDED_PLATFORM_DBS:
+            raise LiveVaultError(
+                f"Platform database {db_name!r} is strictly excluded from Console dynamic credentials",
+                status_code=403,
+            )
+        env_name = "int" if db_name.endswith("_int") else ("uat" if db_name.endswith("_uat") else "prod")
+        if caller_role not in ("admin", "owner", "operator", "developer"):
+            raise LiveVaultError(f"Role {caller_role!r} is not permitted to mint database credentials", status_code=403)
+        if mode == "rw" and env_name == "prod":
+            raise LiveVaultError(
+                f"Read-write dynamic credentials are forbidden on production database {db_name!r}; use {f'app-{db_name}-ro'} (read-only)",
+                status_code=403,
+            )
+
+        tok = self._ensure_token()
+        status, payload = self._raw_request("GET", f"/v1/database/creds/{rname}", token=tok)
+        if status >= 400:
+            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
+            raise LiveVaultError(f"Vault dynamic DB credential mint failed: {errs}", status_code=status)
+        data = payload.get("data") or {}
+        username = str(data.get("username") or "")
+        password = str(data.get("password") or "")
+        lease_id = str(payload.get("lease_id") or "")
+        ttl = int(payload.get("lease_duration") or 3600)
+        expires_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "role": rname,
+            "database": db_name,
+            "environment": env_name,
+            "mode": mode,
+            "privilege": "READ-WRITE" if mode == "rw" else "READ-ONLY",
+            "username": username,
+            "password": password,
+            "leaseId": lease_id,
+            "leaseDurationSeconds": ttl,
+            "expiresAt": expires_at,
+            "issuedTo": actor,
+            "psqlCommand": f"PGPASSWORD='<copied>' psql -h postgres.infra.svc.cluster.local -p 5432 -U {username} -d {db_name}",
+        }

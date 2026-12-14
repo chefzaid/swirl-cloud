@@ -1381,7 +1381,7 @@ function renderOverview(container) {
       liveKpiSlot,
       el("div", { class: "grid-3" }, [
         { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
-        { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveClusterTab = "backups"; navigate("live-cluster"); } },
+        { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
         { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
         { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
         { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
@@ -6954,6 +6954,7 @@ async function renderLiveCluster(container) {
     { id: "workloads", label: "Workloads & Pod Logs" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
+    { id: "db-access", label: "DB Access (Vault)" },
     { id: "nodes", label: "Nodes, ExternalSecrets & Events" },
   ];
   container.appendChild(el("div", { class: "tabs" }, tabs.map((tb) => el("button", {
@@ -7185,6 +7186,62 @@ async function renderLiveCluster(container) {
           ])) : el("div", { class: "card-sub", text: "No open Merge Requests in the GitLab group." }));
         }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
       }
+      return;
+    }
+
+    if (state.liveTab === "db-access") {
+      const dbSlot = el("div", { class: "card-sub", text: t("loading") });
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Layered Per-Person Short-Lived PostgreSQL Access (HashiCorp Vault)" }),
+            el("div", { class: "card-sub", text: "Mints 1-hour personal PostgreSQL credentials directly from Vault database/creds/app-*. Non-prod supports Read-Write & Read-Only; Production is strictly Read-Only; platform databases (keycloak, odoo, vaultwarden, etc.) are permanently excluded." }),
+          ),
+          el("span", { class: "pill pill-ok", text: "LIVE VAULT DATABASE ENGINE" }),
+        ),
+        dbSlot,
+      ));
+      apiGet("/v1/live/db-access/roles").then((res) => {
+        dbSlot.textContent = "";
+        const roles = res.roles || [];
+        if (!res.available) {
+          dbSlot.appendChild(el("div", { class: "callout info", text: `Vault database secrets engine unavailable: ${res.reason || "not configured"}` }));
+          return;
+        }
+        if (!roles.length) {
+          dbSlot.appendChild(el("div", { class: "callout info", text: "No dynamic Vault app-* database roles configured yet. Run scripts/configure-vault-db-access.py to provision layered roles." }));
+          return;
+        }
+        dbSlot.appendChild(buildTable(
+          ["Database", "Environment", "Privilege", "Vault Role", "TTL", "Action"],
+          roles.map((r) => [
+            el("strong", { class: "mono", text: r.database }),
+            el("span", { class: `pill ${r.environment === "prod" ? "pill-warn" : "pill-info"}`, text: r.environment }),
+            el("span", { class: `pill ${r.mode === "rw" ? "pill-ok" : "pill-muted"}`, text: r.privilege }),
+            el("span", { class: "mono", text: r.role }),
+            `${r.defaultTtl} (max ${r.maxTtl})`,
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Mint 1h Login",
+              onclick: async () => {
+                try {
+                  const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: r.role });
+                  openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, el("div", null,
+                    el("div", { class: "callout ok", style: "margin-bottom:10px", text: `Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}` }),
+                    el("pre", { class: "code-box", text: `Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)` }),
+                  ), [
+                    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Password", onclick: () => copyText(cred.password, "PostgreSQL password") }),
+                    el("button", { class: "btn btn-sm", type: "button", text: "Copy Username", onclick: () => copyText(cred.username, "PostgreSQL username") }),
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  toast(`Minted 1h ${cred.privilege} login for ${cred.database}`, "ok");
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ]),
+        ));
+      }).catch((e) => { dbSlot.textContent = ""; dbSlot.appendChild(renderActionableError(e)); });
       return;
     }
 

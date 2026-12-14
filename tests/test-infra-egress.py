@@ -156,7 +156,8 @@ def vault_calls(docs):
     ports |= {int(port) for port in re.findall(r'cluster_address = "\[::\]:(\d+)"', values[1])}
     script = (ROOT / "scripts/configure-vault.sh").read_text()
     outside = {host + ".example.com" for host in re.findall(r'discovery_url="https://([a-z0-9.-]+)\.\$PLATFORM_DOMAIN/', script)}
-    return {"vault": (token, ports, outside, set())}
+    # Vault database/ secrets engine connects to PostgreSQL for dynamic per-person DB logins (configure-vault-db-access.py).
+    return {"vault": (token, ports, outside, {"postgres"})}
 
 
 def argocd_calls(docs):

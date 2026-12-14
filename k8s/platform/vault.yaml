@@ -800,6 +800,13 @@ spec:
       ports:
         - {port: 8200, protocol: TCP}
         - {port: 8201, protocol: TCP}
+    # PostgreSQL for Vault's database/ secrets engine (layered short-lived personal DB logins, TODO §18/§46).
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {port: 5432, protocol: TCP}
     # The Kubernetes API, at the control planes' own addresses (different on every
     # installation): its port only.
     - to:

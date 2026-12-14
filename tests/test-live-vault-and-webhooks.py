@@ -283,6 +283,58 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
         self.assertEqual(restored["minDecryptionVersion"], 1)
         self.assertFalse(restored["cryptographicallyLocked"])
 
+    def test_live_layered_vault_db_access_roles_and_guards(self) -> None:
+        def fake_db_tx(method: str, path: str, body, headers):
+            if path == "/v1/auth/kubernetes/login":
+                return 200, json.dumps({"auth": {"client_token": "vt-db", "lease_duration": 300}})
+            if path == "/v1/database/roles" and method == "LIST":
+                return 200, json.dumps({"data": {"keys": [
+                    "app-shop_int-rw", "app-shop_int-ro", "app-shop_prod-ro", "app-keycloak-ro",
+                ]}})
+            if path == "/v1/database/creds/app-shop_int-rw" and method == "GET":
+                return 200, json.dumps({
+                    "lease_id": "database/creds/app-shop_int-rw/abc",
+                    "lease_duration": 3600,
+                    "data": {"username": "v-k8s-app-shop-123", "password": "dyn-ephemeral-secret"},
+                })
+            if path == "/v1/database/creds/app-shop_prod-ro" and method == "GET":
+                return 200, json.dumps({
+                    "lease_id": "database/creds/app-shop_prod-ro/def",
+                    "lease_duration": 3600,
+                    "data": {"username": "v-k8s-app-prod-456", "password": "dyn-prod-ro-secret"},
+                })
+            return 403, json.dumps({"errors": ["permission denied"]})
+
+        vc = live_vault_ops.LiveVaultClient(vault_addr="http://vault.internal:8200", transport=fake_db_tx)
+        listed = vc.list_db_access_roles()
+        role_names = [r["role"] for r in listed["roles"]]
+        self.assertEqual(role_names, ["app-shop_int-ro", "app-shop_int-rw", "app-shop_prod-ro"])
+        self.assertNotIn("app-keycloak-ro", role_names)
+
+        # Developer gets int RW and prod RO
+        rw = vc.issue_db_access_credentials("app-shop_int-rw", actor="dev@example.eu", caller_role="developer")
+        self.assertEqual(rw["privilege"], "READ-WRITE")
+        self.assertEqual(rw["database"], "shop_int")
+
+        ro = vc.issue_db_access_credentials("app-shop_prod-ro", actor="dev@example.eu", caller_role="developer")
+        self.assertEqual(ro["privilege"], "READ-ONLY")
+        self.assertEqual(ro["environment"], "prod")
+
+        # Prod RW MUST be refused 403
+        with self.assertRaises(live_vault_ops.LiveVaultError) as ctx1:
+            vc.issue_db_access_credentials("app-shop_prod-rw", actor="dev@example.eu", caller_role="developer")
+        self.assertEqual(ctx1.exception.status_code, 403)
+
+        # Platform DB keycloak MUST be refused 403
+        with self.assertRaises(live_vault_ops.LiveVaultError) as ctx2:
+            vc.issue_db_access_credentials("app-keycloak-ro", actor="admin@example.eu", caller_role="admin")
+        self.assertEqual(ctx2.exception.status_code, 403)
+
+        # Viewer MUST be refused 403
+        with self.assertRaises(live_vault_ops.LiveVaultError) as ctx3:
+            vc.issue_db_access_credentials("app-shop_int-ro", actor="view@example.eu", caller_role="viewer")
+        self.assertEqual(ctx3.exception.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
