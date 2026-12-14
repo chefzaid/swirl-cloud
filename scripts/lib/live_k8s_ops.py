@@ -514,6 +514,32 @@ class LiveK8sClient:
             certs = []
         return {"available": True, "ingresses": ingresses, "certificates": certs}
 
+    def list_resource_quotas(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "quotas": []}
+        raw = self._request("GET", "/api/v1/resourcequotas")
+        quotas = []
+        for rq in raw.get("items") or []:
+            meta = rq.get("metadata") or {}
+            q_ns = meta.get("namespace", "")
+            if q_ns not in READABLE_NAMESPACES:
+                continue
+            st = rq.get("status") or {}
+            hard = st.get("hard") or (rq.get("spec") or {}).get("hard") or {}
+            used = st.get("used") or {}
+            quotas.append({
+                "namespace": q_ns,
+                "name": meta.get("name", ""),
+                "hard": hard,
+                "used": used,
+                "resources": [
+                    {"resource": k, "used": str(used.get(k, "0")), "hard": str(v)}
+                    for k, v in sorted(hard.items())
+                ],
+            })
+        quotas.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {"available": True, "quotas": quotas, "count": len(quotas)}
+
     def list_platform_workload_health(self) -> dict[str, dict[str, Any]]:
         """Map live Deployment/StatefulSet names in platform namespaces to readiness counts."""
         if not self.available:

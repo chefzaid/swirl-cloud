@@ -246,8 +246,21 @@ vm.runInContext(src, context);
       api.navigate("finops");
       await sleep(70);
     }
+    // Exercise all 10 Live Cluster Ops tabs + Live IAM + 3 Audit modes cleanly
+    for (const ltab of ["workloads", "cronjobs", "routing", "alerts", "cves", "pipelines", "argocd", "backups", "db-access", "nodes"]) {
+      api.state.liveTab = ltab;
+      api.navigate("live-cluster");
+      await sleep(50);
+    }
+    api.navigate("live-iam");
+    await sleep(50);
+    for (const amode of ["live", "project", "agents"]) {
+      api.state.auditMode = amode;
+      api.navigate("audit");
+      await sleep(50);
+    }
   } catch (err) {
-    errors.push(`apiGet('/v1/live/finops/invoices') failed (possible /v1/v1 double prefix): ${err.message}`);
+    errors.push(`Live Console tab E2E check failed: ${err.message}`);
   }
 
   // Exercise Command Palette, Contextual Help Drawer, and Guided Provisioner

@@ -209,6 +209,11 @@ TOOLS = [
         "description": "Read-only list of recent live GitLab CI/CD pipelines across all repositories in the platform group (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_quotas",
+        "description": "Read-only list of live Kubernetes Namespace ResourceQuotas (used vs hard limits) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -227,6 +232,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_vulnerabilities": "/v1/live/security/vulnerabilities",
     "swirl_live_hotspots": "/v1/live/workloads/hotspots",
     "swirl_live_pipelines": "/v1/live/gitlab/pipelines",
+    "swirl_live_quotas": "/v1/live/quotas",
 }
 
 

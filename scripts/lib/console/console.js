@@ -6789,21 +6789,45 @@ function openLivePodLogsModal(pod) {
     pre.textContent = matched.length ? matched.join("\n") : `(0 lines matched "${filterIn.value.trim()}")`;
   }
 
-  async function fetchLogs() {
-    pre.textContent = t("loading");
+  let autoTimer = null;
+  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
+
+  async function fetchLogs(silent = false) {
+    if (!silent) pre.textContent = t("loading");
     try {
       const qs = new URLSearchParams({ tail: tailSel.value });
       if (contSel.value) qs.set("container", contSel.value);
       const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
       rawLogs = r.logs || "";
       paintFiltered();
+      if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) {
-      pre.textContent = `Error loading live logs: ${e.message}`;
+      if (!silent) pre.textContent = `Error loading live logs: ${e.message}`;
     }
   }
 
-  contSel.addEventListener("change", fetchLogs);
-  tailSel.addEventListener("change", fetchLogs);
+  function stopAutoTail() {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+      autoBtn.textContent = "Auto-Tail (3s): OFF";
+      autoBtn.className = "btn btn-sm";
+    }
+  }
+
+  autoBtn.onclick = () => {
+    if (autoTimer) {
+      stopAutoTail();
+    } else {
+      autoBtn.textContent = "Auto-Tail (3s): ON";
+      autoBtn.className = "btn btn-sm btn-primary";
+      fetchLogs(true);
+      autoTimer = setInterval(() => fetchLogs(true), 3000);
+    }
+  };
+
+  contSel.addEventListener("change", () => fetchLogs(false));
+  tailSel.addEventListener("change", () => fetchLogs(false));
   filterIn.addEventListener("input", paintFiltered);
 
   openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null,
@@ -6811,15 +6835,16 @@ function openLivePodLogsModal(pod) {
       contSel,
       tailSel,
       filterIn,
-      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: fetchLogs }),
+      autoBtn,
+      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => fetchLogs(false) }),
     ),
     pre,
   ), [
     el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${pod.name} logs`) }),
     el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain") }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopAutoTail(); closeModal(); } }),
   ]);
-  fetchLogs();
+  fetchLogs(false);
 }
 
 async function renderLiveIam(container) {
@@ -7963,8 +7988,11 @@ async function renderLiveCluster(container) {
       return;
     }
 
-    // Tab 4: Nodes, Hardware/SLO Posture, ExternalSecrets & Warning Events
-    const posture = await apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false }));
+    // Tab 4: Nodes, Hardware/SLO Posture, Quotas, ExternalSecrets & Warning Events
+    const [posture, quotasRes] = await Promise.all([
+      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+      apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
+    ]);
     if (posture && posture.available) {
       const hw = posture.hardware || {};
       const slo = posture.slo || {};
@@ -8000,6 +8028,18 @@ async function renderLiveCluster(container) {
         n.kubeletVersion, n.osImage, n.arch, `${n.cpu} CPU · ${n.memory}`,
       ])),
     ));
+    if (quotasRes && quotasRes.available && (quotasRes.quotas || []).length) {
+      const rqRows = [];
+      for (const rq of quotasRes.quotas) {
+        for (const r of (rq.resources || [])) {
+          rqRows.push([rq.namespace, el("strong", { class: "mono", text: rq.name }), el("span", { class: "mono", text: r.resource }), `${r.used} / ${r.hard}`]);
+        }
+      }
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Live Namespace ResourceQuotas (${quotasRes.quotas.length})` })),
+        buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit"], rqRows),
+      ));
+    }
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})` })),
       buildTable(["Namespace", "ExternalSecret", "Status", "Reason"], (summary.externalSecrets || []).map((e) => [
