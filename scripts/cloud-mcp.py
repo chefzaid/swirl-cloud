@@ -214,6 +214,15 @@ TOOLS = [
         "description": "Read-only list of live Kubernetes Namespace ResourceQuotas (used vs hard limits) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_detail",
+        "description": "Read-only kubectl-describe-style live pod inspector (status, resources, security posture, volumes, events — never env values or secrets) (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["namespace", "pod"],
+            "properties": {"namespace": {"type": "string"}, "pod": {"type": "string"}},
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -279,6 +288,15 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_pod_detail":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote  # noqa: PLC0415
+            ns_q = _quote(str(args.get("namespace") or ""), safe="")
+            pod_q = _quote(str(args.get("pod") or ""), safe="")
+            if not ns_q or not pod_q:
+                raise ValueError("namespace and pod are required")
+            return _live_api_get(self.api_url, f"/v1/live/pods/{ns_q}/{pod_q}/detail", token=self.api_token)
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

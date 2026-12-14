@@ -98,6 +98,32 @@ def make_mock_k8s():
                 "spec": {"secretName": "wildcard-tls", "issuerRef": {"name": "letsencrypt-prod"}, "dnsNames": ["*.example.eu"]},
                 "status": {"notAfter": "2027-03-01T00:00:00Z", "conditions": [{"type": "Ready", "status": "True", "reason": "Ready"}]},
             }]})
+        if method == "GET" and path == "/api/v1/namespaces/apps-int/pods/demo-api-0":
+            return 200, json.dumps({
+                "metadata": {"namespace": "apps-int", "name": "demo-api-0", "creationTimestamp": "2026-12-01T00:00:00Z"},
+                "spec": {
+                    "nodeName": "node-01",
+                    "serviceAccountName": "demo-sa",
+                    "securityContext": {"runAsNonRoot": True},
+                    "containers": [{
+                        "name": "api",
+                        "image": "registry.local/demo:v1@sha256:abc",
+                        "env": [{"name": "DB_PASSWORD", "value": "SHOULD_NEVER_APPEAR"}],
+                        "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "500m", "memory": "512Mi"}},
+                        "securityContext": {"readOnlyRootFilesystem": True, "allowPrivilegeEscalation": False},
+                    }],
+                    "volumes": [{"name": "sec", "secret": {"secretName": "demo-db-secret"}}, {"name": "cfg", "configMap": {"name": "demo-cfg"}}],
+                },
+                "status": {
+                    "phase": "Running",
+                    "qosClass": "Burstable",
+                    "podIP": "10.42.0.55",
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                    "containerStatuses": [{"name": "api", "ready": True, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-01T00:00:05Z"}}}],
+                },
+            })
+        if method == "GET" and path.startswith("/api/v1/namespaces/apps-int/events"):
+            return 200, json.dumps({"items": [{"type": "Normal", "reason": "Started", "count": 1, "message": "Started container api"}]})
         if method == "GET" and path.startswith("/api/v1/") and "/pods" in path and "/log" not in path:
             return 200, json.dumps({"items": [{
                 "metadata": {"namespace": "apps-int", "name": "demo-api-0"},
@@ -652,6 +678,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, rt)
         self.assertEqual(rt["ingresses"][0]["routes"][0]["host"], "console.example.eu")
         self.assertTrue(rt["certificates"][0]["ready"])
+
+        code, pd = self.req("GET", "/v1/live/pods/apps-int/demo-api-0/detail", token="viewer-tok")
+        self.assertEqual(200, code, pd)
+        self.assertEqual(pd["qosClass"], "Burstable")
+        self.assertTrue(pd["containers"][0]["readOnlyRootFilesystem"])
+        self.assertNotIn("SHOULD_NEVER_APPEAR", json.dumps(pd))
+        self.assertNotIn("demo-db-secret", json.dumps(pd))
 
 
 if __name__ == "__main__":

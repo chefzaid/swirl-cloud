@@ -6847,6 +6847,46 @@ function openLivePodLogsModal(pod) {
   fetchLogs(false);
 }
 
+function openLivePodDetailModal(pod) {
+  const bodySlot = el("div", { text: t("loading") });
+  openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
+    el("button", { class: "btn btn-sm", type: "button", text: "Live Logs", onclick: () => { closeModal(); openLivePodLogsModal(pod); } }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
+    bodySlot.textContent = "";
+    const fmtRes = (o) => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
+    bodySlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"),
+      kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"),
+      kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)),
+      kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`),
+    ));
+    bodySlot.appendChild(el("h4", { style: "margin:8px 0 6px", text: "Containers & Hardening Posture" }));
+    bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
+      el("div", null, el("strong", { text: c.name }), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
+      el("div", null, el("div", { text: c.state }), c.lastState ? el("div", { class: "card-sub", text: `Last: ${c.lastState}` }) : null),
+      el("div", { class: "mono" }, el("div", { text: `req: ${fmtRes(c.requests)}` }), el("div", { text: `lim: ${fmtRes(c.limits)}` })),
+      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
+        el("span", { class: `pill ${c.runAsNonRoot ? "pill-ok" : "pill-warn"}`, text: c.runAsNonRoot ? "NonRoot" : "Root?" }),
+        el("span", { class: `pill ${c.readOnlyRootFilesystem ? "pill-ok" : "pill-muted"}`, text: c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS" }),
+        c.allowPrivilegeEscalation === false ? el("span", { class: "pill pill-ok", text: "NoPrivEsc" }) : null,
+      ),
+    ])));
+    if ((d.volumes || []).length) {
+      bodySlot.appendChild(el("h4", { style: "margin:12px 0 6px", text: "Volumes (Metadata Only)" }));
+      bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [el("span", { class: "mono", text: v.name }), v.kind, el("span", { class: "mono", text: v.ref || "—" })])));
+    }
+    bodySlot.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Pod Events (${(d.events || []).length})` }));
+    bodySlot.appendChild((d.events || []).length
+      ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [
+          el("span", { class: `pill ${ev.type === "Warning" ? "pill-warn" : "pill-info"}`, text: ev.type }),
+          ev.reason, String(ev.count), ev.message,
+        ]))
+      : el("div", { class: "card-sub", text: "No recent Kubernetes events for this pod." }));
+  }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
+}
+
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
   const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
@@ -7224,6 +7264,7 @@ async function renderLiveCluster(container) {
         podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs / Exec"], fPods.map((p) => {
           const isMutablePod = ["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace);
           const btns = el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLivePodDetailModal(p) }),
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(p) }),
           );
           if (isMutablePod) {

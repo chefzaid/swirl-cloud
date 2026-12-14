@@ -601,6 +601,98 @@ class LiveK8sClient:
             "fetchedAt": _utc_now_iso(),
         }
 
+    def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
+        """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
+        ns = _valid_name(namespace, "namespace")
+        pod_name = _valid_name(pod, "pod")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Pod inspection denied for namespace {ns!r}", status_code=403)
+        obj = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pod_name}")
+        meta = obj.get("metadata") or {}
+        spec = obj.get("spec") or {}
+        st = obj.get("status") or {}
+        cs_map = {c.get("name", ""): c for c in (st.get("containerStatuses") or [])}
+        pod_sc = spec.get("securityContext") or {}
+
+        def _fmt_state(s_obj: dict[str, Any] | None) -> str:
+            if not s_obj:
+                return "unknown"
+            if "running" in s_obj:
+                return f"Running (since {s_obj['running'].get('startedAt', '')})"
+            if "waiting" in s_obj:
+                w = s_obj["waiting"]
+                return f"Waiting ({w.get('reason', '')}: {str(w.get('message', ''))[:120]})"
+            if "terminated" in s_obj:
+                tm = s_obj["terminated"]
+                return f"Terminated ({tm.get('reason', '')} exit={tm.get('exitCode', '')})"
+            return "unknown"
+
+        containers = []
+        for c in spec.get("containers") or []:
+            cname = c.get("name", "")
+            cst = cs_map.get(cname) or {}
+            res = c.get("resources") or {}
+            sc = c.get("securityContext") or {}
+            containers.append({
+                "name": cname,
+                "image": c.get("image", ""),
+                "ready": bool(cst.get("ready")),
+                "restarts": int(cst.get("restartCount") or 0),
+                "state": _fmt_state(cst.get("state")),
+                "lastState": _fmt_state(cst.get("lastState")) if cst.get("lastState") else "",
+                "requests": res.get("requests") or {},
+                "limits": res.get("limits") or {},
+                "readOnlyRootFilesystem": bool(sc.get("readOnlyRootFilesystem")),
+                "runAsNonRoot": bool(sc.get("runAsNonRoot", pod_sc.get("runAsNonRoot", False))),
+                "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
+            })
+
+        volumes = []
+        for v in spec.get("volumes") or []:
+            vname = v.get("name", "")
+            vkind = next((k for k in v.keys() if k != "name"), "other")
+            ref = ""
+            if vkind == "persistentVolumeClaim":
+                ref = (v.get(vkind) or {}).get("claimName", "")
+            elif vkind == "configMap":
+                ref = (v.get(vkind) or {}).get("name", "")
+            elif vkind == "secret":
+                ref = "(secret ref)"
+            volumes.append({"name": vname, "kind": vkind, "ref": ref})
+
+        events = []
+        try:
+            fs = urlencode({"fieldSelector": f"involvedObject.name={pod_name},involvedObject.kind=Pod", "limit": "25"})
+            ev_raw = self._request("GET", f"/api/v1/namespaces/{ns}/events?{fs}")
+            for ev in ev_raw.get("items") or []:
+                events.append({
+                    "type": ev.get("type", "Normal"),
+                    "reason": ev.get("reason", ""),
+                    "count": int(ev.get("count") or 1),
+                    "message": str(ev.get("message") or "")[:240],
+                    "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
+                })
+        except LiveK8sError:
+            events = []
+
+        return {
+            "namespace": ns,
+            "name": meta.get("name", pod_name),
+            "phase": st.get("phase", "Unknown"),
+            "qosClass": st.get("qosClass", ""),
+            "nodeName": spec.get("nodeName", ""),
+            "podIP": st.get("podIP", ""),
+            "serviceAccount": spec.get("serviceAccountName", ""),
+            "createdAt": meta.get("creationTimestamp", ""),
+            "conditions": [
+                {"type": c.get("type", ""), "status": c.get("status", ""), "reason": c.get("reason", "")}
+                for c in (st.get("conditions") or [])
+            ],
+            "containers": containers,
+            "volumes": volumes,
+            "events": events,
+        }
+
     # ------------------------------------------------------------------
     # Live workload mutations (Restart, Non-Prod Sleep/Wake, Apply CRs)
     # ------------------------------------------------------------------

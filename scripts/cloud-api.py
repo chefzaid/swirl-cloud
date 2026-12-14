@@ -426,6 +426,7 @@ def openapi_spec():
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
+            "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
@@ -1805,6 +1806,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.list_ingresses_and_certs())
                     if parsed.path == "/v1/live/quotas" and method == "GET":
                         return self._send(200, k8s_client.list_resource_quotas())
+                    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
+                        return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["200"])[0] or "200")

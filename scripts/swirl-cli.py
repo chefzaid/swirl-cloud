@@ -292,6 +292,9 @@ def build_parser():
     ll.add_argument("--tail", type=int, default=100)
     ll.add_argument("--container")
     ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
+    lpd = live_sub.add_parser("pod-detail", help="Inspect live pod status, container resources/security, volumes, and events")
+    lpd.add_argument("namespace")
+    lpd.add_argument("pod")
     le = live_sub.add_parser("exec", help="Execute an audited command inside a live app pod (prod requires JIT grant)")
     le.add_argument("namespace")
     le.add_argument("pod")
@@ -512,6 +515,11 @@ def _run_remote(args):
         if args.action == "workloads":
             res = _remote_request(base, "GET", "/v1/live/workloads", query={"namespace": args.namespace})
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "pod-detail":
+            ns_q = quote(args.namespace, safe="")
+            pod_q = quote(args.pod, safe="")
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/detail"), indent=2, sort_keys=True))
             return 0
         if args.action == "logs":
             ns_q = quote(args.namespace, safe="")
