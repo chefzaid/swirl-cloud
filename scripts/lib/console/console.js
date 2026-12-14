@@ -1350,9 +1350,93 @@ function renderOverview(container) {
     "overview",
     [
       el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
-      el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),
+      (state.me && state.me.live_k8s)
+        ? el("button", { class: "btn btn-primary", type: "button", text: "Live Cluster Ops", onclick: () => navigate("live-cluster") })
+        : el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),
     ],
   ));
+
+  // Enterprise Live Platform Command Center (shown prominently at top whenever live backends are active)
+  const me = state.me || {};
+  if (me.live_k8s || me.live_vault || me.live_keycloak || me.live_gitlab) {
+    const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+      kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
+      kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
+      kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
+      kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
+    );
+    const liveHero = el("div", { class: "card", style: "margin-bottom:16px" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live Sovereign Platform Control Plane" }),
+          el("div", { class: "card-sub", text: "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails." }),
+        ),
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+          el("span", { class: `pill ${me.live_k8s ? "pill-ok" : "pill-muted"}`, text: me.live_k8s ? "K8s LIVE" : "K8s Offline" }),
+          el("span", { class: `pill ${me.live_vault ? "pill-ok" : "pill-muted"}`, text: me.live_vault ? "Vault LIVE" : "Vault Offline" }),
+          el("span", { class: `pill ${me.live_keycloak ? "pill-ok" : "pill-muted"}`, text: me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline" }),
+          el("span", { class: `pill ${me.live_gitlab ? "pill-ok" : "pill-muted"}`, text: me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline" }),
+        ),
+      ),
+      liveKpiSlot,
+      el("div", { class: "grid-3" }, [
+        { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
+        { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveClusterTab = "backups"; navigate("live-cluster"); } },
+        { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
+        { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
+        { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
+        { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
+      ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
+        el("div", { class: "choice-title" }, el("span", { text: c.title }), el("span", { class: "pill pill-ok", text: c.tag })),
+        el("div", { class: "choice-desc", text: c.desc }),
+      ))),
+    );
+    container.appendChild(liveHero);
+
+    Promise.all([
+      apiGet("/v1/live/cluster/summary").catch(() => null),
+      apiGet("/v1/observability/cluster").catch(() => null),
+      apiGet("/v1/compliance/live").catch(() => null),
+      apiGet("/v1/live/metering").catch(() => null),
+    ]).then(([sum, obs, comp, met]) => {
+      liveKpiSlot.textContent = "";
+      const nodes = (sum && sum.nodes) || [];
+      const readyNodes = nodes.filter((n) => n.ready).length;
+      const es = (sum && sum.externalSecrets) || {};
+      const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.podsRunning) || 0;
+      liveKpiSlot.appendChild(kpiCard(
+        "Live Cluster",
+        `${readyNodes}/${nodes.length || 1} Ready`,
+        `${podsCount} live pods · ES ${es.ready ?? "—"}/${es.total ?? "—"}`,
+      ));
+
+      const apps = (obs && obs.argocd_apps) || [];
+      const healthyApps = apps.filter((a) => a.sync === "Synced" && a.health === "Healthy").length;
+      const firing = ((obs && obs.firing_alerts) || []).length;
+      liveKpiSlot.appendChild(kpiCard(
+        "Argo CD & Alerts",
+        apps.length ? `${healthyApps}/${apps.length} Synced` : "—",
+        firing ? `${firing} firing alert(s)` : "0 firing Prometheus alerts",
+      ));
+
+      const chkMap = (comp && comp.checks) || {};
+      const chkVals = Object.values(chkMap);
+      const chkPass = chkVals.filter((v) => v === 2).length;
+      const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
+      liveKpiSlot.appendChild(kpiCard(
+        "Live Compliance",
+        chkVals.length ? `${chkPass}/${chkVals.length} Pass` : "—",
+        isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored",
+      ));
+
+      const mt = (met && met.available && met.totals) ? met.totals : null;
+      liveKpiSlot.appendChild(kpiCard(
+        "Live Monthly Metering",
+        mt ? formatEur(mt.estimatedMonthlyEur) : "—",
+        mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering",
+      ));
+    });
+  }
 
   container.appendChild(el("div", { class: "kpi-grid" },
     el("div", { class: "kpi-card" },
