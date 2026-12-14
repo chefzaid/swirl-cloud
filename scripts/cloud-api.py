@@ -1168,7 +1168,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                             return self._send(200, {
                                 "available": True,
-                                "checkedAt": cp.iso_now(),
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                 "slo": {
                                     "objective": _one("swirl_cloud_slo:objective"),
                                     "datastores": datastores,
