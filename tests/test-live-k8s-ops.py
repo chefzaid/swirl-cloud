@@ -136,8 +136,14 @@ def make_mock_k8s():
         if method == "GET" and path.startswith("/api/v1/") and "/pods" in path and "/log" not in path:
             return 200, json.dumps({"items": [{
                 "metadata": {"namespace": "apps-int", "name": "demo-api-0"},
-                "spec": {"nodeName": "node-01", "containers": [{"name": "api"}]},
-                "status": {"phase": "Running", "startTime": "2026-12-01T00:00:00Z", "containerStatuses": [{"ready": True, "restartCount": 0}]},
+                "spec": {"nodeName": "node-01", "containers": [
+                    {"name": "api", "image": "registry.example.eu/swirl/demo:v1@sha256:abcdef1234567890abcdef1234567890"},
+                    {"name": "sidecar", "image": "nginx:1.27-alpine"},
+                ]},
+                "status": {"phase": "Running", "startTime": "2026-12-01T00:00:00Z", "containerStatuses": [
+                    {"name": "api", "ready": True, "restartCount": 0, "imageID": "registry.example.eu/swirl/demo@sha256:abcdef1234567890abcdef1234567890"},
+                    {"name": "sidecar", "ready": True, "restartCount": 0, "imageID": "docker.io/library/nginx@sha256:9999888877776666"},
+                ]},
             }]})
         if method == "GET" and "/log?" in path:
             return 200, "2026-12-14T15:00:00Z INFO server started on :8080\n"
@@ -754,6 +760,15 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(argo_det["summary"]["resourcesOutOfSync"], 1)
         self.assertEqual(argo_det["resources"][0]["name"], "kafka")
         self.assertEqual(argo_det["summary"]["conditionsCount"], 1)
+
+        code, imgs = self.req("GET", "/v1/live/images", token="viewer-tok")
+        self.assertEqual(200, code, imgs)
+        self.assertTrue(imgs["available"])
+        self.assertEqual(imgs["summary"]["uniqueImages"], 2)
+        self.assertEqual(imgs["summary"]["digestPinned"], 1)
+        self.assertEqual(imgs["summary"]["tagOnly"], 1)
+        self.assertEqual(imgs["summary"]["sovereignRegistry"], 1)
+        self.assertEqual(imgs["summary"]["externalRegistry"], 1)
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")

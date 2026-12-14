@@ -356,6 +356,8 @@ def build_parser():
     live_sub.add_parser("vulnerabilities", help="Show live Trivy container image and host package CVE summary from Prometheus")
     lhard = live_sub.add_parser("hardening", help="Audit live Kubernetes workloads against PSS-Restricted and resource-limit controls")
     lhard.add_argument("--namespace", help="Filter hardening audit by namespace")
+    limg = live_sub.add_parser("images", help="Show live running container image supply-chain & SHA-256 digest pinning inventory")
+    limg.add_argument("--namespace", help="Filter running pods by namespace")
     live_sub.add_parser("datastores", help="Show live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage telemetry")
     live_sub.add_parser("capacity", help="Show live Kubernetes node and per-namespace CPU/RAM/pod headroom budget")
     lev = live_sub.add_parser("events", help="List recent live Kubernetes cluster events with namespace and type filters")
@@ -703,6 +705,9 @@ def _run_remote(args):
             return 0
         if args.action == "hardening":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/security/hardening", query={"namespace": args.namespace}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "images":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/images", query={"namespace": args.namespace}), indent=2, sort_keys=True))
             return 0
         if args.action == "datastores":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/datastores"), indent=2, sort_keys=True))

@@ -362,6 +362,7 @@ class LiveK8sClient:
 
         # Index most recent Job status per CronJob (ownerReference or manual trigger label)
         recent_jobs: dict[tuple[str, str], dict[str, Any]] = {}
+        all_jobs: list[dict[str, Any]] = []
         for j in sorted(
             job_raw.get("items") or [],
             key=lambda o: (o.get("metadata") or {}).get("creationTimestamp", ""),
@@ -376,8 +377,6 @@ class LiveK8sClient:
                     if ref.get("kind") == "CronJob":
                         owner_name = ref.get("name", "")
                         break
-            if not owner_name:
-                continue
             st = j.get("status") or {}
             if st.get("active"):
                 jstatus = "Active"
@@ -387,12 +386,23 @@ class LiveK8sClient:
                 jstatus = "Failed"
             else:
                 jstatus = "Pending"
-            recent_jobs[(j_ns, owner_name)] = {
-                "jobName": meta.get("name", ""),
+            j_entry = {
+                "namespace": j_ns,
+                "name": meta.get("name", ""),
+                "cronJob": owner_name,
                 "status": jstatus,
                 "startTime": st.get("startTime", ""),
                 "completionTime": st.get("completionTime", ""),
+                "createdAt": meta.get("creationTimestamp", ""),
             }
+            all_jobs.append(j_entry)
+            if owner_name:
+                recent_jobs[(j_ns, owner_name)] = {
+                    "jobName": meta.get("name", ""),
+                    "status": jstatus,
+                    "startTime": st.get("startTime", ""),
+                    "completionTime": st.get("completionTime", ""),
+                }
 
         cronjobs = []
         for cj in cj_raw.get("items") or []:
@@ -415,7 +425,110 @@ class LiveK8sClient:
                 "canTrigger": c_ns in ("infra", "apps", "apps-int", "apps-uat", "corp"),
             })
         cronjobs.sort(key=lambda x: (x["namespace"], x["name"]))
-        return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs)}
+        all_jobs.reverse()
+        return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs), "recentJobs": all_jobs[:50]}
+
+    def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
+        else:
+            raw = self._request("GET", "/api/v1/pods")
+
+        def _parse_img(img_ref: str) -> tuple[str, str, str, bool]:
+            digest_pinned = "@sha256:" in img_ref
+            base_part = img_ref.split("@", 1)[0]
+            segs = base_part.split("/")
+            if len(segs) > 1 and ("." in segs[0] or ":" in segs[0] or segs[0] == "localhost"):
+                reg = segs[0]
+                rest = "/".join(segs[1:])
+            else:
+                reg = "docker.io"
+                rest = base_part
+            if ":" in rest:
+                repo, tag = rest.rsplit(":", 1)
+            else:
+                repo, tag = rest, ("pinned" if digest_pinned else "latest")
+            return reg, repo, tag, digest_pinned
+
+        agg: dict[str, dict[str, Any]] = {}
+        total_containers = 0
+        for p in raw.get("items") or []:
+            meta = p.get("metadata") or {}
+            p_ns = str(meta.get("namespace") or "")
+            if p_ns not in READABLE_NAMESPACES:
+                continue
+            p_name = str(meta.get("name") or "")
+            st = p.get("status") or {}
+            if st.get("phase") in ("Succeeded", "Failed"):
+                continue
+            id_map = {}
+            for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or []):
+                cname = str(cs.get("name") or "")
+                img_id = str(cs.get("imageID") or "")
+                if cname and "@sha256:" in img_id:
+                    id_map[cname] = "sha256:" + img_id.split("@sha256:", 1)[1][:16]
+            spec = p.get("spec") or {}
+            for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
+                img = str(c.get("image") or "").strip()
+                if not img:
+                    continue
+                total_containers += 1
+                reg, repo, tag, pinned = _parse_img(img)
+                rec = agg.get(img)
+                if rec is None:
+                    rec = {
+                        "image": img,
+                        "registry": reg,
+                        "repository": repo,
+                        "tag": tag,
+                        "digestPinned": pinned,
+                        "sovereignRegistry": reg.startswith("registry.") or reg.endswith(".internal"),
+                        "namespaces": set(),
+                        "pods": set(),
+                        "runtimeDigests": set(),
+                        "containerCount": 0,
+                    }
+                    agg[img] = rec
+                rec["namespaces"].add(p_ns)
+                rec["pods"].add(f"{p_ns}/{p_name}")
+                rec["containerCount"] += 1
+                rd = id_map.get(str(c.get("name") or ""))
+                if rd:
+                    rec["runtimeDigests"].add(rd)
+
+        images = []
+        for rec in agg.values():
+            images.append({
+                "image": rec["image"],
+                "registry": rec["registry"],
+                "repository": rec["repository"],
+                "tag": rec["tag"],
+                "digestPinned": rec["digestPinned"],
+                "sovereignRegistry": rec["sovereignRegistry"],
+                "namespaces": sorted(rec["namespaces"]),
+                "podCount": len(rec["pods"]),
+                "containerCount": rec["containerCount"],
+                "runtimeDigests": sorted(rec["runtimeDigests"]),
+                "samplePods": sorted(rec["pods"])[:6],
+            })
+        images.sort(key=lambda x: (x["digestPinned"], not x["sovereignRegistry"], x["registry"], x["repository"], x["tag"]))
+        return {
+            "available": True,
+            "summary": {
+                "uniqueImages": len(images),
+                "digestPinned": sum(1 for x in images if x["digestPinned"]),
+                "tagOnly": sum(1 for x in images if not x["digestPinned"]),
+                "sovereignRegistry": sum(1 for x in images if x["sovereignRegistry"]),
+                "externalRegistry": sum(1 for x in images if not x["sovereignRegistry"]),
+                "totalContainers": total_containers,
+            },
+            "images": images,
+        }
 
     def trigger_cronjob(self, namespace: str, name: str, *, actor: str) -> dict[str, Any]:
         ns = _valid_name(namespace, "namespace")

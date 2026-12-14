@@ -298,6 +298,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_images",
+        "description": "Read-only live running container image supply-chain inventory (registry origin, @sha256 digest pinning, runtime imageID digests, pod counts) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -356,6 +361,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_silences": "/v1/live/alerts/silences",
     "swirl_live_certificates": "/v1/live/certificates",
     "swirl_live_host_maintenance": "/v1/live/host/maintenance",
+    "swirl_live_images": "/v1/live/images",
 }
 
 

@@ -515,6 +515,7 @@ def openapi_spec():
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
             "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
+            "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
@@ -1194,6 +1195,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
+                    if parsed.path == "/v1/live/images" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.list_running_images(namespace=ns_filter))
                     if parsed.path == "/v1/live/capacity" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_capacity())
                     if parsed.path == "/v1/live/events" and method == "GET":

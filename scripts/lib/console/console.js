@@ -7661,6 +7661,39 @@ async function renderLiveCluster(container) {
           ];
         })) : el("div", { class: "card-sub", text: "No CronJobs found." }),
       ));
+      const rJobs = cjRes.recentJobs || [];
+      if (rJobs.length) {
+        const allPods = workloads.pods || [];
+        slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Recent Kubernetes Job Executions (${rJobs.length})` }),
+              el("div", { class: "card-sub", text: "Newest batch/v1 Jobs across readable namespaces with 1-click log inspection for retained Job pods." }),
+            ),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-jobs.csv", ["Namespace", "Job", "CronJob", "Status", "StartTime", "CompletionTime"], rJobs.map((j) => [j.namespace, j.name, j.cronJob, j.status, j.startTime, j.completionTime])),
+            }),
+          ),
+          buildTable(["Namespace", "Job", "CronJob", "Status", "Started", "Completed", "Logs"], rJobs.slice(0, 30).map((j) => {
+            const stCls = j.status === "Complete" ? "pill-ok" : (j.status === "Active" ? "pill-info" : (j.status === "Failed" ? "pill-err" : "pill-muted"));
+            const jobPod = allPods.find((p) => p.namespace === j.namespace && p.name.startsWith(`${j.name}-`));
+            return [
+              j.namespace,
+              el("strong", { class: "mono", text: j.name }),
+              el("span", { class: "mono", text: j.cronJob || "standalone" }),
+              el("span", { class: `pill ${stCls}`, text: j.status }),
+              formatDate(j.startTime),
+              formatDate(j.completionTime),
+              jobPod
+                ? el("button", { class: "btn btn-sm", type: "button", text: "View Logs", onclick: () => openLivePodLogsModal(jobPod) })
+                : el("span", { class: "card-sub", text: "TTL cleaned" }),
+            ];
+          })),
+        ));
+      }
       return;
     }
 
@@ -8177,6 +8210,57 @@ async function renderLiveCluster(container) {
             kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM"),
           ),
           hSlot,
+        ));
+      }
+      const imgRes = await apiGet("/v1/live/images").catch(() => ({ available: false, summary: {}, images: [] }));
+      if (imgRes && imgRes.available) {
+        const isum = imgRes.summary || {};
+        const imgs = imgRes.images || [];
+        const imgFilter = el("select", { style: "max-width:190px" },
+          el("option", { value: "all", text: `All images (${imgs.length})` }),
+          el("option", { value: "tag", text: `Tag-only / unpinned (${isum.tagOnly || 0})` }),
+          el("option", { value: "sovereign", text: `Sovereign registry (${isum.sovereignRegistry || 0})` }),
+          el("option", { value: "external", text: `External registry (${isum.externalRegistry || 0})` }),
+        );
+        const imgSlot = el("div");
+        function paintImages() {
+          const f = imgFilter.value;
+          const rows = imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry));
+          imgSlot.textContent = "";
+          imgSlot.appendChild(rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
+            el("span", { class: `pill ${x.sovereignRegistry ? "pill-ok" : "pill-muted"}`, text: x.registry }),
+            el("strong", { class: "mono", text: `${x.repository}:${x.tag}` }),
+            el("span", { class: `pill ${x.digestPinned ? "pill-ok" : "pill-warn"}`, text: x.digestPinned ? "@sha256 Pinned" : "Tag Only" }),
+            el("span", { class: "mono", style: "font-size:12px", text: (x.runtimeDigests && x.runtimeDigests[0]) || "—" }),
+            (x.namespaces || []).join(", "),
+            String(x.podCount || 0),
+          ])) : el("div", { class: "callout ok", text: "No images match the selected filter." }));
+        }
+        imgFilter.addEventListener("change", paintImages);
+        paintImages();
+        slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)` }),
+              el("div", { class: "card-sub", text: `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.` }),
+            ),
+            el("div", { class: "page-actions" },
+              imgFilter,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount])),
+              }),
+            ),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
+            kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
+            kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"),
+            kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images"),
+          ),
+          imgSlot,
         ));
       }
       return;
