@@ -1,0 +1,28 @@
+# promtool unit test for the ClamAV signature-age alerts (48 h / 96 h windows).
+# Kept separate from clamav.yaml with an hourly evaluation interval so 98 h
+# cases run in under a second instead of ~5,880 one-minute evaluations per profile.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+tests:
+  - interval: 1h
+    input_series:
+      # Signatures published at 0 s and never updated after (100 hours).
+      - series: 'clamav_signatures_published_timestamp_seconds{pod="clamav-0"}'
+        values: '0x100'
+    promql_expr_test:
+      - expr: ALERTS{alertname="ClamAVSignaturesOutdated", alertstate="firing"}
+        eval_time: 47h
+        exp_samples: []
+      - expr: ALERTS{alertname="ClamAVSignaturesOutdated", alertstate="firing"}
+        eval_time: 50h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ClamAVSignaturesOutdated",alertstate="firing",severity="warning",owner="platform",pod="clamav-0"}'
+            value: 1
+      - expr: ALERTS{alertname="ClamAVSignaturesStale", alertstate="firing"}
+        eval_time: 95h
+        exp_samples: []
+      - expr: ALERTS{alertname="ClamAVSignaturesStale", alertstate="firing"}
+        eval_time: 98h
+        exp_samples:
+          - labels: 'ALERTS{alertname="ClamAVSignaturesStale",alertstate="firing",severity="critical",owner="platform",pod="clamav-0"}'
+            value: 1
