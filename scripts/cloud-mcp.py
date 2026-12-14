@@ -254,6 +254,20 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_registry",
+        "description": "Read-only list of live sovereign GitLab Container Registry OCI repositories and online-GC status (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_registry_tags",
+        "description": "Read-only list of published OCI tags for a live GitLab Container Registry repository (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["project_id", "repository_id"],
+            "properties": {"project_id": {"type": "integer"}, "repository_id": {"type": "integer"}},
+        },
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -296,6 +310,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_capacity": "/v1/live/capacity",
     "swirl_live_events": "/v1/live/events",
     "swirl_live_iam_oidc": "/v1/live/iam/oidc-status",
+    "swirl_live_registry": "/v1/live/gitlab/registry",
 }
 
 
@@ -350,6 +365,14 @@ class McpServer:
             if pid <= 0 or jid <= 0:
                 raise ValueError("project_id and job_id must be positive integers")
             return _live_api_get(self.api_url, f"/v1/live/gitlab/projects/{pid}/jobs/{jid}/trace", token=self.api_token)
+        if name == "swirl_live_registry_tags":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            pid = int(args.get("project_id") or 0)
+            rid = int(args.get("repository_id") or 0)
+            if pid <= 0 or rid <= 0:
+                raise ValueError("project_id and repository_id must be positive integers")
+            return _live_api_get(self.api_url, f"/v1/live/gitlab/registry/{pid}/{rid}/tags", token=self.api_token)
         if name == "swirl_live_pipeline_jobs":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

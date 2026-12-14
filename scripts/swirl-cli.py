@@ -353,6 +353,10 @@ def build_parser():
     ljt.add_argument("project_id", type=int)
     ljt.add_argument("job_id", type=int)
     ljt.add_argument("--raw", action="store_true", help="Print raw trace text")
+    live_sub.add_parser("registry", help="List OCI container repositories in the live sovereign GitLab Container Registry")
+    lrt = live_sub.add_parser("registry-tags", help="List published OCI tags for a GitLab Container Registry repository")
+    lrt.add_argument("project_id", type=int)
+    lrt.add_argument("repository_id", type=int)
     live_sub.add_parser("iam-oidc", help="Show live Keycloak OIDC discovery and active public JWKS signing keys")
     lis = live_sub.add_parser("iam-sessions", help="List active SSO sessions for a live Keycloak user")
     lis.add_argument("user_id")
@@ -672,6 +676,12 @@ def _run_remote(args):
                 print(res.get("trace", ""))
             else:
                 print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "registry":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/registry"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "registry-tags":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/registry/{args.project_id}/{args.repository_id}/tags"), indent=2, sort_keys=True))
             return 0
         if args.action == "iam-oidc":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/iam/oidc-status"), indent=2, sort_keys=True))

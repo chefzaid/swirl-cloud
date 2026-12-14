@@ -489,6 +489,8 @@ def openapi_spec():
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/jobs": {"get": {"summary": "List individual CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline"}},
             "/v1/live/gitlab/projects/{project_id}/jobs/{job_id}/trace": {"get": {"summary": "Fetch ANSI-stripped tail log trace for a live GitLab CI/CD job"}},
+            "/v1/live/gitlab/registry": {"get": {"summary": "List OCI container image repositories in the live GitLab Container Registry with Prometheus online-GC health"}},
+            "/v1/live/gitlab/registry/{project_id}/{repo_id}/tags": {"get": {"summary": "List published OCI tags for a live GitLab Container Registry repository"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
             "/v1/live/gitlab/observability-mr": {"post": {"summary": "Open a real GitLab GitOps Merge Request committing a validated Prometheus alert-rule or log-drain YAML"}},
@@ -2401,6 +2403,24 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, gl_client.list_pipeline_jobs(int(parts[4]), int(parts[5])))
                         if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace" and method == "GET":
                             return self._send(200, gl_client.get_job_trace(int(parts[4]), int(parts[6])))
+                        if parsed.path == "/v1/live/gitlab/registry" and method == "GET":
+                            reg = gl_client.list_registry_repositories()
+                            gc_info = {"metricsAvailable": False}
+                            if prom_base:
+                                try:
+                                    up_r = _query_prom_instant('up{job="gitlab-registry"}') or []
+                                    runs_r = _query_prom_instant("sum(registry_gc_runs_total)") or []
+                                    gc_info = {
+                                        "metricsAvailable": bool(up_r),
+                                        "registryUp": bool(up_r and float(up_r[0]["value"][1]) >= 1.0),
+                                        "onlineGcRunsTotal": int(float(runs_r[0]["value"][1])) if runs_r else 0,
+                                    }
+                                except Exception:
+                                    gc_info = {"metricsAvailable": False}
+                            reg["onlineGc"] = gc_info
+                            return self._send(200, reg)
+                        if len(parts) == 7 and parts[3] == "registry" and parts[6] == "tags" and method == "GET":
+                            return self._send(200, gl_client.list_registry_tags(int(parts[4]), int(parts[5])))
                         if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "retry" and method == "POST":
                             _require_live_dev_or_admin()
                             res = gl_client.retry_pipeline(int(parts[4]), int(parts[5]))

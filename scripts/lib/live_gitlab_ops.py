@@ -522,3 +522,55 @@ class LiveGitLabClient:
             "truncated": len(clean) > cap,
             "trace": clean[-cap:],
         }
+
+    def list_registry_repositories(self, *, limit: int = 100) -> dict[str, Any]:
+        """List OCI container image repositories in the live sovereign GitLab Container Registry."""
+        if not self.available:
+            return {"available": False, "reason": "GitLab API credentials are not configured", "count": 0, "repositories": []}
+        lim = min(max(int(limit or 100), 1), 100)
+        rows = self._api("GET", f"/groups/{quote(self.group_path, safe='')}/registry/repositories?per_page={lim}")
+        repos = []
+        for r in (rows or []):
+            rpath = str(r.get("path") or "")
+            repos.append({
+                "id": int(r.get("id") or 0),
+                "projectId": int(r.get("project_id") or 0),
+                "name": str(r.get("name") or ""),
+                "path": rpath,
+                "location": str(r.get("location") or ""),
+                "createdAt": str(r.get("created_at") or ""),
+                "isCache": rpath.endswith("/cache") or "/cache" in rpath,
+            })
+        repos.sort(key=lambda x: (x["isCache"], x["path"]))
+        return {
+            "available": True,
+            "group": self.group_path,
+            "count": len(repos),
+            "appRepoCount": sum(1 for r in repos if not r["isCache"]),
+            "cacheRepoCount": sum(1 for r in repos if r["isCache"]),
+            "repositories": repos,
+        }
+
+    def list_registry_tags(self, project_id: int, repository_id: int, *, limit: int = 50) -> dict[str, Any]:
+        """List published OCI tags for a container image repository in GitLab Container Registry."""
+        pid = int(project_id)
+        rid = int(repository_id)
+        if pid <= 0 or rid <= 0:
+            raise LiveGitLabError("project_id and repository_id must be positive integers", status_code=400)
+        lim = min(max(int(limit or 50), 1), 100)
+        rows = self._api("GET", f"/projects/{pid}/registry/repositories/{rid}/tags?per_page={lim}")
+        tags = [
+            {
+                "name": str(t.get("name") or ""),
+                "path": str(t.get("path") or ""),
+                "location": str(t.get("location") or ""),
+            }
+            for t in (rows or [])
+        ]
+        return {
+            "available": True,
+            "projectId": pid,
+            "repositoryId": rid,
+            "count": len(tags),
+            "tags": tags,
+        }

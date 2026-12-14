@@ -242,6 +242,26 @@ class LiveGitLabOpsTests(unittest.TestCase):
         tr = gl.get_job_trace(2, 5001)
         self.assertEqual(tr["trace"], "ALL 356 TESTS PASSED\n")
 
+    def test_list_registry_repositories_and_tags(self) -> None:
+        def tx(method, path, body, headers):
+            if method == "GET" and path.startswith("/groups/swirl/registry/repositories"):
+                return 200, json.dumps([
+                    {"id": 15, "project_id": 4, "name": "api", "path": "swirl/shop/api", "location": "registry.example.eu/swirl/shop/api", "created_at": "2026-12-01T00:00:00Z"},
+                    {"id": 24, "project_id": 4, "name": "api/cache", "path": "swirl/shop/api/cache", "location": "registry.example.eu/swirl/shop/api/cache", "created_at": "2026-12-01T00:00:00Z"},
+                ])
+            if method == "GET" and path.startswith("/projects/4/registry/repositories/15/tags"):
+                return 200, json.dumps([{"name": "1.2.0", "path": "swirl/shop/api:1.2.0", "location": "registry.example.eu/swirl/shop/api:1.2.0"}])
+            return 404, "{}"
+
+        gl = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx)
+        repos = gl.list_registry_repositories()
+        self.assertTrue(repos["available"])
+        self.assertEqual(repos["appRepoCount"], 1)
+        self.assertEqual(repos["cacheRepoCount"], 1)
+        tags = gl.list_registry_tags(4, 15)
+        self.assertEqual(tags["count"], 1)
+        self.assertEqual(tags["tags"][0]["name"], "1.2.0")
+
 
 if __name__ == "__main__":
     unittest.main()

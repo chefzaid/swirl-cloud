@@ -7218,7 +7218,7 @@ async function renderLiveCluster(container) {
     { id: "alerts", label: "Live Alerts" },
     { id: "cves", label: "Security CVEs & Hardening" },
     { id: "datastores", label: "Datastores & Storage" },
-    { id: "pipelines", label: "GitLab CI Pipelines" },
+    { id: "pipelines", label: "GitLab CI & Registry" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
     { id: "db-access", label: "DB Access (Vault)" },
@@ -7909,7 +7909,7 @@ async function renderLiveCluster(container) {
         kpiCard("Running / Pending", String(sm.running || 0), "Active CI runners"),
         kpiCard("Failed", String(sm.failed || 0), sm.failed ? "1-click retry ready" : "0 failed pipelines"),
       ));
-      slot.appendChild(el("div", { class: "card" },
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live GitLab CI/CD Pipelines (${pls.length})` }),
@@ -7919,6 +7919,59 @@ async function renderLiveCluster(container) {
         ),
         pSlot,
       ));
+
+      const regRes = await apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] }));
+      if (regRes && regRes.available) {
+        const repos = regRes.repositories || [];
+        const gc = regRes.onlineGc || {};
+        const hideCache = el("input", { type: "checkbox", checked: true });
+        const regSlot = el("div");
+        function paintRepos() {
+          const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
+          regSlot.textContent = "";
+          regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
+            el("strong", { class: "mono", text: r.path }),
+            el("span", { class: `pill ${r.isCache ? "pill-muted" : "pill-ok"}`, text: r.isCache ? "build cache" : "image" }),
+            el("span", { class: "mono", style: "font-size:12px", text: r.location }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Tags",
+              onclick: async () => {
+                const tSlot = el("div", { text: t("loading") });
+                openModal(`OCI Tags — ${r.path}`, tSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const tr = await apiGet(`/v1/live/gitlab/registry/${r.projectId}/${r.id}/tags`);
+                  const tlist = tr.tags || [];
+                  tSlot.textContent = "";
+                  tSlot.appendChild(tlist.length ? buildTable(["Tag", "Full OCI Reference", "Copy"], tlist.map((tg) => [
+                    el("strong", { class: "mono", text: tg.name }),
+                    el("span", { class: "mono", style: "font-size:12px", text: tg.location }),
+                    el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(tg.location, tg.name) }),
+                  ])) : el("div", { class: "card-sub", text: "No tags currently stored in this repository." }));
+                } catch (e) { tSlot.textContent = ""; tSlot.appendChild(renderActionableError(e)); }
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: "No container repositories match this filter." }));
+        }
+        hideCache.addEventListener("change", paintRepos);
+        paintRepos();
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)` }),
+              el("div", { class: "card-sub", text: gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags." }),
+            ),
+            el("div", { class: "page-actions" },
+              el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
+              gc.metricsAvailable ? el("span", { class: `pill ${gc.registryUp ? "pill-ok" : "pill-err"}`, text: gc.registryUp ? "Registry UP" : "Registry DOWN" }) : null,
+            ),
+          ),
+          regSlot,
+        ));
+      }
       return;
     }
 
