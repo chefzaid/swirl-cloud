@@ -2952,7 +2952,9 @@ async function renderAudit(container) {
   try {
     const url = mode === "live"
       ? "/v1/live/audit?limit=150"
-      : (mode === "agents" ? "/v1/live/audit?limit=150&role=agent" : `${scopeBase()}/events?limit=100`);
+      : (mode === "agents"
+        ? ((state.me && state.me.live_k8s) ? "/v1/live/audit?limit=150&role=agent" : `${scopeBase()}/events?role=agent`)
+        : `${scopeBase()}/events?limit=100`);
     const data = await apiGet(url);
     const items = data.items || [];
     slot.textContent = "";
