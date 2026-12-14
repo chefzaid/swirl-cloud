@@ -433,6 +433,9 @@ def openapi_spec():
             "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
             "/v1/live/backups/restore": {"post": {"summary": "Restore a completed Longhorn backup into a brand-new sandbox PVC beside the live PVC"}},
             "/v1/live/backups/sandbox/{namespace}/{pvc}": {"delete": {"summary": "Delete a Console-created restore sandbox PVC (strictly refuses live PVCs)"}},
+            "/v1/live/backups/database-jobs": {"get": {"summary": "List live PostgreSQL/MongoDB sandboxed restore verification Jobs and discovered databases"}},
+            "/v1/live/backups/database-restore": {"post": {"summary": "Launch a live PSS-restricted PostgreSQL or MongoDB sandboxed restore verification or clone Job"}},
+            "/v1/live/backups/database-jobs/{name}": {"delete": {"summary": "Delete a Console-managed database restore verification Job"}},
             "/v1/live/backups/platform": {"get": {"summary": "Live nightly backup jobs, weekly database restore check proof, and host security posture from Prometheus"}},
             "/v1/live/jml/offboard": {"post": {"summary": "Execute real JML Leaver revocation against live Keycloak (disable, strip groups, revoke sessions) and Console keys"}},
             "/v1/live/apply/{kind}": {
@@ -1576,6 +1579,54 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         _require_live_admin()
                         res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
                         plane._record_audit(actor, role, "live.backup.sandbox_delete", "cluster", "live", f"{res['namespace']}/{res['pvc']}", None, res, "allowed", "deleted restore sandbox PVC", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/backups/database-jobs" and method == "GET":
+                        res = k8s_client.list_database_restore_jobs()
+                        pg_dbs = []
+                        if prom_base:
+                            try:
+                                rows = _query_prom_instant("pg_stat_database_numbackends") or []
+                                pg_dbs = sorted({
+                                    (r.get("metric") or {}).get("datname", "")
+                                    for r in rows
+                                    if (r.get("metric") or {}).get("datname", "")
+                                    not in ("", "postgres", "template0", "template1")
+                                })
+                            except Exception:
+                                pg_dbs = []
+                        res["discoveredPostgresDatabases"] = pg_dbs
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
+                        _require_live_admin()
+                        _check_any_active_freeze("prod")
+                        body = self._read_json()
+                        try:
+                            res = k8s_client.create_database_restore_job(
+                                str(body.get("engine") or "postgresql"),
+                                str(body.get("database") or ""),
+                                mode=str(body.get("mode") or "verify"),
+                                actor=actor,
+                            )
+                        except live_k8s_ops.LiveK8sError as exc:
+                            return self._send(exc.status_code, {"error": str(exc)})
+                        plane._record_audit(
+                            actor, role, "live.backup.db_restore_job", "cluster", "live",
+                            f"{res['engine']}/{res['database']}", None, res, "allowed",
+                            f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(201, res)
+                    if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
+                        _require_live_admin()
+                        try:
+                            res = k8s_client.delete_database_restore_job(parts[4])
+                        except live_k8s_ops.LiveK8sError as exc:
+                            return self._send(exc.status_code, {"error": str(exc)})
+                        plane._record_audit(
+                            actor, role, "live.backup.db_restore_job_delete", "cluster", "live",
+                            res["name"], None, res, "allowed", "deleted database restore job", None,
+                        )
                         plane.conn.commit()
                         return self._send(200, res)
                     if len(parts) == 4 and parts[2] == "apply" and method == "GET":

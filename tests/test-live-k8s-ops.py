@@ -463,6 +463,63 @@ class LiveK8sOpsTests(unittest.TestCase):
         finally:
             self.k8s._request = orig_req
 
+    def test_live_database_restore_verification_jobs(self) -> None:
+        jobs_store: dict[str, dict] = {}
+
+        def _fake_db_req(method, path, body=None, **_kwargs):
+            if method == "POST" and path == "/apis/batch/v1/namespaces/infra/jobs":
+                name = body["metadata"]["name"]
+                # Verify PSS restricted & secretKeyRef (zero hardcoded secrets)
+                ps = body["spec"]["template"]["spec"]
+                self.assertFalse(ps["hostUsers"])
+                self.assertFalse(ps["automountServiceAccountToken"])
+                self.assertTrue(ps["securityContext"]["runAsNonRoot"])
+                jobs_store[name] = body
+                return {"metadata": {"name": name}}
+            if method == "GET" and "labelSelector=swirl-cloud.io%2Fdb-restore-job%3Dtrue" in path and "/jobs" in path:
+                return {"items": list(jobs_store.values())}
+            if method == "GET" and "/pods" in path:
+                return {"items": []}
+            if method == "GET" and "/jobs/" in path:
+                name = path.rsplit("/", 1)[1]
+                return jobs_store[name]
+            if method == "DELETE" and "/jobs/" in path:
+                name = path.split("/jobs/")[1].split("?")[0]
+                jobs_store.pop(name, None)
+                return {"status": "Success"}
+            raise AssertionError(f"Unexpected {method} {path}")
+
+        orig_req = self.k8s._request
+        self.k8s._request = _fake_db_req
+        try:
+            # System database refused 400
+            code, bad = self.req("POST", "/v1/live/backups/database-restore", {"engine": "postgresql", "database": "postgres"}, token="admin-tok")
+            self.assertEqual(400, code, bad)
+
+            # Injection attempt refused 400
+            code, inj = self.req("POST", "/v1/live/backups/database-restore", {"engine": "postgresql", "database": "app;drop"}, token="admin-tok")
+            self.assertEqual(400, code, inj)
+
+            # PostgreSQL verify job created cleanly
+            code, created = self.req("POST", "/v1/live/backups/database-restore", {"engine": "postgresql", "database": "keycloak", "mode": "verify"}, token="admin-tok")
+            self.assertEqual(201, code, created)
+            self.assertTrue(created["name"].startswith("swirl-dbrestore-po-keycloak-"))
+
+            # MongoDB clone job created cleanly
+            code, m_created = self.req("POST", "/v1/live/backups/database-restore", {"engine": "mongodb", "database": "analytics", "mode": "clone"}, token="admin-tok")
+            self.assertEqual(201, code, m_created)
+            self.assertTrue(m_created["sandboxDatabase"].startswith("analytics_sandbox_"))
+
+            code, lst = self.req("GET", "/v1/live/backups/database-jobs", token="viewer-tok")
+            self.assertEqual(200, code, lst)
+            self.assertEqual(len(lst["jobs"]), 2)
+
+            code, d = self.req("DELETE", f"/v1/live/backups/database-jobs/{created['name']}", token="admin-tok")
+            self.assertEqual(200, code, d)
+            self.assertTrue(d["deleted"])
+        finally:
+            self.k8s._request = orig_req
+
 
 if __name__ == "__main__":
     unittest.main()

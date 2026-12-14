@@ -7056,6 +7056,114 @@ async function renderLiveCluster(container) {
           ]))));
         }
       }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
+
+      // 1-Click Sandboxed PostgreSQL & MongoDB Restore Verification / Clone Jobs
+      const dbJobsSlot = el("div", { class: "card-sub", text: t("loading") });
+      const dbEngSel = el("select", null,
+        el("option", { value: "postgresql", text: "PostgreSQL (pg_dump -> pg_restore)" }),
+        el("option", { value: "mongodb", text: "MongoDB (mongodump -> mongorestore)" }),
+      );
+      const dbNameIn = el("input", { type: "text", placeholder: "e.g. keycloak or app_db" });
+      const dbModeSel = el("select", null,
+        el("option", { value: "verify", text: "verify — Restore to sandbox DB, compare tables & drop" }),
+        el("option", { value: "clone", text: "clone — Restore into <db>_sandbox_<ts> beside live DB" }),
+      );
+      const dbErr = el("div");
+      const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });
+
+      async function loadDbRestoreJobs() {
+        try {
+          const res = await apiGet("/v1/live/backups/database-jobs");
+          dbChips.textContent = "";
+          for (const d of (res.discoveredPostgresDatabases || [])) {
+            dbChips.appendChild(el("button", {
+              class: "filter-pill",
+              type: "button",
+              text: d,
+              onclick: () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; },
+            }));
+          }
+          const jobs = res.jobs || [];
+          dbJobsSlot.textContent = "";
+          dbJobsSlot.appendChild(jobs.length ? buildTable(
+            ["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"],
+            jobs.map((j) => [
+              el("strong", { class: "mono", text: j.name }),
+              el("span", { class: "pill pill-info", text: j.engine }),
+              el("span", { class: "mono", text: `${j.database} -> ${j.sandboxDatabase}` }),
+              j.mode,
+              el("span", { class: `pill ${j.status === "succeeded" ? "pill-ok" : (j.status === "failed" ? "pill-err" : "pill-warn")}`, text: j.status }),
+              j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
+              el("div", { style: "display:flex;gap:6px" },
+                j.podName ? el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "Logs",
+                  onclick: async () => {
+                    try {
+                      const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
+                      openModal(`Database Restore Job Logs — ${j.name}`, el("pre", { class: "code-box", text: lg.logs || "(no output yet)" }), [
+                        el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                      ]);
+                    } catch (e) { toast(e.message, "err"); }
+                  },
+                }) : null,
+                el("button", {
+                  class: "btn btn-sm btn-danger",
+                  type: "button",
+                  text: "Delete",
+                  onclick: async () => {
+                    try {
+                      await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
+                      toast(`Deleted restore job ${j.name}`, "warn");
+                      loadDbRestoreJobs();
+                    } catch (e) { toast(e.message, "err"); }
+                  },
+                }),
+              ),
+            ]),
+          ) : el("div", { class: "card-sub", text: "No Console-triggered database restore verification jobs running or completed." }));
+        } catch (e) { dbJobsSlot.textContent = ""; dbJobsSlot.appendChild(renderActionableError(e)); }
+      }
+
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)" }),
+            el("div", { class: "card-sub", text: "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live." }),
+          ),
+          el("button", { class: "btn btn-sm", type: "button", text: "Refresh Jobs", onclick: loadDbRestoreJobs }),
+        ),
+        dbErr,
+        dbChips,
+        el("div", { class: "form-row" },
+          el("div", { class: "field" }, el("label", { text: "Database Engine" }), dbEngSel),
+          el("div", { class: "field" }, el("label", { text: "Target Database Name" }), dbNameIn),
+          el("div", { class: "field" }, el("label", { text: "Execution Mode" }), dbModeSel),
+          el("div", { class: "field", style: "justify-content:flex-end" },
+            el("button", {
+              class: "btn btn-primary",
+              type: "button",
+              text: "Run Live Restore Job",
+              onclick: async () => {
+                dbErr.textContent = "";
+                try {
+                  const r = await apiRequest("POST", "/v1/live/backups/database-restore", {
+                    engine: dbEngSel.value,
+                    database: dbNameIn.value.trim(),
+                    mode: dbModeSel.value,
+                  });
+                  toast(`Launched live ${r.engine} ${r.mode} job ${r.name}`, "ok");
+                  loadDbRestoreJobs();
+                } catch (e) { dbErr.appendChild(renderActionableError(e)); }
+              },
+            }),
+          ),
+        ),
+        dbJobsSlot,
+      ));
+      loadDbRestoreJobs();
+
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,

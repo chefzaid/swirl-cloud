@@ -1134,6 +1134,241 @@ class LiveK8sClient:
         return {"deleted": True, "namespace": ns, "pvc": pvc}
 
     # ------------------------------------------------------------------
+    # Live 1-Click Sandboxed PostgreSQL / MongoDB Restore Verification Jobs
+    # Runs PSS-restricted ephemeral batch/v1 Jobs in infra using secretKeyRef
+    # so cloud-control-plane NEVER reads database Secret values.
+    # ------------------------------------------------------------------
+    def list_database_restore_jobs(self) -> dict[str, Any]:
+        """List Console-managed PostgreSQL/MongoDB sandboxed restore verification Jobs."""
+        if not self.available:
+            return {"available": False, "jobs": []}
+        raw = self._request(
+            "GET",
+            "/apis/batch/v1/namespaces/infra/jobs?labelSelector=swirl-cloud.io%2Fdb-restore-job%3Dtrue",
+        )
+        pods_by_job: dict[str, str] = {}
+        try:
+            pods = self._request(
+                "GET",
+                "/api/v1/namespaces/infra/pods?labelSelector=swirl-cloud.io%2Fdb-restore-job%3Dtrue",
+            )
+            for p in pods.get("items") or []:
+                pm = p.get("metadata") or {}
+                jn = (pm.get("labels") or {}).get("job-name", "")
+                if jn:
+                    pods_by_job[jn] = pm.get("name", "")
+        except LiveK8sError:
+            pass
+        jobs: list[dict[str, Any]] = []
+        for j in raw.get("items") or []:
+            meta = j.get("metadata") or {}
+            labels = meta.get("labels") or {}
+            st = j.get("status") or {}
+            name = meta.get("name", "")
+            status_str = "running"
+            if int(st.get("succeeded") or 0) > 0:
+                status_str = "succeeded"
+            elif int(st.get("failed") or 0) > 0:
+                status_str = "failed"
+            start_s = st.get("startTime", "")
+            comp_s = st.get("completionTime", "")
+            dur = None
+            if start_s and comp_s:
+                try:
+                    t0 = dt.datetime.fromisoformat(start_s.replace("Z", "+00:00"))
+                    t1 = dt.datetime.fromisoformat(comp_s.replace("Z", "+00:00"))
+                    dur = max(0, int((t1 - t0).total_seconds()))
+                except ValueError:
+                    dur = None
+            jobs.append({
+                "name": name,
+                "engine": labels.get("swirl-cloud.io/db-engine", ""),
+                "database": labels.get("swirl-cloud.io/db-target", ""),
+                "sandboxDatabase": labels.get("swirl-cloud.io/db-sandbox", ""),
+                "mode": labels.get("swirl-cloud.io/db-restore-mode", "verify"),
+                "status": status_str,
+                "startTime": start_s,
+                "completionTime": comp_s,
+                "durationSeconds": dur,
+                "podName": pods_by_job.get(name, ""),
+                "createdAt": meta.get("creationTimestamp", ""),
+            })
+        jobs.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
+        return {"available": True, "jobs": jobs}
+
+    def create_database_restore_job(
+        self,
+        engine: str,
+        database: str,
+        *,
+        mode: str = "verify",
+        actor: str = "admin",
+    ) -> dict[str, Any]:
+        """Launch a PSS-restricted PostgreSQL or MongoDB sandboxed restore verification/clone Job."""
+        eng = (engine or "").strip().lower()
+        if eng not in ("postgresql", "mongodb"):
+            raise LiveK8sError("engine must be 'postgresql' or 'mongodb'", status_code=400)
+        db = (database or "").strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", db):
+            raise LiveK8sError(
+                f"Invalid database name {db!r}: must match ^[a-z][a-z0-9_]{{0,31}}$",
+                status_code=400,
+            )
+        if db in ("postgres", "template0", "template1", "admin", "local", "config"):
+            raise LiveK8sError(f"System database {db!r} cannot be targeted by sandbox restore jobs", status_code=400)
+        m = (mode or "verify").strip().lower()
+        if m not in ("verify", "clone"):
+            raise LiveK8sError("mode must be 'verify' (restore, compare & drop) or 'clone' (restore beside live)", status_code=400)
+
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dt%H%M%S")
+        suffix = "verify" if m == "verify" else "sandbox"
+        sandbox_db = f"{db}_{suffix}_{stamp}"[:60]
+        db_slug = re.sub(r"[^a-z0-9]+", "-", db).strip("-")[:20] or "db"
+        job_name = f"swirl-dbrestore-{eng[:2]}-{db_slug}-{stamp}"[:58].rstrip("-")
+
+        if eng == "postgresql":
+            image = (
+                os.environ.get("POSTGRES_RESTORE_IMAGE")
+                or "docker.io/library/postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f"
+            ).strip()
+            script = (
+                "set -euo pipefail; set +x; "
+                "export PGHOST=postgres PGPORT=5432 PGUSER=\"$POSTGRES_USER\" PGPASSWORD=\"$POSTGRES_PASSWORD\"; "
+                "t0=$(date +%s); "
+                "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then psql -d postgres -v ON_ERROR_STOP=1 -c \"DROP DATABASE IF EXISTS \\\"${SANDBOX_DB}\\\" WITH (FORCE);\" >/dev/null 2>&1 || true; fi; }; "
+                "trap cleanup EXIT; "
+                "echo \"[swirl-db-restore] Dumping PostgreSQL database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
+                "pg_dump -Fc -d \"$TARGET_DB\" -f /tmp/db.dump; "
+                "dump_bytes=$(wc -c < /tmp/db.dump); "
+                "psql -d postgres -v ON_ERROR_STOP=1 -c \"CREATE DATABASE \\\"${SANDBOX_DB}\\\";\" >/dev/null; "
+                "pg_restore --no-owner --no-privileges -d \"$SANDBOX_DB\" /tmp/db.dump; "
+                "src_tables=$(psql -d \"$TARGET_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
+                "dst_tables=$(psql -d \"$SANDBOX_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
+                "t1=$(date +%s); "
+                "echo \"[swirl-db-restore] PASS engine=postgresql database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} src_tables=${src_tables} restored_tables=${dst_tables} rto_seconds=$((t1-t0))\"; "
+                "test \"$src_tables\" = \"$dst_tables\""
+            )
+            env_vars = [
+                {"name": "POSTGRES_USER", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_USER"}}},
+                {"name": "POSTGRES_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_PASSWORD"}}},
+                {"name": "TARGET_DB", "value": db},
+                {"name": "SANDBOX_DB", "value": sandbox_db},
+                {"name": "RESTORE_MODE", "value": m},
+            ]
+        else:
+            image = (
+                os.environ.get("MONGODB_RESTORE_IMAGE")
+                or "docker.io/library/mongo:9.0.8-resolute@sha256:1c2e2674ed3adde7edcfe83f7a7a5cbe0204521161d4199ab34e9ec3da2db5c4"
+            ).strip()
+            script = (
+                "set -euo pipefail; set +x; "
+                "t0=$(date +%s); "
+                "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet \"mongodb://${MONGO_USER}:${MONGO_PASS}@mongodb:27017/${SANDBOX_DB}?authSource=admin\" --eval 'db.dropDatabase()' >/dev/null 2>&1 || true; fi; }; "
+                "trap cleanup EXIT; "
+                "echo \"[swirl-db-restore] Dumping MongoDB database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
+                "mongodump --host mongodb --port 27017 -u \"$MONGO_USER\" -p \"$MONGO_PASS\" --authenticationDatabase admin --db \"$TARGET_DB\" --archive=/tmp/db.archive --gzip; "
+                "dump_bytes=$(wc -c < /tmp/db.archive); "
+                "mongorestore --host mongodb --port 27017 -u \"$MONGO_USER\" -p \"$MONGO_PASS\" --authenticationDatabase admin --archive=/tmp/db.archive --gzip --nsFrom=\"${TARGET_DB}.*\" --nsTo=\"${SANDBOX_DB}.*\"; "
+                "t1=$(date +%s); "
+                "echo \"[swirl-db-restore] PASS engine=mongodb database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} rto_seconds=$((t1-t0))\""
+            )
+            env_vars = [
+                {"name": "MONGO_USER", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_USERNAME"}}},
+                {"name": "MONGO_PASS", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_PASSWORD"}}},
+                {"name": "TARGET_DB", "value": db},
+                {"name": "SANDBOX_DB", "value": sandbox_db},
+                {"name": "RESTORE_MODE", "value": m},
+            ]
+
+        if "@sha256:" not in image:
+            raise LiveK8sError("Database restore image must be pinned by @sha256 digest", status_code=400)
+
+        manifest = {
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {
+                "name": job_name,
+                "namespace": "infra",
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/db-restore-job": "true",
+                    "swirl-cloud.io/db-engine": eng,
+                    "swirl-cloud.io/db-target": db,
+                    "swirl-cloud.io/db-sandbox": sandbox_db,
+                    "swirl-cloud.io/db-restore-mode": m,
+                },
+                "annotations": {
+                    "swirl-cloud.io/requested-by": actor[:120],
+                },
+            },
+            "spec": {
+                "backoffLimit": 0,
+                "activeDeadlineSeconds": 300,
+                "ttlSecondsAfterFinished": 3600,
+                "template": {
+                    "metadata": {
+                        "labels": {
+                            "swirl-cloud.io/managed-by": "cloud-control-plane",
+                            "swirl-cloud.io/db-restore-job": "true",
+                        },
+                    },
+                    "spec": {
+                        "restartPolicy": "Never",
+                        "hostUsers": False,
+                        "automountServiceAccountToken": False,
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 999,
+                            "runAsGroup": 999,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [{
+                            "name": "db-restore",
+                            "image": image,
+                            "command": ["bash", "-c", script],
+                            "env": env_vars,
+                            "resources": {
+                                "requests": {"cpu": "50m", "memory": "128Mi", "ephemeral-storage": "128Mi"},
+                                "limits": {"cpu": "500m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                            "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                        }],
+                        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "512Mi"}}],
+                    },
+                },
+            },
+        }
+        created = self._request("POST", "/apis/batch/v1/namespaces/infra/jobs", manifest)
+        return {
+            "created": True,
+            "name": (created.get("metadata") or {}).get("name", job_name),
+            "namespace": "infra",
+            "engine": eng,
+            "database": db,
+            "sandboxDatabase": sandbox_db,
+            "mode": m,
+        }
+
+    def delete_database_restore_job(self, name: str) -> dict[str, Any]:
+        """Delete a Console-managed database restore Job (refuses non-console Jobs)."""
+        job_name = _valid_name(name, "job name")
+        path = f"/apis/batch/v1/namespaces/infra/jobs/{job_name}"
+        existing = self._request("GET", path)
+        labels = (existing.get("metadata") or {}).get("labels") or {}
+        if labels.get("swirl-cloud.io/db-restore-job") != "true" or labels.get("swirl-cloud.io/managed-by") != "cloud-control-plane":
+            raise LiveK8sError(
+                f"Refusing to delete job/infra/{job_name}: not a Console-managed database restore job",
+                status_code=403,
+            )
+        self._request("DELETE", f"{path}?propagationPolicy=Background")
+        return {"deleted": True, "namespace": "infra", "name": job_name}
+
+    # ------------------------------------------------------------------
     # Live Support-Access Strictly Read-Only RBAC RoleBindings (§39/§67 B)
     # ------------------------------------------------------------------
     def create_support_access_rolebinding(
