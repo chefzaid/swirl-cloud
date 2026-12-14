@@ -27,7 +27,131 @@ kind: ServiceAccount
 metadata:
   name: cloud-control-plane
   namespace: infra
-automountServiceAccountToken: {{ eq $driver "kubectl" }}
+automountServiceAccountToken: true
+---
+# Least-privilege live read-only ClusterRole for Console observability, pod logs,
+# workload inventory, ExternalSecret health, and Longhorn backup visibility.
+# Explicitly grants ZERO access to Kubernetes Secret objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cloud-control-plane-live-reader
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces", "pods", "pods/log", "persistentvolumeclaims", "events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list"]
+  - apiGroups: ["longhorn.io"]
+    resources: ["volumes", "backupvolumes", "backups", "snapshots"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cloud-control-plane-live-reader
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cloud-control-plane-live-reader
+subjects:
+  - kind: ServiceAccount
+    name: cloud-control-plane
+    namespace: infra
+---
+# Scoped Argo CD Application refresh/sync & VolumeSnapshot role in infra.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloud-control-plane-infra-ops
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloud-control-plane-infra-ops
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cloud-control-plane-infra-ops
+subjects:
+  - kind: ServiceAccount
+    name: cloud-control-plane
+    namespace: infra
+{{- range $ns := list "apps" "apps-int" "apps-uat" "corp" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloud-control-plane-workload-ops
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["traefik.io"]
+    resources: ["middlewares"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloud-control-plane-workload-ops
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cloud-control-plane-workload-ops
+subjects:
+  - kind: ServiceAccount
+    name: cloud-control-plane
+    namespace: infra
+{{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -71,7 +195,7 @@ spec:
     spec:
       hostUsers: false
       serviceAccountName: cloud-control-plane
-      automountServiceAccountToken: {{ eq $driver "kubectl" }}
+      automountServiceAccountToken: true
       priorityClassName: platform-critical
       securityContext:
         runAsNonRoot: true
@@ -129,6 +253,9 @@ spec:
       containers:
         - name: cloud-api
           image: {{ $runtimeImage }}
+          env:
+            - name: PYTHONPATH
+              value: "/app:/app-docs"
           command:
             - python3
             - /app/cloud-api.py
@@ -355,4 +482,24 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vault
+      ports:
+        - protocol: TCP
+          port: 8200
+    - to:
+        - podSelector:
+            matchLabels:
+              app: gitlab
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 6443
 {{- end }}

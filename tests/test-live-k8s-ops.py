@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Unit and HTTP API tests for real live Kubernetes, Argo CD, and Longhorn operations (TODO §67 B)."""
+
+from __future__ import annotations
+
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+
+import cloud_control_plane as cp  # noqa: E402
+import live_k8s_ops  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("cloud_api_live_test", ROOT / "scripts/cloud-api.py")
+cloud_api = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(cloud_api)
+
+
+def make_mock_k8s():
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def transport(method: str, path: str, body: dict | None, content_type: str | None) -> tuple[int, str]:
+        calls.append((method, path, body))
+        if method == "GET" and path == "/api/v1/nodes":
+            return 200, json.dumps({"items": [{
+                "metadata": {"name": "node-01"},
+                "status": {
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                    "nodeInfo": {"kubeletVersion": "v1.36.6+k3s1", "osImage": "Ubuntu 26.04", "architecture": "amd64"},
+                    "allocatable": {"cpu": "16", "memory": "128Gi"},
+                },
+            }]})
+        if method == "GET" and path.startswith("/apis/apps/v1/") and "deployments" in path:
+            return 200, json.dumps({"items": [
+                {
+                    "metadata": {"namespace": "apps-int", "name": "demo-api", "creationTimestamp": "2026-12-01T00:00:00Z"},
+                    "spec": {"replicas": 1, "template": {"spec": {"containers": [{"image": "registry.local/demo:v1@sha256:abc"}]}}},
+                    "status": {"readyReplicas": 1, "availableReplicas": 1},
+                },
+                {
+                    "metadata": {"namespace": "apps", "name": "demo-prod", "creationTimestamp": "2026-12-01T00:00:00Z"},
+                    "spec": {"replicas": 2, "template": {"spec": {"containers": [{"image": "registry.local/demo:v1@sha256:abc"}]}}},
+                    "status": {"readyReplicas": 2, "availableReplicas": 2},
+                },
+            ]})
+        if method == "GET" and path.startswith("/api/v1/") and "/pods" in path and "/log" not in path:
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "apps-int", "name": "demo-api-0"},
+                "spec": {"nodeName": "node-01", "containers": [{"name": "api"}]},
+                "status": {"phase": "Running", "startTime": "2026-12-01T00:00:00Z", "containerStatuses": [{"ready": True, "restartCount": 0}]},
+            }]})
+        if method == "GET" and "/log?" in path:
+            return 200, "2026-12-14T15:00:00Z INFO server started on :8080\n"
+        if method == "GET" and path == "/apis/external-secrets.io/v1/externalsecrets":
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "vault-es"}, "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "SecretSynced"}]}}]})
+        if method == "GET" and path.startswith("/api/v1/events"):
+            return 200, json.dumps({"items": []})
+        if method == "PATCH" and path.endswith("/deployments/demo-api"):
+            return 200, json.dumps({"metadata": {"generation": 4}})
+        if method == "PATCH" and path.endswith("/deployments/demo-api/scale"):
+            return 200, json.dumps({"spec": {"replicas": body["spec"]["replicas"]}})
+        if method == "GET" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications":
+            return 200, json.dumps({"items": [{
+                "metadata": {"name": "swirl-cloud"},
+                "spec": {"project": "default", "source": {"repoURL": "https://git.example.eu/swirl-cloud.git", "targetRevision": "main"}},
+                "status": {
+                    "sync": {"status": "Synced", "revision": "abcdef1234567890"},
+                    "health": {"status": "Healthy"},
+                    "operationState": {"phase": "Succeeded", "finishedAt": "2026-12-14T15:00:00Z"},
+                    "history": [{"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"}],
+                },
+            }]})
+        if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
+            return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
+        if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes":
+            return 200, json.dumps({"items": [{"metadata": {"name": "pvc-123"}, "status": {"lastBackupName": "backup-1", "lastBackupAt": "2026-12-14T03:00:00Z", "dataStored": 10485760}}]})
+        if method == "GET" and path == "/apis/snapshot.storage.k8s.io/v1/volumesnapshots":
+            return 200, json.dumps({"items": []})
+        if method == "GET" and path == "/api/v1/persistentvolumeclaims":
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "demo-data"}, "spec": {"storageClassName": "longhorn"}, "status": {"capacity": {"storage": "5Gi"}, "phase": "Bound"}}]})
+        if method == "POST" and path == "/apis/snapshot.storage.k8s.io/v1/namespaces/apps-int/volumesnapshots":
+            return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
+        if method == "POST" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs":
+            return 201, json.dumps({"kind": "CronJob", "metadata": {"name": body["metadata"]["name"], "resourceVersion": "42"}})
+        return 404, json.dumps({"message": f"Unhandled mock path {method} {path}"})
+
+    return live_k8s_ops.LiveK8sClient(transport=transport), calls
+
+
+class LiveK8sOpsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.plane = cp.CloudControlPlane(Path(self.tmp.name) / "cloud.db")
+        self.k8s, self.calls = make_mock_k8s()
+        self.tokens = {
+            "admin-tok": {"actor": "alice@example.eu", "role": "admin"},
+            "dev-tok": {"actor": "bob@example.eu", "role": "developer"},
+            "viewer-tok": {"actor": "eve@example.eu", "role": "viewer"},
+        }
+        handler = cloud_api.make_handler(self.plane, self.tokens, live_k8s=self.k8s)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.srv.server_port
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.plane.close()
+        self.tmp.cleanup()
+
+    def req(self, method: str, path: str, body: dict | None = None, token: str = "admin-tok") -> tuple[int, dict]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Authorization": f"Bearer {token}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        r = Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
+        try:
+            with urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_live_reads_mutations_guards_and_release_freeze(self) -> None:
+        code, me = self.req("GET", "/v1/me")
+        self.assertEqual(200, code)
+        self.assertTrue(me["live_k8s"])
+
+        code, summ = self.req("GET", "/v1/live/cluster/summary")
+        self.assertEqual(200, code, summ)
+        self.assertEqual(summ["counts"]["nodesReady"], 1)
+        self.assertEqual(summ["counts"]["deploymentsTotal"], 2)
+
+        code, logs = self.req("GET", "/v1/live/pods/apps-int/demo-api-0/logs?tail=50&container=api")
+        self.assertEqual(200, code, logs)
+        self.assertIn("server started", logs["logs"])
+
+        # Developer can restart and sleep apps-int, but CANNOT sleep prod (apps) or infra
+        code, rst = self.req("POST", "/v1/live/workloads/apps-int/demo-api/restart", {}, token="dev-tok")
+        self.assertEqual(200, code, rst)
+        self.assertEqual(rst["generation"], 4)
+
+        code, slp = self.req("POST", "/v1/live/workloads/apps-int/demo-api/scale", {"replicas": 0}, token="dev-tok")
+        self.assertEqual(200, code, slp)
+        self.assertEqual(slp["replicas"], 0)
+
+        code, prod_slp = self.req("POST", "/v1/live/workloads/apps/demo-prod/scale", {"replicas": 0}, token="admin-tok")
+        self.assertEqual(403, code, prod_slp)
+
+        code, infra_rst = self.req("POST", "/v1/live/workloads/infra/postgres/restart", {}, token="admin-tok")
+        self.assertEqual(403, code, infra_rst)
+
+        code, viewer_rst = self.req("POST", "/v1/live/workloads/apps-int/demo-api/restart", {}, token="viewer-tok")
+        self.assertEqual(403, code, viewer_rst)
+
+        # Argo CD live list + admin-only sync
+        code, argo = self.req("GET", "/v1/live/argocd/applications")
+        self.assertEqual(200, code, argo)
+        self.assertEqual(argo["applications"][0]["name"], "swirl-cloud")
+
+        code, dev_sync = self.req("POST", "/v1/live/argocd/applications/swirl-cloud/sync", {}, token="dev-tok")
+        self.assertEqual(403, code, dev_sync)
+
+        code, ok_sync = self.req("POST", "/v1/live/argocd/applications/swirl-cloud/sync", {"sync": True}, token="admin-tok")
+        self.assertEqual(200, code, ok_sync)
+        self.assertEqual(ok_sync["refresh"], "hard")
+
+        # Longhorn backups + 1-click CSI snapshot
+        code, bks = self.req("GET", "/v1/live/backups")
+        self.assertEqual(200, code, bks)
+        self.assertEqual(len(bks["backupVolumes"]), 1)
+
+        code, sn = self.req("POST", "/v1/live/backups/snapshot", {"namespace": "apps-int", "pvc": "demo-data"}, token="admin-tok")
+        self.assertEqual(201, code, sn)
+        self.assertEqual(sn["sourcePvc"], "demo-data")
+
+        # Live CronJob apply enforces PSS restricted
+        bad_cj = {"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "bad-job"}, "spec": {"jobTemplate": {"spec": {"template": {"spec": {}}}}}}
+        code, bad_res = self.req("POST", "/v1/live/apply/cronjob", {"namespace": "apps-int", "manifest": bad_cj})
+        self.assertEqual(400, code, bad_res)
+
+        good_cj = {
+            "apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "ok-job"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {"hostUsers": False, "securityContext": {"runAsNonRoot": True}}}}}},
+        }
+        code, ok_res = self.req("POST", "/v1/live/apply/cronjob", {"namespace": "apps-int", "manifest": good_cj})
+        self.assertEqual(200, code, ok_res)
+        self.assertEqual(ok_res["action"], "created")
+
+        # Release freeze blocks live mutations
+        self.plane.set_release_freeze("acme", "web", env="int", frozen=True, reason="Maintenance", actor="alice@example.eu", role="admin")
+        code, frozen = self.req("POST", "/v1/live/workloads/apps-int/demo-api/restart", {}, token="admin-tok")
+        self.assertEqual(403, code, frozen)
+        self.assertIn("Release Freeze", frozen["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

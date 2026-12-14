@@ -43,8 +43,9 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             meta = json.loads(res.stdout)
-            self.assertGreaterEqual(meta["appFiles"], 50)
-            self.assertGreaterEqual(meta["docsFiles"], 7)
+            self.assertGreaterEqual(meta["appFiles"], 35)
+            self.assertGreaterEqual(meta["docsFiles"], 15)
+            self.assertGreaterEqual(meta["appFiles"] + meta["docsFiles"], 55)
             self.assertEqual(64, len(meta["contextSha256"]))
 
             cf = (ctx / "Containerfile").read_text(encoding="utf-8")

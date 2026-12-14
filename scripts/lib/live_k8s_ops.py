@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""Least-privilege pure-stdlib Kubernetes, Argo CD, and Longhorn live operations client.
+
+Talks directly to the in-cluster Kubernetes API over HTTPS using the pod's mounted
+ServiceAccount token and CA bundle (zero `kubectl` binary or external pip packages).
+Enforces strict namespace allowlists, DNS-1123 name validation, PSS-restricted checks
+on applied CronJobs, and hard-refuses scaling `prod`/`apps`/`corp`/`infra` to zero.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
+SA_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+
+DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+
+READABLE_NAMESPACES = frozenset({
+    "apps",
+    "apps-int",
+    "apps-uat",
+    "corp",
+    "infra",
+    "host-agents",
+    "longhorn-system",
+})
+MUTABLE_WORKLOAD_NAMESPACES = frozenset({"apps", "apps-int", "apps-uat", "corp"})
+SLEEPABLE_NAMESPACES = frozenset({"apps-int", "apps-uat"})
+SNAPSHOTTABLE_NAMESPACES = frozenset({"apps", "apps-int", "apps-uat", "corp", "infra"})
+
+
+class LiveK8sError(RuntimeError):
+    """Raised when a live Kubernetes API operation is rejected or fails."""
+
+    def __init__(self, message: str, *, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _valid_name(value: str, label: str) -> str:
+    val = (value or "").strip()
+    if not DNS_LABEL_RE.fullmatch(val):
+        raise LiveK8sError(f"Invalid {label}: {val!r}", status_code=400)
+    return val
+
+
+def _utc_now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class LiveK8sClient:
+    """In-cluster HTTPS Kubernetes API client using stdlib urllib only."""
+
+    def __init__(
+        self,
+        *,
+        api_base: str | None = None,
+        token: str | None = None,
+        ca_path: Path | None = SA_CA_PATH,
+        transport: Callable[[str, str, dict[str, Any] | None, str | None], tuple[int, str]] | None = None,
+        timeout: int = 12,
+    ):
+        self._transport = transport
+        self._timeout = timeout
+        if transport is not None:
+            self.api_base = (api_base or "https://kubernetes.default.svc").rstrip("/")
+            self._token = token or "mock-token"
+            self._ssl_ctx = None
+            return
+
+        host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
+        port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
+        if api_base:
+            self.api_base = api_base.rstrip("/")
+        elif host:
+            bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
+            self.api_base = f"https://{bracketed}:{port}"
+        else:
+            self.api_base = ""
+
+        if token is not None:
+            self._token = token
+        elif SA_TOKEN_PATH.is_file():
+            self._token = SA_TOKEN_PATH.read_text(encoding="utf-8").strip()
+        else:
+            self._token = ""
+
+        self._ca_path = ca_path if (ca_path and ca_path.is_file()) else None
+        self._ssl_ctx = ssl.create_default_context(cafile=str(self._ca_path)) if self._ca_path else None
+
+    @property
+    def available(self) -> bool:
+        return bool(self._transport or (self.api_base and self._token))
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        content_type: str = "application/json",
+        expect_json: bool = True,
+    ) -> Any:
+        if not self.available:
+            raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
+        if self._transport is not None:
+            status, text = self._transport(method, path, body, content_type)
+            if status >= 400:
+                raise LiveK8sError(f"Kubernetes API {method} {path} failed ({status}): {text[:240]}", status_code=status)
+            return json.loads(text) if expect_json and text else text
+
+        url = f"{self.api_base}{path}"
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/json" if expect_json else "text/plain",
+        }
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = content_type
+        req = Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=self._timeout, context=self._ssl_ctx) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if expect_json and raw else raw
+        except HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_msg = json.loads(err_body).get("message") or err_body[:240]
+            except Exception:
+                err_msg = err_body[:240]
+            raise LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code) from exc
+        except URLError as exc:
+            raise LiveK8sError(f"Kubernetes API unreachable: {exc.reason}", status_code=503) from exc
+
+    # ------------------------------------------------------------------
+    # Read-only cluster, workload, logs, Argo CD, and Longhorn queries
+    # ------------------------------------------------------------------
+    def get_cluster_summary(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted"}
+        nodes_raw = self._request("GET", "/api/v1/nodes")
+        nodes = []
+        for n in nodes_raw.get("items") or []:
+            meta = n.get("metadata") or {}
+            st = n.get("status") or {}
+            conds = {c.get("type"): c.get("status") for c in (st.get("conditions") or [])}
+            info = st.get("nodeInfo") or {}
+            alloc = st.get("allocatable") or {}
+            nodes.append({
+                "name": meta.get("name"),
+                "ready": conds.get("Ready") == "True",
+                "kubeletVersion": info.get("kubeletVersion", ""),
+                "osImage": info.get("osImage", ""),
+                "arch": info.get("architecture", ""),
+                "cpu": alloc.get("cpu", ""),
+                "memory": alloc.get("memory", ""),
+                "unschedulable": bool((n.get("spec") or {}).get("unschedulable")),
+            })
+
+        workloads = self.list_workloads()
+        es_items = []
+        try:
+            es_raw = self._request("GET", "/apis/external-secrets.io/v1/externalsecrets")
+            for es in es_raw.get("items") or []:
+                meta = es.get("metadata") or {}
+                conds = (es.get("status") or {}).get("conditions") or []
+                ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+                es_items.append({
+                    "namespace": meta.get("namespace"),
+                    "name": meta.get("name"),
+                    "ready": ready_cond.get("status") == "True",
+                    "reason": ready_cond.get("reason", ""),
+                })
+        except LiveK8sError:
+            es_items = []
+
+        warnings = []
+        try:
+            ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type%3DWarning&limit=30")
+            for ev in ev_raw.get("items") or []:
+                inv = ev.get("involvedObject") or {}
+                warnings.append({
+                    "namespace": (ev.get("metadata") or {}).get("namespace", ""),
+                    "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
+                    "reason": ev.get("reason", ""),
+                    "message": str(ev.get("message", ""))[:200],
+                    "count": ev.get("count", 1),
+                    "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
+                })
+        except LiveK8sError:
+            warnings = []
+
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "nodes": nodes,
+            "counts": {
+                "nodesReady": sum(1 for n in nodes if n["ready"]),
+                "nodesTotal": len(nodes),
+                "deploymentsTotal": len(workloads["deployments"]),
+                "deploymentsReady": sum(1 for d in workloads["deployments"] if d["readyReplicas"] >= d["replicas"] and d["replicas"] > 0),
+                "podsRunning": sum(1 for p in workloads["pods"] if p["phase"] == "Running"),
+                "podsTotal": len(workloads["pods"]),
+                "externalSecretsReady": sum(1 for e in es_items if e["ready"]),
+                "externalSecretsTotal": len(es_items),
+                "warningEvents": len(warnings),
+            },
+            "externalSecrets": es_items,
+            "warningEvents": warnings[:20],
+        }
+
+    def list_workloads(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            dep_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments")
+            pod_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
+        else:
+            dep_raw = self._request("GET", "/apis/apps/v1/deployments")
+            pod_raw = self._request("GET", "/api/v1/pods")
+
+        deployments = []
+        for d in dep_raw.get("items") or []:
+            meta = d.get("metadata") or {}
+            d_ns = meta.get("namespace", "")
+            if d_ns not in READABLE_NAMESPACES:
+                continue
+            spec = d.get("spec") or {}
+            st = d.get("status") or {}
+            tmpl = spec.get("template") or {}
+            tmpl_ann = (tmpl.get("metadata") or {}).get("annotations") or {}
+            containers = (tmpl.get("spec") or {}).get("containers") or []
+            replicas = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+            deployments.append({
+                "namespace": d_ns,
+                "name": meta.get("name"),
+                "replicas": replicas,
+                "readyReplicas": int(st.get("readyReplicas") or 0),
+                "availableReplicas": int(st.get("availableReplicas") or 0),
+                "images": [c.get("image", "") for c in containers],
+                "restartedAt": tmpl_ann.get("kubectl.kubernetes.io/restartedAt", ""),
+                "canRestart": d_ns in MUTABLE_WORKLOAD_NAMESPACES,
+                "canSleep": d_ns in SLEEPABLE_NAMESPACES,
+                "createdAt": meta.get("creationTimestamp", ""),
+            })
+        deployments.sort(key=lambda x: (x["namespace"], x["name"]))
+
+        pods = []
+        for p in pod_raw.get("items") or []:
+            meta = p.get("metadata") or {}
+            p_ns = meta.get("namespace", "")
+            if p_ns not in READABLE_NAMESPACES:
+                continue
+            st = p.get("status") or {}
+            cs = st.get("containerStatuses") or []
+            spec_cs = (p.get("spec") or {}).get("containers") or []
+            restarts = sum(int(c.get("restartCount") or 0) for c in cs)
+            ready = bool(cs) and all(bool(c.get("ready")) for c in cs)
+            pods.append({
+                "namespace": p_ns,
+                "name": meta.get("name"),
+                "phase": st.get("phase", "Unknown"),
+                "ready": ready,
+                "restarts": restarts,
+                "nodeName": (p.get("spec") or {}).get("nodeName", ""),
+                "containers": [c.get("name", "") for c in spec_cs],
+                "startedAt": st.get("startTime", ""),
+            })
+        pods.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {"available": True, "deployments": deployments, "pods": pods}
+
+    def get_pod_logs(
+        self,
+        namespace: str,
+        pod: str,
+        *,
+        container: str | None = None,
+        tail_lines: int = 200,
+    ) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        pod_name = _valid_name(pod, "pod")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
+        tail = max(1, min(int(tail_lines or 200), 1000))
+        params: dict[str, Any] = {"tailLines": tail, "timestamps": "true"}
+        if container:
+            params["container"] = _valid_name(container, "container")
+        path = f"/api/v1/namespaces/{ns}/pods/{pod_name}/log?{urlencode(params)}"
+        text = self._request("GET", path, expect_json=False)
+        return {
+            "namespace": ns,
+            "pod": pod_name,
+            "container": container or "",
+            "tailLines": tail,
+            "logs": text,
+            "fetchedAt": _utc_now_iso(),
+        }
+
+    # ------------------------------------------------------------------
+    # Live workload mutations (Restart, Non-Prod Sleep/Wake, Apply CRs)
+    # ------------------------------------------------------------------
+    def restart_deployment(self, namespace: str, deployment: str, *, actor: str) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Rollout restart via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        ts = _utc_now_iso()
+        patch = {
+            "spec": {
+                "template": {
+                    "metadata": {
+                        "annotations": {
+                            "kubectl.kubernetes.io/restartedAt": ts,
+                            "swirl-cloud.io/restarted-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                        }
+                    }
+                }
+            }
+        }
+        updated = self._request(
+            "PATCH",
+            f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}",
+            patch,
+            content_type="application/strategic-merge-patch+json",
+        )
+        return {
+            "namespace": ns,
+            "deployment": dep,
+            "restartedAt": ts,
+            "generation": (updated.get("metadata") or {}).get("generation"),
+        }
+
+    def scale_deployment(self, namespace: str, deployment: str, replicas: int) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Scaling via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        rep = int(replicas)
+        if rep < 0 or rep > 10:
+            raise LiveK8sError("replicas must be between 0 and 10", status_code=400)
+        if rep == 0 and ns not in SLEEPABLE_NAMESPACES:
+            raise LiveK8sError(
+                f"Refused scaling {ns}/{dep} to 0 replicas: scale-to-zero sleep is only allowed in non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)})",
+                status_code=403,
+            )
+        updated = self._request(
+            "PATCH",
+            f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale",
+            {"spec": {"replicas": rep}},
+            content_type="application/merge-patch+json",
+        )
+        return {
+            "namespace": ns,
+            "deployment": dep,
+            "replicas": (updated.get("spec") or {}).get("replicas", rep),
+            "updatedAt": _utc_now_iso(),
+        }
+
+    def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Live apply is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        name = _valid_name((manifest.get("metadata") or {}).get("name", ""), "resource name")
+        kind_key = (kind or "").strip().lower()
+        if kind_key == "cronjob":
+            pod_spec = (
+                ((manifest.get("spec") or {}).get("jobTemplate") or {})
+                .get("spec", {})
+                .get("template", {})
+                .get("spec", {})
+            )
+            if pod_spec.get("hostUsers") is not False:
+                raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
+            sec = pod_spec.get("securityContext") or {}
+            if sec.get("runAsNonRoot") is not True:
+                raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
+            base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
+        elif kind_key == "middleware":
+            base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
+        else:
+            raise LiveK8sError(f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
+
+        payload = dict(manifest)
+        meta = dict(payload.get("metadata") or {})
+        meta["namespace"] = ns
+        labels = dict(meta.get("labels") or {})
+        labels["swirl-cloud.io/managed-by"] = "cloud-control-plane"
+        meta["labels"] = labels
+        payload["metadata"] = meta
+
+        try:
+            res = self._request("POST", base, payload)
+            action = "created"
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+            res = self._request(
+                "PATCH",
+                f"{base}/{name}",
+                payload,
+                content_type="application/merge-patch+json",
+            )
+            action = "updated"
+        return {
+            "action": action,
+            "kind": res.get("kind") or kind_key,
+            "namespace": ns,
+            "name": name,
+            "resourceVersion": (res.get("metadata") or {}).get("resourceVersion", ""),
+        }
+
+    # ------------------------------------------------------------------
+    # Live Argo CD Applications (read + real hard-refresh / sync trigger)
+    # ------------------------------------------------------------------
+    def list_argocd_applications(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "applications": []}
+        raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
+        apps = []
+        for a in raw.get("items") or []:
+            meta = a.get("metadata") or {}
+            spec = a.get("spec") or {}
+            st = a.get("status") or {}
+            sync = st.get("sync") or {}
+            health = st.get("health") or {}
+            op = st.get("operationState") or {}
+            src = spec.get("source") or {}
+            hist = [
+                {
+                    "id": h.get("id"),
+                    "revision": str(h.get("revision") or "")[:12],
+                    "deployedAt": h.get("deployedAt", ""),
+                }
+                for h in (st.get("history") or [])[-5:]
+            ]
+            apps.append({
+                "name": meta.get("name"),
+                "project": spec.get("project", "default"),
+                "repoURL": src.get("repoURL", ""),
+                "targetRevision": src.get("targetRevision", ""),
+                "syncStatus": sync.get("status", "Unknown"),
+                "healthStatus": health.get("status", "Unknown"),
+                "revision": str(sync.get("revision") or "")[:12],
+                "operationPhase": op.get("phase", ""),
+                "finishedAt": op.get("finishedAt", ""),
+                "history": list(reversed(hist)),
+            })
+        apps.sort(key=lambda x: x["name"])
+        return {"available": True, "applications": apps, "count": len(apps)}
+
+    def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
+        name = _valid_name(app_name, "application")
+        patch: dict[str, Any] = {
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/refresh": "hard",
+                    "swirl-cloud.io/sync-requested-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                }
+            }
+        }
+        if trigger_sync:
+            patch["operation"] = {
+                "initiatedBy": {"username": actor},
+                "sync": {"prune": False, "syncOptions": ["RespectIgnoreDifferences=true"]},
+            }
+        res = self._request(
+            "PATCH",
+            f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}",
+            patch,
+            content_type="application/merge-patch+json",
+        )
+        st = res.get("status") or {}
+        return {
+            "application": name,
+            "refresh": "hard",
+            "syncTriggered": trigger_sync,
+            "syncStatus": (st.get("sync") or {}).get("status", "Unknown"),
+            "healthStatus": (st.get("health") or {}).get("status", "Unknown"),
+            "requestedAt": _utc_now_iso(),
+        }
+
+    # ------------------------------------------------------------------
+    # Live Longhorn Backups & CSI VolumeSnapshots
+    # ------------------------------------------------------------------
+    def list_backups_and_snapshots(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "volumes": [], "snapshots": [], "pvcs": []}
+        volumes = []
+        try:
+            bv_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
+            for bv in bv_raw.get("items") or []:
+                meta = bv.get("metadata") or {}
+                st = bv.get("status") or {}
+                volumes.append({
+                    "name": meta.get("name"),
+                    "lastBackupName": st.get("lastBackupName", ""),
+                    "lastBackupAt": st.get("lastBackupAt", ""),
+                    "sizeBytes": int(st.get("dataStored") or st.get("size") or 0),
+                    "lastSyncedAt": st.get("lastSyncedAt", ""),
+                })
+        except LiveK8sError:
+            volumes = []
+
+        snapshots = []
+        try:
+            vs_raw = self._request("GET", "/apis/snapshot.storage.k8s.io/v1/volumesnapshots")
+            for vs in vs_raw.get("items") or []:
+                meta = vs.get("metadata") or {}
+                ns = meta.get("namespace", "")
+                if ns not in SNAPSHOTTABLE_NAMESPACES:
+                    continue
+                spec = vs.get("spec") or {}
+                st = vs.get("status") or {}
+                snapshots.append({
+                    "namespace": ns,
+                    "name": meta.get("name"),
+                    "sourcePvc": (spec.get("source") or {}).get("persistentVolumeClaimName", ""),
+                    "snapshotClass": spec.get("volumeSnapshotClassName", ""),
+                    "readyToUse": bool(st.get("readyToUse")),
+                    "restoreSize": st.get("restoreSize", ""),
+                    "creationTime": st.get("creationTime") or meta.get("creationTimestamp", ""),
+                })
+        except LiveK8sError:
+            snapshots = []
+
+        pvcs = []
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            for p in pvc_raw.get("items") or []:
+                meta = p.get("metadata") or {}
+                ns = meta.get("namespace", "")
+                if ns not in SNAPSHOTTABLE_NAMESPACES:
+                    continue
+                spec = p.get("spec") or {}
+                st = p.get("status") or {}
+                pvcs.append({
+                    "namespace": ns,
+                    "name": meta.get("name"),
+                    "storageClass": spec.get("storageClassName", ""),
+                    "capacity": (st.get("capacity") or {}).get("storage", ""),
+                    "phase": st.get("phase", ""),
+                })
+        except LiveK8sError:
+            pvcs = []
+
+        volumes.sort(key=lambda x: x["name"])
+        snapshots.sort(key=lambda x: (x["namespace"], x["name"]))
+        pvcs.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "backupVolumes": volumes,
+            "snapshots": snapshots,
+            "pvcs": pvcs,
+        }
+
+    def create_volume_snapshot(
+        self,
+        namespace: str,
+        pvc_name: str,
+        *,
+        snapshot_name: str | None = None,
+        snapshot_class: str = "longhorn-snapshot",
+        actor: str = "admin",
+    ) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        pvc = _valid_name(pvc_name, "pvc")
+        if ns not in SNAPSHOTTABLE_NAMESPACES:
+            raise LiveK8sError(f"Snapshots not allowed in namespace {ns!r}", status_code=403)
+        if snapshot_class not in ("longhorn-snapshot", "longhorn-backup"):
+            raise LiveK8sError(f"Unsupported snapshot_class {snapshot_class!r}", status_code=400)
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        sname = _valid_name(snapshot_name or f"{pvc[:40]}-{stamp}", "snapshot_name")
+        body = {
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshot",
+            "metadata": {
+                "name": sname,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                },
+                "annotations": {
+                    "swirl-cloud.io/created-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                },
+            },
+            "spec": {
+                "volumeSnapshotClassName": snapshot_class,
+                "source": {"persistentVolumeClaimName": pvc},
+            },
+        }
+        res = self._request("POST", f"/apis/snapshot.storage.k8s.io/v1/namespaces/{ns}/volumesnapshots", body)
+        return {
+            "namespace": ns,
+            "name": (res.get("metadata") or {}).get("name", sname),
+            "sourcePvc": pvc,
+            "snapshotClass": snapshot_class,
+            "createdAt": _utc_now_iso(),
+        }

@@ -9,6 +9,7 @@ supports Idempotency-Key headers, and publishes its OpenAPI 3.1 document at /v1/
 import argparse
 import csv
 from datetime import date, datetime, timezone
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
@@ -24,6 +25,8 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+if Path("/app-docs").is_dir():
+    sys.path.insert(0, "/app-docs")
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import ai_gateway_policy  # noqa: E402
 import ai_model_catalogue  # noqa: E402
@@ -54,6 +57,7 @@ import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
 import jml_lifecycle  # noqa: E402
+import live_k8s_ops  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import oscal  # noqa: E402
@@ -394,11 +398,21 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/ai/rag/simulate": {
                 "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
+            "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
+            "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
+            "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
+            "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
+            "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
+            "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
+            "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
+            "/v1/live/backups": {"get": {"summary": "List live Longhorn backup volumes, CSI VolumeSnapshots, and PVCs"}},
+            "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
+            "/v1/live/apply/{kind}": {"post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"}},
         },
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -411,6 +425,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     console_root = Path(console_dir).resolve() if console_dir else None
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
+    k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
     console_files = {
         "index.html": "text/html; charset=utf-8",
         "console.css": "text/css; charset=utf-8",
@@ -545,11 +560,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {}
 
     def _load_help_docs():
-        candidates = []
+        gz_candidates = []
+        json_candidates = []
         if docs_root is not None:
-            candidates.append(docs_root / "help-docs.json")
-        candidates.append(Path(plane.catalog_path).with_name("help-docs.json"))
-        for cand in candidates:
+            gz_candidates.append(docs_root / "help-docs.json.gz")
+            json_candidates.append(docs_root / "help-docs.json")
+        gz_candidates.append(Path(plane.catalog_path).with_name("help-docs.json.gz"))
+        json_candidates.append(Path(plane.catalog_path).with_name("help-docs.json"))
+        for cand in gz_candidates:
+            if cand.is_file():
+                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
+        for cand in json_candidates:
             if cand.is_file():
                 return json.loads(cand.read_text(encoding="utf-8"))
         if (ROOT / "help/sections.yaml").is_file():
@@ -890,13 +911,105 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "project_id": principal.get("project_id"),
                         "auth_mode": principal.get("auth_mode", "token"),
                         "driver": driver_name,
-                        "api_version": "1.1.0",
+                        "live_k8s": k8s_client.available,
+                        "api_version": "1.2.0",
                         "capabilities": [
                             "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
                             "postgres-pitr", "snapshots", "peerings", "approvals",
                             "freezes", "keys", "hosts", "drains", "transparency-log",
+                            "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
                         ],
                     })
+                # ------------------------------------------------------------------
+                # Live Kubernetes, Argo CD, and Longhorn operations (real mutations)
+                # ------------------------------------------------------------------
+                if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
+                    def _require_live_admin():
+                        if role not in ("admin", "owner", "operator"):
+                            raise cp.AuthorizationError(f"Role {role!r} is not permitted for live cluster mutations")
+
+                    def _require_live_dev_or_admin():
+                        if role not in ("admin", "owner", "operator", "developer"):
+                            raise cp.AuthorizationError(f"Role {role!r} is read-only")
+
+                    def _check_any_active_freeze(ns_hint="prod"):
+                        env_name = "int" if ns_hint == "apps-int" else ("uat" if ns_hint == "apps-uat" else "prod")
+                        freeze = plane.conn.execute(
+                            "SELECT org_id, project_id, env, reason FROM release_freezes WHERE env IN (?, 'all') LIMIT 1",
+                            (env_name,),
+                        ).fetchone()
+                        if freeze:
+                            raise cp.AuthorizationError(
+                                f"Mutation blocked by active Release Freeze on {freeze['org_id']}/{freeze['project_id']} ({freeze['env']}): {freeze['reason']}"
+                            )
+
+                    if parsed.path == "/v1/live/cluster/summary" and method == "GET":
+                        return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/workloads" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.list_workloads(namespace=ns))
+                    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        tail = int(q.get("tail", ["200"])[0] or "200")
+                        container = (q.get("container", [""])[0] or "").strip() or None
+                        res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail)
+                        plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container}, "allowed", "fetched live pod logs", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "restart" and method == "POST":
+                        _require_live_dev_or_admin()
+                        if parts[3] in ("apps", "corp"):
+                            _require_live_admin()
+                        _check_any_active_freeze(parts[3])
+                        res = k8s_client.restart_deployment(parts[3], parts[4], actor=actor)
+                        plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", "triggered live rollout restart", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "scale" and method == "POST":
+                        _require_live_dev_or_admin()
+                        if parts[3] in ("apps", "corp"):
+                            _require_live_admin()
+                        _check_any_active_freeze(parts[3])
+                        body = self._read_json()
+                        res = k8s_client.scale_deployment(parts[3], parts[4], int(body["replicas"]))
+                        plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/argocd/applications" and method == "GET":
+                        return self._send(200, k8s_client.list_argocd_applications())
+                    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
+                        _require_live_admin()
+                        _check_any_active_freeze("prod")
+                        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                        res = k8s_client.sync_argocd_application(
+                            parts[4], actor=actor, trigger_sync=bool(body.get("sync", True)),
+                        )
+                        plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/backups" and method == "GET":
+                        return self._send(200, k8s_client.list_backups_and_snapshots())
+                    if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json()
+                        res = k8s_client.create_volume_snapshot(
+                            body["namespace"],
+                            body["pvc"],
+                            snapshot_name=body.get("snapshot_name"),
+                            snapshot_class=body.get("snapshot_class", "longhorn-snapshot"),
+                            actor=actor,
+                        )
+                        plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
+                        plane.conn.commit()
+                        return self._send(201, res)
+                    if len(parts) == 4 and parts[2] == "apply" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json()
+                        _check_any_active_freeze(body["namespace"])
+                        res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
+                        plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
                 if parsed.path == "/v1/me/ssh-keys":
                     if method == "GET":
                         return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})
@@ -2441,6 +2554,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             role_filter=role_filter, actor=actor, role=role,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
+            except live_k8s_ops.LiveK8sError as exc:
+                return self._send(exc.status_code, {"error": str(exc)})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})
             except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError) as exc:

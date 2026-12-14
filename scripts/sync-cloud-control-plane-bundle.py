@@ -9,6 +9,8 @@ library with zero external pip installs or PyYAML requirements.
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -22,18 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 BUNDLE_SCRIPTS = (
     "scripts/cloud-api.py",
-    "scripts/cloud-bill-quote.py",
-    "scripts/import-vmware.py",
     "scripts/render-cloud-console.py",
-    "scripts/lib/ai_gateway_policy.py",
-    "scripts/lib/ai_model_catalogue.py",
-    "scripts/lib/ai_training_queue.py",
-    "scripts/lib/api_gateway_service.py",
     "scripts/lib/app_deployment_order.py",
     "scripts/lib/app_edge_rules.py",
     "scripts/lib/app_exec_broker.py",
     "scripts/lib/app_jobs_compiler.py",
-    "scripts/lib/auditor_room.py",
     "scripts/lib/cloud_billing.py",
     "scripts/lib/cloud_buckets.py",
     "scripts/lib/cloud_console_session.py",
@@ -52,22 +47,35 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cloud_vpn.py",
     "scripts/lib/console_governance.py",
     "scripts/lib/cozystack_driver.py",
-    "scripts/lib/data_act_exit.py",
     "scripts/lib/deployment_webhooks.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/jml_lifecycle.py",
+    "scripts/lib/live_k8s_ops.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/operator_transparency_log.py",
-    "scripts/lib/oscal.py",
-    "scripts/lib/partner_branding.py",
     "scripts/lib/project_drains.py",
-    "scripts/lib/rag_acl_index.py",
     "scripts/lib/ransomware_backup_policy.py",
     "scripts/lib/shared_volumes.py",
     "scripts/lib/ssh_ca_broker.py",
     "scripts/lib/support_access_broker.py",
     "scripts/lib/team_config_store.py",
     "scripts/lib/tenant_observability.py",
+)
+
+# Secondary compiler/export Python modules packaged into cloud-control-plane-docs
+# and imported via PYTHONPATH=/app:/app-docs so both ConfigMaps keep ample headroom.
+DOCS_PYTHON_LIBS = (
+    "scripts/cloud-bill-quote.py",
+    "scripts/import-vmware.py",
+    "scripts/lib/ai_gateway_policy.py",
+    "scripts/lib/ai_model_catalogue.py",
+    "scripts/lib/ai_training_queue.py",
+    "scripts/lib/api_gateway_service.py",
+    "scripts/lib/auditor_room.py",
+    "scripts/lib/data_act_exit.py",
+    "scripts/lib/oscal.py",
+    "scripts/lib/partner_branding.py",
+    "scripts/lib/rag_acl_index.py",
 )
 
 DOCS_STATIC_FILES = (
@@ -227,11 +235,17 @@ def compile_module_catalog(root: Path = ROOT) -> dict:
     }
 
 
-def _make_configmap(data: dict[str, str], *, namespace: str, name: str) -> dict:
+def _make_configmap(
+    data: dict[str, str],
+    *,
+    namespace: str,
+    name: str,
+    binary_data: dict[str, str] | None = None,
+) -> dict:
     digest = hashlib.sha256(
-        json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps({"data": data, "binaryData": binary_data or {}}, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return {
+    cm: dict = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {
@@ -248,6 +262,9 @@ def _make_configmap(data: dict[str, str], *, namespace: str, name: str) -> dict:
         },
         "data": data,
     }
+    if binary_data:
+        cm["binaryData"] = binary_data
+    return cm
 
 
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
@@ -270,12 +287,19 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
 
 
 def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
-    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets & catalogues."""
+    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets, compiler libs & catalogues."""
     data: dict[str, str] = {}
+    binary_data: dict[str, str] = {}
     for rel in DOCS_STATIC_FILES:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
+        data[src.name] = src.read_text(encoding="utf-8")
+
+    for rel in DOCS_PYTHON_LIBS:
+        src = root / rel
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing docs Python library: {src}")
         data[src.name] = src.read_text(encoding="utf-8")
 
     for rel_yaml, json_name in DOCS_YAML_TO_JSON_CONFIGS:
@@ -287,13 +311,15 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
 
     if (root / "help/sections.yaml").is_file():
         docs_payload = compile_help_docs(root)
-        data["help-docs.json"] = json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n"
+        raw_docs = (json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        gz_docs = gzip.compress(raw_docs, compresslevel=9, mtime=0)
+        binary_data["help-docs.json.gz"] = base64.b64encode(gz_docs).decode("ascii")
 
     if (root / "scripts/lib/module_catalog.py").is_file():
         cat_payload = compile_module_catalog(root)
         data["module-catalog.json"] = json.dumps(cat_payload, separators=(",", ":"), sort_keys=True) + "\n"
 
-    return _make_configmap(data, namespace=namespace, name=name)
+    return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data)
 
 
 def main(argv: list[str] | None = None) -> int:

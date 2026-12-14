@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for ConfigMap cloud-control-plane-bundle packaging and stdlib-only container boot."""
 
+import base64
+import gzip
 import importlib.util
 import json
 from pathlib import Path
@@ -35,12 +37,12 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("ai-models.json", docs_cm["data"])
         self.assertIn("runtime-support.json", docs_cm["data"])
         self.assertIn("compliance-controls.json", docs_cm["data"])
-        self.assertIn("help-docs.json", docs_cm["data"])
+        self.assertIn("help-docs.json.gz", docs_cm.get("binaryData") or {})
         self.assertIn("module-catalog.json", docs_cm["data"])
         mod_parsed = json.loads(docs_cm["data"]["module-catalog.json"])
         self.assertGreaterEqual(len(mod_parsed["modules"]), 36)
         self.assertGreaterEqual(mod_parsed["summary"]["optInModules"], 33)
-        docs_parsed = json.loads(docs_cm["data"]["help-docs.json"])
+        docs_parsed = json.loads(gzip.decompress(base64.b64decode(docs_cm["binaryData"]["help-docs.json.gz"])).decode("utf-8"))
         self.assertTrue(any(a["id"] == "reference/cloud-catalogue-api" for a in docs_parsed["articles"]))
 
         # Guard Kubernetes 1 MiB ConfigMap ceiling on BOTH split ConfigMaps (< 750 KiB each)
@@ -63,6 +65,8 @@ class SyncCloudBundleTest(unittest.TestCase):
                 (app_dir / key).write_text(content, encoding="utf-8")
             for key, content in docs_cm["data"].items():
                 (docs_dir / key).write_text(content, encoding="utf-8")
+            for key, b64 in (docs_cm.get("binaryData") or {}).items():
+                (docs_dir / key).write_bytes(base64.b64decode(b64))
 
             # 1. Run render-cloud-console.py from flat /app + /app-docs without PyYAML or cryptography
             render_code = f"""
@@ -81,11 +85,12 @@ assert res['files'] == ['index.html', 'console.css', 'console.js']
             p1 = subprocess.run([sys.executable, "-c", render_code], capture_output=True, text=True, check=False)
             self.assertEqual(p1.returncode, 0, msg=p1.stderr + p1.stdout)
 
-            # 2. Import cloud-api.py from flat /app without PyYAML or cryptography and verify price-promise + sizes
+            # 2. Import cloud-api.py from flat /app + /app-docs without PyYAML or cryptography and verify price-promise + sizes
             api_code = f"""
 import sys
 sys.modules['yaml'] = None
 sys.modules['cryptography'] = None
+sys.path.insert(0, {str(docs_dir)!r})
 sys.path.insert(0, {str(app_dir)!r})
 import importlib.util
 spec = importlib.util.spec_from_file_location('ca', {str(app_dir / 'cloud-api.py')!r})

@@ -17,6 +17,7 @@ const I18N = {
     grpFinops: "FinOps & Governance",
     grpSecurity: "Security & Docs",
     navOverview: "Overview",
+    navLiveCluster: "Live Cluster Ops",
     navDirectory: "Projects & Orgs",
     navResources: "Resources",
     navSnapshots: "Snapshots",
@@ -78,6 +79,7 @@ const I18N = {
     drain: "Drain",
     retire: "Retire",
     overviewDesc: "At-a-glance health, fixed EUR spend, quota headroom, and quick-launch cards for the selected project.",
+    liveClusterDesc: "Real-time Kubernetes workloads, live container log streaming, rollout restarts, non-prod sleep/wake, live Argo CD syncs, and Longhorn backups/CSI snapshots executing directly against this cluster.",
     directoryDesc: "Create and switch Organizations and Projects without manual typing. Every project isolates quotas, API keys, and audit trails.",
     resourcesDesc: "Provision and operate sovereign compute, private VPCs, encrypted volumes, managed databases, Kubernetes clusters, and S3 buckets.",
     snapshotsDesc: "Point-in-time Longhorn/LINSTOR snapshots for VMs and volumes. Restore any snapshot into a new cloned resource without touching the live one.",
@@ -706,6 +708,7 @@ function renderSidebar() {
       label: t("grpPlatform"),
       items: [
         { id: "overview", icon: "OV", label: t("navOverview") },
+        { id: "live-cluster", icon: "K8", label: t("navLiveCluster"), badge: (state.me && state.me.live_k8s) ? "LIVE" : null },
         { id: "directory", icon: "PR", label: t("navDirectory"), badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null },
       ],
     },
@@ -803,11 +806,14 @@ function renderTopbarMeta() {
   document.getElementById("theme-toggle").textContent = state.theme === "dark" ? "Light" : "Dark";
 
   const driver = (state.me && state.me.driver) || "memory";
+  const liveK8s = Boolean(state.me && state.me.live_k8s);
   const pill = document.getElementById("mode-pill");
   pill.textContent = "";
-  pill.className = `mode-pill ${driver === "kubectl" ? "live" : "sandbox"}`;
+  pill.className = `mode-pill ${(driver === "kubectl" || liveK8s) ? "live" : "sandbox"}`;
   pill.appendChild(el("span", { class: "mode-dot" }));
-  pill.appendChild(document.createTextNode(driver === "kubectl" ? "LIVE · kubectl" : "SANDBOX · memory"));
+  pill.appendChild(document.createTextNode(
+    driver === "kubectl" ? "LIVE · kubectl" : (liveK8s ? "LIVE K3S · IaaS Sandbox" : "SANDBOX · memory")
+  ));
 
   const badge = document.getElementById("session-badge");
   if (state.me) {
@@ -821,12 +827,21 @@ function renderTopbarMeta() {
   if (state.bannerDismissed) {
     banner.classList.add("hidden");
   } else {
-    banner.className = `mode-banner ${driver === "kubectl" ? "live" : "sandbox"}`;
+    banner.className = `mode-banner ${(driver === "kubectl" || liveK8s) ? "live" : "sandbox"}`;
+    const bTitle = driver === "kubectl"
+      ? t("modeLiveTitle")
+      : (liveK8s ? "Live K3s Cluster Ops Connected · Cozystack IaaS in Sandbox (driver: memory)" : t("modeSandboxTitle"));
+    const bBody = driver === "kubectl"
+      ? t("modeLiveBody")
+      : (liveK8s
+        ? "Live Cluster Ops (workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync, Longhorn backups & CSI snapshots) and Compliance/Observability execute live against this K3s cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
+        : t("modeSandboxBody"));
     banner.appendChild(el("div", { class: "mode-banner-body" },
-      el("div", { class: "mode-banner-title", text: driver === "kubectl" ? t("modeLiveTitle") : t("modeSandboxTitle") }),
-      el("div", { text: driver === "kubectl" ? t("modeLiveBody") : t("modeSandboxBody") }),
+      el("div", { class: "mode-banner-title", text: bTitle }),
+      el("div", { text: bBody }),
     ));
     banner.appendChild(el("div", { class: "page-actions" },
+      liveK8s ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open Live Cluster Ops", onclick: () => navigate("live-cluster") }) : null,
       el("button", { class: "btn btn-sm", type: "button", text: "?", onclick: () => openHelpDrawer("overview") }),
       el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } }),
     ));
@@ -5549,6 +5564,322 @@ function connectProjectStream() {
   } catch (_) { state.sseConnected = false; }
 }
 
+/* ---------- Live Cluster Operations Studio (Real K3s / Argo CD / Longhorn Mutations) ---------- */
+function openLivePodLogsModal(pod) {
+  const contSel = el("select", { style: "max-width:200px" },
+    ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => el("option", { value: c, text: c || "(default)" })),
+  );
+  const tailSel = el("select", { style: "max-width:130px" },
+    ...[100, 200, 500, 1000].map((n) => {
+      const o = el("option", { value: String(n), text: `Last ${n} lines` });
+      if (n === 200) o.selected = true;
+      return o;
+    }),
+  );
+  const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:220px" });
+  const pre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+  let rawLogs = "";
+
+  function paintFiltered() {
+    const q = filterIn.value.trim().toLowerCase();
+    if (!q) {
+      pre.textContent = rawLogs || "(no log output)";
+      return;
+    }
+    const matched = rawLogs.split("\n").filter((l) => l.toLowerCase().includes(q));
+    pre.textContent = matched.length ? matched.join("\n") : `(0 lines matched "${filterIn.value.trim()}")`;
+  }
+
+  async function fetchLogs() {
+    pre.textContent = t("loading");
+    try {
+      const qs = new URLSearchParams({ tail: tailSel.value });
+      if (contSel.value) qs.set("container", contSel.value);
+      const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
+      rawLogs = r.logs || "";
+      paintFiltered();
+    } catch (e) {
+      pre.textContent = `Error loading live logs: ${e.message}`;
+    }
+  }
+
+  contSel.addEventListener("change", fetchLogs);
+  tailSel.addEventListener("change", fetchLogs);
+  filterIn.addEventListener("input", paintFiltered);
+
+  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null,
+    el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+      contSel,
+      tailSel,
+      filterIn,
+      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: fetchLogs }),
+    ),
+    pre,
+  ), [
+    el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${pod.name} logs`) }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain") }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  fetchLogs();
+}
+
+async function renderLiveCluster(container) {
+  state.liveTab = state.liveTab || "workloads";
+  container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
+    el("button", { class: "btn btn-sm", type: "button", text: t("refresh"), onclick: () => renderView() }),
+  ]));
+
+  const tabs = [
+    { id: "workloads", label: "Workloads & Pod Logs" },
+    { id: "argocd", label: "Argo CD GitOps Fleet" },
+    { id: "backups", label: "Longhorn Backups & Snapshots" },
+    { id: "nodes", label: "Nodes, ExternalSecrets & Events" },
+  ];
+  container.appendChild(el("div", { class: "tabs" }, tabs.map((tb) => el("button", {
+    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`,
+    type: "button",
+    text: tb.label,
+    onclick: () => { state.liveTab = tb.id; renderView(); },
+  }))));
+
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+
+  try {
+    const [summary, workloads, argo, backups] = await Promise.all([
+      apiGet("/live/cluster/summary").catch(() => ({ available: false })),
+      apiGet("/live/workloads").catch(() => ({ available: false, deployments: [], pods: [] })),
+      apiGet("/live/argocd/applications").catch(() => ({ available: false, applications: [] })),
+      apiGet("/live/backups").catch(() => ({ available: false, backupVolumes: [], snapshots: [], pvcs: [] })),
+    ]);
+    slot.textContent = "";
+
+    if (!summary.available) {
+      slot.appendChild(el("div", { class: "callout warn" },
+        el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }),
+        el("div", { text: summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations." }),
+      ));
+      return;
+    }
+
+    const c = summary.counts || {};
+    slot.appendChild(el("div", { class: "kpi-grid" },
+      kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s"),
+      kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`),
+      kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"),
+      kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`),
+    ));
+
+    if (state.liveTab === "workloads") {
+      const deps = workloads.deployments || [];
+      const pods = workloads.pods || [];
+      const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
+      const nsSel = el("select", { style: "max-width:170px" },
+        el("option", { value: "", text: "All namespaces" }),
+        ...nsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const qIn = el("input", { type: "search", placeholder: "Filter deployments & pods…", style: "max-width:240px" });
+      const depSlot = el("div");
+      const podSlot = el("div");
+
+      function paintWorkloads() {
+        const ns = nsSel.value;
+        const q = qIn.value.trim().toLowerCase();
+        const fDeps = deps.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
+        const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
+
+        depSlot.textContent = "";
+        depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map((d) => {
+          const isSleeping = d.replicas === 0;
+          const repPill = el("span", {
+            class: `pill ${isSleeping ? "pill-muted" : (d.readyReplicas >= d.replicas ? "pill-ok" : "pill-warn")}`,
+            text: isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`,
+          });
+          const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
+          const actions = el("div", { class: "page-actions" });
+          if (d.canRestart) {
+            actions.appendChild(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Restart",
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
+                  toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (d.canSleep) {
+            actions.appendChild(el("button", {
+              class: `btn btn-sm ${isSleeping ? "btn-primary" : ""}`,
+              type: "button",
+              text: isSleeping ? "Wake (1)" : "Sleep (0)",
+              onclick: async () => {
+                const targetRep = isSleeping ? 1 : 0;
+                try {
+                  await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
+                  toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          } else if (!d.canRestart) {
+            actions.appendChild(el("span", { class: "pill pill-muted", text: "Protected (read-only)" }));
+          }
+          return [d.namespace, el("strong", { text: d.name }), repPill, el("span", { class: "mono", text: shortImg }), actions];
+        })));
+
+        podSlot.textContent = "";
+        podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs"], fPods.map((p) => [
+          p.namespace,
+          el("span", { class: "mono", text: p.name }),
+          el("span", { class: `pill ${p.ready ? "pill-ok" : (p.phase === "Succeeded" ? "pill-info" : "pill-warn")}`, text: p.ready ? "Ready" : p.phase }),
+          el("span", { class: `pill ${p.restarts > 3 ? "pill-warn" : "pill-muted"}`, text: String(p.restarts) }),
+          (p.containers || []).join(", "),
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(p) }),
+        ])));
+      }
+
+      nsSel.addEventListener("change", paintWorkloads);
+      qIn.addEventListener("input", paintWorkloads);
+      paintWorkloads();
+
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Kubernetes Deployments (${deps.length})` }),
+            el("div", { class: "card-sub", text: "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected." }),
+          ),
+          el("div", { class: "page-actions" }, nsSel, qIn),
+        ),
+        depSlot,
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live Running Pods & Log Streaming (${pods.length})` }),
+        ),
+        podSlot,
+      ));
+      return;
+    }
+
+    if (state.liveTab === "argocd") {
+      const apps = argo.applications || [];
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Argo CD GitOps Fleet (${apps.length})` }),
+            el("div", { class: "card-sub", text: "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git." }),
+          ),
+        ),
+        buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
+          el("strong", { text: a.name }),
+          el("span", { class: `pill ${a.syncStatus === "Synced" ? "pill-ok" : "pill-warn"}`, text: a.syncStatus }),
+          el("span", { class: `pill ${a.healthStatus === "Healthy" ? "pill-ok" : "pill-warn"}`, text: a.healthStatus }),
+          el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
+          formatDate(a.finishedAt),
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Hard Refresh & Sync",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
+                toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ])),
+      ));
+      return;
+    }
+
+    if (state.liveTab === "backups") {
+      const bvs = backups.backupVolumes || [];
+      const snaps = backups.snapshots || [];
+      const pvcs = backups.pvcs || [];
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Longhorn Off-Site Backup Volumes (${bvs.length})` }),
+            el("div", { class: "card-sub", text: "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps." }),
+          ),
+        ),
+        buildTable(["Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
+          el("span", { class: "mono", text: b.name }),
+          el("span", { class: "mono", text: b.lastBackupName || "—" }),
+          formatDate(b.lastBackupAt),
+          b.sizeBytes ? `${(b.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
+        ])),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live PersistentVolumeClaims — 1-Click CSI Snapshot (${pvcs.length})` }),
+        ),
+        buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Action"], pvcs.map((p) => [
+          p.namespace,
+          el("strong", { text: p.name }),
+          p.storageClass || "—",
+          p.capacity || "—",
+          p.storageClass === "longhorn" ? el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Take Snapshot Now",
+            onclick: async () => {
+              try {
+                const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
+                toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }) : el("span", { class: "pill pill-muted", text: "Non-Longhorn" }),
+        ])),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live CSI VolumeSnapshots (${snaps.length})` }),
+        ),
+        snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
+          s.namespace, s.name, s.sourcePvc, s.snapshotClass,
+          el("span", { class: `pill ${s.readyToUse ? "pill-ok" : "pill-warn"}`, text: s.readyToUse ? "Ready" : "Pending" }),
+          formatDate(s.creationTime),
+        ])) : el("div", { class: "card-sub", text: "No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above." }),
+      ));
+      return;
+    }
+
+    // Tab 4: Nodes, ExternalSecrets & Warning Events
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Live Kubernetes Nodes (${(summary.nodes || []).length})` })),
+      buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [
+        el("strong", { text: n.name }),
+        el("span", { class: `pill ${n.ready ? "pill-ok" : "pill-err"}`, text: n.ready ? "Ready" : "NotReady" }),
+        n.kubeletVersion, n.osImage, n.arch, `${n.cpu} CPU · ${n.memory}`,
+      ])),
+    ));
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})` })),
+      buildTable(["Namespace", "ExternalSecret", "Status", "Reason"], (summary.externalSecrets || []).map((e) => [
+        e.namespace, e.name,
+        el("span", { class: `pill ${e.ready ? "pill-ok" : "pill-err"}`, text: e.ready ? "SecretSynced" : "Error" }),
+        e.reason || "—",
+      ])),
+    ));
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Recent Cluster Warning Events (${(summary.warningEvents || []).length})` })),
+      (summary.warningEvents || []).length
+        ? buildTable(["Namespace", "Object", "Reason", "Count", "Message"], (summary.warningEvents || []).map((ev) => [ev.namespace, ev.object, ev.reason, String(ev.count), ev.message]))
+        : el("div", { class: "card-sub", text: "Zero Kubernetes Warning events reported." }),
+    ));
+  } catch (err) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(err));
+  }
+}
+
 /* ---------- Navigation & Data Bootstrap ---------- */
 function renderView() {
   renderSidebar();
@@ -5558,6 +5889,7 @@ function renderView() {
   content.textContent = "";
   const views = {
     overview: renderOverview,
+    "live-cluster": renderLiveCluster,
     directory: renderDirectory,
     resources: renderResources,
     topology: renderTopology,
@@ -5698,7 +6030,7 @@ window.addEventListener("keydown", (e) => {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
       state.gPrefixAt = 0;
-      const gMap = { o: "overview", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
+      const gMap = { o: "overview", l: "live-cluster", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
       if (gMap[k]) navigate(gMap[k]);
     }
   }
