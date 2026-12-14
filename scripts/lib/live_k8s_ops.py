@@ -1106,6 +1106,99 @@ class LiveK8sClient:
             "triggeredAt": _utc_now_iso(),
         }
 
+    def list_app_configmaps(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """List non-secret application ConfigMaps across mutable application namespaces (apps/apps-int/apps-uat/corp only, never infra)."""
+        if not self.available:
+            return {"available": False, "configMaps": [], "count": 0}
+        if namespace:
+            ns_list = [_valid_name(namespace, "namespace")]
+            if ns_list[0] not in MUTABLE_WORKLOAD_NAMESPACES:
+                raise LiveK8sError(
+                    f"ConfigMap inspection is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns_list[0]!r}",
+                    status_code=403,
+                )
+        else:
+            ns_list = sorted(MUTABLE_WORKLOAD_NAMESPACES)
+        cms = []
+        skip_names = {"kube-root-ca.crt", "istio-ca-root-cert"}
+        for ns in ns_list:
+            try:
+                raw = self._request("GET", f"/api/v1/namespaces/{ns}/configmaps")
+            except LiveK8sError:
+                continue
+            for item in raw.get("items") or []:
+                meta = item.get("metadata") or {}
+                cname = str(meta.get("name") or "")
+                if not cname or cname in skip_names:
+                    continue
+                data = item.get("data") or {}
+                cms.append({
+                    "namespace": ns,
+                    "name": cname,
+                    "keys": sorted(data.keys()),
+                    "keyCount": len(data),
+                    "data": {str(k): str(v)[:4000] for k, v in data.items()},
+                    "createdAt": str(meta.get("creationTimestamp") or ""),
+                    "resourceVersion": str(meta.get("resourceVersion") or ""),
+                })
+        cms.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {"available": True, "count": len(cms), "configMaps": cms}
+
+    def patch_app_configmap(self, namespace: str, name: str, updates: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        """Patch non-secret keys on an application ConfigMap (refuses infra and rejects secret-like keys or private keys)."""
+        ns = _valid_name(namespace, "namespace")
+        cm_name = _valid_name(name, "configmap")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"ConfigMap editing is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        if cm_name in ("kube-root-ca.crt", "istio-ca-root-cert"):
+            raise LiveK8sError("System trust ConfigMaps cannot be modified", status_code=403)
+        if not isinstance(updates, dict) or not updates:
+            raise LiveK8sError("Provide a non-empty 'data' map of key updates", status_code=400)
+        secret_key_re = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
+        pem_marker = "-----BEGIN " + "PRIVATE KEY-----"
+        rsa_marker = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        clean_data: dict[str, str | None] = {}
+        for k, v in updates.items():
+            ks = str(k or "").strip()
+            if not ks or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", ks):
+                raise LiveK8sError(f"Invalid ConfigMap key {ks!r}", status_code=400)
+            if v is None:
+                clean_data[ks] = None
+                continue
+            vs = str(v)
+            if len(vs) > 16384:
+                raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
+            if secret_key_re.search(ks) or pem_marker in vs or rsa_marker in vs or vs.startswith("hvs.") or vs.startswith("glpat-"):
+                raise LiveK8sError(
+                    f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
+                    status_code=400,
+                )
+            clean_data[ks] = vs
+        patch_body = {
+            "metadata": {
+                "annotations": {
+                    "swirl-cloud.io/last-edited-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                }
+            },
+            "data": clean_data,
+        }
+        updated = self._request(
+            "PATCH",
+            f"/api/v1/namespaces/{ns}/configmaps/{cm_name}",
+            patch_body,
+            content_type="application/merge-patch+json",
+        )
+        return {
+            "namespace": ns,
+            "name": cm_name,
+            "updatedKeys": sorted(clean_data.keys()),
+            "resourceVersion": str((updated.get("metadata") or {}).get("resourceVersion") or ""),
+            "updatedAt": _utc_now_iso(),
+        }
+
     def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
         ns = _valid_name(namespace, "namespace")
         if ns not in MUTABLE_WORKLOAD_NAMESPACES:

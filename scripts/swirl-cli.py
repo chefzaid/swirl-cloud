@@ -328,6 +328,8 @@ def build_parser():
     lses = live_sub.add_parser("sync-secret", help="Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
     lses.add_argument("namespace")
     lses.add_argument("name")
+    lcm = live_sub.add_parser("configmaps", help="List non-secret application ConfigMaps across apps/apps-int/apps-uat/corp")
+    lcm.add_argument("--namespace", help="Filter ConfigMaps by application namespace")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("probes", help="Show live synthetic HTTPS availability probes, 6h SLO uptime, page probes, and Keycloak SSO sign-in probes")
     ltr = live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)")
@@ -646,6 +648,9 @@ def _run_remote(args):
             ns_q = quote(args.namespace, safe="")
             es_q = quote(args.name, safe="")
             print(json.dumps(_remote_request(base, "POST", f"/v1/live/externalsecrets/{ns_q}/{es_q}/sync", payload={}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "configmaps":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/configmaps", query={"namespace": args.namespace}), indent=2, sort_keys=True))
             return 0
         if args.action == "routing":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/routing"), indent=2, sort_keys=True))

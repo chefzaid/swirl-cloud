@@ -5975,6 +5975,90 @@ async function renderConfigWebhooks(container) {
         ));
       }
 
+      // 0b. Live Application ConfigMaps (Non-Secret) Inspector & Audited Key Editor
+      if (state.me && state.me.live_k8s) {
+        const cmRes = await apiGet("/v1/live/configmaps").catch(() => ({ available: false, configMaps: [] }));
+        if (cmRes && cmRes.available) {
+          const cms = cmRes.configMaps || [];
+          const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
+          const cmNsSel = el("select", { style: "max-width:160px" },
+            el("option", { value: "", text: `All app namespaces (${cms.length})` }),
+            ...cmNsSet.map((n) => el("option", { value: n, text: n })),
+          );
+          const cmSlot = el("div");
+          function openCmModal(cm) {
+            const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
+            const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
+            const cmErr = el("div");
+            const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
+              el("strong", { class: "mono", text: k }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)",
+                onclick: () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; },
+              }),
+            ]));
+            openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
+              cmErr,
+              el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
+              el("div", { style: "max-height:220px;overflow:auto;margin-bottom:10px" }, previewTbl),
+              el("div", { class: "field" }, el("label", { text: "Key Name" }), keySel),
+              el("div", { class: "field" }, el("label", { text: "New Value (leave blank to keep, or click Delete Key)" }), valIn),
+            ), [
+              el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              el("button", {
+                class: "btn btn-primary",
+                type: "button",
+                text: "Save Non-Secret Key Live",
+                onclick: async () => {
+                  cmErr.textContent = "";
+                  const k = keySel.value.trim();
+                  if (!k) return;
+                  try {
+                    const r = await apiRequest("PATCH", `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`, { data: { [k]: valIn.value } });
+                    closeModal();
+                    toast(`Patched live ConfigMap ${r.namespace}/${r.name} (${r.updatedKeys.join(", ")})`, "ok");
+                    loadAll();
+                  } catch (e) { cmErr.appendChild(renderActionableError(e)); }
+                },
+              }),
+            ]);
+          }
+          function paintCms() {
+            const nf = cmNsSel.value;
+            const rows = cms.filter((c) => !nf || c.namespace === nf);
+            cmSlot.textContent = "";
+            cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
+              el("span", { class: "pill pill-muted", text: c.namespace }),
+              el("strong", { class: "mono", text: c.name }),
+              el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => el("span", { class: "pill pill-info mono", text: k }))),
+              el("button", { class: "btn btn-sm", type: "button", text: "Inspect / Edit", onclick: () => openCmModal(c) }),
+            ])) : el("div", { class: "card-sub", text: "No application ConfigMaps found in this namespace." }));
+          }
+          cmNsSel.addEventListener("change", paintCms);
+          paintCms();
+          slot.appendChild(el("div", { class: "card" },
+            el("div", { class: "card-header" },
+              el("div", null,
+                el("h3", { class: "card-title", text: `Live Application ConfigMaps — Non-Secret (${cms.length})` }),
+                el("div", { class: "card-sub", text: "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard)." }),
+              ),
+              el("div", { class: "page-actions" },
+                cmNsSel,
+                el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "Export CSV",
+                  onclick: () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")])),
+                }),
+              ),
+            ),
+            cmSlot,
+          ));
+        }
+      }
+
       // 1. Hierarchical Config & Write-Only Secrets Card
       const cErr = el("div");
       const scopeSel = el("select", null,

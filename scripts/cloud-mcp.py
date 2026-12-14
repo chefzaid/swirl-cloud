@@ -318,6 +318,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_configmaps",
+        "description": "Read-only list of non-secret application ConfigMaps across apps/apps-int/apps-uat/corp (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -406,6 +411,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_trends": "/v1/live/metrics/trends",
     "swirl_live_apps": "/v1/live/apps",
     "swirl_live_rightsizing": "/v1/live/finops/rightsizing",
+    "swirl_live_configmaps": "/v1/live/configmaps",
 }
 
 

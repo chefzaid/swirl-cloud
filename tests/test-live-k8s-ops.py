@@ -178,6 +178,12 @@ def make_mock_k8s():
             return 200, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "vault-es"}, "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "SecretSynced"}]}}]})
         if method == "PATCH" and path == "/apis/external-secrets.io/v1/namespaces/apps-int/externalsecrets/demo-es":
             return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-es"}})
+        if method == "GET" and path.startswith("/api/v1/namespaces/") and path.endswith("/configmaps"):
+            ns_cm = path.split("/")[4]
+            items = [{"metadata": {"namespace": ns_cm, "name": "demo-config", "resourceVersion": "7"}, "data": {"LOG_LEVEL": "info"}}] if ns_cm == "apps-int" else []
+            return 200, json.dumps({"items": items})
+        if method == "PATCH" and path == "/api/v1/namespaces/apps-int/configmaps/demo-config":
+            return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-config", "resourceVersion": "8"}})
         if method == "GET" and path.startswith("/api/v1/events"):
             return 200, json.dumps({"items": []})
         if method == "PATCH" and path.endswith("/deployments/demo-api"):
@@ -830,6 +836,19 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, rs)
         self.assertTrue(rs["available"])
         self.assertGreaterEqual(rs["summary"]["totalContainers"], 1)
+
+        # Live application ConfigMaps: lists apps-int, refuses infra (403), blocks secret-like keys (400), allows clean non-secret patch (200)
+        code, cms = self.req("GET", "/v1/live/configmaps", token="viewer-tok")
+        self.assertEqual(200, code, cms)
+        self.assertTrue(cms["available"])
+        self.assertEqual(cms["count"], 1)
+        code, cm_inf = self.req("PATCH", "/v1/live/configmaps/infra/kube-root-ca.crt", {"data": {"A": "1"}}, token="admin-tok")
+        self.assertEqual(403, code, cm_inf)
+        code, cm_sec = self.req("PATCH", "/v1/live/configmaps/apps-int/demo-config", {"data": {"DB_PASSWORD": "nope"}}, token="dev-tok")
+        self.assertEqual(400, code, cm_sec)
+        code, cm_ok = self.req("PATCH", "/v1/live/configmaps/apps-int/demo-config", {"data": {"LOG_LEVEL": "debug"}}, token="dev-tok")
+        self.assertEqual(200, code, cm_ok)
+        self.assertEqual(cm_ok["updatedKeys"], ["LOG_LEVEL"])
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")

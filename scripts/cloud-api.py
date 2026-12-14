@@ -433,6 +433,8 @@ def openapi_spec():
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/pods/{namespace}/{pod}": {"delete": {"summary": "Safely delete (recreate) a controller-owned pod in apps/apps-int/apps-uat/corp (refuses infra and standalone pods)"}},
             "/v1/live/externalsecrets/{namespace}/{name}/sync": {"post": {"summary": "Trigger an immediate External Secrets Operator Vault sync via force-sync annotation (application namespaces only, zero Secret reads)"}},
+            "/v1/live/configmaps": {"get": {"summary": "List non-secret application ConfigMaps across apps/apps-int/apps-uat/corp (never infra, zero Secret reads)"}},
+            "/v1/live/configmaps/{namespace}/{name}": {"patch": {"summary": "Audited non-secret key patch on an application ConfigMap with built-in credential/secret-leak refusal (apps/apps-int/apps-uat/corp only)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/cronjobs": {"get": {"summary": "List live Kubernetes CronJobs and their most recent Job completion status across platform and application namespaces"}},
@@ -2692,6 +2694,28 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(
                             actor, role, "live.externalsecret.sync", "cluster", es_ns,
                             f"{es_ns}/{es_name}", None, res, "allowed", f"triggered ESO force-sync ({res['forceSyncToken']})", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/configmaps" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
+                    if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
+                        cm_ns, cm_name = parts[3], parts[4]
+                        if cm_ns not in ("apps", "apps-int", "apps-uat", "corp"):
+                            return self._send(403, {"error": f"ConfigMap editing is restricted to application namespaces (refused {cm_ns!r})"})
+                        if cm_ns in ("apps-int", "apps-uat"):
+                            _require_live_dev_or_admin()
+                        else:
+                            _require_live_admin()
+                            _check_any_active_freeze(cm_ns)
+                        body = self._read_json()
+                        updates = body.get("data") if isinstance(body, dict) else None
+                        res = k8s_client.patch_app_configmap(cm_ns, cm_name, updates, actor=actor)
+                        plane._record_audit(
+                            actor, role, "live.configmap.patch", "cluster", cm_ns,
+                            f"{cm_ns}/{cm_name}", None, {"updatedKeys": res["updatedKeys"]}, "allowed",
+                            f"patched {len(res['updatedKeys'])} non-secret ConfigMap key(s)", None,
                         )
                         plane.conn.commit()
                         return self._send(200, res)
@@ -5046,6 +5070,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
         def do_PUT(self):
             self._dispatch("PUT")
+
+        def do_PATCH(self):
+            self._dispatch("PATCH")
 
         def do_DELETE(self):
             self._dispatch("DELETE")
