@@ -9,15 +9,19 @@ on applied CronJobs, and hard-refuses scaling `prod`/`apps`/`corp`/`infra` to ze
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import ssl
+import struct
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -68,9 +72,11 @@ class LiveK8sClient:
         token: str | None = None,
         ca_path: Path | None = SA_CA_PATH,
         transport: Callable[[str, str, dict[str, Any] | None, str | None], tuple[int, str]] | None = None,
+        exec_transport: Callable[[str, str, list[str], str | None], dict[str, Any]] | None = None,
         timeout: int = 12,
     ):
         self._transport = transport
+        self._exec_transport = exec_transport
         self._timeout = timeout
         if transport is not None:
             self.api_base = (api_base or "https://kubernetes.default.svc").rstrip("/")
@@ -1109,3 +1115,189 @@ class LiveK8sClient:
             )
         self._request("DELETE", f"/api/v1/namespaces/{ns}")
         return {"deleted": True, "namespace": ns}
+
+    # ------------------------------------------------------------------
+    # Live Audited Container Exec over RFC 6455 WebSocket (v5.channel.k8s.io)
+    # ------------------------------------------------------------------
+    def exec_in_pod(
+        self,
+        namespace: str,
+        pod: str,
+        command: list[str],
+        *,
+        container: str | None = None,
+        timeout: int = 15,
+    ) -> dict[str, Any]:
+        """Run a bounded non-interactive diagnostic command inside an app container over K8s v5 WebSocket."""
+        ns = _valid_name(namespace, "namespace")
+        pod_name = _valid_name(pod, "pod")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Audited container exec is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        if not isinstance(command, list) or not command or len(command) > 16:
+            raise LiveK8sError("command must be a non-empty list of 1-16 argument strings", status_code=400)
+        argv = [str(c) for c in command if str(c) != ""]
+        if not argv or sum(len(a) for a in argv) > 512:
+            raise LiveK8sError("command arguments must be non-empty and <= 512 total characters", status_code=400)
+        cont = _valid_name(container, "container") if container else None
+
+        if self._exec_transport is not None:
+            res = self._exec_transport(ns, pod_name, argv, cont)
+            stdout_t = str(res.get("stdout", ""))[:32768]
+            stderr_t = str(res.get("stderr", ""))[:32768]
+            return {
+                "namespace": ns,
+                "pod": pod_name,
+                "container": cont or "",
+                "command": argv,
+                "stdout": stdout_t,
+                "stderr": stderr_t,
+                "exitCode": int(res.get("exitCode", 0)),
+                "outputSha256": hashlib.sha256((stdout_t + stderr_t).encode("utf-8")).hexdigest()[:16],
+                "executedAt": _utc_now_iso(),
+            }
+
+        if not self.available or not self.api_base:
+            raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
+
+        qs_parts = [("stdout", "true"), ("stderr", "true")]
+        if cont:
+            qs_parts.append(("container", cont))
+        for arg in argv:
+            qs_parts.append(("command", arg))
+        path = f"/api/v1/namespaces/{ns}/pods/{pod_name}/exec?{urlencode(qs_parts)}"
+        parsed = urlparse(self.api_base)
+        host = parsed.hostname or "kubernetes.default.svc"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        use_tls = parsed.scheme == "https"
+
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req_lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Protocol: v5.channel.k8s.io",
+            f"Authorization: Bearer {self._token}",
+            "",
+            "",
+        ]
+        raw_sock = socket.create_connection((host, port), timeout=min(max(timeout, 3), 20))
+        sock: socket.socket = self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host) if (use_tls and self._ssl_ctx) else (
+            ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock
+        )
+        sock.settimeout(min(max(timeout, 3), 20))
+
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        status_chunks: list[bytes] = []
+        max_bytes = 32768
+        buf = bytearray()
+
+        def _read_exact(n: int) -> bytes:
+            while len(buf) < n:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise EOFError("WebSocket closed")
+                buf.extend(chunk)
+            out = bytes(buf[:n])
+            del buf[:n]
+            return out
+
+        def _send_frame(opcode: int, payload: bytes = b"") -> None:
+            mask = os.urandom(4)
+            hdr = bytearray([0x80 | (opcode & 0x0F)])
+            plen = len(payload)
+            if plen < 126:
+                hdr.append(0x80 | plen)
+            elif plen < 65536:
+                hdr.append(0x80 | 126)
+                hdr.extend(struct.pack("!H", plen))
+            else:
+                hdr.append(0x80 | 127)
+                hdr.extend(struct.pack("!Q", plen))
+            hdr.extend(mask)
+            masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            sock.sendall(bytes(hdr) + masked)
+
+        try:
+            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise LiveK8sError("Kubernetes exec handshake closed unexpectedly", status_code=502)
+                buf.extend(chunk)
+            sep_idx = buf.index(b"\r\n\r\n")
+            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
+            del buf[:sep_idx + 4]
+            status_line = hdr_text.splitlines()[0] if hdr_text else ""
+            if " 101 " not in status_line:
+                body_hint = bytes(buf[:240]).decode("utf-8", errors="replace")
+                raise LiveK8sError(f"Kubernetes exec rejected ({status_line}): {body_hint}", status_code=403 if " 403 " in status_line else 502)
+
+            while True:
+                try:
+                    b1, b2 = _read_exact(2)
+                except (EOFError, socket.timeout):
+                    break
+                opcode = b1 & 0x0F
+                masked = bool(b2 & 0x80)
+                plen = b2 & 0x7F
+                if plen == 126:
+                    plen = struct.unpack("!H", _read_exact(2))[0]
+                elif plen == 127:
+                    plen = struct.unpack("!Q", _read_exact(8))[0]
+                mask_key = _read_exact(4) if masked else b""
+                payload = _read_exact(plen) if plen else b""
+                if masked:
+                    payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+                if opcode == 0x8:
+                    break
+                if opcode == 0x9:
+                    _send_frame(0xA, payload)
+                    continue
+                if opcode in (0x1, 0x2) and payload:
+                    chan = payload[0]
+                    data = payload[1:]
+                    if chan == 1 and sum(len(x) for x in stdout_chunks) < max_bytes:
+                        stdout_chunks.append(data)
+                    elif chan == 2 and sum(len(x) for x in stderr_chunks) < max_bytes:
+                        stderr_chunks.append(data)
+                    elif chan == 3:
+                        status_chunks.append(data)
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+        exit_code = 0
+        status_raw = b"".join(status_chunks).decode("utf-8", errors="replace").strip()
+        if status_raw:
+            try:
+                st_obj = json.loads(status_raw)
+                if st_obj.get("status") != "Success":
+                    exit_code = 1
+                    for cause in ((st_obj.get("details") or {}).get("causes") or []):
+                        if cause.get("reason") == "ExitCode":
+                            exit_code = int(cause.get("message") or 1)
+            except Exception:
+                pass
+
+        stdout_text = b"".join(stdout_chunks).decode("utf-8", errors="replace")[:max_bytes]
+        stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace")[:max_bytes]
+        return {
+            "namespace": ns,
+            "pod": pod_name,
+            "container": cont or "",
+            "command": argv,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+            "exitCode": exit_code,
+            "outputSha256": hashlib.sha256((stdout_text + stderr_text).encode("utf-8")).hexdigest()[:16],
+            "executedAt": _utc_now_iso(),
+        }

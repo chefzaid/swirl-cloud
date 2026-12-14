@@ -421,6 +421,7 @@ def openapi_spec():
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
+            "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
@@ -1154,6 +1155,44 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         container = (q.get("container", [""])[0] or "").strip() or None
                         res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail)
                         plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container}, "allowed", "fetched live pod logs", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "exec" and method == "POST":
+                        _require_live_dev_or_admin()
+                        target_ns, target_pod = parts[3], parts[4]
+                        _check_any_active_freeze(target_ns)
+                        body = self._read_json()
+                        jit_grant_id = str(body.get("jit_grant_id") or "").strip()
+                        if target_ns in ("apps", "corp"):
+                            if not jit_grant_id:
+                                raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
+                            row = plane.conn.execute(
+                                "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
+                                (jit_grant_id,),
+                            ).fetchone()
+                            if not row:
+                                raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
+                            gdata = json.loads(row[0] or "{}")
+                            now_s = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            if (gdata.get("grantee") or "").lower() != actor.lower():
+                                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
+                            if (gdata.get("approver") or "").lower() == actor.lower():
+                                raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
+                            if str(gdata.get("expires_at") or "") < now_s:
+                                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
+                        cmd = body.get("command")
+                        if isinstance(cmd, str):
+                            cmd = ["/bin/sh", "-c", cmd]
+                        res = k8s_client.exec_in_pod(
+                            target_ns, target_pod, cmd,
+                            container=(str(body.get("container") or "").strip() or None),
+                            timeout=int(body.get("timeout", 15)),
+                        )
+                        plane._record_audit(
+                            actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
+                            {"command": res["command"], "exitCode": res["exitCode"], "jit_grant_id": jit_grant_id or None, "outputSha256": res.get("outputSha256")},
+                            "allowed", "executed audited command in live container", None,
+                        )
                         plane.conn.commit()
                         return self._send(200, res)
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "restart" and method == "POST":
@@ -3014,6 +3053,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         except app_exec_broker.ExecBrokerAuthError as exc:
                             raise cp.AuthorizationError(str(exc)) from exc
                         plane._record_audit(actor, role, "exec.jit_grant", org_id, project_id, grant["grant_id"], None, grant, "allowed", grant["reason"], None)
+                        plane.conn.commit()
                         return self._send(201, {"grant": grant})
                     if section == "exec" and len(parts) == 6 and parts[5] == "session" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)

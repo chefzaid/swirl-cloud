@@ -137,7 +137,11 @@ def make_mock_k8s():
             return 200, json.dumps({"status": "Success"})
         return 404, json.dumps({"message": f"Unhandled mock path {method} {path}"})
 
-    return live_k8s_ops.LiveK8sClient(transport=transport), calls
+    def exec_transport(ns: str, pod: str, argv: list[str], cont: str | None) -> dict:
+        calls.append(("EXEC", f"{ns}/{pod}", {"argv": argv, "container": cont}))
+        return {"stdout": f"uid=1000({pod}) cmd={' '.join(argv)}\n", "stderr": "", "exitCode": 0}
+
+    return live_k8s_ops.LiveK8sClient(transport=transport, exec_transport=exec_transport), calls
 
 
 class LiveK8sOpsTests(unittest.TestCase):
@@ -295,6 +299,37 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, ok_prv_d = self.req("DELETE", "/v1/live/previews/preview-shop-mr-7", token="dev-tok")
         self.assertEqual(200, code, ok_prv_d)
         self.assertTrue(ok_prv_d["deleted"])
+
+        # Live audited container exec: non-prod allowed for dev; prod requires active dual-person JIT; infra refused
+        code, ex_int = self.req("POST", "/v1/live/pods/apps-int/demo-api-0/exec", {"command": "id", "container": "api"}, token="dev-tok")
+        self.assertEqual(200, code, ex_int)
+        self.assertEqual(ex_int["exitCode"], 0)
+        self.assertIn("uid=1000(demo-api-0)", ex_int["stdout"])
+
+        code, ex_infra = self.req("POST", "/v1/live/pods/infra/kafka-0/exec", {"command": "id"}, token="admin-tok")
+        self.assertEqual(403, code, ex_infra)
+
+        code, ex_prod_no_jit = self.req("POST", "/v1/live/pods/apps/demo-prod-0/exec", {"command": "id"}, token="dev-tok")
+        self.assertEqual(403, code, ex_prod_no_jit)
+
+        # Admin issues dual-person JIT grant for bob (dev-tok) -> bob can now exec in prod!
+        code, jit = self.req(
+            "POST",
+            "/v1/projects/acme/web/exec/jit-grant",
+            {"grantee": "bob@example.eu", "reason": "Investigate prod latency", "ttl_minutes": 30},
+            token="admin-tok",
+        )
+        self.assertEqual(201, code, jit)
+        gid = jit["grant"]["grant_id"]
+
+        code, ex_prod_ok = self.req(
+            "POST",
+            "/v1/live/pods/apps/demo-prod-0/exec",
+            {"command": "uptime", "jit_grant_id": gid},
+            token="dev-tok",
+        )
+        self.assertEqual(200, code, ex_prod_ok)
+        self.assertEqual(ex_prod_ok["exitCode"], 0)
 
         # Release freeze blocks live mutations
         self.plane.set_release_freeze("acme", "web", env="int", frozen=True, reason="Maintenance", actor="alice@example.eu", role="admin")

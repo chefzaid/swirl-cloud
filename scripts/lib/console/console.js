@@ -6540,6 +6540,49 @@ async function renderLiveIam(container) {
   loadIam();
 }
 
+function openLivePodExecModal(pod) {
+  const isProd = pod.namespace === "apps" || pod.namespace === "corp";
+  const containers = pod.containers && pod.containers.length ? pod.containers : [""];
+  const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => el("option", { value: c, text: c || "default" })));
+  const cmdIn = el("input", { type: "text", value: "id && uname -a", placeholder: "Diagnostic shell command (<=15s)" });
+  const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
+  const outPre = el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: "Enter a diagnostic command and click Run Audited Command." });
+  const metaSlot = el("div", { class: "card-sub", style: "margin-bottom:8px", text: isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events." });
+  const runBtn = el("button", {
+    class: "btn btn-sm btn-primary",
+    type: "button",
+    text: "Run Audited Command",
+    onclick: async () => {
+      outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
+      try {
+        const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, {
+          container: cSel.value || null,
+          command: cmdIn.value.trim(),
+          jit_grant_id: jitIn.value.trim() || null,
+        });
+        metaSlot.textContent = `Exit code: ${res.exitCode} · Output SHA-256: ${res.outputSha256} · Audited at ${formatDate(res.executedAt)}`;
+        outPre.textContent = [res.stdout, res.stderr ? `\n--- STDERR ---\n${res.stderr}` : ""].join("").trim() || "(no output)";
+        toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
+      } catch (e) {
+        outPre.textContent = `Error: ${e.message}`;
+        toast(e.message, "err");
+      }
+    },
+  });
+  openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
+    metaSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Container" }), cSel),
+      el("div", { class: "field" }, el("label", { text: "Shell Command" }), cmdIn),
+    ),
+    isProd ? el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Prod JIT Grant ID (Dual-Person Approved)" }), jitIn) : null,
+    outPre,
+  ), [
+    runBtn,
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+}
+
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
@@ -6649,14 +6692,28 @@ async function renderLiveCluster(container) {
         })));
 
         podSlot.textContent = "";
-        podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs"], fPods.map((p) => [
-          p.namespace,
-          el("span", { class: "mono", text: p.name }),
-          el("span", { class: `pill ${p.ready ? "pill-ok" : (p.phase === "Succeeded" ? "pill-info" : "pill-warn")}`, text: p.ready ? "Ready" : p.phase }),
-          el("span", { class: `pill ${p.restarts > 3 ? "pill-warn" : "pill-muted"}`, text: String(p.restarts) }),
-          (p.containers || []).join(", "),
-          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(p) }),
-        ])));
+        podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs / Exec"], fPods.map((p) => {
+          const isMutablePod = ["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace);
+          const btns = el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(p) }),
+          );
+          if (isMutablePod) {
+            btns.appendChild(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Audited Exec",
+              onclick: () => openLivePodExecModal(p),
+            }));
+          }
+          return [
+            p.namespace,
+            el("span", { class: "mono", text: p.name }),
+            el("span", { class: `pill ${p.ready ? "pill-ok" : (p.phase === "Succeeded" ? "pill-info" : "pill-warn")}`, text: p.ready ? "Ready" : p.phase }),
+            el("span", { class: `pill ${p.restarts > 3 ? "pill-warn" : "pill-muted"}`, text: String(p.restarts) }),
+            (p.containers || []).join(", "),
+            btns,
+          ];
+        })));
       }
 
       nsSel.addEventListener("change", paintWorkloads);
