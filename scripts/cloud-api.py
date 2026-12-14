@@ -1036,14 +1036,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         live_map = k8s_client.list_platform_workload_health()
                         statuses = {}
                         live_count = 0
+                        aliases = {
+                            "apache-kafka": ("kafka", "kafka-controller"),
+                            "postgresql": ("postgres", "postgres-ha"),
+                            "valkey": ("valkey",),
+                        }
                         for mod in cat.get("modules") or []:
                             slug = str(mod.get("slug") or "")
                             if not slug:
                                 continue
-                            tokens = [slug, slug.replace("-", ""), slug.split("-")[0]]
+                            exact_names = {slug, *aliases.get(slug, ())}
                             matched = [
                                 info for wname, info in live_map.items()
-                                if wname == slug or wname.startswith(slug + "-") or any(t and len(t) >= 4 and wname == t for t in tokens)
+                                if wname in exact_names or wname.startswith(slug + "-")
                             ]
                             installed = len(matched) > 0
                             healthy = installed and all(m["healthy"] for m in matched)

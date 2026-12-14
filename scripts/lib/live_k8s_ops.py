@@ -297,7 +297,7 @@ class LiveK8sClient:
             for obj in items:
                 meta = obj.get("metadata") or {}
                 ns = meta.get("namespace", "")
-                if ns not in ("infra", "longhorn-system", "kube-system", "cert-manager"):
+                if ns not in ("infra", "corp", "longhorn-system", "kube-system", "cert-manager"):
                     continue
                 name = str(meta.get("name") or "")
                 spec = obj.get("spec") or {}
