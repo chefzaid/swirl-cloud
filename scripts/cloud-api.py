@@ -520,6 +520,8 @@ def openapi_spec():
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
+            "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
+            "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE/rkhunter integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1507,6 +1509,220 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
+                    if parsed.path == "/v1/live/certificates" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+                        try:
+                            now_ts = time.time()
+
+                            def _cert_status(days_rem):
+                                if days_rem is None:
+                                    return "unknown"
+                                if days_rem <= 0:
+                                    return "expired"
+                                if days_rem <= 14:
+                                    return "critical"
+                                if days_rem <= 30:
+                                    return "warning"
+                                return "ok"
+
+                            def _iso(ts_v):
+                                return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_v > 0 else ""
+
+                            ssl_rows = _query_prom_instant("probe_ssl_earliest_cert_expiry") or []
+                            tls_rows = _query_prom_instant("probe_tls_version_info") or []
+                            tr_rows = _query_prom_instant("traefik_tls_certs_not_after") or []
+                            k3s_rows = _query_prom_instant("swirl_cloud_k3s_certificate_expiry_timestamp_seconds") or []
+
+                            tls_map = {
+                                str((r.get("metric") or {}).get("instance") or ""): str((r.get("metric") or {}).get("version") or "")
+                                for r in tls_rows
+                            }
+                            https_list = []
+                            for r in ssl_rows:
+                                m = r.get("metric") or {}
+                                inst = str(m.get("instance") or "")
+                                exp_ts = float(r["value"][1])
+                                if not inst or exp_ts <= 0:
+                                    continue
+                                days = round((exp_ts - now_ts) / 86400.0, 1)
+                                https_list.append({
+                                    "url": inst,
+                                    "job": str(m.get("job") or ""),
+                                    "namespace": str(m.get("namespace") or ""),
+                                    "tlsVersion": tls_map.get(inst, ""),
+                                    "expiresAt": _iso(exp_ts),
+                                    "daysRemaining": days,
+                                    "status": _cert_status(days),
+                                })
+                            https_list.sort(key=lambda x: (x["daysRemaining"], x["url"]))
+
+                            seen_tr = set()
+                            tr_list = []
+                            for r in tr_rows:
+                                m = r.get("metric") or {}
+                                exp_ts = float(r["value"][1])
+                                sans = str(m.get("sans") or "")
+                                cn = str(m.get("cn") or "")
+                                serial = str(m.get("serial") or "")
+                                key = (cn, sans, serial)
+                                if exp_ts <= 0 or key in seen_tr:
+                                    continue
+                                seen_tr.add(key)
+                                days = round((exp_ts - now_ts) / 86400.0, 1)
+                                tr_list.append({
+                                    "cn": cn,
+                                    "sans": sans,
+                                    "node": str(m.get("node") or ""),
+                                    "expiresAt": _iso(exp_ts),
+                                    "daysRemaining": days,
+                                    "status": _cert_status(days),
+                                })
+                            tr_list.sort(key=lambda x: (x["daysRemaining"], x["sans"]))
+
+                            k3s_list = []
+                            for r in k3s_rows:
+                                m = r.get("metric") or {}
+                                exp_ts = float(r["value"][1])
+                                fname = str(m.get("file") or "")
+                                if not fname or exp_ts <= 0:
+                                    continue
+                                days = round((exp_ts - now_ts) / 86400.0, 1)
+                                k3s_list.append({
+                                    "node": str(m.get("node") or ""),
+                                    "scope": str(m.get("scope") or ""),
+                                    "file": fname,
+                                    "isCa": str(m.get("ca") or "").lower() == "true",
+                                    "expiresAt": _iso(exp_ts),
+                                    "daysRemaining": days,
+                                    "status": _cert_status(days),
+                                })
+                            k3s_list.sort(key=lambda x: (x["daysRemaining"], x["scope"], x["file"]))
+
+                            all_certs = https_list + tr_list + k3s_list
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "httpsTotal": len(https_list),
+                                    "tls13Count": sum(1 for c in https_list if c["tlsVersion"] == "TLS 1.3"),
+                                    "traefikTotal": len(tr_list),
+                                    "k3sTotal": len(k3s_list),
+                                    "minHttpsDays": https_list[0]["daysRemaining"] if https_list else None,
+                                    "minTraefikDays": tr_list[0]["daysRemaining"] if tr_list else None,
+                                    "minK3sDays": k3s_list[0]["daysRemaining"] if k3s_list else None,
+                                    "expiringSoonCount": sum(1 for c in all_certs if c["status"] in ("warning", "critical")),
+                                    "expiredCount": sum(1 for c in all_certs if c["status"] == "expired"),
+                                },
+                                "httpsEndpoints": https_list,
+                                "traefikCerts": tr_list,
+                                "k3sCerts": k3s_list,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+                    if parsed.path == "/v1/live/host/maintenance" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}})
+                        try:
+                            now_ts = time.time()
+
+                            def _one_f(expr):
+                                rows = _query_prom_instant(expr) or []
+                                return float(rows[0]["value"][1]) if rows else None
+
+                            def _iso_or_empty(ts_v):
+                                return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
+
+                            def _age_h(ts_v):
+                                return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
+
+                            u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
+                            u_run = {
+                                (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): float(r["value"][1])
+                                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_timestamp_seconds") or [])
+                            }
+                            u_suc = {
+                                (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): float(r["value"][1])
+                                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or [])
+                            }
+                            units = []
+                            for r in u_ok:
+                                m = r.get("metric") or {}
+                                node = str(m.get("node") or "")
+                                unit = str(m.get("unit") or "")
+                                ok = float(r["value"][1]) >= 1.0
+                                run_ts = u_run.get((node, unit), 0.0)
+                                suc_ts = u_suc.get((node, unit), 0.0)
+                                units.append({
+                                    "node": node,
+                                    "unit": unit,
+                                    "healthy": ok,
+                                    "lastRunAt": _iso_or_empty(run_ts),
+                                    "lastSuccessAt": _iso_or_empty(suc_ts),
+                                    "lastSuccessAgeHours": _age_h(suc_ts),
+                                })
+                            units.sort(key=lambda x: (x["healthy"], x["node"], x["unit"]))
+
+                            aide_rows = _query_prom_instant("swirl_cloud_aide_entries") or []
+                            aide_counts = {str((r.get("metric") or {}).get("change") or ""): int(float(r["value"][1])) for r in aide_rows}
+                            aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
+                            rk_warn = _one_f("swirl_cloud_rkhunter_warnings")
+                            rk_exit = _one_f("swirl_cloud_rkhunter_exit_code")
+                            rk_ts = _one_f("swirl_cloud_rkhunter_last_run_timestamp_seconds")
+
+                            seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
+                            seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
+                            ev_ts = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+                            rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+                            rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
+                            rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+                            rc_dur = _one_f("swirl_cloud_restore_check_duration_seconds")
+
+                            mail_up = _one_f("swirl_cloud_mail_relay_up")
+                            mail_q = _one_f("swirl_cloud_mail_relay_queue_messages")
+                            mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
+
+                            failed_units = sum(1 for u in units if not u["healthy"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "systemdUnitsTotal": len(units),
+                                    "systemdUnitsHealthy": len(units) - failed_units,
+                                    "systemdUnitsFailed": failed_units,
+                                    "rkhunterWarnings": int(rk_warn) if rk_warn is not None else 0,
+                                    "aideChangedTotal": sum(aide_counts.values()),
+                                    "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
+                                    "mailQueueMessages": int(mail_q) if mail_q is not None else 0,
+                                },
+                                "systemdUnits": units,
+                                "integrity": {
+                                    "aideReportAt": _iso_or_empty(aide_ts),
+                                    "aideAgeHours": _age_h(aide_ts),
+                                    "aideEntries": aide_counts,
+                                    "rkhunterWarnings": int(rk_warn) if rk_warn is not None else None,
+                                    "rkhunterExitCode": int(rk_exit) if rk_exit is not None else None,
+                                    "rkhunterRunAt": _iso_or_empty(rk_ts),
+                                },
+                                "backups": {
+                                    "auditSealLastSuccessAt": _iso_or_empty(seal_ts),
+                                    "auditSealAgeHours": _age_h(seal_ts),
+                                    "auditSealDayDocuments": int(seal_docs) if seal_docs is not None else None,
+                                    "evidencePackLastSuccessAt": _iso_or_empty(ev_ts),
+                                    "evidencePackAgeDays": round((now_ts - ev_ts) / 86400.0, 1) if (ev_ts and ev_ts > 0) else None,
+                                    "restoreDrillLastSuccessAt": _iso_or_empty(rc_ts),
+                                    "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
+                                    "restoreDrillDatabase": rc_db,
+                                    "restoreDrillDurationSeconds": round(rc_dur, 1) if rc_dur is not None else None,
+                                },
+                                "mailRelay": {
+                                    "up": bool(mail_up is not None and mail_up >= 1.0),
+                                    "queueMessages": int(mail_q) if mail_q is not None else 0,
+                                    "configuredSenders": int(mail_snd) if mail_snd is not None else 0,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}})
                     if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topMemory": [], "topCpu": []})

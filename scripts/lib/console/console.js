@@ -7566,10 +7566,11 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "routing") {
-      const [rt, npRes, probeRes] = await Promise.all([
+      const [rt, npRes, probeRes, certInv] = await Promise.all([
         apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
         apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
         apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
+        apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] })),
       ]);
       if (probeRes && probeRes.available) {
         const ps = probeRes.summary || {};
@@ -7659,19 +7660,72 @@ async function renderLiveCluster(container) {
           el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "HTTPS/TLS" : "HTTP" }),
         ])) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
       ));
-      slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Live cert-manager TLS Certificates (${certs.length})` }),
-        ),
-        certs.length ? buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
-          c.namespace,
-          el("strong", { class: "mono", text: c.name }),
-          c.issuer || "—",
-          el("span", { class: "mono", text: (c.dnsNames || []).join(", ") }),
-          el("span", { class: `pill ${c.ready ? "pill-ok" : "pill-err"}`, text: c.ready ? "Ready" : (c.reason || "NotReady") }),
-          c.notAfter ? formatDate(c.notAfter) : "—",
-        ])) : el("div", { class: "card-sub", text: "No cert-manager Certificate objects found." }),
-      ));
+      if (certInv && certInv.available) {
+        const cs = certInv.summary || {};
+        const trCerts = certInv.traefikCerts || [];
+        const httpsCerts = certInv.httpsEndpoints || [];
+        const k3sCerts = certInv.k3sCerts || [];
+        const certPill = (st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err");
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: "Live TLS & K3s PKI Certificate Inventory (Prometheus)" }),
+              el("div", { class: "card-sub", text: `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).` }),
+            ),
+            el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
+            kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"),
+            kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
+            kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
+          ),
+          trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
+            el("strong", { text: c.cn || "—" }),
+            el("span", { class: "mono", text: c.sans || "—" }),
+            c.node || "—",
+            formatDate(c.expiresAt),
+            `${c.daysRemaining}d`,
+            el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+          ]))) : null,
+          httpsCerts.length ? el("details", { style: "margin-top:8px" },
+            el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
+            el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
+              el("span", { class: "mono", text: c.url }),
+              el("span", { class: `pill ${c.tlsVersion === "TLS 1.3" ? "pill-ok" : "pill-warn"}`, text: c.tlsVersion || "—" }),
+              formatDate(c.expiresAt),
+              `${c.daysRemaining}d`,
+              el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+            ]))),
+          ) : null,
+          k3sCerts.length ? el("details", { style: "margin-top:8px" },
+            el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
+            el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
+              c.scope || "—",
+              el("span", { class: "mono", text: c.file }),
+              c.isCa ? "CA" : "Leaf",
+              formatDate(c.expiresAt),
+              `${c.daysRemaining}d`,
+              el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+            ]))),
+          ) : null,
+        ));
+      }
+      if (certs.length) {
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: `Live cert-manager TLS Certificates (${certs.length})` }),
+          ),
+          buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
+            c.namespace,
+            el("strong", { class: "mono", text: c.name }),
+            c.issuer || "—",
+            el("span", { class: "mono", text: (c.dnsNames || []).join(", ") }),
+            el("span", { class: `pill ${c.ready ? "pill-ok" : "pill-err"}`, text: c.ready ? "Ready" : (c.reason || "NotReady") }),
+            c.notAfter ? formatDate(c.notAfter) : "—",
+          ])),
+        ));
+      }
       if (nps.length) {
         const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
         const npSlot = el("div");
@@ -8672,9 +8726,10 @@ async function renderLiveCluster(container) {
       return;
     }
 
-    // Tab 4: Nodes, Hardware/SLO Posture, Capacity Budget, Quotas, ExternalSecrets & Events Explorer
-    const [posture, quotasRes, capRes, eventsRes] = await Promise.all([
+    // Tab 4: Nodes, Hardware/SLO Posture, Host Maintenance, Capacity Budget, Quotas, ExternalSecrets & Events Explorer
+    const [posture, maintRes, quotasRes, capRes, eventsRes] = await Promise.all([
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+      apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, summary: {}, systemdUnits: [], integrity: {}, backups: {}, mailRelay: {} })),
       apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/events?limit=120").catch(() => ({ available: false, events: [] })),
@@ -8729,6 +8784,36 @@ async function renderLiveCluster(container) {
           el("strong", { text: d.service }),
           el("span", { class: `pill ${d.up ? "pill-ok" : "pill-err"}`, text: d.up ? "UP" : "DOWN" }),
         ])) : null,
+      ));
+    }
+    if (maintRes && maintRes.available) {
+      const ms = maintRes.summary || {};
+      const mUnits = maintRes.systemdUnits || [];
+      const mInt = maintRes.integrity || {};
+      const mBak = maintRes.backups || {};
+      const mMail = maintRes.mailRelay || {};
+      const aideE = mInt.aideEntries || {};
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay" }),
+            el("div", { class: "card-sub", text: `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}` }),
+          ),
+          el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }),
+        ),
+        el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+          kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
+          kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
+          kpiCard("rkhunter Rootkit Scan", mInt.rkhunterWarnings != null ? `${mInt.rkhunterWarnings} warnings` : "—", mInt.rkhunterExitCode != null ? `Exit code ${mInt.rkhunterExitCode}` : "No scan reported"),
+          kpiCard("Postfix Mail Relay", mMail.up ? "UP" : "DOWN", `${mMail.queueMessages || 0} queued · ${mMail.configuredSenders || 0} senders`),
+        ),
+        mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [
+          u.node || "—",
+          el("strong", { class: "mono", text: u.unit }),
+          u.lastRunAt ? formatDate(u.lastRunAt) : "—",
+          u.lastSuccessAt ? `${formatDate(u.lastSuccessAt)} (${u.lastSuccessAgeHours ?? "—"}h)` : "—",
+          el("span", { class: `pill ${u.healthy ? "pill-ok" : "pill-err"}`, text: u.healthy ? "Succeeded" : "Failed" }),
+        ])) : el("div", { class: "card-sub", text: "No host systemd maintenance metrics reported." }),
       ));
     }
     slot.appendChild(el("div", { class: "card" },

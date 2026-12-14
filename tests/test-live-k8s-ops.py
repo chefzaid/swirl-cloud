@@ -832,6 +832,116 @@ class LiveK8sOpsTests(unittest.TestCase):
             am_srv.shutdown()
             am_srv.server_close()
 
+    def test_live_certificates_and_host_maintenance_prometheus(self) -> None:
+        import time
+        from http.server import BaseHTTPRequestHandler
+        from urllib.parse import parse_qs, urlparse
+
+        now = int(time.time())
+        prom_data = {
+            "probe_ssl_earliest_cert_expiry": [
+                {"metric": {"instance": "https://console.swirlit.dev/", "job": "availability-probes", "namespace": "infra"}, "value": [now, str(now + 60 * 86400)]},
+                {"metric": {"instance": "https://expiring.swirlit.dev/", "job": "availability-probes", "namespace": "apps"}, "value": [now, str(now + 10 * 86400)]},
+            ],
+            "probe_tls_version_info": [
+                {"metric": {"instance": "https://console.swirlit.dev/", "version": "TLS 1.3"}, "value": [now, "1"]},
+                {"metric": {"instance": "https://expiring.swirlit.dev/", "version": "TLS 1.2"}, "value": [now, "1"]},
+            ],
+            "traefik_tls_certs_not_after": [
+                {"metric": {"cn": "CloudFlare Origin Certificate", "sans": "*.swirlit.dev,swirlit.dev", "node": "swirl-node-01", "serial": "111"}, "value": [now, str(now + 900 * 86400)]},
+            ],
+            "swirl_cloud_k3s_certificate_expiry_timestamp_seconds": [
+                {"metric": {"node": "swirl-node-01", "scope": "server", "file": "serving-kube-apiserver.crt", "ca": "false"}, "value": [now, str(now + 300 * 86400)]},
+                {"metric": {"node": "swirl-node-01", "scope": "server", "file": "server-ca.crt", "ca": "true"}, "value": [now, str(now + 3000 * 86400)]},
+            ],
+            "swirl_cloud_systemd_unit_last_run_success": [
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-k3s-backup.service"}, "value": [now, "1"]},
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-postgres-dump.service"}, "value": [now, "0"]},
+            ],
+            "swirl_cloud_systemd_unit_last_run_timestamp_seconds": [
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-k3s-backup.service"}, "value": [now, str(now - 3600)]},
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-postgres-dump.service"}, "value": [now, str(now - 1800)]},
+            ],
+            "swirl_cloud_systemd_unit_last_success_timestamp_seconds": [
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-k3s-backup.service"}, "value": [now, str(now - 3600)]},
+                {"metric": {"node": "swirl-node-01", "unit": "swirl-cloud-postgres-dump.service"}, "value": [now, str(now - 21600)]},
+            ],
+            "swirl_cloud_aide_entries": [
+                {"metric": {"change": "added"}, "value": [now, "5"]},
+                {"metric": {"change": "changed"}, "value": [now, "2"]},
+            ],
+            "swirl_cloud_aide_report_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 7200)]}],
+            "swirl_cloud_rkhunter_warnings": [{"metric": {}, "value": [now, "0"]}],
+            "swirl_cloud_rkhunter_exit_code": [{"metric": {}, "value": [now, "0"]}],
+            "swirl_cloud_rkhunter_last_run_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 10800)]}],
+            "swirl_cloud_audit_seal_last_success_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 14400)]}],
+            "swirl_cloud_audit_seal_day_documents": [{"metric": {}, "value": [now, "420"]}],
+            "swirl_cloud_evidence_pack_last_success_timestamp_seconds": [{"metric": {}, "value": [now, str(now - 3 * 86400)]}],
+            "swirl_cloud_restore_check_last_success_timestamp_seconds": [{"metric": {"database": "swirl_demo_app_uat"}, "value": [now, str(now - 2 * 86400)]}],
+            "swirl_cloud_restore_check_duration_seconds": [{"metric": {}, "value": [now, "12.4"]}],
+            "swirl_cloud_mail_relay_up": [{"metric": {}, "value": [now, "1"]}],
+            "swirl_cloud_mail_relay_queue_messages": [{"metric": {}, "value": [now, "0"]}],
+            "swirl_cloud_mail_relay_configured_senders": [{"metric": {}, "value": [now, "4"]}],
+        }
+
+        class FakeProm(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+                payload = {"status": "success", "data": {"resultType": "vector", "result": prom_data.get(q, [])}}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        prom_srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeProm)
+        threading.Thread(target=prom_srv.serve_forever, daemon=True).start()
+        h = cloud_api.make_handler(
+            self.plane,
+            self.tokens,
+            rate_limiter=cloud_api.RateLimiter(max_requests=0),
+            prometheus_url=f"http://127.0.0.1:{prom_srv.server_port}",
+            live_k8s=self.k8s,
+        )
+        srv2 = ThreadingHTTPServer(("127.0.0.1", 0), h)
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        try:
+            def req2(path):
+                r = Request(f"http://127.0.0.1:{srv2.server_port}{path}", headers={"Authorization": "Bearer viewer-tok", "Accept": "application/json"})
+                with urlopen(r, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            code, certs = req2("/v1/live/certificates")
+            self.assertEqual(200, code, certs)
+            self.assertTrue(certs["available"])
+            self.assertEqual(certs["summary"]["httpsTotal"], 2)
+            self.assertEqual(certs["summary"]["tls13Count"], 1)
+            self.assertEqual(certs["summary"]["traefikTotal"], 1)
+            self.assertEqual(certs["summary"]["k3sTotal"], 2)
+            self.assertEqual(certs["summary"]["expiringSoonCount"], 1)
+            self.assertEqual(certs["httpsEndpoints"][0]["status"], "critical")
+
+            code, maint = req2("/v1/live/host/maintenance")
+            self.assertEqual(200, code, maint)
+            self.assertTrue(maint["available"])
+            self.assertEqual(maint["summary"]["systemdUnitsTotal"], 2)
+            self.assertEqual(maint["summary"]["systemdUnitsHealthy"], 1)
+            self.assertEqual(maint["summary"]["systemdUnitsFailed"], 1)
+            self.assertTrue(maint["summary"]["mailRelayUp"])
+            self.assertEqual(maint["systemdUnits"][0]["unit"], "swirl-cloud-postgres-dump.service")
+            self.assertFalse(maint["systemdUnits"][0]["healthy"])
+            self.assertEqual(maint["backups"]["restoreDrillDatabase"], "swirl_demo_app_uat")
+            self.assertEqual(maint["integrity"]["aideEntries"]["added"], 5)
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            prom_srv.shutdown()
+            prom_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

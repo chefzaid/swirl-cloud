@@ -115,8 +115,141 @@ class CloudConsoleTests(unittest.TestCase):
             self.assertEqual([], missing_views, f"Undefined navigate() routes: {missing_views}")
 
             # Verify core runtime helper functions exist (prevents ReferenceError regressions)
-            for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl", "renderCodeBox"):
+            for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl", "renderCodeBox", "kpiCard"):
                 self.assertRegex(js_txt, rf"(?:async\s+)?function\s+{fn}\s*\(", f"Missing helper function {fn}()")
+
+            # Static JS lexer check: every bare top-level function call in console.js must be declared or a JS/DOM builtin
+            out_chars: list[str] = []
+            i, n = 0, len(js_txt)
+            tpl_stack: list[int] = []
+            prev_tok = ""
+            while i < n:
+                ch = js_txt[i]
+                nxt = js_txt[i + 1] if i + 1 < n else ""
+                if ch == "/" and nxt == "/":
+                    i = js_txt.find("\n", i)
+                    if i == -1:
+                        break
+                    out_chars.append("\n")
+                elif ch == "/" and nxt == "*":
+                    end = js_txt.find("*/", i + 2)
+                    i = n if end == -1 else end + 2
+                    out_chars.append(" ")
+                elif ch == "/" and prev_tok in ("", "(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?", "+", "-", "*", "%", "^", "~", "<", ">", "\n"):
+                    i += 1
+                    in_cls = False
+                    while i < n:
+                        if js_txt[i] == "\\":
+                            i += 2
+                        elif js_txt[i] == "[":
+                            in_cls = True
+                            i += 1
+                        elif js_txt[i] == "]":
+                            in_cls = False
+                            i += 1
+                        elif js_txt[i] == "/" and not in_cls:
+                            i += 1
+                            break
+                        elif js_txt[i] == "\n":
+                            break
+                        else:
+                            i += 1
+                    while i < n and js_txt[i].isalpha():
+                        i += 1
+                    out_chars.append("/re/")
+                    prev_tok = "r"
+                elif ch in ('"', "'"):
+                    q = ch
+                    i += 1
+                    while i < n:
+                        if js_txt[i] == "\\":
+                            i += 2
+                        elif js_txt[i] == q:
+                            i += 1
+                            break
+                        else:
+                            i += 1
+                    out_chars.append('""')
+                    prev_tok = "s"
+                elif ch == "`":
+                    i += 1
+                    out_chars.append('""')
+                    while i < n:
+                        if js_txt[i] == "\\":
+                            i += 2
+                        elif js_txt[i] == "`":
+                            i += 1
+                            break
+                        elif js_txt[i] == "$" and i + 1 < n and js_txt[i + 1] == "{":
+                            out_chars.append(" ; ")
+                            tpl_stack.append(1)
+                            i += 2
+                            prev_tok = ";"
+                            break
+                        else:
+                            i += 1
+                    else:
+                        prev_tok = "s"
+                elif ch == "{" and tpl_stack:
+                    tpl_stack[-1] += 1
+                    out_chars.append(ch)
+                    i += 1
+                    prev_tok = "{"
+                elif ch == "}" and tpl_stack:
+                    tpl_stack[-1] -= 1
+                    if tpl_stack[-1] == 0:
+                        tpl_stack.pop()
+                        out_chars.append(" ; ")
+                        i += 1
+                        while i < n:
+                            if js_txt[i] == "\\":
+                                i += 2
+                            elif js_txt[i] == "`":
+                                i += 1
+                                break
+                            elif js_txt[i] == "$" and i + 1 < n and js_txt[i + 1] == "{":
+                                out_chars.append(" ; ")
+                                tpl_stack.append(1)
+                                i += 2
+                                prev_tok = ";"
+                                break
+                            else:
+                                i += 1
+                        prev_tok = "s"
+                    else:
+                        out_chars.append(ch)
+                        i += 1
+                        prev_tok = "}"
+                else:
+                    out_chars.append(ch)
+                    if not ch.isspace():
+                        prev_tok = ch
+                    i += 1
+            clean_js = "".join(out_chars)
+            decls = set(re.findall(r"(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(", clean_js))
+            decls |= set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b", clean_js))
+            for m in re.findall(r"\b(?:const|let|var)\s*[\[{]([^\]}]+)[\]}]", clean_js):
+                decls |= set(re.findall(r"([A-Za-z_$][A-Za-z0-9_$]*)", m))
+            for m in re.findall(r"function\s*[A-Za-z0-9_$]*\s*\(([^)]*)\)", clean_js):
+                decls |= set(re.findall(r"([A-Za-z_$][A-Za-z0-9_$]*)", m))
+            for m in re.findall(r"\(([^)]*)\)\s*=>", clean_js):
+                decls |= set(re.findall(r"([A-Za-z_$][A-Za-z0-9_$]*)", m))
+            decls |= set(re.findall(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*=>", clean_js))
+            js_builtins = {
+                "if", "else", "for", "while", "switch", "catch", "return", "typeof", "void", "delete",
+                "new", "await", "throw", "case", "in", "of", "yield",
+                "Array", "Object", "String", "Number", "Boolean", "Date", "Math", "JSON", "Promise",
+                "Set", "Map", "RegExp", "Error", "URL", "URLSearchParams", "Blob", "FileReader",
+                "EventSource", "FormData", "Headers", "AbortController", "Uint8Array",
+                "fetch", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent",
+                "decodeURIComponent", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
+                "requestAnimationFrame", "atob", "btoa", "alert", "confirm", "prompt",
+                "console", "window", "document", "navigator", "location", "history",
+                "localStorage", "sessionStorage", "performance",
+            }
+            bare_calls = set(re.findall(r"(?<![.\w$])([A-Za-z_$][A-Za-z0-9_$]*)\s*\(", clean_js))
+            undef_calls = sorted(c for c in bare_calls if c not in decls and c not in js_builtins)
+            self.assertEqual([], undef_calls, f"Undefined function calls detected in console.js: {undef_calls}")
 
             # Verify valid JS syntax with node --check if node is installed
             node = shutil.which("node")

@@ -319,6 +319,8 @@ def build_parser():
     ltcj.add_argument("name")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("probes", help="Show live synthetic HTTPS availability probes, 6h SLO uptime, page probes, and Keycloak SSO sign-in probes")
+    live_sub.add_parser("certificates", help="Show live HTTPS endpoint TLS certificates, Traefik TLS certificates, and K3s PKI certificate expiration inventory")
+    live_sub.add_parser("host-maintenance", help="Show live host systemd maintenance timers, audit seal, evidence pack, restore drill, AIDE/rkhunter integrity, and mail relay health")
     lsv = live_sub.add_parser("services", help="List live Kubernetes Services and ready/not-ready Endpoint counts")
     lsv.add_argument("--namespace", help="Filter Services by namespace")
     live_sub.add_parser("quotas", help="List live Kubernetes Namespace ResourceQuotas (used vs hard limits)")
@@ -616,6 +618,12 @@ def _run_remote(args):
             return 0
         if args.action == "probes":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/probes"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "certificates":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/certificates"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "host-maintenance":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/host/maintenance"), indent=2, sort_keys=True))
             return 0
         if args.action == "services":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/services", query={"namespace": args.namespace}), indent=2, sort_keys=True))
