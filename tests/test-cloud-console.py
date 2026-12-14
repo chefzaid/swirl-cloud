@@ -250,7 +250,7 @@ class CloudConsoleTests(unittest.TestCase):
                 "new", "await", "throw", "case", "in", "of", "yield",
                 "Array", "Object", "String", "Number", "Boolean", "Date", "Math", "JSON", "Promise",
                 "Set", "Map", "RegExp", "Error", "URL", "URLSearchParams", "Blob", "FileReader",
-                "EventSource", "FormData", "Headers", "AbortController", "Uint8Array",
+                "EventSource", "FormData", "Headers", "AbortController", "Uint8Array", "XMLSerializer",
                 "fetch", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent",
                 "decodeURIComponent", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
                 "requestAnimationFrame", "atob", "btoa", "alert", "confirm", "prompt",

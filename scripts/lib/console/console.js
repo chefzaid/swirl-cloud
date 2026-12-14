@@ -4361,29 +4361,16 @@ async function renderTopology(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const peerData = await apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] }));
+    const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc] = await Promise.all([
+      apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] })),
+      apiGet("/v1/live/capacity").catch(() => ({ available: false })),
+      apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
+      apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [] })),
+      apiGet("/v1/live/datastores").catch(() => ({ available: false, services: [], summary: {} })),
+      apiGet("/v1/live/services").catch(() => ({ available: false, services: [] })),
+    ]);
     const peerings = peerData.items || [];
     slot.textContent = "";
-
-    const vpcs = state.resources.filter((r) => r.kind === "network");
-    const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
-    const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
-
-    if (!state.resources.length) {
-      slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "empty-state" },
-          el("div", { class: "empty-title", text: "No networks or workloads to map yet" }),
-          el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to inspect your live Kube-OVN network topology." }),
-          el("button", { class: "btn btn-primary", type: "button", text: "+ Create Private VPC", onclick: () => openCreateView("network") }),
-        ),
-      ));
-      return;
-    }
-
-    const colW = 210;
-    const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
-    const svgW = Math.max(760, maxTier * (colW + 24) + 60);
-    const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
 
     const isLight = state.theme === "light";
     const strokeMuted = isLight ? "#c4bcd6" : "#3a3548";
@@ -4394,6 +4381,159 @@ async function renderTopology(container) {
     const plum = "#6a33a6";
     const orange = "#e8650f";
     const okColor = isLight ? "#15803d" : "#4ade80";
+    const errColor = isLight ? "#b91c1c" : "#f87171";
+
+    if (liveCap && liveCap.available && Array.isArray(liveCap.namespaces) && liveCap.namespaces.length) {
+      const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
+      const svcByNs = {};
+      for (const s of (liveSvc.services || [])) {
+        svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
+      }
+      const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
+      const nsNodes = liveCap.namespaces.slice(0, 6);
+      const dsSummary = liveDs.summary || {};
+      const dsNodes = [
+        ...(liveDs.services || []).map((s) => ({
+          name: s.name,
+          up: Boolean(s.up),
+          detail: s.detail || (s.up ? "Healthy" : "Down"),
+        })),
+        {
+          name: "Longhorn Storage",
+          up: (dsSummary.longhornDegraded || 0) === 0,
+          detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB`,
+        },
+      ];
+      const edgeItems = [
+        { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
+        { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
+        { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
+      ];
+
+      const colW = 186;
+      const gap = 16;
+      const maxCols = Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4);
+      const lSvgW = Math.max(920, maxCols * (colW + gap) + 56);
+      const lSvgH = 446;
+      const lSvg = svgEl("svg", {
+        xmlns: "http://www.w3.org/2000/svg",
+        class: "topo-svg",
+        viewBox: `0 0 ${lSvgW} ${lSvgH}`,
+        role: "img",
+        "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
+      });
+      const drawLane = (y, h, label) => {
+        lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
+        lSvg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: inkSub, "font-size": 11, "font-weight": 700, text: label }));
+      };
+      drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO");
+      drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
+      drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
+
+      const placeLiveRow = (items, y, fill, border, onClickFn) => {
+        const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+        const startX = Math.max(28, Math.floor((lSvgW - total) / 2));
+        return items.map((it, idx) => {
+          const x = startX + idx * (colW + gap);
+          const g = svgEl("g", { class: "topo-node", onclick: () => onClickFn(it) });
+          g.appendChild(svgEl("rect", { x, y, width: colW, height: 78, rx: 9, fill, stroke: border, "stroke-width": 1.4 }));
+          g.appendChild(svgEl("circle", { cx: x + 15, cy: y + 20, r: 4.5, fill: it.ok ? okColor : errColor }));
+          g.appendChild(svgEl("text", { x: x + 26, y: y + 24, fill: inkMain, "font-size": 12.5, "font-weight": 700, text: String(it.name).slice(0, 21) }));
+          g.appendChild(svgEl("text", { x: x + 13, y: y + 45, fill: inkSub, "font-size": 10.5, text: String(it.sub).slice(0, 29) }));
+          g.appendChild(svgEl("text", { x: x + 13, y: y + 64, fill: it.accent || okColor, "font-size": 10.5, "font-weight": 600, text: String(it.meta).slice(0, 29) }));
+          lSvg.appendChild(g);
+          return { x: x + colW / 2, topY: y, botY: y + 78, item: it };
+        });
+      };
+
+      const edgePos = placeLiveRow(edgeItems.map((e) => Object.assign({ accent: orange }, e)), 38, fillCard, orange, () => {
+        state.liveTab = "routing";
+        navigate("live-cluster");
+      });
+      const nsPos = placeLiveRow(nsNodes.map((ns) => {
+        const np = npByNs[ns.namespace] || {};
+        return {
+          name: ns.namespace,
+          sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`,
+          meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`,
+          ok: true,
+          accent: plum,
+        };
+      }), 172, fillVpc, plum, () => {
+        state.liveTab = "workloads";
+        navigate("live-cluster");
+      });
+      const dsPos = placeLiveRow(dsNodes.map((d) => ({
+        name: d.name,
+        sub: d.detail,
+        meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED",
+        ok: d.up,
+        accent: d.up ? okColor : errColor,
+      })), 326, fillCard, strokeMuted, () => {
+        state.liveTab = "datastores";
+        navigate("live-cluster");
+      });
+
+      // Connect Traefik Ingress -> all Namespaces (dashed orange)
+      const traefikPos = edgePos[1] || edgePos[0];
+      nsPos.forEach((np) => {
+        const midY = (traefikPos.botY + np.topY) / 2;
+        lSvg.appendChild(svgEl("path", {
+          d: `M ${traefikPos.x} ${traefikPos.botY} C ${traefikPos.x} ${midY}, ${np.x} ${midY}, ${np.x} ${np.topY}`,
+          fill: "none", stroke: orange, "stroke-width": 1.5, "stroke-dasharray": "5 3", "stroke-opacity": "0.8",
+        }));
+      });
+      // Connect app/infra Namespaces -> Datastores (solid plum)
+      const infraNode = nsPos.find((n) => n.item.name === "infra") || nsPos[0];
+      dsPos.forEach((dp, idx) => {
+        const src = nsPos[idx % nsPos.length] || infraNode;
+        const midY = (src.botY + dp.topY) / 2;
+        lSvg.appendChild(svgEl("path", {
+          d: `M ${src.x} ${src.botY} C ${src.x} ${midY}, ${dp.x} ${midY}, ${dp.x} ${dp.topY}`,
+          fill: "none", stroke: plum, "stroke-width": 1.5, "stroke-opacity": "0.65",
+        }));
+      });
+
+      const ct = liveCap.totals || {};
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Sovereign Kubernetes Cluster Architecture Map" }),
+            el("div", { class: "card-sub", text: `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export SVG",
+              onclick: () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml"),
+            }),
+            el("span", { class: "pill pill-ok", text: "Live Telemetry" }),
+          ),
+        ),
+        el("div", { class: "topo-wrap" }, lSvg),
+      ));
+    }
+
+    const vpcs = state.resources.filter((r) => r.kind === "network");
+    const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
+    const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
+
+    if (!state.resources.length) {
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "empty-state" },
+          el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
+          el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
+          el("button", { class: "btn btn-primary", type: "button", text: "+ Create Private VPC", onclick: () => openCreateView("network") }),
+        ),
+      ));
+      return;
+    }
+
+    const colW = 210;
+    const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
+    const svgW = Math.max(760, maxTier * (colW + 24) + 60);
+    const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
 
     const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
 
