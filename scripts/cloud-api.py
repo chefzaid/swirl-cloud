@@ -174,6 +174,13 @@ def openapi_spec():
             "/v1/orgs/{org}/jml/plan": {"post": {"summary": "Generate ISO 27001 A.5.18 Joiner/Mover/Leaver plan across all 6 platform systems"}},
             "/v1/projects/{org}/{project}/resources/{id}/kubeconfig": {"get": {"summary": "Generate zero-static-cert Keycloak OIDC kubeconfig for a Managed Kubernetes cluster"}},
             "/v1/partner/branding/compile": {"post": {"summary": "Validate white-label MSP partner palette (WCAG AA + SVG XSS guard) and render CSS"}},
+            "/v1/branding": {"get": {"summary": "Read active runtime white-label Console branding (brand name, primary/accent palette)"}},
+            "/v1/partner/branding/apply": {
+                "put": {"summary": "Persist and apply WCAG-validated white-label partner branding live to the Console"},
+                "delete": {"summary": "Reset runtime Console branding back to default Swirl Cloud theme"},
+            },
+            "/v1/fleet/enroll": {"post": {"summary": "Enroll a customer Swirl Cloud cluster and issue a dedicated HMAC-SHA256 heartbeat secret"}},
+            "/v1/fleet/heartbeat": {"post": {"summary": "Ingest an HMAC-SHA256 signed zero-PII outbound heartbeat from an enrolled customer cluster"}},
             "/v1/projects/{org}/{project}/edge-rules/compile": {"post": {"summary": "Compile Traefik Middleware and Chain YAML for app edge rules"}},
             "/v1/projects/{org}/{project}/jobs/compile": {"post": {"summary": "Compile PSS-restricted CronJob and missed-run PrometheusRule YAML"}},
             "/v1/projects/{org}/{project}/workspaces/compile": {"post": {"summary": "Compile hardened code-server Cloud Dev Workspace manifests"}},
@@ -454,6 +461,8 @@ def openapi_spec():
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
+            "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
+            "/v1/projects/{org}/{project}/webhooks/process-retries": {"post": {"summary": "Immediately process pending webhook retries from the exponential-backoff queue"}},
         },
     }
 
@@ -821,6 +830,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send_console_asset(rel)
             if parsed.path == "/v1/health" and method == "GET":
                 return self._send(200, {"status": "ok"})
+            if parsed.path == "/v1/branding" and method == "GET":
+                return self._send(200, partner_branding.get_runtime_branding(plane))
+            if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
+                inst_id = (self.headers.get("X-Swirl-Installation-Id") or "").strip()
+                sig_hdr = (self.headers.get("X-Swirl-Signature-256") or "").strip()
+                length = int(self.headers.get("Content-Length") or "0")
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                try:
+                    rec = cloud_fleet.verify_and_ingest_signed_heartbeat(
+                        plane, installation_id=inst_id, raw_body=raw_body, signature_header=sig_hdr,
+                    )
+                    return self._send(200, {"accepted": True, "installation": rec})
+                except PermissionError as exc:
+                    return self._send(401, {"error": str(exc)})
+                except (cloud_fleet.FleetError, ValueError) as exc:
+                    return self._send(400, {"error": str(exc)})
             if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
                 tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
                 if not tok_meta:
@@ -1476,6 +1501,33 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     body = self._read_json()
                     compiled = partner_branding.compile_partner_branding(body)
                     return self._send(200, compiled)
+                if parsed.path == "/v1/partner/branding/apply":
+                    if role not in ("admin", "owner"):
+                        raise cp.AuthorizationError("Only admins/owners may change runtime Console branding")
+                    if method == "PUT":
+                        body = self._read_json()
+                        applied = partner_branding.apply_runtime_branding(plane, body, actor=actor)
+                        plane._record_audit(actor, role, "partner.branding.apply", "cluster", "live", applied["slug"], None, applied, "allowed", "applied live partner branding", None)
+                        plane.conn.commit()
+                        return self._send(200, applied)
+                    if method == "DELETE":
+                        res = partner_branding.reset_runtime_branding(plane)
+                        plane._record_audit(actor, role, "partner.branding.reset", "cluster", "live", "default", None, res, "allowed", "reset live partner branding to default", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                if parsed.path == "/v1/fleet/enroll" and method == "POST":
+                    if role not in ("admin", "owner", "operator"):
+                        raise cp.AuthorizationError("Only admins/operators may enroll fleet clusters")
+                    body = self._read_json()
+                    enrolled = cloud_fleet.enroll_installation(
+                        plane,
+                        installation_id=str(body.get("installation_id") or "").strip(),
+                        partner_id=str(body.get("partner_id") or "").strip(),
+                        actor=actor,
+                    )
+                    plane._record_audit(actor, role, "fleet.cluster.enroll", "cluster", "live", enrolled["installation_id"], None, {"partner_id": enrolled["partner_id"]}, "allowed", "enrolled fleet installation with HMAC heartbeat key", None)
+                    plane.conn.commit()
+                    return self._send(201, enrolled)
                 if parsed.path == "/v1/compliance/live" and method == "GET":
                     return self._send(200, _fetch_live_compliance())
                 if parsed.path in ("/v1/compliance/oscal", "/v1/compliance/connector") and method == "GET":
@@ -2785,6 +2837,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
                             )
                             return self._send(200, {"items": items})
+                        if len(parts) == 7 and parts[6] == "retries" and method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            items = live_webhook_worker.list_retry_queue(
+                                plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
+                            )
+                            return self._send(200, {"items": items})
+                        if len(parts) == 6 and parts[5] == "process-retries" and method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                            res = live_webhook_worker.process_due_retries(
+                                plane, transport=webhook_transport, force_all=bool(body.get("force", True)),
+                            )
+                            return self._send(200, res)
                         if len(parts) == 7 and parts[6] == "test" and method == "POST":
                             body = self._read_json()
                             if body.get("live"):
@@ -3148,6 +3213,7 @@ def main():
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver, catalog_path=args.catalog)
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
+    retry_stop = live_webhook_worker.start_retry_worker(plane, interval_seconds=30)
     server = ThreadingHTTPServer(
         (args.bind, args.port),
         make_handler(
@@ -3171,6 +3237,7 @@ def main():
     try:
         server.serve_forever()
     finally:
+        retry_stop.set()
         server.server_close()
         plane.close()
 

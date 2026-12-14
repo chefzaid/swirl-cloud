@@ -40,7 +40,31 @@ def ensure_delivery_schema(plane: Any) -> None:
         )
         """
     )
+    plane.conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS webhook_retry_queue (
+            id TEXT PRIMARY KEY,
+            webhook_id TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            event TEXT NOT NULL,
+            url TEXT NOT NULL,
+            signing_secret TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 1,
+            max_attempts INTEGER NOT NULL DEFAULT 5,
+            next_attempt_at TEXT NOT NULL,
+            last_error TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
     plane.conn.commit()
+
+
+BACKOFF_SECONDS = (30, 120, 480, 1920, 3600)
 
 
 def deliver_webhook_now(
@@ -117,6 +141,18 @@ def deliver_webhook_now(
         """,
         (delivery_id, webhook_id, org_id, project_id, event, url, http_status, 1 if ok else 0, duration_ms, err_msg, actor, ts),
     )
+    queued_retry_id = None
+    if not ok and (http_status == 0 or http_status >= 500):
+        queued_retry_id = f"rtry-{uuid.uuid4().hex[:10]}"
+        next_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=BACKOFF_SECONDS[0])).strftime("%Y-%m-%dT%H:%M:%SZ")
+        plane.conn.execute(
+            """
+            INSERT INTO webhook_retry_queue
+              (id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts, next_attempt_at, last_error, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'pending', ?)
+            """,
+            (queued_retry_id, webhook_id, org_id, project_id, event, url, signing_secret, json.dumps(payload, sort_keys=True), actor, len(BACKOFF_SECONDS), next_at, err_msg, ts),
+        )
     plane.conn.commit()
     return {
         "delivery_id": delivery_id,
@@ -128,8 +164,112 @@ def deliver_webhook_now(
         "duration_ms": duration_ms,
         "error": err_msg,
         "signature_header": sig,
+        "retry_queued_id": queued_retry_id,
         "created_at": ts,
     }
+
+
+def list_retry_queue(plane: Any, *, org_id: str, project_id: str, webhook_id: str | None = None) -> list[dict[str, Any]]:
+    ensure_delivery_schema(plane)
+    if webhook_id:
+        rows = plane.conn.execute(
+            """
+            SELECT id, webhook_id, event, url, attempts, max_attempts, next_attempt_at, last_error, status, created_at
+            FROM webhook_retry_queue
+            WHERE org_id = ? AND project_id = ? AND webhook_id = ?
+            ORDER BY created_at DESC LIMIT 50
+            """,
+            (org_id, project_id, webhook_id),
+        ).fetchall()
+    else:
+        rows = plane.conn.execute(
+            """
+            SELECT id, webhook_id, event, url, attempts, max_attempts, next_attempt_at, last_error, status, created_at
+            FROM webhook_retry_queue
+            WHERE org_id = ? AND project_id = ?
+            ORDER BY created_at DESC LIMIT 50
+            """,
+            (org_id, project_id),
+        ).fetchall()
+    return [
+        {
+            "id": r[0], "webhook_id": r[1], "event": r[2], "url": r[3],
+            "attempts": r[4], "max_attempts": r[5], "next_attempt_at": r[6],
+            "last_error": r[7], "status": r[8], "created_at": r[9],
+        }
+        for r in rows
+    ]
+
+
+def process_due_retries(
+    plane: Any,
+    *,
+    now_iso: str | None = None,
+    transport: Callable[[str, bytes, dict[str, str]], tuple[int, str]] | None = None,
+    force_all: bool = False,
+) -> dict[str, Any]:
+    """Process due exponential-backoff webhook retries from SQLite."""
+    ensure_delivery_schema(plane)
+    now_dt = dt.datetime.now(dt.timezone.utc)
+    cutoff = now_iso or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if force_all:
+        rows = plane.conn.execute(
+            "SELECT id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts FROM webhook_retry_queue WHERE status = 'pending' LIMIT 25"
+        ).fetchall()
+    else:
+        rows = plane.conn.execute(
+            "SELECT id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts FROM webhook_retry_queue WHERE status = 'pending' AND next_attempt_at <= ? LIMIT 25",
+            (cutoff,),
+        ).fetchall()
+    succeeded = 0
+    rescheduled = 0
+    dead_lettered = 0
+    for r in rows:
+        rid, wh_id, org_id, proj_id, event, url, sec, pjson, actor, attempts, max_att = r
+        try:
+            payload = json.loads(pjson or "{}")
+        except Exception:
+            payload = {}
+        # Perform single attempt without re-inserting duplicate retry rows
+        res = deliver_webhook_now(
+            plane, webhook_id=wh_id, org_id=org_id, project_id=proj_id,
+            event=event, url=url, signing_secret=sec, payload=payload, actor=actor,
+            transport=transport, skip_ssrf_for_test=bool(transport is not None),
+        )
+        # Clean up any duplicate auto-queued row from deliver_webhook_now
+        if res.get("retry_queued_id"):
+            plane.conn.execute("DELETE FROM webhook_retry_queue WHERE id = ?", (res["retry_queued_id"],))
+        if res["ok"]:
+            plane.conn.execute("UPDATE webhook_retry_queue SET status = 'delivered', attempts = ?, last_error = '' WHERE id = ?", (attempts + 1, rid))
+            succeeded += 1
+        elif attempts + 1 >= max_att:
+            plane.conn.execute("UPDATE webhook_retry_queue SET status = 'dead_letter', attempts = ?, last_error = ? WHERE id = ?", (attempts + 1, res["error"], rid))
+            dead_lettered += 1
+        else:
+            delay = BACKOFF_SECONDS[min(attempts, len(BACKOFF_SECONDS) - 1)]
+            nxt = (now_dt + dt.timedelta(seconds=delay)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            plane.conn.execute(
+                "UPDATE webhook_retry_queue SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE id = ?",
+                (attempts + 1, nxt, res["error"], rid),
+            )
+            rescheduled += 1
+        plane.conn.commit()
+    return {"processed": len(rows), "succeeded": succeeded, "rescheduled": rescheduled, "dead_lettered": dead_lettered}
+
+
+def start_retry_worker(plane: Any, *, interval_seconds: int = 30) -> threading.Event:
+    """Start a lightweight background daemon thread processing due webhook retries."""
+    stop_event = threading.Event()
+
+    def _loop() -> None:
+        while not stop_event.wait(interval_seconds):
+            try:
+                process_due_retries(plane)
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, name="swirl-webhook-retry-worker", daemon=True).start()
+    return stop_event
 
 
 def list_webhook_deliveries(

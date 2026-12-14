@@ -157,3 +157,93 @@ def compute_partner_invoice_margin(wholesale_eur: float, margin_pct: float) -> d
         "partner_margin_eur": margin_eur,
         "customer_retail_eur": retail_eur,
     }
+
+
+def ensure_branding_schema(plane) -> None:
+    plane.conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS active_partner_branding (
+            id TEXT PRIMARY KEY,
+            brand_name TEXT NOT NULL,
+            slug TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            support_email TEXT NOT NULL,
+            primary_color TEXT NOT NULL,
+            accent_color TEXT NOT NULL,
+            portal_css TEXT NOT NULL,
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    plane.conn.commit()
+
+
+def apply_runtime_branding(plane, spec: dict, *, actor: str = "admin") -> dict:
+    import datetime as _dt  # noqa: PLC0415
+
+    compiled = compile_partner_branding(spec)
+    ensure_branding_schema(plane)
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    primary = str(spec.get("primaryColor", "#0F4C81")).strip()
+    accent = str(spec.get("accentColor", "#1B7A6E")).strip()
+    plane.conn.execute(
+        """
+        INSERT INTO active_partner_branding
+          (id, brand_name, slug, domain, support_email, primary_color, accent_color, portal_css, updated_by, updated_at)
+        VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          brand_name = excluded.brand_name,
+          slug = excluded.slug,
+          domain = excluded.domain,
+          support_email = excluded.support_email,
+          primary_color = excluded.primary_color,
+          accent_color = excluded.accent_color,
+          portal_css = excluded.portal_css,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+        """,
+        (
+            compiled["brandName"], compiled["slug"], compiled["domain"], compiled["supportEmail"],
+            primary, accent, compiled["portalCss"], actor, now_s,
+        ),
+    )
+    plane.conn.commit()
+    return {
+        "active": True,
+        "brandName": compiled["brandName"],
+        "slug": compiled["slug"],
+        "domain": compiled["domain"],
+        "supportEmail": compiled["supportEmail"],
+        "primaryColor": primary,
+        "accentColor": accent,
+        "updatedBy": actor,
+        "updatedAt": now_s,
+    }
+
+
+def get_runtime_branding(plane) -> dict:
+    ensure_branding_schema(plane)
+    row = plane.conn.execute(
+        "SELECT brand_name, slug, domain, support_email, primary_color, accent_color, updated_by, updated_at FROM active_partner_branding WHERE id = 'default'"
+    ).fetchone()
+    if not row:
+        return {"active": False}
+    return {
+        "active": True,
+        "brandName": row[0],
+        "slug": row[1],
+        "domain": row[2],
+        "supportEmail": row[3],
+        "primaryColor": row[4],
+        "accentColor": row[5],
+        "updatedBy": row[6],
+        "updatedAt": row[7],
+    }
+
+
+def reset_runtime_branding(plane) -> dict:
+    ensure_branding_schema(plane)
+    plane.conn.execute("DELETE FROM active_partner_branding WHERE id = 'default'")
+    plane.conn.commit()
+    return {"active": False, "reset": True}

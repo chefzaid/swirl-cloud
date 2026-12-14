@@ -5121,6 +5121,41 @@ async function renderConfigWebhooks(container) {
                 },
               }),
               el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Retries",
+                onclick: async () => {
+                  try {
+                    const r = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/retries`);
+                    const q = r.items || [];
+                    openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
+                      ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
+                      q.map((x) => [
+                        el("span", { class: `pill ${x.status === "delivered" ? "pill-ok" : (x.status === "dead_letter" ? "pill-err" : "pill-warn")}`, text: x.status }),
+                        el("span", { class: "mono", text: x.event }),
+                        `${x.attempts}/${x.max_attempts}`,
+                        formatDate(x.next_attempt_at),
+                        x.last_error || "—",
+                      ]),
+                    ) : el("div", { class: "card-sub", text: "No pending or historical retries for this webhook." }), [
+                      el("button", {
+                        class: "btn btn-sm btn-primary",
+                        type: "button",
+                        text: "Process Due Retries Now",
+                        onclick: async () => {
+                          try {
+                            const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
+                            toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
+                            closeModal();
+                          } catch (err) { toast(err.message, "err"); }
+                        },
+                      }),
+                      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                    ]);
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+              el("button", {
                 class: "btn btn-sm btn-danger",
                 type: "button",
                 text: t("delete"),
@@ -6046,48 +6081,103 @@ function renderPartnerStudio(container) {
       el("div", { class: "field" }, el("label", { text: "Accent Color (#RRGGBB)" }), accIn),
       el("div", { class: "field" }, el("label", { text: "Reseller Margin (%)" }), marginIn),
     ),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Validate Contrast & Compile Partner Theme",
-      onclick: async () => {
-        bErr.textContent = "";
-        bOut.textContent = "";
-        try {
-          const res = await apiRequest("POST", "/partner/branding/compile", {
-            brandName: bNameIn.value.trim(),
-            slug: slugIn.value.trim(),
-            domain: domIn.value.trim(),
-            supportEmail: emailIn.value.trim(),
-            primaryColor: primIn.value.trim(),
-            accentColor: accIn.value.trim(),
-            marginPct: Number(marginIn.value),
-            languages: ["en"],
-          });
-          bOut.appendChild(el("div", { style: "margin-top:12px" },
-            el("div", { class: "page-actions", style: "margin-bottom:8px" },
-              el("span", { class: "pill pill-ok", text: `Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1` }),
-              el("span", { class: "pill pill-ok", text: `Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1` }),
-              el("span", { class: "pill pill-info", text: `Reseller Margin: ${res.marginPct}%` }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy Partner CSS", onclick: () => copyText(res.portalCss || "", "Partner CSS") }),
-            ),
-            el("pre", { class: "code-box", text: res.portalCss || JSON.stringify(res, null, 2) }),
-          ));
-          toast("Partner theme passed WCAG AA & SVG security checks", "ok");
-        } catch (e) { bErr.appendChild(renderActionableError(e)); }
-      },
-    }),
+    el("div", { class: "page-actions" },
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Validate Contrast & Compile Partner Theme",
+        onclick: async () => {
+          bErr.textContent = "";
+          bOut.textContent = "";
+          try {
+            const res = await apiRequest("POST", "/partner/branding/compile", {
+              brandName: bNameIn.value.trim(),
+              slug: slugIn.value.trim(),
+              domain: domIn.value.trim(),
+              supportEmail: emailIn.value.trim(),
+              primaryColor: primIn.value.trim(),
+              accentColor: accIn.value.trim(),
+              marginPct: Number(marginIn.value),
+              languages: ["en"],
+            });
+            bOut.appendChild(el("div", { style: "margin-top:12px" },
+              el("div", { class: "page-actions", style: "margin-bottom:8px" },
+                el("span", { class: "pill pill-ok", text: `Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1` }),
+                el("span", { class: "pill pill-ok", text: `Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1` }),
+                el("span", { class: "pill pill-info", text: `Reseller Margin: ${res.marginPct}%` }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy Partner CSS", onclick: () => copyText(res.portalCss || "", "Partner CSS") }),
+              ),
+              el("pre", { class: "code-box", text: res.portalCss || JSON.stringify(res, null, 2) }),
+            ));
+            toast("Partner theme passed WCAG AA & SVG security checks", "ok");
+          } catch (e) { bErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Apply Live to Console",
+        onclick: async () => {
+          bErr.textContent = "";
+          try {
+            const applied = await apiRequest("PUT", "/partner/branding/apply", {
+              brandName: bNameIn.value.trim(),
+              slug: slugIn.value.trim(),
+              domain: domIn.value.trim(),
+              supportEmail: emailIn.value.trim(),
+              primaryColor: primIn.value.trim(),
+              accentColor: accIn.value.trim(),
+              marginPct: Number(marginIn.value),
+              languages: ["en"],
+            });
+            applyRuntimeBrandingToDom(applied);
+            toast(`Applied live white-label theme: ${applied.brandName}`, "ok");
+          } catch (e) { bErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      el("button", {
+        class: "btn btn-sm btn-danger",
+        type: "button",
+        text: "Reset Default Theme",
+        onclick: async () => {
+          try {
+            await apiRequest("DELETE", "/partner/branding/apply", {});
+            applyRuntimeBrandingToDom({ active: false });
+            toast("Reset Console theme to Swirl Cloud defaults", "warn");
+          } catch (e) { toast(e.message, "err"); }
+        },
+      }),
+    ),
     bOut,
   ));
 
-  // 2. Zero-PII Multi-Cluster Partner Fleet Health
-  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:220px" });
-  const fOut = el("div", { class: "card-sub", text: "Enter a partner ID to query zero-PII multi-cluster fleet health (/v1/fleet/health)." });
+  // 2. Zero-PII Multi-Cluster Partner Fleet Health & Signed Heartbeat Enrollment
+  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" });
+  const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
+  const fOut = el("div", { class: "card-sub", text: "Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health)." });
   container.appendChild(el("div", { class: "card" },
     el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Zero-PII Multi-Cluster Partner Fleet Health" }),
+      el("h3", { class: "card-title", text: "Zero-PII Multi-Cluster Partner Fleet Health & Enrollment" }),
       el("div", { class: "check-row" },
         pidIn,
+        instIn,
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Enroll Cluster",
+          onclick: async () => {
+            try {
+              const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
+              openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, el("div", null,
+                el("div", { class: "callout ok", style: "margin-bottom:8px", text: "HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256." }),
+                el("pre", { class: "code-box", text: JSON.stringify(enr, null, 2) }),
+              ), [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Secret", onclick: () => copyText(enr.hmac_secret, "Fleet HMAC secret") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }),
         el("button", {
           class: "btn btn-sm btn-primary",
           type: "button",
@@ -6876,6 +6966,21 @@ async function refreshCoreData() {
   state.freeze = freeze;
 }
 
+function applyRuntimeBrandingToDom(b) {
+  const root = document.documentElement;
+  const brandTitle = document.querySelector(".brand-title");
+  if (b && b.active) {
+    if (root && root.style && typeof root.style.setProperty === "function") {
+      if (b.primaryColor) root.style.setProperty("--primary", b.primaryColor);
+      if (b.accentColor) root.style.setProperty("--accent", b.accentColor);
+    }
+    if (b.brandName && brandTitle) brandTitle.textContent = b.brandName;
+  } else if (root && root.style && typeof root.style.removeProperty === "function") {
+    root.style.removeProperty("--primary");
+    root.style.removeProperty("--accent");
+  }
+}
+
 async function boot() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.lang = state.lang;
@@ -6884,14 +6989,16 @@ async function boot() {
     const sub = window.location.pathname.split("/console/docs/")[1] || "";
     if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
   }
-  const [sz, rg, im, me, docsMeta, sshMeta] = await Promise.all([
+  const [sz, rg, im, me, docsMeta, sshMeta, brandMeta] = await Promise.all([
     apiGet("/sizes").catch(() => ({ sizes: {} })),
     apiGet("/regions").catch(() => ({ regions: {} })),
     apiGet("/images").catch(() => ({ images: {} })),
     apiGet("/me").catch(() => null),
     apiGet("/docs").catch(() => ({ sections: [], articles: [] })),
     apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
+    apiGet("/branding").catch(() => ({ active: false })),
   ]);
+  applyRuntimeBrandingToDom(brandMeta);
   state.sizes = sz.sizes || {};
   state.regions = rg.regions || {};
   state.images = im.images || {};

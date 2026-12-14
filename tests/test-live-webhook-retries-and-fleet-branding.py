@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Tests for persistent webhook exponential-backoff retries, signed fleet heartbeats, and live runtime branding (TODO §67 B)."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+
+import cloud_control_plane as cp  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("cloud_api_c9_test", ROOT / "scripts/cloud-api.py")
+cloud_api = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(cloud_api)
+
+
+class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.plane = cp.CloudControlPlane(Path(self.tmp.name) / "cloud.db")
+        self.webhook_status = 503
+
+        def flaky_transport(url: str, body: bytes, headers: dict[str, str]) -> tuple[int, str]:
+            return self.webhook_status, "upstream unavailable" if self.webhook_status >= 500 else '{"ok":true}'
+
+        self.tokens = {
+            "admin-tok": {"actor": "alice@example.eu", "role": "admin"},
+            "dev-tok": {"actor": "bob@example.eu", "role": "developer"},
+        }
+        handler = cloud_api.make_handler(self.plane, self.tokens, webhook_transport=flaky_transport)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.srv.server_port
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.plane.close()
+        self.tmp.cleanup()
+
+    def req(self, method: str, path: str, body: dict | bytes | None = None, token: str | None = "admin-tok", extra_headers: dict | None = None) -> tuple[int, dict]:
+        if isinstance(body, bytes):
+            data = body
+        elif body is not None:
+            data = json.dumps(body).encode("utf-8")
+        else:
+            data = None
+        headers = dict(extra_headers or {})
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if data is not None and "Content-Type" not in headers:
+            headers["Content-Type"] = "application/json"
+        r = Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
+        try:
+            with urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_webhook_transient_503_queues_and_recovers_on_retry(self) -> None:
+        code, created = self.req(
+            "POST",
+            "/v1/projects/acme/web/webhooks",
+            {"name": "ops-hook", "url": "https://hooks.example.eu/ops", "secret": "strong-webhook-secret-9999"},
+        )
+        self.assertEqual(201, code, created)
+        wh_id = created["webhook"]["id"]
+
+        # First attempt returns 503 -> automatically queued in webhook_retry_queue
+        self.webhook_status = 503
+        code, r1 = self.req("POST", f"/v1/projects/acme/web/webhooks/{wh_id}/test", {"live": True})
+        self.assertEqual(200, code, r1)
+        self.assertFalse(r1["delivery"]["ok"])
+        self.assertTrue(r1["delivery"]["retry_queued_id"])
+
+        code, q1 = self.req("GET", f"/v1/projects/acme/web/webhooks/{wh_id}/retries")
+        self.assertEqual(200, code, q1)
+        self.assertEqual(q1["items"][0]["status"], "pending")
+
+        # Destination recovers -> process-retries delivers it and transitions status to delivered
+        self.webhook_status = 200
+        code, proc = self.req("POST", "/v1/projects/acme/web/webhooks/process-retries", {"force": True})
+        self.assertEqual(200, code, proc)
+        self.assertEqual(proc["succeeded"], 1)
+
+        code, q2 = self.req("GET", f"/v1/projects/acme/web/webhooks/{wh_id}/retries")
+        self.assertEqual(q2["items"][0]["status"], "delivered")
+
+    def test_signed_zero_pii_fleet_heartbeat_and_runtime_branding(self) -> None:
+        # Enroll customer cluster
+        code, enr = self.req("POST", "/v1/fleet/enroll", {"installation_id": "eu-cust-01", "partner_id": "nordic-msp"})
+        self.assertEqual(201, code, enr)
+        secret = enr["hmac_secret"]
+        self.assertTrue(secret.startswith("swirl_flt_"))
+
+        hb = {
+            "installation_id": "eu-cust-01",
+            "partner_id": "nordic-msp",
+            "release_version": "v1.4.0",
+            "sizing_profile": "standard",
+            "sector_profile": "general",
+            "sovereignty_mode": "strict",
+            "country_code": "FR",
+            "node_count": 3,
+            "compliance_pass_ratio": 0.96,
+            "active_alerts": 0,
+            "eol_warnings": 0,
+            "last_backup_at": "2026-12-14T05:00:00Z",
+            "last_restore_drill_at": "2026-12-10T05:00:00Z",
+        }
+        raw = json.dumps(hb, sort_keys=True).encode("utf-8")
+        good_sig = "sha256=" + hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+
+        # Bad signature -> 401
+        code, bad_sig = self.req(
+            "POST", "/v1/fleet/heartbeat", raw, token=None,
+            extra_headers={"X-Swirl-Installation-Id": "eu-cust-01", "X-Swirl-Signature-256": "sha256=deadbeef"},
+        )
+        self.assertEqual(401, code, bad_sig)
+
+        # Valid signed heartbeat -> 200 & shows up in /v1/fleet/health
+        code, ok_hb = self.req(
+            "POST", "/v1/fleet/heartbeat", raw, token=None,
+            extra_headers={"X-Swirl-Installation-Id": "eu-cust-01", "X-Swirl-Signature-256": good_sig},
+        )
+        self.assertEqual(200, code, ok_hb)
+        self.assertTrue(ok_hb["accepted"])
+
+        code, health = self.req("GET", "/v1/fleet/health?partner_id=nordic-msp")
+        self.assertEqual(200, code, health)
+        self.assertEqual(health["total_installations"], 1)
+        self.assertEqual(health["total_nodes"], 3)
+
+        # Runtime partner white-label branding apply -> read -> reset
+        code, applied = self.req(
+            "PUT",
+            "/v1/partner/branding/apply",
+            {
+                "brandName": "Nordic Sovereign Cloud",
+                "slug": "nordic-cloud",
+                "domain": "cloud.nordic.example",
+                "supportEmail": "noc@nordic.example",
+                "primaryColor": "#1B4332",
+                "accentColor": "#6A33A6",
+                "marginPct": 25,
+                "languages": ["en"],
+            },
+        )
+        self.assertEqual(200, code, applied)
+        self.assertTrue(applied["active"])
+
+        code, cur = self.req("GET", "/v1/branding", token=None)
+        self.assertEqual(200, code, cur)
+        self.assertEqual(cur["brandName"], "Nordic Sovereign Cloud")
+
+        code, rst = self.req("DELETE", "/v1/partner/branding/apply", {})
+        self.assertEqual(200, code, rst)
+        self.assertFalse(rst["active"])
+
+
+if __name__ == "__main__":
+    unittest.main()

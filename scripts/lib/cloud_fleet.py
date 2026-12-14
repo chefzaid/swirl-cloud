@@ -39,6 +39,14 @@ CREATE TABLE IF NOT EXISTS fleet_installations (
     last_heartbeat_at TEXT NOT NULL,
     metadata_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS fleet_enrollment_keys (
+    installation_id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    hmac_secret TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+);
 """
 
 ALLOWED_HEARTBEAT_KEYS = frozenset({
@@ -313,3 +321,71 @@ def fleet_health_report(
         "total_nodes": sum(i["node_count"] for i in items),
         "attention": attention,
     }
+
+
+def enroll_installation(
+    plane: cp.CloudControlPlane,
+    *,
+    installation_id: str,
+    partner_id: str,
+    actor: str = "admin",
+) -> dict:
+    """Issue a dedicated HMAC-SHA256 signing key for an enrolled customer cluster heartbeat."""
+    import secrets as _secrets  # noqa: PLC0415
+
+    ensure_fleet_schema(plane)
+    if not INSTALL_ID_RE.match(installation_id or ""):
+        raise FleetError(f"Invalid installation_id {installation_id!r}")
+    if not INSTALL_ID_RE.match(partner_id or ""):
+        raise FleetError(f"Invalid partner_id {partner_id!r}")
+    hmac_secret = f"swirl_flt_{_secrets.token_hex(24)}"
+    now_s = cp.iso(datetime.now(timezone.utc))
+    plane.conn.execute(
+        """
+        INSERT INTO fleet_enrollment_keys (installation_id, partner_id, hmac_secret, created_by, created_at, revoked_at)
+        VALUES (?, ?, ?, ?, ?, NULL)
+        ON CONFLICT(installation_id) DO UPDATE SET
+          partner_id = excluded.partner_id,
+          hmac_secret = excluded.hmac_secret,
+          created_by = excluded.created_by,
+          created_at = excluded.created_at,
+          revoked_at = NULL
+        """,
+        (installation_id, partner_id, hmac_secret, actor, now_s),
+    )
+    plane.conn.commit()
+    return {
+        "installation_id": installation_id,
+        "partner_id": partner_id,
+        "hmac_secret": hmac_secret,
+        "heartbeat_endpoint": "/v1/fleet/heartbeat",
+        "created_at": now_s,
+    }
+
+
+def verify_and_ingest_signed_heartbeat(
+    plane: cp.CloudControlPlane,
+    *,
+    installation_id: str,
+    raw_body: bytes,
+    signature_header: str,
+) -> dict:
+    """Verify HMAC-SHA256 signature on an outbound cluster heartbeat and record zero-PII telemetry."""
+    import hashlib as _hashlib  # noqa: PLC0415
+    import hmac as _hmac  # noqa: PLC0415
+
+    ensure_fleet_schema(plane)
+    row = plane.conn.execute(
+        "SELECT partner_id, hmac_secret, revoked_at FROM fleet_enrollment_keys WHERE installation_id = ?",
+        (installation_id,),
+    ).fetchone()
+    if not row or row[2] is not None:
+        raise PermissionError(f"Unknown or revoked fleet installation {installation_id!r}")
+    partner_id, secret = row[0], row[1]
+    expected = "sha256=" + _hmac.new(secret.encode("utf-8"), raw_body, _hashlib.sha256).hexdigest()
+    if not _hmac.compare_digest(expected, str(signature_header or "")):
+        raise PermissionError("Invalid X-Swirl-Signature-256 heartbeat signature")
+    payload = json.loads(raw_body.decode("utf-8"))
+    if payload.get("installation_id") != installation_id or payload.get("partner_id") != partner_id:
+        raise FleetError("Heartbeat installation_id/partner_id must match enrolled key identity")
+    return record_heartbeat(plane, payload)
