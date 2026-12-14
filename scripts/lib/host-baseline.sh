@@ -222,6 +222,9 @@ skip-test=KRNL-6000:kernel.sysrq
 skip-test=KRNL-6000:fs.suid_dumpable
 skip-test=KRNL-6000:net.ipv4.conf.all.log_martians
 skip-test=KRNL-6000:net.ipv4.conf.default.log_martians
+# HRDN-7230: host file integrity and malware/vulnerability scanning are covered by
+# AIDE, debsums, auditd, Trivy and ClamAV; legacy rkhunter is retired.
+skip-test=HRDN-7230
 EOF
 }
 
@@ -381,79 +384,37 @@ EOF
   sudo systemctl enable --now auditd acct >/dev/null 2>&1
 }
 
-# Lynis HRDN-7230: weekly, report-only rkhunter scan. Recommends are skipped
-# because they pull in a listening mail server. Warnings go to the journal and
-# a node-exporter metric; package updates refresh the file-property baseline.
-configure_rootkit_scan() {
-  if ! dpkg -s rkhunter >/dev/null 2>&1; then
-    apt_update
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rkhunter >/dev/null
+# Retire legacy rkhunter from hosts that previously installed it. Host file
+# integrity and package verification are covered by AIDE, debsums and auditd.
+remove_legacy_rkhunter() {
+  local removed_units=false
+  local unit_file
+  if systemctl list-unit-files swirl-cloud-rkhunter.timer swirl-cloud-rkhunter.service --no-legend 2>/dev/null | grep -q swirl-cloud-rkhunter; then
+    sudo systemctl disable --now swirl-cloud-rkhunter.timer swirl-cloud-rkhunter.service >/dev/null 2>&1 || true
   fi
-  write_root_file /etc/rkhunter.conf.local 0640 <<'EOF'
-# Managed by scripts/configure-node-security.sh
-PKGMGR=DPKG
-# PermitRootLogin no is set in sshd_config.d, which rkhunter does not read.
-ALLOW_SSH_ROOT_USER=unset
-# Java preferences, systemd's update stamp and systemd-resolved's backup.
-ALLOWHIDDENDIR=/etc/.java
-ALLOWHIDDENFILE=/etc/.updated
-ALLOWHIDDENFILE=/etc/.resolv.conf.systemd-resolved.bak
-EOF
-  edit_root_file /etc/default/rkhunter 's/^APT_AUTOGEN=.*/APT_AUTOGEN="true"/'
-  sudo rkhunter --config-check --nocolors >/dev/null || err "rkhunter rejected its managed configuration"
-  if ! sudo test -s /var/lib/rkhunter/db/rkhunter.dat; then
-    sudo rkhunter --propupd --nocolors >/dev/null
+  for unit_file in /etc/systemd/system/swirl-cloud-rkhunter.timer /etc/systemd/system/swirl-cloud-rkhunter.service; do
+    if sudo test -e "$unit_file" || sudo test -L "$unit_file"; then
+      sudo rm -f "$unit_file"
+      removed_units=true
+    fi
+  done
+  if [[ "$removed_units" == true ]]; then
+    sudo systemctl daemon-reload
   fi
-  write_root_file /usr/local/sbin/swirl-cloud-rkhunter-weekly 0750 <<'EOF'
-#!/bin/bash
-# Managed by scripts/configure-node-security.sh
-set -uo pipefail
-metrics_dir=/var/lib/node_exporter/textfile_collector
-output="$(rkhunter --check --sk --rwo --nocolors 2>&1)"
-status=$?
-[[ -z "$output" ]] || printf '%s\n' "$output"
-warnings="$(grep -c '^Warning:' <<< "$output")"
-temporary="$(mktemp "$metrics_dir/.swirl_cloud_rkhunter.XXXXXX")"
-{
-  printf '# HELP swirl_cloud_rkhunter_last_run_timestamp_seconds Last rkhunter scan.\n'
-  printf '# TYPE swirl_cloud_rkhunter_last_run_timestamp_seconds gauge\n'
-  printf 'swirl_cloud_rkhunter_last_run_timestamp_seconds %s\n' "$(date +%s)"
-  printf '# HELP swirl_cloud_rkhunter_exit_code Exit code of the last scan (1 means warnings).\n'
-  printf '# TYPE swirl_cloud_rkhunter_exit_code gauge\n'
-  printf 'swirl_cloud_rkhunter_exit_code %s\n' "$status"
-  printf '# HELP swirl_cloud_rkhunter_warnings Warnings reported by the last scan.\n'
-  printf '# TYPE swirl_cloud_rkhunter_warnings gauge\n'
-  printf 'swirl_cloud_rkhunter_warnings %s\n' "$warnings"
-} > "$temporary"
-chmod 0644 "$temporary"
-mv -f "$temporary" "$metrics_dir/swirl_cloud_rkhunter.prom"
-# Report-only: warnings are findings to review, not a failed run.
-(( status <= 1 )) || exit "$status"
-EOF
-  write_root_file /etc/systemd/system/swirl-cloud-rkhunter.service <<'EOF'
-[Unit]
-Description=Swirl Cloud weekly rkhunter scan (report-only)
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/swirl-cloud-rkhunter-weekly
-Nice=10
-IOSchedulingClass=idle
-EOF
-  write_root_file /etc/systemd/system/swirl-cloud-rkhunter.timer <<'EOF'
-[Unit]
-Description=Run the Swirl Cloud rkhunter scan weekly
-
-[Timer]
-OnCalendar=Sun *-*-* 04:30:00
-RandomizedDelaySec=30min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now swirl-cloud-rkhunter.timer >/dev/null
+  sudo rm -f \
+    /usr/local/sbin/swirl-cloud-rkhunter-weekly \
+    /etc/rkhunter.conf.local \
+    /var/lib/node_exporter/textfile_collector/swirl_cloud_rkhunter.prom
+  if dpkg -s rkhunter >/dev/null 2>&1 || dpkg-query -W -f='${Status}\n' rkhunter 2>/dev/null | grep -q 'config-files'; then
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq rkhunter >/dev/null
+  fi
+  sudo rm -rf /var/lib/rkhunter /var/log/rkhunter.log /var/log/rkhunter.log.*
+  record_platform_files \
+    /etc/default/rkhunter \
+    /etc/rkhunter.conf.local \
+    /etc/systemd/system/swirl-cloud-rkhunter.service \
+    /etc/systemd/system/swirl-cloud-rkhunter.timer \
+    /usr/local/sbin/swirl-cloud-rkhunter-weekly
 }
 
 # Record host maintenance service results for Prometheus. Drop-ins may exist
@@ -842,7 +803,7 @@ configure_host_baseline() {
   configure_password_quality
   configure_kernel_hardening
   configure_host_audit
-  configure_rootkit_scan
+  remove_legacy_rkhunter
   configure_file_integrity
   configure_unused_protocol_modules
   configure_restricted_file_modes

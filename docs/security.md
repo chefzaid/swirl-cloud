@@ -219,9 +219,6 @@ Kubernetes networking:
   Cloud configuration, UFW, the time zone and module loads (`ausearch -k
   identity`, `-k k3s-config`, ...); logs rotate at 8 × 32 MB and a full disk
   suspends auditing. `acct` keeps 14 days of process accounting (`lastcomm`).
-- `swirl-cloud-rkhunter.timer` scans every Sunday, report-only (`journalctl -u
-  swirl-cloud-rkhunter.service`, `swirl_cloud_rkhunter_warnings`); whitelist
-  reasons are in `/etc/rkhunter.conf.local`.
 - AIDE checks host files every Sunday (`dailyaidecheck.timer`, report in
   `journalctl -t aide-report` and `/var/log/aide/aide.log`); after each check
   `swirl_cloud_aide_entries` counts the files it found added, removed and changed
@@ -234,7 +231,7 @@ Kubernetes networking:
   while it still matches that record, so an edited, re-permissioned or planted
   file stays a finding. No path is excluded for it. State that changes on its own
   (iSCSI sessions, package lists and caches, timer stamps, kubectl's cache) is
-  excluded. The integrity control fails while AIDE or rkhunter reports anything:
+  excluded. The integrity control fails while AIDE reports anything:
   read the week's report, and exclude a cause only once it is understood.
 
 A full `--apply` includes the baseline. To reapply only the baseline without

@@ -261,6 +261,8 @@ def make_mock_k8s():
             return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
         if method == "POST" and path.endswith("/resourcequotas"):
             return 201, json.dumps({"metadata": {"name": "preview-quota"}})
+        if method == "GET" and path.endswith("/networkpolicies"):
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "default-deny-ingress"}, "spec": {"podSelector": {}, "policyTypes": ["Ingress"]}}]})
         if method == "POST" and path.endswith("/networkpolicies"):
             return 201, json.dumps({"metadata": {"name": "default-deny-ingress"}})
         if method == "GET" and path == "/api/v1/namespaces/preview-shop-mr-7":
@@ -860,6 +862,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, tl)
         self.assertTrue(tl["available"])
         self.assertGreaterEqual(tl["summary"]["gitops"], 2)
+
+        code, rtr = self.req("GET", "/v1/live/routing/trace?namespace=infra&host=console.example.eu", token="viewer-tok")
+        self.assertEqual(200, code, rtr)
+        self.assertTrue(rtr["available"])
+        self.assertEqual(len(rtr["ingresses"]), 1)
+        self.assertEqual(rtr["serviceName"], "cloud-control-plane")
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")

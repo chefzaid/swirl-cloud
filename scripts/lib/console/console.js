@@ -8090,6 +8090,50 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   }
 }
 
+async function openLiveRouteTraceModal(namespace, host, serviceName) {
+  const holder = el("div", { class: "card-sub", text: `Tracing live serving path for ${host || serviceName} in ${namespace}…` });
+  openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const qs = new URLSearchParams({ namespace, host: host || "", service: serviceName || "" });
+    const tr = await apiGet(`/v1/live/routing/trace?${qs.toString()}`);
+    holder.textContent = "";
+    const pr = tr.probe || {};
+    const sv = tr.service || null;
+    const np = tr.networkPolicy || {};
+    const pods = tr.backingPods || [];
+    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
+      kpiCard("2. Ingress Route", `${(tr.ingresses || []).length} rule(s)`, tr.host || "—"),
+      kpiCard("3. Service & Endpoints", sv ? `${sv.readyEndpoints} Ready` : "Not Found", sv ? `${sv.clusterIP || "Headless"} · ${(sv.ports || []).slice(0, 2).join(", ")}` : tr.serviceName || "—"),
+      kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
+    ));
+    if ((tr.ingresses || []).length) {
+      holder.appendChild(el("div", { style: "margin-bottom:10px" }, buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
+        el("strong", { class: "mono", text: r.ingress }),
+        r.ingressClass,
+        el("span", { class: "mono", text: `${r.host}${r.path}` }),
+        el("span", { class: "mono", text: `${r.service}:${r.port}` }),
+        el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "TLS" : "HTTP" }),
+      ]))));
+    }
+    holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
+    holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
+      el("strong", { class: "mono", text: p.name }),
+      el("span", { class: `pill ${p.ready ? "pill-ok" : "pill-warn"}`, text: p.ready ? "Ready" : p.phase }),
+      String(p.restarts || 0),
+      el("div", { class: "page-actions" },
+        el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal(p) }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLivePodDetailModal(p) }),
+      ),
+    ])) : el("div", { class: "card-sub", text: "No pods matched by service prefix (check Service selector or ExternalName)." }));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function openLiveIncidentTriageModal() {
   const holder = el("div", { class: "card-sub", text: "Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…" });
   openModal("Live Automated Incident Triage & Health Score", holder, [
@@ -8830,12 +8874,13 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1." }),
           ),
         ),
-        flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS"], flatRoutes.map((r) => [
+        flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Trace"], flatRoutes.map((r) => [
           r.ns,
           r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
           el("span", { class: "mono", text: r.path || "/" }),
           el("span", { class: "mono", text: r.svc }),
           el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "HTTPS/TLS" : "HTTP" }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Trace Path", onclick: () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0]) }),
         ])) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
       ));
       if (certInv && certInv.available) {

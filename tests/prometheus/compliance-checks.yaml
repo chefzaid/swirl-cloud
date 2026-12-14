@@ -447,24 +447,6 @@ tests:
         exp_samples:
           - labels: 'swirl_cloud_compliance_check_status{check="aide-current",control="integrity-monitoring"}'
             value: 0
-  # integrity-monitoring / rkhunter-current: rkhunter warns at 11m.
-  - interval: 1m
-    input_series:
-      - series: 'swirl_cloud_rkhunter_last_run_timestamp_seconds{instance="cp-1"}'
-        values: '0x20'
-      - series: 'swirl_cloud_rkhunter_warnings{instance="cp-1"}'
-        values: '0x10 1x10'
-    promql_expr_test:
-      - expr: swirl_cloud_compliance_check_status{check="rkhunter-current"}
-        eval_time: 5m
-        exp_samples:
-          - labels: 'swirl_cloud_compliance_check_status{check="rkhunter-current",control="integrity-monitoring"}'
-            value: 2
-      - expr: swirl_cloud_compliance_check_status{check="rkhunter-current"}
-        eval_time: 15m
-        exp_samples:
-          - labels: 'swirl_cloud_compliance_check_status{check="rkhunter-current",control="integrity-monitoring"}'
-            value: 0
   # vulnerability-management / new-critical-vulnerabilities: A second critical vulnerability appears in a running image at 2h.
   - interval: 5m
     input_series:

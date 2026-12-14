@@ -87,7 +87,7 @@ Kubernetes admission rules check workloads before they run:
 | Private control plane | UFW, Lynis |
 | Worker | UFW |
 
-Every server also gets a baseline: login banner, password quality rules, kernel hardening settings, blocked rare network protocols, `auditd` rules on accounts, sudo, SSH and cluster configuration, process accounting, weekly rootkit and package-checksum scans, AIDE file integrity, AppArmor for containers, and unattended security updates. The Kubernetes API audit log records who changed what and every read of a Secret (metadata only, 30 days), and PostgreSQL logs sign-ins and schema and role changes.
+Every server also gets a baseline: login banner, password quality rules, kernel hardening settings, blocked rare network protocols, `auditd` rules on accounts, sudo, SSH and cluster configuration, process accounting, weekly package-checksum scans, AIDE file integrity, AppArmor for containers, and unattended security updates. The Kubernetes API audit log records who changed what and every read of a Secret (metadata only, 30 days), and PostgreSQL logs sign-ins and schema and role changes.
 
 ```bash
 ./scripts/configure-node-security.sh --apply          # firewall, intrusion prevention and baseline

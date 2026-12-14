@@ -74,7 +74,7 @@ Addresses use `example.com`; yours use the domain you enter at installation. Hos
 | UFW | The host firewall, default deny on every server. | On the server | [Ubuntu Server](https://ubuntu.com/server/docs) |
 | Fail2ban and CrowdSec | Ban addresses that try to break into internet-facing servers; CrowdSec also uses a community block list. | On the server | [Fail2ban](https://github.com/fail2ban/fail2ban), [CrowdSec](https://docs.crowdsec.net/) |
 | Lynis | Audits the servers' hardening; reports appear in Kibana. | Kibana's Lynis dashboard | [Lynis](https://cisofy.com/lynis/) |
-| Host baseline | AppArmor for the container runtime, auditd, process accounting, a weekly rootkit scan and kernel hardening settings. | On the server | [Ubuntu Server](https://ubuntu.com/server/docs) |
+| Host baseline | AppArmor for the container runtime, auditd, process accounting, AIDE file integrity and kernel hardening settings. | On the server | [Ubuntu Server](https://ubuntu.com/server/docs) |
 
 ## Company services
 

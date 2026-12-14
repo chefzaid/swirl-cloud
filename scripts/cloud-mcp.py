@@ -389,6 +389,19 @@ TOOLS = [
             "properties": {"application": {"type": "string"}},
         },
     },
+    {
+        "name": "swirl_live_route_trace",
+        "description": "Read-only end-to-end live HTTPS route trace across HTTPS/TLS probe, Kubernetes Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["namespace"],
+            "properties": {
+                "namespace": {"type": "string"},
+                "host": {"type": "string"},
+                "service": {"type": "string"},
+            },
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -473,6 +486,18 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_route_trace":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            ns = str(args.get("namespace") or "").strip()
+            if not ns:
+                raise ValueError("namespace is required")
+            return _live_api_get(
+                self.api_url,
+                "/v1/live/routing/trace",
+                token=self.api_token,
+                query={"namespace": ns, "host": str(args.get("host") or ""), "service": str(args.get("service") or "")},
+            )
         if name == "swirl_live_app_timeline":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

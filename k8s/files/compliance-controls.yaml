@@ -320,7 +320,7 @@ controls:
 
   - id: integrity-monitoring
     title: File integrity and malware checks
-    objective: AIDE and rkhunter check host files for unexpected changes and rootkits at least weekly.
+    objective: AIDE checks host files for unexpected changes at least weekly.
     frameworks:
       nis2: ["21(2)(e)"]
       iso27001: [A.8.7, A.8.16]
@@ -336,10 +336,6 @@ controls:
         description: AIDE completed a check within eight days and found no added, removed or changed files.
         present: swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service"}
         failing: (time() - swirl_cloud_systemd_unit_last_success_timestamp_seconds{unit="dailyaidecheck.service"} > 8 * 86400) or (sum by (instance) (swirl_cloud_aide_entries) > 0)
-      - id: rkhunter-current
-        description: rkhunter ran within eight days without warnings.
-        present: swirl_cloud_rkhunter_last_run_timestamp_seconds
-        failing: (time() - swirl_cloud_rkhunter_last_run_timestamp_seconds > 8 * 86400) or (swirl_cloud_rkhunter_warnings > 0)
 
   - id: patch-management
     title: Security updates

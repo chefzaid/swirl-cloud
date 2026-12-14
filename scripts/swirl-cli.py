@@ -339,6 +339,10 @@ def build_parser():
     lcm = live_sub.add_parser("configmaps", help="List non-secret application ConfigMaps across apps/apps-int/apps-uat/corp")
     lcm.add_argument("--namespace", help="Filter ConfigMaps by application namespace")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
+    lrt = live_sub.add_parser("route-trace", help="Trace a live published HTTPS route end-to-end across Probe, Ingress, Service, Pods, and NetworkPolicies")
+    lrt.add_argument("namespace")
+    lrt.add_argument("--host", default="")
+    lrt.add_argument("--service", default="")
     live_sub.add_parser("probes", help="Show live synthetic HTTPS availability probes, 6h SLO uptime, page probes, and Keycloak SSO sign-in probes")
     ltr = live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)")
     ltr.add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
@@ -679,6 +683,9 @@ def _run_remote(args):
             return 0
         if args.action == "routing":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/routing"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "route-trace":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing/trace", query={"namespace": args.namespace, "host": args.host, "service": args.service}), indent=2, sort_keys=True))
             return 0
         if args.action == "probes":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/probes"), indent=2, sort_keys=True))

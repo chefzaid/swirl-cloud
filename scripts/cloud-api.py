@@ -530,6 +530,7 @@ def openapi_spec():
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
+            "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
@@ -1224,6 +1225,98 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.list_services(namespace=ns_filter))
+                    if parsed.path == "/v1/live/routing/trace" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        ns = (q.get("namespace") or [""])[0].strip()
+                        host = (q.get("host") or [""])[0].strip()
+                        svc_name = (q.get("service") or [""])[0].strip()
+                        if not ns or ns not in live_k8s_ops.READABLE_NAMESPACES:
+                            return self._send(403, {"error": f"Route trace denied for namespace {ns!r}"})
+                        if not host and not svc_name:
+                            return self._send(400, {"error": "Provide host and/or service query parameter"})
+                        rt_d = k8s_client.list_ingresses_and_certs()
+                        matched_ing = []
+                        for ing in rt_d.get("ingresses") or []:
+                            if ing.get("namespace") != ns:
+                                continue
+                            for r in ing.get("routes") or []:
+                                if (host and r.get("host") == host) or (svc_name and r.get("service") == svc_name):
+                                    matched_ing.append({
+                                        "ingress": ing.get("name"),
+                                        "ingressClass": ing.get("ingressClass") or "traefik",
+                                        "host": r.get("host") or "",
+                                        "path": r.get("path") or "/",
+                                        "service": r.get("service") or "",
+                                        "port": r.get("port"),
+                                        "tls": bool(r.get("tls")),
+                                    })
+                                    if not svc_name and r.get("service"):
+                                        svc_name = str(r["service"])
+                                    if not host and r.get("host"):
+                                        host = str(r["host"])
+                        svcs_d = k8s_client.list_services(namespace=ns)
+                        svc_obj = next((s for s in (svcs_d.get("services") or []) if s.get("name") == svc_name), None)
+                        wl_d = k8s_client.list_workloads(namespace=ns)
+                        base_pref = svc_name.rstrip("-")
+                        backing_pods = [
+                            p for p in (wl_d.get("pods") or [])
+                            if base_pref and (p["name"].startswith(f"{base_pref}-") or base_pref in p["name"])
+                        ][:10]
+                        np_d = k8s_client.list_network_policies(namespace=ns)
+                        np_sum = next((x for x in (np_d.get("namespaceSummary") or []) if x.get("namespace") == ns), {})
+                        probe_info = {}
+                        if prom_base and host:
+                            try:
+                                target_prefix = f"https://{host}"
+                                now_ts = time.time()
+                                for r in (_query_prom_instant("probe_success") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["url"] = inst
+                                        probe_info["up"] = float(r["value"][1]) >= 1.0
+                                        break
+                                for r in (_query_prom_instant("probe_http_status_code") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["statusCode"] = int(float(r["value"][1]))
+                                        break
+                                for r in (_query_prom_instant("probe_duration_seconds") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["latencyMs"] = round(float(r["value"][1]) * 1000.0, 1)
+                                        break
+                                for r in (_query_prom_instant("probe_tls_version_info") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["tlsVersion"] = str((r.get("metric") or {}).get("version") or "")
+                                        break
+                                for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["certDaysRemaining"] = round((float(r["value"][1]) - now_ts) / 86400.0, 1)
+                                        break
+                                for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "")
+                                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                                        probe_info["slo6hPct"] = round(float(r["value"][1]) * 100.0, 2)
+                                        break
+                            except Exception:
+                                pass
+                        return self._send(200, {
+                            "available": True,
+                            "namespace": ns,
+                            "host": host,
+                            "serviceName": svc_name,
+                            "probe": probe_info,
+                            "ingresses": matched_ing,
+                            "service": svc_obj,
+                            "backingPods": backing_pods,
+                            "networkPolicy": {
+                                "policyCount": np_sum.get("policyCount", 0),
+                                "defaultDenyIngress": bool(np_sum.get("defaultDenyIngress")),
+                                "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
+                            },
+                        })
                     if parsed.path == "/v1/live/diagnostics/snapshot" and method == "GET":
                         def _diag_safe(fn, default):
                             try:
@@ -1342,7 +1435,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 pass
                             try:
-                                svcs = k8s_client.list_services_and_endpoints()
+                                svcs = k8s_client.list_services()
                                 for s in svcs.get("services") or []:
                                     if not s.get("healthy"):
                                         _add_finding("warning", "service", f"{s.get('namespace')}/{s.get('name')}", "Service has 0 ready endpoints", f"NotReady={s.get('notReadyEndpoints', 0)}", action_kind="routing", namespace=str(s.get("namespace") or ""), name=str(s.get("name") or ""))

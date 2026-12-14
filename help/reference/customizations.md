@@ -59,7 +59,7 @@ Every connection the platform controls uses a hybrid post-quantum key exchange a
 - **UFW default deny on IPv4 and IPv6; private-only SSH on internal servers:** only the ports the platform needs are open.
 - **Fail2ban and CrowdSec on internet-facing servers, with repeat bans escalated:** password guessing and user enumeration are blocked.
 - **SSH hardening: no root login, limited attempts and connection bursts:** protects the one public administration port.
-- **Host baseline (kernel hardening, auditd, process accounting, a weekly rootkit scan) and monthly Lynis audits in Kibana:** closes common weaknesses and shows hardening drift.
+- **Host baseline (kernel hardening, auditd, process accounting, AIDE file integrity) and monthly Lynis audits in Kibana:** closes common weaknesses and shows hardening drift.
 - **Security updates installed automatically without rebooting, with an alert after a week of pending reboot:** fixes arrive fast and reboots stay planned.
 - **Disk health, RAID, memory error, temperature and BMC sensor monitoring:** a failing disk or fan is noticed early.
 
