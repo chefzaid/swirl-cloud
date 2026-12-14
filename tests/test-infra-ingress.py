@@ -140,16 +140,25 @@ class InfraIngress(unittest.TestCase):
         self.assertFalse(excluded(standard["allow-infra-internal"], {"app": "kafka"}))
         self.assertNotIn("kafka-clients", shared)
         self.assertIn("kafka-application-access", shared)
-        # With applicationData enabled, unauthenticated PLAINTEXT (9092) is restricted strictly to infra
+        # With applicationData enabled, unauthenticated PLAINTEXT (9092) is restricted strictly
+        # to explicit infra Kafka client pods (never arbitrary infra pods, apps, or corp).
         kafka_ing = shared["kafka-application-access"]["spec"]["ingress"]
         for rule in kafka_ing:
             ports = {p["port"] for p in rule.get("ports") or []}
             if 9092 in ports:
                 self.assertEqual(
                     rule["from"],
-                    [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
-                    "Kafka plaintext port 9092 must never be open to apps or corp",
+                    [{"podSelector": {"matchExpressions": [{"key": "app", "operator": "In",
+                      "values": ["kafka", "kafka-controller", "kafka-exporter", "kafka-ui", "logstash", "keda-operator"]}]}}],
+                    "Kafka plaintext port 9092 must only admit explicit infra Kafka client pods",
                 )
+        ctrl_ing = shared["kafka-controller-access"]["spec"]["ingress"]
+        self.assertEqual(
+            ctrl_ing,
+            [{"from": [{"podSelector": {"matchExpressions": [{"key": "app", "operator": "In",
+              "values": ["kafka", "kafka-controller"]}]}}],
+              "ports": [{"protocol": "TCP", "port": 9093}]}],
+        )
         self.assertTrue(excluded(shared["allow-infra-internal"], {"app": "kafka"}))
         self.assertTrue(excluded(shared["allow-infra-internal"], {"app": "kafka-controller"}))
 

@@ -40,18 +40,29 @@ spec:
       app: kafka
   policyTypes: [Ingress]
   ingress:
-    # Unauthenticated PLAINTEXT (9092) is strictly restricted to infra platform
-    # components (kafka-exporter, kafka-ui, logstash, inter-broker replication).
-    # Application namespaces (apps, apps-int, apps-uat) and corp reach ONLY the
-    # authenticated SCRAM-SHA-512 listener (9094) with per-app ACLs (TODO §11).
+    # Unauthenticated PLAINTEXT (9092) is strictly restricted to the explicit
+    # infra pods that need broker replication, metrics, UI, or log ingestion —
+    # never arbitrary infra pods (GitLab, SonarQube, Console, Homepage, etc.),
+    # and never apps or corp. Application namespaces and corp reach ONLY the
+    # authenticated SCRAM-SHA-512 listener (9094) with per-app ACLs (TODO §10).
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - kafka
+                  - kafka-controller
+                  - kafka-exporter
+                  - kafka-ui
+                  - logstash
+                  - keda-operator
+      ports:
+        - {protocol: TCP, port: 9092}
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: infra
-      ports:
-        - {protocol: TCP, port: 9092}
-        - {protocol: TCP, port: 9094}
-    - from:
         - namespaceSelector:
             matchLabels:
               swirl-cloud.io/application-workloads: "true"
@@ -72,11 +83,16 @@ spec:
       app: kafka-controller
   policyTypes: [Ingress]
   ingress:
-    # The controller listener is unauthenticated; only infra may reach it.
+    # The KRaft controller listener (9093) is unauthenticated; restrict it
+    # strictly to Kafka brokers and controllers inside infra.
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - kafka
+                  - kafka-controller
       ports:
         - {protocol: TCP, port: 9093}
 ---
