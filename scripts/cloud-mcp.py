@@ -237,6 +237,15 @@ TOOLS = [
             "properties": {"project_id": {"type": "integer"}, "pipeline_id": {"type": "integer"}},
         },
     },
+    {
+        "name": "swirl_live_job_trace",
+        "description": "Read-only ANSI-stripped tail log trace for a live GitLab CI/CD job (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["project_id", "job_id"],
+            "properties": {"project_id": {"type": "integer"}, "job_id": {"type": "integer"}},
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -303,6 +312,14 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_job_trace":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            pid = int(args.get("project_id") or 0)
+            jid = int(args.get("job_id") or 0)
+            if pid <= 0 or jid <= 0:
+                raise ValueError("project_id and job_id must be positive integers")
+            return _live_api_get(self.api_url, f"/v1/live/gitlab/projects/{pid}/jobs/{jid}/trace", token=self.api_token)
         if name == "swirl_live_pipeline_jobs":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

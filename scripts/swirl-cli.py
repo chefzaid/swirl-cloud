@@ -341,6 +341,10 @@ def build_parser():
     lpj = live_sub.add_parser("pipeline-jobs", help="List individual CI jobs and durations for a live GitLab pipeline")
     lpj.add_argument("project_id", type=int)
     lpj.add_argument("pipeline_id", type=int)
+    ljt = live_sub.add_parser("job-trace", help="Fetch ANSI-stripped tail log trace for a live GitLab CI job")
+    ljt.add_argument("project_id", type=int)
+    ljt.add_argument("job_id", type=int)
+    ljt.add_argument("--raw", action="store_true", help="Print raw trace text")
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
@@ -636,6 +640,13 @@ def _run_remote(args):
             return 0
         if args.action == "pipeline-jobs":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "job-trace":
+            res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
+            if args.raw:
+                print(res.get("trace", ""))
+            else:
+                print(json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))

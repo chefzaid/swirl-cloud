@@ -7638,9 +7638,28 @@ async function renderLiveCluster(container) {
                     el("strong", { class: "mono", text: j.name }),
                     statusBadge(j.status),
                     `${j.durationSeconds || 0}s`,
-                    j.webUrl && /^https:\/\//.test(j.webUrl)
-                      ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab Log" })
-                      : "—",
+                    el("div", { class: "page-actions" },
+                      el("button", {
+                        class: "btn btn-sm btn-primary",
+                        type: "button",
+                        text: "Trace",
+                        onclick: async () => {
+                          const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+                          openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [
+                            el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(tPre.textContent || "", `${j.name} trace`) }),
+                            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                          ]);
+                          try {
+                            const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
+                            tPre.textContent = tr.trace || "(empty job trace)";
+                            tPre.scrollTop = tPre.scrollHeight;
+                          } catch (err) { tPre.textContent = `Error: ${err.message}`; }
+                        },
+                      }),
+                      j.webUrl && /^https:\/\//.test(j.webUrl)
+                        ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" })
+                        : null,
+                    ),
                   ])) : el("div", { class: "card-sub", text: "No jobs reported for this pipeline." }));
                 } catch (e) { jSlot.textContent = ""; jSlot.appendChild(renderActionableError(e)); }
               },

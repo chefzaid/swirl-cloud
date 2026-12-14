@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 
 BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}$")
 SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 class LiveGitLabError(RuntimeError):
@@ -488,3 +489,36 @@ class LiveGitLabClient:
             for j in (rows or [])
         ]
         return {"available": True, "projectId": pid, "pipelineId": plid, "count": len(jobs), "jobs": jobs}
+
+    def get_job_trace(self, project_id: int, job_id: int, *, tail_chars: int = 48_000) -> dict[str, Any]:
+        pid = int(project_id)
+        jid = int(job_id)
+        if pid <= 0 or jid <= 0:
+            raise LiveGitLabError("project_id and job_id must be positive integers", status_code=400)
+        if not self.available:
+            raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
+        headers = {"PRIVATE-TOKEN": self._token, "Accept": "text/plain"}
+        path = f"/projects/{pid}/jobs/{jid}/trace"
+        if self._transport is not None:
+            status, text = self._transport("GET", path, None, headers)
+            if status >= 400:
+                raise LiveGitLabError(f"GitLab API GET {path} failed ({status}): {text[:240]}", status_code=status)
+            raw = text
+        else:
+            req = Request(f"{self.base_url}/api/v4{path}", headers=headers, method="GET")
+            try:
+                with urlopen(req, timeout=self._timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            except HTTPError as exc:
+                raise LiveGitLabError(f"GitLab API {exc.code}: failed to fetch job trace", status_code=exc.code) from exc
+            except URLError as exc:
+                raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
+        clean = ANSI_RE.sub("", raw or "").replace("\r", "")
+        cap = min(max(int(tail_chars), 1000), 120_000)
+        return {
+            "available": True,
+            "projectId": pid,
+            "jobId": jid,
+            "truncated": len(clean) > cap,
+            "trace": clean[-cap:],
+        }

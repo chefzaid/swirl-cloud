@@ -217,6 +217,8 @@ class LiveGitLabOpsTests(unittest.TestCase):
                 return 200, json.dumps([{"id": 2, "name": "swirl-cloud", "path_with_namespace": "swirl/swirl-cloud", "default_branch": "main", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud"}])
             if method == "GET" and path.startswith("/projects/2/pipelines/901/jobs"):
                 return 200, json.dumps([{"id": 5001, "name": "validate:repository", "stage": "validate", "status": "success", "duration": 182.4, "allow_failure": False, "runner": {"description": "swirl-runner"}, "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/jobs/5001"}])
+            if method == "GET" and path == "/projects/2/jobs/5001/trace":
+                return 200, "\x1b[32mALL 356 TESTS PASSED\x1b[0m\n"
             if method == "GET" and path.startswith("/projects/2/pipelines?"):
                 return 200, json.dumps([
                     {"id": 901, "iid": 90, "status": "success", "ref": "main", "sha": "abcdef1234567890", "web_url": "https://gitlab.example.eu/swirl/swirl-cloud/-/pipelines/901", "created_at": "2026-12-14T18:00:00Z", "updated_at": "2026-12-14T18:05:00Z"},
@@ -237,6 +239,8 @@ class LiveGitLabOpsTests(unittest.TestCase):
         jobs = gl.list_pipeline_jobs(2, 901)
         self.assertEqual(jobs["count"], 1)
         self.assertEqual(jobs["jobs"][0]["name"], "validate:repository")
+        tr = gl.get_job_trace(2, 5001)
+        self.assertEqual(tr["trace"], "ALL 356 TESTS PASSED\n")
 
 
 if __name__ == "__main__":

@@ -485,6 +485,7 @@ def openapi_spec():
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/jobs": {"get": {"summary": "List individual CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline"}},
+            "/v1/live/gitlab/projects/{project_id}/jobs/{job_id}/trace": {"get": {"summary": "Fetch ANSI-stripped tail log trace for a live GitLab CI/CD job"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
             "/v1/live/gitlab/observability-mr": {"post": {"summary": "Open a real GitLab GitOps Merge Request committing a validated Prometheus alert-rule or log-drain YAML"}},
@@ -2231,6 +2232,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, gl_client.list_pipelines(per_project=pp))
                         if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs" and method == "GET":
                             return self._send(200, gl_client.list_pipeline_jobs(int(parts[4]), int(parts[5])))
+                        if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace" and method == "GET":
+                            return self._send(200, gl_client.get_job_trace(int(parts[4]), int(parts[6])))
                         if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "retry" and method == "POST":
                             _require_live_dev_or_admin()
                             res = gl_client.retry_pipeline(int(parts[4]), int(parts[5]))
