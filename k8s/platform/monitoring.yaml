@@ -828,6 +828,10 @@ kind: ConfigMap
 metadata:
   name: prometheus-config
   namespace: infra
+  annotations:
+    # Exceeds 200 KiB with rendered alert rules + compliance rules; client-side
+    # apply would copy it into the 256 KiB last-applied-configuration annotation.
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 data:
   prometheus.yml: |
     # swirl-cloud:file prometheus/prometheus.yml
