@@ -8088,6 +8088,58 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   }
 }
 
+async function openLiveAppTimelineModal(appName) {
+  const holder = el("div", { class: "card-sub", text: `Loading unified change & incident timeline for ${appName}…` });
+  openModal(`Change & Incident Timeline — ${appName}`, holder, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet(`/v1/live/apps/${encodeURIComponent(appName)}/timeline`);
+    holder.textContent = "";
+    if (!res || !res.available) {
+      holder.appendChild(el("div", { class: "callout warn", text: "Timeline unavailable." }));
+      return;
+    }
+    const sm = res.summary || {};
+    const items = res.items || [];
+    let catFilter = "";
+    const pills = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" });
+    const tblSlot = el("div", { style: "max-height:380px;overflow:auto" });
+    function paintTl() {
+      pills.textContent = "";
+      for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
+        pills.appendChild(el("button", {
+          class: `filter-pill${catFilter === k ? " active" : ""}`,
+          type: "button",
+          text: lbl,
+          onclick: () => { catFilter = k; paintTl(); },
+        }));
+      }
+      pills.appendChild(el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Export CSV",
+        onclick: () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail])),
+      }));
+      const rows = items.filter((x) => !catFilter || x.category === catFilter);
+      tblSlot.textContent = "";
+      tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
+        formatDate(x.timestamp),
+        el("span", { class: `pill ${x.severity === "warn" ? "pill-warn" : (x.category === "gitops" ? "pill-ok" : "pill-info")}`, text: x.category }),
+        el("span", { class: "mono", style: "font-size:12px", text: x.actor || "—" }),
+        el("strong", { text: x.title }),
+        el("span", { style: "font-size:12px;color:var(--muted)", text: x.detail || "—" }),
+      ])) : el("div", { class: "callout info", text: "No timeline events recorded for this filter." }));
+    }
+    paintTl();
+    holder.appendChild(pills);
+    holder.appendChild(tblSlot);
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function openLiveArgocdDetailsModal(appName) {
   const holder = el("div", { class: "card-sub", text: `Loading managed resource tree for ${appName}…` });
   openModal(`Argo CD Resource Tree — ${appName}`, holder, [
@@ -8252,6 +8304,7 @@ async function renderLiveCluster(container) {
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "All Pods Logs", onclick: () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Inspect Spec", onclick: () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name) }));
           }
+          cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Timeline", onclick: () => openLiveAppTimelineModal(a.name) }));
           cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Argo CD Tree", onclick: () => openLiveArgocdDetailsModal(a.name) }));
           cardActions.appendChild(el("button", {
             class: "btn btn-sm",

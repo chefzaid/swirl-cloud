@@ -324,6 +324,8 @@ def build_parser():
     ls_p.add_argument("--replicas", type=int, required=True)
     live_sub.add_parser("argocd", help="List live Argo CD GitOps Applications")
     live_sub.add_parser("apps", help="Show Live Application 360 Service Catalog (Argo CD + Deployments + Pods + CPU/RAM + HTTPS URLs + 6h SLO)")
+    lat = live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application")
+    lat.add_argument("application", help="Application name (e.g. indezy, thoughty, swirl-demo-app-prod)")
     p_ad = live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history")
     p_ad.add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
     lcj = live_sub.add_parser("cronjobs", help="List live Kubernetes CronJobs and recent Job status")
@@ -648,6 +650,9 @@ def _run_remote(args):
             return 0
         if args.action == "apps":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/apps"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "app-timeline":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/apps/{quote(args.application, safe='')}/timeline"), indent=2, sort_keys=True))
             return 0
         if args.action == "argocd-details":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/argocd/applications/{quote(args.application, safe='')}/details"), indent=2, sort_keys=True))

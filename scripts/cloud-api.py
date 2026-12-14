@@ -445,6 +445,7 @@ def openapi_spec():
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
+            "/v1/live/apps/{name}/timeline": {"get": {"summary": "Unified newest-first change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events"}},
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
@@ -2858,6 +2859,89 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 pass
                         return self._send(200, apps_res)
+                    if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
+                        app_name = parts[3]
+                        det = k8s_client.get_argocd_application_details(app_name)
+                        if not det.get("available"):
+                            return self._send(200, {"available": False, "application": app_name, "items": []})
+                        timeline = []
+                        res_names = set()
+                        app_ns_set = set()
+                        for r in det.get("resources") or []:
+                            if r.get("name"):
+                                res_names.add(str(r["name"]))
+                            if r.get("namespace"):
+                                app_ns_set.add(str(r["namespace"]))
+                        for h in det.get("history") or []:
+                            timeline.append({
+                                "timestamp": str(h.get("deployedAt") or ""),
+                                "category": "gitops",
+                                "severity": "ok",
+                                "title": f"Argo CD deployed revision {h.get('revision', '?')}",
+                                "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
+                                "actor": "argocd",
+                            })
+                        for ns_ev in sorted(app_ns_set):
+                            if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
+                                continue
+                            try:
+                                ev_res = k8s_client.list_events(namespace=ns_ev, limit=80)
+                                for ev in ev_res.get("events") or []:
+                                    obj_name = str(ev.get("object") or "").split("/", 1)[-1]
+                                    if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
+                                        continue
+                                    timeline.append({
+                                        "timestamp": str(ev.get("lastTimestamp") or ""),
+                                        "category": "k8s-event",
+                                        "severity": "warn" if ev.get("type") == "Warning" else "info",
+                                        "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
+                                        "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
+                                        "actor": f"k8s:{ns_ev}",
+                                    })
+                            except Exception:
+                                pass
+                        # Fuse scoped platform audit events
+                        try:
+                            a_clauses = []
+                            a_params = []
+                            if role not in ("admin", "owner", "operator"):
+                                a_clauses.append("actor = ?")
+                                a_params.append(actor)
+                            a_where = ("WHERE " + " AND ".join(a_clauses)) if a_clauses else ""
+                            a_rows = plane.conn.execute(
+                                f"SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events {a_where} ORDER BY id DESC LIMIT 200",
+                                a_params,
+                            ).fetchall()
+                            for ar in a_rows:
+                                rid = str(ar["resource_id"] or "")
+                                rsn = str(ar["reason"] or "")
+                                match_app = (app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)
+                                if not match_app:
+                                    continue
+                                timeline.append({
+                                    "timestamp": str(ar["timestamp"] or ""),
+                                    "category": "audit",
+                                    "severity": "ok" if ar["result"] == "allowed" else "warn",
+                                    "title": f"{ar['action']} ({ar['result']})",
+                                    "detail": f"{rid} — {rsn}",
+                                    "actor": f"{ar['actor']} ({ar['role']})",
+                                })
+                        except Exception:
+                            pass
+                        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
+                        return self._send(200, {
+                            "available": True,
+                            "application": app_name,
+                            "namespaces": sorted(app_ns_set),
+                            "summary": {
+                                "total": len(timeline),
+                                "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
+                                "k8sEvents": sum(1 for x in timeline if x["category"] == "k8s-event"),
+                                "audit": sum(1 for x in timeline if x["category"] == "audit"),
+                                "warnings": sum(1 for x in timeline if x["severity"] == "warn"),
+                            },
+                            "items": timeline[:100],
+                        })
                     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
                         return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
                     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":

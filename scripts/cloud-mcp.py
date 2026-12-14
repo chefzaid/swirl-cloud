@@ -375,6 +375,15 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "swirl_live_app_timeline",
+        "description": "Read-only unified chronological change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["application"],
+            "properties": {"application": {"type": "string"}},
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -458,6 +467,14 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_app_timeline":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote
+            app = str(args.get("application") or "").strip()
+            if not app:
+                raise ValueError("application is required")
+            return _live_api_get(self.api_url, f"/v1/live/apps/{_quote(app, safe='')}/timeline", token=self.api_token)
         if name == "swirl_live_promql":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
