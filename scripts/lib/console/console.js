@@ -4603,10 +4603,41 @@ async function renderStorageDrains(container) {
             onclick: async () => {
               try {
                 const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
-                openModal(`Drain Manifests: ${d.name}`, el("pre", { class: "code-box", text: m.yaml }), [
+                const drainBtns = [
                   el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(m.yaml, "Drain manifests") }),
-                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-                ]);
+                ];
+                if (state.me && state.me.live_k8s) {
+                  drainBtns.push(el("button", {
+                    class: "btn btn-sm btn-primary",
+                    type: "button",
+                    text: "Apply Live (apps-int)",
+                    onclick: async () => {
+                      try {
+                        const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
+                          namespace: "apps-int",
+                          manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
+                        });
+                        toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
+                        closeModal();
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }));
+                }
+                if (state.me && state.me.live_gitlab) {
+                  drainBtns.push(el("button", {
+                    class: "btn btn-sm",
+                    type: "button",
+                    text: "Open GitOps MR",
+                    onclick: async () => {
+                      try {
+                        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
+                        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }));
+                }
+                drainBtns.push(el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }));
+                openModal(`Drain Manifests: ${d.name}`, el("pre", { class: "code-box", text: m.yaml }), drainBtns);
               } catch (e) { toast(e.message, "err"); }
             },
           }),
@@ -6258,6 +6289,7 @@ function renderDevStudio(container) {
             command: jCmdIn.value.trim().split(/\s+/),
           });
           const cronDoc = (r.manifests || []).find((d) => d && d.kind === "CronJob");
+          const alertDoc = (r.manifests || []).find((d) => d && d.kind === "PrometheusRule");
           const actions = [
             el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "CronJob YAML") }),
           ];
@@ -6271,6 +6303,39 @@ function renderDevStudio(container) {
                   const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace: jNsSel.value, manifest: cronDoc });
                   toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
                   loadManagedCronJobs();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (isLive && alertDoc) {
+            actions.push(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: `Apply Alert Rule Live`,
+              onclick: async () => {
+                try {
+                  const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
+                    namespace: jNsSel.value,
+                    manifest: { metadata: alertDoc.metadata || { name: jNameIn.value.trim() }, spec: alertDoc.spec || alertDoc },
+                  });
+                  toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (state.me && state.me.live_gitlab && alertDoc) {
+            actions.push(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Open Alert GitOps MR",
+              onclick: async () => {
+                try {
+                  const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", {
+                    kind: "alert-rule",
+                    name: `${jAppIn.value.trim()}-${jNameIn.value.trim()}`.toLowerCase(),
+                    yaml: r.yaml,
+                  });
+                  toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
                 } catch (e) { toast(e.message, "err"); }
               },
             }));

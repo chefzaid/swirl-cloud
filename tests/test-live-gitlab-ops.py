@@ -202,6 +202,15 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertFalse(r3["found"])
         self.assertEqual(r3["status"], "no_direct_group_membership")
 
+    def test_open_observability_mr_for_alert_rule_and_log_drain(self) -> None:
+        code, mr = self.req(
+            "POST",
+            "/v1/live/gitlab/observability-mr",
+            {"kind": "alert-rule", "name": "shop-nightly", "yaml": "groups:\n  - name: shop\n"},
+        )
+        self.assertEqual(201, code, mr)
+        self.assertTrue(mr["sourceBranch"].startswith("console/alert-rule-shop-nightly-"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -439,8 +439,40 @@ class LiveK8sClient:
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
+        elif kind_key in ("alert-rule", "log-drain"):
+            base = f"/api/v1/namespaces/{ns}/configmaps"
+            raw_spec = manifest.get("yaml") or manifest.get("spec")
+            if not raw_spec:
+                raise LiveK8sError(f"Applied {kind_key} requires non-empty 'spec' or 'yaml' payload", status_code=400)
+            spec_text = raw_spec if isinstance(raw_spec, str) else json.dumps(raw_spec, indent=2, sort_keys=True)
+            if len(spec_text.encode("utf-8")) > 65536:
+                raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
+            if kind_key == "log-drain":
+                ep = str((manifest.get("spec") or {}).get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
+                if ep and not (ep.startswith("https://") or ep.startswith("tls://")):
+                    raise LiveK8sError("Log drain endpoint_url must use https:// or tls://", status_code=400)
+            prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
+            cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
+            name = _valid_name(cm_name, "configmap name")
+            data_key = "alerts.yml" if kind_key == "alert-rule" else "drain.yaml"
+            manifest = {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": name,
+                    "namespace": ns,
+                    "labels": {
+                        "swirl-cloud.io/managed-by": "cloud-control-plane",
+                        "swirl-cloud.io/apply-kind": kind_key,
+                    },
+                },
+                "data": {data_key: spec_text},
+            }
         else:
-            raise LiveK8sError(f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
+            raise LiveK8sError(
+                f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
+                status_code=400,
+            )
 
         payload = dict(manifest)
         meta = dict(payload.get("metadata") or {})
@@ -480,18 +512,26 @@ class LiveK8sClient:
                 status_code=403,
             )
         kind_key = (kind or "").strip().lower()
+        selector = "swirl-cloud.io%2Fmanaged-by%3Dcloud-control-plane"
         if kind_key == "cronjob":
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
+        elif kind_key in ("alert-rule", "log-drain"):
+            base = f"/api/v1/namespaces/{ns}/configmaps"
+            selector = f"swirl-cloud.io%2Fmanaged-by%3Dcloud-control-plane%2Cswirl-cloud.io%2Fapply-kind%3D{kind_key}"
         else:
-            raise LiveK8sError(f"Unsupported kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
-        raw = self._request("GET", f"{base}?labelSelector=swirl-cloud.io%2Fmanaged-by%3Dcloud-control-plane")
+            raise LiveK8sError(
+                f"Unsupported kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
+                status_code=400,
+            )
+        raw = self._request("GET", f"{base}?labelSelector={selector}")
         items = []
         for obj in raw.get("items") or []:
             meta = obj.get("metadata") or {}
             spec = obj.get("spec") or {}
             status = obj.get("status") or {}
+            data = obj.get("data") or {}
             items.append({
                 "name": meta.get("name", ""),
                 "namespace": meta.get("namespace", ns),
@@ -499,12 +539,12 @@ class LiveK8sClient:
                 "createdAt": meta.get("creationTimestamp", ""),
                 "schedule": spec.get("schedule", ""),
                 "lastScheduleTime": status.get("lastScheduleTime", ""),
-                "specKeys": sorted(spec.keys()),
+                "specKeys": sorted(spec.keys()) if spec else sorted(data.keys()),
             })
         return {"available": True, "kind": kind_key, "namespace": ns, "items": items}
 
     def delete_managed_resource(self, kind: str, namespace: str, name: str) -> dict[str, Any]:
-        """Delete a console-managed CronJob or Traefik Middleware (refuses non-console objects)."""
+        """Delete a console-managed CronJob, Traefik Middleware, Alert Rule, or Log Drain."""
         ns = _valid_name(namespace, "namespace")
         obj_name = _valid_name(name, "resource name")
         if ns not in MUTABLE_WORKLOAD_NAMESPACES:
@@ -517,13 +557,23 @@ class LiveK8sClient:
             path = f"/apis/batch/v1/namespaces/{ns}/cronjobs/{obj_name}"
         elif kind_key == "middleware":
             path = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares/{obj_name}"
+        elif kind_key in ("alert-rule", "log-drain"):
+            path = f"/api/v1/namespaces/{ns}/configmaps/{obj_name}"
         else:
-            raise LiveK8sError(f"Unsupported kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
+            raise LiveK8sError(
+                f"Unsupported kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
+                status_code=400,
+            )
         existing = self._request("GET", path)
         labels = (existing.get("metadata") or {}).get("labels") or {}
         if labels.get("swirl-cloud.io/managed-by") != "cloud-control-plane":
             raise LiveK8sError(
                 f"Refusing to delete {kind_key}/{ns}/{obj_name}: missing label swirl-cloud.io/managed-by=cloud-control-plane",
+                status_code=403,
+            )
+        if kind_key in ("alert-rule", "log-drain") and labels.get("swirl-cloud.io/apply-kind") != kind_key:
+            raise LiveK8sError(
+                f"Refusing to delete {kind_key}/{ns}/{obj_name}: ConfigMap apply-kind mismatch",
                 status_code=403,
             )
         self._request("DELETE", path)

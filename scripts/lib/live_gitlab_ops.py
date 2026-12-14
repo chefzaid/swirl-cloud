@@ -303,6 +303,54 @@ class LiveGitLabClient:
             target_branch=target_branch,
         )
 
+    def open_observability_mr(
+        self,
+        *,
+        kind: str,
+        name: str,
+        yaml_content: str,
+        actor: str = "admin",
+        target_branch: str = "main",
+    ) -> dict[str, Any]:
+        """Open a GitOps Merge Request on the platform repo for an alert-rule or log-drain YAML."""
+        if not self.gitops_project:
+            raise LiveGitLabError("GITLAB_GITOPS_PROJECT is not configured", status_code=503)
+        k = (kind or "").strip().lower()
+        if k not in ("alert-rule", "log-drain"):
+            raise LiveGitLabError("kind must be 'alert-rule' or 'log-drain'", status_code=400)
+        slug = (name or "").strip().lower()
+        if not SLUG_RE.fullmatch(slug):
+            raise LiveGitLabError(f"Invalid observability resource slug: {slug!r}", status_code=400)
+        content = str(yaml_content or "").strip()
+        if not content:
+            raise LiveGitLabError("yaml_content must not be empty", status_code=400)
+        file_path = (
+            f"k8s/files/prometheus/custom-rules/{slug}.yml"
+            if k == "alert-rule"
+            else f"k8s/files/log-drains/{slug}.yaml"
+        )
+        proj_enc = quote(self.gitops_project, safe="")
+        try:
+            self._api("GET", f"/projects/{proj_enc}/repository/files/{quote(file_path, safe='')}?ref={quote(target_branch, safe='')}")
+            act = "update"
+        except LiveGitLabError as exc:
+            if exc.status_code != 404:
+                raise
+            act = "create"
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        branch = f"console/{k}-{slug}-{stamp}"
+        return self.create_commit_mr(
+            self.gitops_project,
+            branch=branch,
+            title=f"feat(observability): add {k} {slug} via Cloud Console",
+            description=(
+                f"Opened from Swirl Cloud Console by `{actor}`.\n\n"
+                f"Commits `{file_path}` for declarative Argo CD reconciliation.\n"
+            ),
+            actions=[{"action": act, "file_path": file_path, "content": content + "\n"}],
+            target_branch=target_branch,
+        )
+
     def offboard_user_by_email(self, email: str) -> dict[str, Any]:
         """Audit and revoke direct GitLab group membership for a JML leaver (graceful on Developer scope)."""
         if not self.available:

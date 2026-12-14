@@ -472,6 +472,7 @@ def openapi_spec():
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
+            "/v1/live/gitlab/observability-mr": {"post": {"summary": "Open a real GitLab GitOps Merge Request committing a validated Prometheus alert-rule or log-drain YAML"}},
             "/v1/live/previews": {
                 "get": {"summary": "List live ephemeral MR preview Kubernetes namespaces (PSS restricted)"},
                 "post": {"summary": "Provision a live PSS-restricted ephemeral MR preview namespace with ResourceQuota and default-deny-ingress"},
@@ -1782,6 +1783,24 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 target_branch=str(body.get("target_branch") or "main"),
                             )
                             plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
+                            plane.conn.commit()
+                            return self._send(201, res)
+                        if parsed.path == "/v1/live/gitlab/observability-mr" and method == "POST":
+                            _require_live_dev_or_admin()
+                            _check_any_active_freeze("prod")
+                            body = self._read_json()
+                            res = gl_client.open_observability_mr(
+                                kind=str(body.get("kind") or ""),
+                                name=str(body.get("name") or ""),
+                                yaml_content=str(body.get("yaml") or ""),
+                                actor=actor,
+                                target_branch=str(body.get("target_branch") or "main"),
+                            )
+                            plane._record_audit(
+                                actor, role, "live.gitlab.observability_mr", "cluster", "live",
+                                res["sourceBranch"], None, res, "allowed",
+                                f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None,
+                            )
                             plane.conn.commit()
                             return self._send(201, res)
                     # Live Ephemeral MR Preview Namespaces (PSS restricted + ResourceQuota + default-deny)

@@ -520,6 +520,65 @@ class LiveK8sOpsTests(unittest.TestCase):
         finally:
             self.k8s._request = orig_req
 
+    def test_live_apply_alert_rule_and_log_drain(self) -> None:
+        cms: dict[str, dict] = {}
+
+        def _fake_cm(method, path, body=None, **_kwargs):
+            if method == "POST" and path.endswith("/configmaps"):
+                name = body["metadata"]["name"]
+                cms[name] = body
+                return {"kind": "ConfigMap", "metadata": {"name": name, "resourceVersion": "7"}}
+            if method == "GET" and "/configmaps?" in path:
+                want_kind = path.split("apply-kind%3D")[1]
+                return {"items": [c for c in cms.values() if c["metadata"]["labels"].get("swirl-cloud.io/apply-kind") == want_kind]}
+            if method == "GET" and "/configmaps/" in path:
+                name = path.rsplit("/", 1)[1]
+                return cms[name]
+            if method == "DELETE" and "/configmaps/" in path:
+                name = path.rsplit("/", 1)[1]
+                cms.pop(name, None)
+                return {"status": "Success"}
+            raise AssertionError(f"Unexpected {method} {path}")
+
+        orig_req = self.k8s._request
+        self.k8s._request = _fake_cm
+        try:
+            # Insecure http:// log drain rejected 400
+            code, bad = self.req(
+                "POST", "/v1/live/apply/log-drain",
+                {"namespace": "apps-int", "manifest": {"metadata": {"name": "siem"}, "spec": {"endpoint_url": "http://plain.example/logs"}}},
+                token="admin-tok",
+            )
+            self.assertEqual(400, code, bad)
+
+            # Valid alert-rule & log-drain apply -> list -> delete
+            code, ar = self.req(
+                "POST", "/v1/live/apply/alert-rule",
+                {"namespace": "apps-int", "manifest": {"metadata": {"name": "job-missed"}, "spec": {"groups": [{"name": "jobs"}]}}},
+                token="admin-tok",
+            )
+            self.assertEqual(200, code, ar)
+            self.assertEqual(ar["name"], "swirl-alert-job-missed")
+
+            code, dr = self.req(
+                "POST", "/v1/live/apply/log-drain",
+                {"namespace": "apps-int", "manifest": {"metadata": {"name": "siem"}, "spec": {"endpoint_url": "https://siem.example.eu/v1/logs"}}},
+                token="admin-tok",
+            )
+            self.assertEqual(200, code, dr)
+            self.assertEqual(dr["name"], "swirl-drain-siem")
+
+            code, lst_a = self.req("GET", "/v1/live/apply/alert-rule?namespace=apps-int", token="viewer-tok")
+            self.assertEqual(200, code, lst_a)
+            self.assertEqual(len(lst_a["items"]), 1)
+
+            code, dl_a = self.req("DELETE", "/v1/live/apply/alert-rule/apps-int/swirl-alert-job-missed", token="admin-tok")
+            self.assertEqual(200, code, dl_a)
+            code, dl_d = self.req("DELETE", "/v1/live/apply/log-drain/apps-int/swirl-drain-siem", token="admin-tok")
+            self.assertEqual(200, code, dl_d)
+        finally:
+            self.k8s._request = orig_req
+
 
 if __name__ == "__main__":
     unittest.main()
