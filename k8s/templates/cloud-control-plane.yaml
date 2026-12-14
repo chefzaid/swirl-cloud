@@ -35,6 +35,8 @@ kind: ExternalSecret
 metadata:
   name: cloud-control-plane-iam-secret
   namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
   labels:
     app: cloud-control-plane
     app.kubernetes.io/part-of: swirl-cloud
