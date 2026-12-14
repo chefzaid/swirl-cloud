@@ -123,6 +123,8 @@ class CloudConsoleTests(unittest.TestCase):
             i, n = 0, len(js_txt)
             tpl_stack: list[int] = []
             prev_tok = ""
+            prev_word = ""
+            regex_kw = {"return", "case", "typeof", "void", "delete", "throw", "in", "of", "else", "yield", "await"}
             while i < n:
                 ch = js_txt[i]
                 nxt = js_txt[i + 1] if i + 1 < n else ""
@@ -135,7 +137,7 @@ class CloudConsoleTests(unittest.TestCase):
                     end = js_txt.find("*/", i + 2)
                     i = n if end == -1 else end + 2
                     out_chars.append(" ")
-                elif ch == "/" and prev_tok in ("", "(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?", "+", "-", "*", "%", "^", "~", "<", ">", "\n"):
+                elif ch == "/" and (prev_tok in ("", "(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?", "+", "-", "*", "%", "^", "~", "<", ">", "\n") or prev_word in regex_kw):
                     i += 1
                     in_cls = False
                     while i < n:
@@ -157,7 +159,7 @@ class CloudConsoleTests(unittest.TestCase):
                     while i < n and js_txt[i].isalpha():
                         i += 1
                     out_chars.append("/re/")
-                    prev_tok = "r"
+                    prev_tok, prev_word = "r", ""
                 elif ch in ('"', "'"):
                     q = ch
                     i += 1
@@ -170,7 +172,7 @@ class CloudConsoleTests(unittest.TestCase):
                         else:
                             i += 1
                     out_chars.append('""')
-                    prev_tok = "s"
+                    prev_tok, prev_word = "s", ""
                 elif ch == "`":
                     i += 1
                     out_chars.append('""')
@@ -184,17 +186,17 @@ class CloudConsoleTests(unittest.TestCase):
                             out_chars.append(" ; ")
                             tpl_stack.append(1)
                             i += 2
-                            prev_tok = ";"
+                            prev_tok, prev_word = ";", ""
                             break
                         else:
                             i += 1
                     else:
-                        prev_tok = "s"
+                        prev_tok, prev_word = "s", ""
                 elif ch == "{" and tpl_stack:
                     tpl_stack[-1] += 1
                     out_chars.append(ch)
                     i += 1
-                    prev_tok = "{"
+                    prev_tok, prev_word = "{", ""
                 elif ch == "}" and tpl_stack:
                     tpl_stack[-1] -= 1
                     if tpl_stack[-1] == 0:
@@ -211,19 +213,27 @@ class CloudConsoleTests(unittest.TestCase):
                                 out_chars.append(" ; ")
                                 tpl_stack.append(1)
                                 i += 2
-                                prev_tok = ";"
+                                prev_tok, prev_word = ";", ""
                                 break
                             else:
                                 i += 1
-                        prev_tok = "s"
+                        prev_tok, prev_word = "s", ""
                     else:
                         out_chars.append(ch)
                         i += 1
-                        prev_tok = "}"
+                        prev_tok, prev_word = "}", ""
+                elif ch.isalpha() or ch in ("_", "$"):
+                    j = i
+                    while j < n and (js_txt[j].isalnum() or js_txt[j] in ("_", "$")):
+                        j += 1
+                    word = js_txt[i:j]
+                    out_chars.append(word)
+                    prev_tok, prev_word = "w", word
+                    i = j
                 else:
                     out_chars.append(ch)
                     if not ch.isspace():
-                        prev_tok = ch
+                        prev_tok, prev_word = ch, ""
                     i += 1
             clean_js = "".join(out_chars)
             decls = set(re.findall(r"(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(", clean_js))

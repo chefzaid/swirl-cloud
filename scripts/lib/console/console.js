@@ -446,6 +446,15 @@ function downloadFile(filename, content, mime) {
   return downloadBlob(filename, content, mime || "text/plain");
 }
 
+function downloadCsv(filename, headers, rows) {
+  const esc = (v) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))];
+  return downloadFile(filename, lines.join("\n") + "\n", "text/csv;charset=utf-8");
+}
+
 function formatDate(isoStr) {
   if (!isoStr) return "—";
   const s = String(isoStr);
@@ -7284,6 +7293,72 @@ function openLivePodExecModal(pod) {
   ]);
 }
 
+async function openLiveArgocdDetailsModal(appName) {
+  const holder = el("div", { class: "card-sub", text: `Loading managed resource tree for ${appName}…` });
+  openModal(`Argo CD Resource Tree — ${appName}`, holder, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const d = await apiGet(`/v1/live/argocd/applications/${encodeURIComponent(appName)}/details`);
+    holder.textContent = "";
+    if (!d.available) {
+      holder.appendChild(el("div", { class: "callout warn", text: d.reason || "Application details unavailable." }));
+      return;
+    }
+    const sm = d.summary || {};
+    const resources = d.resources || [];
+    const conditions = d.conditions || [];
+    const onlyIssues = el("input", { type: "checkbox", checked: (sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0 });
+    const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
+    const tblSlot = el("div", { style: "max-height:360px;overflow:auto;margin-top:8px" });
+    function paintRes() {
+      const q = qIn.value.trim().toLowerCase();
+      const io = onlyIssues.checked;
+      const rows = resources.filter((r) => (!io || r.status !== "Synced" || (r.health && r.health !== "Healthy")) && (!q || `${r.kind} ${r.namespace} ${r.name} ${r.healthMessage}`.toLowerCase().includes(q)));
+      tblSlot.textContent = "";
+      tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map((r) => [
+        el("span", { class: "mono", text: r.kind }),
+        r.namespace || "cluster",
+        el("strong", { class: "mono", text: r.name }),
+        el("span", { class: `pill ${r.status === "Synced" ? "pill-ok" : "pill-warn"}`, text: r.status }),
+        r.health ? el("span", { class: `pill ${r.health === "Healthy" ? "pill-ok" : "pill-warn"}`, text: r.health }) : "—",
+        el("span", { style: "font-size:12px;color:var(--muted)", text: r.healthMessage || "—" }),
+      ])) : el("div", { class: "callout ok", text: "All managed resources are Synced and Healthy." }));
+    }
+    onlyIssues.addEventListener("change", paintRes);
+    qIn.addEventListener("input", paintRes);
+    paintRes();
+    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+      kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
+      kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
+      kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
+    ));
+    if (d.operationMessage) {
+      holder.appendChild(el("div", { class: "callout info", style: "margin-bottom:10px", text: d.operationMessage }));
+    }
+    if (conditions.length) {
+      holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
+        el("strong", { text: `Active Conditions (${conditions.length}): ` }),
+        conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
+      ));
+    }
+    holder.appendChild(el("div", { class: "page-actions", style: "margin-bottom:8px" },
+      qIn,
+      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Export CSV",
+        onclick: () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage])),
+      }),
+    ));
+    holder.appendChild(tblSlot);
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
@@ -7672,7 +7747,23 @@ async function renderLiveCluster(container) {
               el("h3", { class: "card-title", text: "Live TLS & K3s PKI Certificate Inventory (Prometheus)" }),
               el("div", { class: "card-sub", text: `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).` }),
             ),
-            el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
+            el("div", { class: "page-actions" },
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv(
+                  "swirl-live-certificates.csv",
+                  ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
+                  [
+                    ...trCerts.map((c) => ["Traefik", `${c.cn} (${c.sans})`, "Origin", c.expiresAt, c.daysRemaining, c.status]),
+                    ...httpsCerts.map((c) => ["HTTPS", c.url, c.tlsVersion, c.expiresAt, c.daysRemaining, c.status]),
+                    ...k3sCerts.map((c) => ["K3s PKI", `${c.scope}/${c.file}`, c.isCa ? "CA" : "Leaf", c.expiresAt, c.daysRemaining, c.status]),
+                  ],
+                ),
+              }),
+              el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
+            ),
           ),
           el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
             kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
@@ -7794,6 +7885,12 @@ async function renderLiveCluster(container) {
             el("div", { class: "page-actions" },
               el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"),
               sNsSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy])),
+              }),
             ),
           ),
           sSlot,
@@ -8041,6 +8138,12 @@ async function renderLiveCluster(container) {
             el("div", { class: "page-actions" },
               el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"),
               hNsSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")])),
+              }),
             ),
           ),
           el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -8330,6 +8433,12 @@ async function renderLiveCluster(container) {
           el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
           formatDate(a.finishedAt),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Inspect Resources",
+              onclick: () => openLiveArgocdDetailsModal(a.name),
+            }),
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
@@ -8799,7 +8908,15 @@ async function renderLiveCluster(container) {
             el("h3", { class: "card-title", text: "Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay" }),
             el("div", { class: "card-sub", text: `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}` }),
           ),
-          el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours])),
+            }),
+            el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }),
+          ),
         ),
         el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
           kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),

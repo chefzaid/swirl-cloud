@@ -1244,6 +1244,84 @@ class LiveK8sClient:
         apps.sort(key=lambda x: x["name"])
         return {"available": True, "applications": apps, "count": len(apps)}
 
+    def get_argocd_application_details(self, app_name: str) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "Kubernetes API not configured"}
+        name = _valid_name(app_name, "application")
+        a = self._request("GET", f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}")
+        meta = a.get("metadata") or {}
+        spec = a.get("spec") or {}
+        st = a.get("status") or {}
+        sync = st.get("sync") or {}
+        health = st.get("health") or {}
+        op = st.get("operationState") or {}
+        src = spec.get("source") or {}
+        resources = []
+        for r in st.get("resources") or []:
+            rh = r.get("health") or {}
+            resources.append({
+                "group": str(r.get("group") or ""),
+                "version": str(r.get("version") or ""),
+                "kind": str(r.get("kind") or ""),
+                "namespace": str(r.get("namespace") or ""),
+                "name": str(r.get("name") or ""),
+                "status": str(r.get("status") or "Unknown"),
+                "health": str(rh.get("status") or ""),
+                "healthMessage": str(rh.get("message") or ""),
+            })
+        resources.sort(key=lambda r: (
+            0 if r["status"] != "Synced" else 1,
+            0 if r["health"] not in ("", "Healthy") else 1,
+            r["kind"],
+            r["namespace"],
+            r["name"],
+        ))
+        conditions = [
+            {
+                "type": str(c.get("type") or ""),
+                "message": str(c.get("message") or ""),
+                "lastTransitionTime": str(c.get("lastTransitionTime") or ""),
+            }
+            for c in (st.get("conditions") or [])
+        ]
+        hist = [
+            {
+                "id": h.get("id"),
+                "revision": str(h.get("revision") or "")[:12],
+                "fullRevision": str(h.get("revision") or ""),
+                "deployedAt": str(h.get("deployedAt") or ""),
+            }
+            for h in (st.get("history") or [])[-15:]
+        ]
+        out_of_sync = sum(1 for r in resources if r["status"] != "Synced")
+        unhealthy = sum(1 for r in resources if r["health"] not in ("", "Healthy"))
+        return {
+            "available": True,
+            "name": meta.get("name", name),
+            "project": spec.get("project", "default"),
+            "repoURL": src.get("repoURL", ""),
+            "path": src.get("path", ""),
+            "targetRevision": src.get("targetRevision", ""),
+            "syncStatus": sync.get("status", "Unknown"),
+            "healthStatus": health.get("status", "Unknown"),
+            "revision": str(sync.get("revision") or "")[:12],
+            "fullRevision": str(sync.get("revision") or ""),
+            "operationPhase": str(op.get("phase") or ""),
+            "operationMessage": str(op.get("message") or ""),
+            "finishedAt": str(op.get("finishedAt") or ""),
+            "summary": {
+                "resourcesTotal": len(resources),
+                "resourcesSynced": len(resources) - out_of_sync,
+                "resourcesOutOfSync": out_of_sync,
+                "resourcesHealthy": sum(1 for r in resources if r["health"] == "Healthy"),
+                "resourcesUnhealthy": unhealthy,
+                "conditionsCount": len(conditions),
+            },
+            "conditions": conditions,
+            "resources": resources,
+            "history": list(reversed(hist)),
+        }
+
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
         patch: dict[str, Any] = {

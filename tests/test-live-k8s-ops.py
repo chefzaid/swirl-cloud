@@ -166,10 +166,21 @@ def make_mock_k8s():
         if method == "GET" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({
                 "metadata": {"name": "swirl-cloud"},
-                "status": {"history": [
-                    {"id": 0, "revision": "1111222233334444", "deployedAt": "2026-12-13T15:00:00Z"},
-                    {"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"},
-                ]},
+                "spec": {"project": "default", "source": {"repoURL": "https://git.example.eu/swirl-cloud.git", "path": "k8s", "targetRevision": "main"}},
+                "status": {
+                    "sync": {"status": "OutOfSync", "revision": "abcdef1234567890"},
+                    "health": {"status": "Degraded"},
+                    "operationState": {"phase": "Succeeded", "message": "sync ok", "finishedAt": "2026-12-14T15:00:00Z"},
+                    "conditions": [{"type": "SyncError", "message": "example warning", "lastTransitionTime": "2026-12-14T15:01:00Z"}],
+                    "resources": [
+                        {"group": "apps", "version": "v1", "kind": "Deployment", "namespace": "infra", "name": "healthy-dep", "status": "Synced", "health": {"status": "Healthy"}},
+                        {"group": "apps", "version": "v1", "kind": "StatefulSet", "namespace": "infra", "name": "kafka", "status": "OutOfSync", "health": {"status": "Degraded", "message": "waiting for rollout"}},
+                    ],
+                    "history": [
+                        {"id": 0, "revision": "1111222233334444", "deployedAt": "2026-12-13T15:00:00Z"},
+                        {"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"},
+                    ],
+                },
             })
         if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
@@ -735,6 +746,14 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, probes = self.req("GET", "/v1/live/probes", token="viewer-tok")
         self.assertEqual(200, code, probes)
         self.assertIn("available", probes)
+
+        code, argo_det = self.req("GET", "/v1/live/argocd/applications/swirl-cloud/details", token="viewer-tok")
+        self.assertEqual(200, code, argo_det)
+        self.assertTrue(argo_det["available"])
+        self.assertEqual(argo_det["summary"]["resourcesTotal"], 2)
+        self.assertEqual(argo_det["summary"]["resourcesOutOfSync"], 1)
+        self.assertEqual(argo_det["resources"][0]["name"], "kafka")
+        self.assertEqual(argo_det["summary"]["conditionsCount"], 1)
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")

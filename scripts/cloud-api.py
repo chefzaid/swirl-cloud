@@ -439,6 +439,7 @@ def openapi_spec():
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
+            "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
             "/v1/live/backups": {"get": {"summary": "List live Longhorn backup volumes, CSI VolumeSnapshots, and PVCs"}},
@@ -2543,6 +2544,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/argocd/applications" and method == "GET":
                         return self._send(200, k8s_client.list_argocd_applications())
+                    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
+                        return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
                     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
                         _require_live_admin()
                         _check_any_active_freeze("prod")

@@ -312,6 +312,8 @@ def build_parser():
     ls_p.add_argument("deployment")
     ls_p.add_argument("--replicas", type=int, required=True)
     live_sub.add_parser("argocd", help="List live Argo CD GitOps Applications")
+    p_ad = live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history")
+    p_ad.add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
     lcj = live_sub.add_parser("cronjobs", help="List live Kubernetes CronJobs and recent Job status")
     lcj.add_argument("--namespace", help="Filter CronJobs by namespace")
     ltcj = live_sub.add_parser("trigger-cronjob", help="Trigger a manual one-off Job from a live CronJob")
@@ -604,6 +606,9 @@ def _run_remote(args):
             return 0
         if args.action == "argocd":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/applications"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd-details":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/argocd/applications/{quote(args.application, safe='')}/details"), indent=2, sort_keys=True))
             return 0
         if args.action == "cronjobs":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/cronjobs", query={"namespace": args.namespace}), indent=2, sort_keys=True))

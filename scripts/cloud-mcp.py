@@ -315,6 +315,15 @@ TOOLS = [
             "properties": {"project_id": {"type": "integer"}, "job_id": {"type": "integer"}},
         },
     },
+    {
+        "name": "swirl_live_argocd_details",
+        "description": "Read-only managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history for a live Argo CD Application (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["application"],
+            "properties": {"application": {"type": "string"}},
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -393,6 +402,14 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_argocd_details":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            app = str(args.get("application") or "").strip()
+            if not app:
+                raise ValueError("application is required")
+            from urllib.parse import quote as _quote
+            return _live_api_get(self.api_url, f"/v1/live/argocd/applications/{_quote(app, safe='')}/details", token=self.api_token)
         if name == "swirl_live_job_trace":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
