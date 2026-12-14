@@ -297,7 +297,8 @@ async function apiRequest(method, path, body, extraHeaders) {
     headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  const resp = await fetch(API_BASE + path, opts);
+  const normPath = (API_BASE && path.startsWith(API_BASE + "/")) ? path.slice(API_BASE.length) : path;
+  const resp = await fetch(API_BASE + normPath, opts);
   const text = await resp.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { error: text || `HTTP ${resp.status}` }; }
@@ -2135,16 +2136,69 @@ async function renderFinops(container) {
 
   if (state.finopsTab === "live-metering") {
     const mSlot = el("div", { text: t("loading") });
+    const invSlot = el("div");
     container.appendChild(mSlot);
+    container.appendChild(invSlot);
+
+    async function loadSealedInvoices() {
+      invSlot.textContent = "";
+      try {
+        const res = await apiGet("/v1/live/finops/invoices");
+        const invs = res.invoices || [];
+        invSlot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Sealed Monthly Metered Invoices (${invs.length})` }),
+              el("div", { class: "card-sub", text: "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage." }),
+            ),
+          ),
+          invs.length ? buildTable(
+            ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total EUR", "SHA-256 Seal", "Issued", "Export"],
+            invs.map((inv) => [
+              el("strong", { class: "mono", text: inv.invoice_id }),
+              el("span", { class: "mono", text: inv.billing_period }),
+              el("span", { class: `pill ${inv.source === "live-prometheus" ? "pill-ok" : "pill-info"}`, text: inv.source }),
+              `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
+              el("span", { class: "pill pill-info", text: formatEur(inv.total_eur) }),
+              el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
+              `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
+              el("div", { style: "display:flex;gap:6px" },
+                el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "CSV",
+                  onclick: () => {
+                    const lines = ["InvoiceId,BillingPeriod,Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,MonthlyEur,Sha256Seal"];
+                    for (const r of (inv.namespaces || [])) {
+                      lines.push(`${inv.invoice_id},${inv.billing_period},${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur},${inv.sha256}`);
+                    }
+                    downloadFile(`${inv.invoice_id}.csv`, lines.join("\n") + "\n", "text/csv");
+                  },
+                }),
+                el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "JSON",
+                  onclick: () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json"),
+                }),
+              ),
+            ]),
+          ) : el("div", { class: "callout info", text: "No sealed monthly metered invoices yet. Click 'Seal & Issue Monthly Invoice' above to snapshot live Prometheus usage." }),
+        ));
+      } catch (e) { invSlot.appendChild(renderActionableError(e)); }
+    }
+
     try {
       const m = await apiGet("/v1/live/metering");
       mSlot.textContent = "";
       if (!m.available) {
         mSlot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}` })));
+        await loadSealedInvoices();
         return;
       }
       const tot = m.totals || {};
       const rows = m.namespaces || [];
+      const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
       mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
         kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
@@ -2157,19 +2211,35 @@ async function renderFinops(container) {
             el("h3", { class: "card-title", text: "Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation" }),
             el("div", { class: "card-sub", text: "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo)." }),
           ),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Export Metering CSV",
-            onclick: () => {
-              const csv = [
-                "Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,EstimatedMonthlyEur",
-                ...rows.map((r) => `${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur}`),
-              ].join("\n") + "\n";
-              downloadFile("swirl-live-namespace-metering.csv", csv, "text/csv");
-              toast("Downloaded live namespace metering CSV", "ok");
-            },
-          }),
+          el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+            periodIn,
+            el("button", {
+              class: "btn btn-primary btn-sm",
+              type: "button",
+              text: "Seal & Issue Monthly Invoice",
+              onclick: async () => {
+                try {
+                  const res = await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() });
+                  const inv = res.invoice || {};
+                  toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
+                  await loadSealedInvoices();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export Metering CSV",
+              onclick: () => {
+                const csv = [
+                  "Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,EstimatedMonthlyEur",
+                  ...rows.map((r) => `${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur}`),
+                ].join("\n") + "\n";
+                downloadFile("swirl-live-namespace-metering.csv", csv, "text/csv");
+                toast("Downloaded live namespace metering CSV", "ok");
+              },
+            }),
+          ),
         ),
         buildTable(
           ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
@@ -2183,6 +2253,7 @@ async function renderFinops(container) {
           ]),
         ),
       ));
+      await loadSealedInvoices();
     } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
     return;
   }
@@ -2297,6 +2368,105 @@ async function renderFinops(container) {
       } catch (e) { ohErr.appendChild(renderActionableError(e)); }
     }
 
+    const liveOhSlot = el("div", { style: "margin-top:14px" });
+    const ohNsSel = el("select", null,
+      el("option", { value: "apps-int", text: "apps-int (Integration — Non-Prod)" }),
+      el("option", { value: "apps-uat", text: "apps-uat (UAT — Non-Prod)" }),
+    );
+    const ohDepIn = el("input", { type: "text", placeholder: "e.g. storefront-web" });
+    const ohRepIn = el("input", { type: "number", value: "1", min: "1", max: "10" });
+    const ohLiveErr = el("div");
+    const ohLiveTableSlot = el("div");
+
+    async function loadLiveOfficeHours() {
+      ohLiveTableSlot.textContent = "";
+      try {
+        const res = await apiGet("/v1/live/finops/office-hours");
+        if (!res.available) {
+          ohLiveTableSlot.appendChild(el("div", { class: "callout info", text: "Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs." }));
+          return;
+        }
+        const items = res.items || [];
+        if (!items.length) {
+          ohLiveTableSlot.appendChild(el("div", { class: "callout info", text: "No active office-hours CronJobs in apps-int or apps-uat yet." }));
+          return;
+        }
+        ohLiveTableSlot.appendChild(buildTable(
+          ["Namespace", "CronJob", "Deployment", "Action", "Replicas", "Schedule (TZ)", "Last Scheduled", ""],
+          items.map((c) => [
+            el("span", { class: "mono", text: c.namespace }),
+            el("strong", { class: "mono", text: c.name }),
+            el("span", { class: "mono", text: c.deployment }),
+            el("span", { class: `pill ${c.action === "wake" ? "pill-ok" : "pill-info"}`, text: c.action || "—" }),
+            String(c.targetReplicas),
+            `${c.schedule} (${c.timeZone})`,
+            c.lastScheduleTime ? String(c.lastScheduleTime).slice(0, 16).replace("T", " ") : "pending",
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Delete",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `/v1/live/finops/office-hours/${encodeURIComponent(c.namespace)}/${encodeURIComponent(c.name)}`);
+                  toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok");
+                  await loadLiveOfficeHours();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ]),
+        ));
+      } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
+    }
+
+    if (state.me && state.me.live_k8s) {
+      apiGet("/v1/live/workloads").then((w) => {
+        const deps = (w.deployments || []).filter((d) => d.namespace === "apps-int" || d.namespace === "apps-uat");
+        if (deps.length && !ohDepIn.value) {
+          ohNsSel.value = deps[0].namespace;
+          ohDepIn.value = deps[0].name;
+        }
+      }).catch(() => {});
+    }
+
+    liveOhSlot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)" }),
+          el("div", { class: "card-sub", text: "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked." }),
+        ),
+        el("span", { class: "pill pill-ok", text: "Live K8s Mutation" }),
+      ),
+      ohLiveErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Non-Prod Namespace" }), ohNsSel),
+        el("div", { class: "field" }, el("label", { text: "Deployment Name" }), ohDepIn),
+        el("div", { class: "field" }, el("label", { text: "Wake Replicas (1-10)" }), ohRepIn),
+        el("div", { class: "field", style: "justify-content:flex-end" },
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Apply Live Sleep/Wake CronJobs",
+            onclick: async () => {
+              ohLiveErr.textContent = "";
+              try {
+                const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {
+                  namespace: ohNsSel.value,
+                  deployment: ohDepIn.value.trim(),
+                  wake_replicas: Number(ohRepIn.value) || 1,
+                  timezone: tzIn.value.trim() || "Europe/Paris",
+                  start_hour: Number(startIn.value),
+                  end_hour: Number(endIn.value),
+                });
+                toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok");
+                await loadLiveOfficeHours();
+              } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
+            },
+          }),
+        ),
+      ),
+      ohLiveTableSlot,
+    ));
+
     container.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Office-Hours Non-Prod Auto-Stop Simulator" }),
@@ -2310,8 +2480,9 @@ async function renderFinops(container) {
         el("div", { class: "field" }, el("label", { text: "Simulate At (UTC ISO)" }), atIn),
       ),
       el("button", { class: "btn btn-primary", type: "button", text: "Simulate Reclaimed Capacity", onclick: runSim }),
-    ), ohOut);
+    ), ohOut, liveOhSlot);
     runSim();
+    loadLiveOfficeHours();
     return;
   }
 

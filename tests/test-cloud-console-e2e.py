@@ -174,6 +174,7 @@ const windowObj = {
   navigator: { clipboard: { writeText: async () => {} } },
   addEventListener: () => {},
   fetch: (url, opts = {}) => {
+    if (String(url).includes("/v1/v1/")) errors.push("Double /v1/v1/ API prefix detected: " + url);
     const full = url.startsWith("http") ? url : baseUrl + url;
     const headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
     return globalThis.fetch(full, Object.assign({}, opts, { headers }));
@@ -198,7 +199,7 @@ const context = vm.createContext(Object.assign({}, windowObj, {
 }));
 
 // Expose internal console helpers for E2E verification without mutating shipped code
-const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, renderView, refreshCoreData };\n";
+const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, renderView, refreshCoreData, apiGet };\n";
 vm.runInContext(src, context);
 
 (async () => {
@@ -234,6 +235,19 @@ vm.runInContext(src, context);
     }
   } else {
     errors.push("Expected at least 1 seeded resource in state.resources");
+  }
+
+  // Verify /v1 prefix normalization (apiGet('/v1/live/...') must NEVER double-prefix to /v1/v1/...)
+  try {
+    const invCheck = await api.apiGet("/v1/live/finops/invoices");
+    if (!Array.isArray(invCheck.invoices)) errors.push("Expected /v1/live/finops/invoices to return invoices array");
+    for (const ftab of ["live-metering", "office-hours"]) {
+      api.state.finopsTab = ftab;
+      api.navigate("finops");
+      await sleep(70);
+    }
+  } catch (err) {
+    errors.push(`apiGet('/v1/live/finops/invoices') failed (possible /v1/v1 double prefix): ${err.message}`);
   }
 
   // Exercise Command Palette, Contextual Help Drawer, and Guided Provisioner

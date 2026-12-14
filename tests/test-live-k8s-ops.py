@@ -365,6 +365,104 @@ class LiveK8sOpsTests(unittest.TestCase):
         finally:
             live_k8s_ops.urlopen = orig
 
+    def test_live_finops_invoices_and_office_hours_cronjobs(self) -> None:
+        # 1. Sealed monthly metered invoice (offline snapshot fallback + persistence + audit)
+        code, inv_res = self.req(
+            "POST",
+            "/v1/live/finops/invoices",
+            {
+                "billing_period": "2026-12",
+                "namespaces": [
+                    {"namespace": "apps", "pods": 6, "cpuCores": 2.0, "memoryGiB": 4.0, "storageGiB": 50.0},
+                    {"namespace": "apps-int", "pods": 3, "cpuCores": 1.0, "memoryGiB": 2.0, "storageGiB": 10.0},
+                ],
+            },
+            token="admin-tok",
+        )
+        self.assertEqual(201, code, inv_res)
+        inv = inv_res["invoice"]
+        self.assertTrue(inv["invoice_id"].startswith("INV-202612-"))
+        self.assertEqual(inv["total_eur"], 33.0)
+        self.assertEqual(len(inv["sha256"]), 64)
+        self.assertIn("InvoiceId,BillingPeriod,Namespace", inv_res["csv"])
+
+        code, inv_list = self.req("GET", "/v1/live/finops/invoices", token="viewer-tok")
+        self.assertEqual(200, code, inv_list)
+        self.assertEqual(inv_list["count"], 1)
+        self.assertEqual(inv_list["invoices"][0]["invoice_id"], inv["invoice_id"])
+
+        # Viewer cannot seal an invoice
+        code, denied = self.req("POST", "/v1/live/finops/invoices", {"billing_period": "2026-12"}, token="viewer-tok")
+        self.assertEqual(403, code, denied)
+
+        # 2. Office-hours CronJob apply/list/delete + strict prod protection
+        # Prod namespace apps MUST be refused 403
+        code, prod_deny = self.req(
+            "POST",
+            "/v1/live/finops/office-hours/apply",
+            {"namespace": "apps", "deployment": "demo-prod", "start_hour": 8, "end_hour": 19, "wake_replicas": 2},
+            token="admin-tok",
+        )
+        self.assertEqual(403, code, prod_deny)
+        self.assertIn("permanently protected", prod_deny["error"])
+
+        # Non-prod apps-int succeeds and creates wake + sleep PSS-restricted CronJobs
+        self.k8s.created_cronjobs = {}
+
+        def _fake_req(method, path, body=None, **_kwargs):
+            if method == "POST" and "/cronjobs" in path:
+                name = body["metadata"]["name"]
+                self.k8s.created_cronjobs[name] = body
+                return {"kind": "CronJob", "metadata": {"name": name, "resourceVersion": "42"}}
+            if method == "GET" and "labelSelector=swirl-cloud.io%2Foffice-hours%3Dtrue" in path:
+                ns = path.split("/namespaces/")[1].split("/")[0]
+                return {"items": [c for c in self.k8s.created_cronjobs.values() if c["metadata"]["namespace"] == ns]}
+            if method == "GET" and "/cronjobs/" in path:
+                name = path.rsplit("/", 1)[1]
+                return self.k8s.created_cronjobs[name]
+            if method == "DELETE" and "/cronjobs/" in path:
+                name = path.rsplit("/", 1)[1]
+                self.k8s.created_cronjobs.pop(name, None)
+                return {"status": "Success"}
+            raise AssertionError(f"Unexpected {method} {path}")
+
+        orig_req = self.k8s._request
+        self.k8s._request = _fake_req
+        try:
+            code, applied = self.req(
+                "POST",
+                "/v1/live/finops/office-hours/apply",
+                {
+                    "namespace": "apps-int",
+                    "deployment": "demo-api",
+                    "start_hour": 8,
+                    "end_hour": 19,
+                    "weekdays": [0, 1, 2, 3, 4],
+                    "wake_replicas": 2,
+                    "timezone": "Europe/Paris",
+                },
+                token="admin-tok",
+            )
+            self.assertEqual(200, code, applied)
+            self.assertEqual(applied["wake"]["schedule"], "0 8 * * 1,2,3,4,5")
+            self.assertEqual(applied["sleep"]["schedule"], "0 19 * * 1,2,3,4,5")
+            self.assertEqual(applied["wake"]["name"], "swirl-oh-demo-api-wake")
+            self.assertEqual(applied["sleep"]["name"], "swirl-oh-demo-api-sleep")
+
+            code, listed = self.req("GET", "/v1/live/finops/office-hours", token="viewer-tok")
+            self.assertEqual(200, code, listed)
+            self.assertEqual(len(listed["items"]), 2)
+
+            code, deleted = self.req("DELETE", "/v1/live/finops/office-hours/apps-int/swirl-oh-demo-api-sleep", token="admin-tok")
+            self.assertEqual(200, code, deleted)
+            self.assertTrue(deleted["deleted"])
+
+            # Prod delete refused 403
+            code, del_prod = self.req("DELETE", "/v1/live/finops/office-hours/apps/swirl-oh-demo-prod-sleep", token="admin-tok")
+            self.assertEqual(403, code, del_prod)
+        finally:
+            self.k8s._request = orig_req
+
 
 if __name__ == "__main__":
     unittest.main()

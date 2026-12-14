@@ -10,6 +10,7 @@ import argparse
 import csv
 from datetime import date, datetime, timezone
 import gzip
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
@@ -456,6 +457,13 @@ def openapi_spec():
                 "delete": {"summary": "Remove a live Keycloak user from a realm group (blocks removing self from platform-admins)"},
             },
             "/v1/live/metering": {"get": {"summary": "Live per-namespace Kubernetes CPU, RAM, PVC storage, and transparent monthly EUR metering from Prometheus"}},
+            "/v1/live/finops/invoices": {
+                "get": {"summary": "List SHA-256 sealed monthly metered invoices generated from live Prometheus cluster usage"},
+                "post": {"summary": "Generate and seal a monthly EUR invoice snapshot from live Prometheus cluster metering"},
+            },
+            "/v1/live/finops/office-hours": {"get": {"summary": "List live Console-managed non-prod office-hours sleep/wake Kubernetes CronJobs"}},
+            "/v1/live/finops/office-hours/apply": {"post": {"summary": "Apply live PSS-restricted sleep and wake Kubernetes CronJobs for a non-prod Deployment (prod permanently blocked)"}},
+            "/v1/live/finops/office-hours/{namespace}/{name}": {"delete": {"summary": "Delete a live Console-managed non-prod office-hours CronJob"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
@@ -1062,9 +1070,30 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
-                    if parsed.path == "/v1/live/metering" and method == "GET":
+
+                    def _ensure_live_finops_schema():
+                        plane.conn.execute(
+                            """
+                            CREATE TABLE IF NOT EXISTS live_metered_invoices (
+                                invoice_id TEXT PRIMARY KEY,
+                                billing_period TEXT NOT NULL,
+                                currency TEXT NOT NULL,
+                                total_eur REAL NOT NULL,
+                                unit_rates_json TEXT NOT NULL,
+                                totals_json TEXT NOT NULL,
+                                namespaces_json TEXT NOT NULL,
+                                sha256 TEXT NOT NULL,
+                                source TEXT NOT NULL,
+                                created_by TEXT NOT NULL,
+                                created_at TEXT NOT NULL
+                            )
+                            """
+                        )
+                        plane.conn.commit()
+
+                    def _collect_live_metering():
                         if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "namespaces": []})
+                            return {"available": False, "reason": "prometheus_url not configured", "namespaces": []}
                         try:
                             cpu_rows = _query_prom_instant('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})') or []
                             mem_rows = _query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824') or []
@@ -1102,7 +1131,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tot_eur += est
                                 rows.append(item)
                             rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
-                            return self._send(200, {
+                            return {
                                 "available": True,
                                 "unitRatesEur": {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10},
                                 "totals": {
@@ -1114,9 +1143,196 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "estimatedMonthlyEur": round(tot_eur, 2),
                                 },
                                 "namespaces": rows,
-                            })
+                            }
                         except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "namespaces": []})
+                            return {"available": False, "reason": str(exc), "namespaces": []}
+
+                    if parsed.path == "/v1/live/metering" and method == "GET":
+                        return self._send(200, _collect_live_metering())
+                    if parsed.path == "/v1/live/finops/invoices" and method == "GET":
+                        _ensure_live_finops_schema()
+                        rows = plane.conn.execute(
+                            """
+                            SELECT invoice_id, billing_period, currency, total_eur, unit_rates_json,
+                                   totals_json, namespaces_json, sha256, source, created_by, created_at
+                            FROM live_metered_invoices
+                            ORDER BY created_at DESC LIMIT 50
+                            """
+                        ).fetchall()
+                        invoices = [
+                            {
+                                "invoice_id": r["invoice_id"],
+                                "billing_period": r["billing_period"],
+                                "currency": r["currency"],
+                                "total_eur": r["total_eur"],
+                                "unit_rates_eur": json.loads(r["unit_rates_json"]),
+                                "totals": json.loads(r["totals_json"]),
+                                "namespaces": json.loads(r["namespaces_json"]),
+                                "sha256": r["sha256"],
+                                "source": r["source"],
+                                "created_by": r["created_by"],
+                                "created_at": r["created_at"],
+                            }
+                            for r in rows
+                        ]
+                        return self._send(200, {"invoices": invoices, "count": len(invoices)})
+                    if parsed.path == "/v1/live/finops/invoices" and method == "POST":
+                        _require_live_admin()
+                        _ensure_live_finops_schema()
+                        body = self._read_json()
+                        now_dt = datetime.now(timezone.utc)
+                        period = str(body.get("billing_period") or now_dt.strftime("%Y-%m")).strip()
+                        if len(period) != 7 or period[4] != "-" or not (period[:4].isdigit() and period[5:].isdigit()):
+                            raise ValueError("billing_period must be formatted as YYYY-MM")
+                        metering = _collect_live_metering()
+                        source = "live-prometheus"
+                        if not metering.get("available"):
+                            snap = body.get("namespaces")
+                            if not isinstance(snap, list) or not snap:
+                                raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
+                            source = "snapshot"
+                            unit_rates = {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10}
+                            rows = []
+                            tot_eur = 0.0
+                            for s in snap:
+                                ns = str(s.get("namespace") or "").strip()
+                                if not ns:
+                                    continue
+                                cpu_c = round(float(s.get("cpuCores") or 0.0), 3)
+                                mem_g = round(float(s.get("memoryGiB") or 0.0), 2)
+                                stg_g = round(float(s.get("storageGiB") or 0.0), 1)
+                                pods = int(s.get("pods") or 0)
+                                est = round(cpu_c * 5.0 + mem_g * 2.0 + stg_g * 0.10, 2)
+                                tot_eur += est
+                                rows.append({
+                                    "namespace": ns, "pods": pods, "cpuCores": cpu_c,
+                                    "memoryGiB": mem_g, "storageGiB": stg_g, "estimatedMonthlyEur": est,
+                                })
+                            rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
+                            metering = {
+                                "available": True,
+                                "unitRatesEur": unit_rates,
+                                "totals": {
+                                    "namespaces": len(rows),
+                                    "pods": sum(x["pods"] for x in rows),
+                                    "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
+                                    "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
+                                    "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
+                                    "estimatedMonthlyEur": round(tot_eur, 2),
+                                },
+                                "namespaces": rows,
+                            }
+                        unit_rates = metering["unitRatesEur"]
+                        totals = metering["totals"]
+                        ns_rows = metering["namespaces"]
+                        total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
+                        seal_payload = json.dumps(
+                            {
+                                "billing_period": period,
+                                "currency": "EUR",
+                                "source": source,
+                                "unit_rates_eur": unit_rates,
+                                "totals": totals,
+                                "namespaces": ns_rows,
+                            },
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        digest = hashlib.sha256(seal_payload).hexdigest()
+                        invoice_id = f"INV-{period.replace('-', '')}-{digest[:8].upper()}"
+                        created_at = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                        plane.conn.execute(
+                            """
+                            INSERT OR REPLACE INTO live_metered_invoices
+                            (invoice_id, billing_period, currency, total_eur, unit_rates_json,
+                             totals_json, namespaces_json, sha256, source, created_by, created_at)
+                            VALUES (?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                invoice_id, period, total_eur,
+                                json.dumps(unit_rates, sort_keys=True),
+                                json.dumps(totals, sort_keys=True),
+                                json.dumps(ns_rows, sort_keys=True),
+                                digest, source, actor, created_at,
+                            ),
+                        )
+                        plane._record_audit(
+                            actor, role, "live.finops.invoice_issued",
+                            principal.get("org_id") or "platform", principal.get("project_id") or "finops",
+                            invoice_id, None,
+                            {"billing_period": period, "total_eur": total_eur, "source": source, "sha256": digest},
+                            "allowed", f"sealed monthly metered invoice {invoice_id}", None,
+                        )
+                        plane.conn.commit()
+                        csv_lines = ["InvoiceId,BillingPeriod,Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,MonthlyEur,Sha256Seal"]
+                        for r in ns_rows:
+                            csv_lines.append(
+                                f"{invoice_id},{period},{r['namespace']},{r['pods']},{r['cpuCores']},{r['memoryGiB']},{r['storageGiB']},{r['estimatedMonthlyEur']},{digest}"
+                            )
+                        return self._send(201, {
+                            "invoice": {
+                                "invoice_id": invoice_id,
+                                "billing_period": period,
+                                "currency": "EUR",
+                                "total_eur": total_eur,
+                                "unit_rates_eur": unit_rates,
+                                "totals": totals,
+                                "namespaces": ns_rows,
+                                "sha256": digest,
+                                "source": source,
+                                "created_by": actor,
+                                "created_at": created_at,
+                            },
+                            "csv": "\n".join(csv_lines) + "\n",
+                        })
+                    if parsed.path == "/v1/live/finops/office-hours" and method == "GET":
+                        return self._send(200, k8s_client.list_office_hours_cronjobs())
+                    if parsed.path == "/v1/live/finops/office-hours/apply" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json()
+                        ns = str(body.get("namespace") or "").strip()
+                        dep = str(body.get("deployment") or "").strip()
+                        _check_any_active_freeze(ns)
+                        try:
+                            res = k8s_client.apply_office_hours_schedule(
+                                ns,
+                                dep,
+                                start_hour=int(body.get("start_hour", 8)),
+                                end_hour=int(body.get("end_hour", 19)),
+                                weekdays=body.get("weekdays") or [0, 1, 2, 3, 4],
+                                wake_replicas=int(body.get("wake_replicas", 1)),
+                                timezone_name=str(body.get("timezone") or "Europe/Paris").strip(),
+                            )
+                        except live_k8s_ops.LiveK8sError as exc:
+                            return self._send(exc.status_code, {"error": str(exc)})
+                        plane._record_audit(
+                            actor, role, "live.finops.office_hours_applied",
+                            principal.get("org_id") or "platform", principal.get("project_id") or ns,
+                            f"{ns}/{dep}", None,
+                            {
+                                "namespace": ns, "deployment": dep,
+                                "wake": res["wake"]["schedule"], "sleep": res["sleep"]["schedule"],
+                                "timeZone": res["timeZone"], "wake_replicas": res["wake"]["targetReplicas"],
+                            },
+                            "allowed", f"applied non-prod office-hours CronJobs for {ns}/{dep}", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "finops" and parts[3] == "office-hours" and method == "DELETE":
+                        _require_live_admin()
+                        ns, cj_name = parts[4], parts[5]
+                        try:
+                            res = k8s_client.delete_office_hours_cronjob(ns, cj_name)
+                        except live_k8s_ops.LiveK8sError as exc:
+                            return self._send(exc.status_code, {"error": str(exc)})
+                        plane._record_audit(
+                            actor, role, "live.finops.office_hours_deleted",
+                            principal.get("org_id") or "platform", principal.get("project_id") or ns,
+                            f"{ns}/{cj_name}", None, {"namespace": ns, "name": cj_name},
+                            "allowed", f"deleted non-prod office-hours CronJob {ns}/{cj_name}", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(200, res)
                     if parsed.path == "/v1/live/catalog/status" and method == "GET":
                         cat = _load_module_catalog()
                         live_map = k8s_client.list_platform_workload_health()

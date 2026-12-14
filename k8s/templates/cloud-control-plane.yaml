@@ -246,6 +246,54 @@ subjects:
     name: cloud-control-plane
     namespace: infra
 {{- end }}
+{{- range $ns := list "apps-int" "apps-uat" }}
+---
+# Dedicated least-privilege ServiceAccount for Console-managed non-production
+# office-hours sleep/wake CronJobs (TODO §67 B). Strictly restricted to
+# apps-int and apps-uat (NEVER prod apps/corp/infra) and ZERO Secret access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: swirl-office-hours-scaler
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: swirl-office-hours-scaler
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: swirl-office-hours-scaler
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: swirl-office-hours-scaler
+subjects:
+  - kind: ServiceAccount
+    name: swirl-office-hours-scaler
+    namespace: {{ $ns }}
+{{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -350,6 +398,8 @@ spec:
           env:
             - name: PYTHONPATH
               value: "/app:/app-docs"
+            - name: CONSOLE_RUNTIME_IMAGE
+              value: {{ $runtimeImage | quote }}
             - name: VAULT_ADDR
               value: {{ printf "http://vault.%s:8200" $internalZone | quote }}
             - name: KEYCLOAK_URL

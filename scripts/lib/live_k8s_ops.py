@@ -23,6 +23,7 @@ from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 SA_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
@@ -527,6 +528,195 @@ class LiveK8sClient:
             )
         self._request("DELETE", path)
         return {"deleted": True, "kind": kind_key, "namespace": ns, "name": obj_name}
+
+    # ------------------------------------------------------------------
+    # Live Non-Prod Office-Hours Sleep/Wake CronJobs (apps-int / apps-uat only)
+    # ------------------------------------------------------------------
+    def list_office_hours_cronjobs(self) -> dict[str, Any]:
+        """List Console-managed office-hours sleep/wake CronJobs in non-prod namespaces."""
+        if not self.available:
+            return {"available": False, "items": []}
+        items: list[dict[str, Any]] = []
+        for ns in sorted(SLEEPABLE_NAMESPACES):
+            try:
+                raw = self._request(
+                    "GET",
+                    f"/apis/batch/v1/namespaces/{ns}/cronjobs?labelSelector=swirl-cloud.io%2Foffice-hours%3Dtrue",
+                )
+            except LiveK8sError:
+                continue
+            for obj in raw.get("items") or []:
+                meta = obj.get("metadata") or {}
+                labels = meta.get("labels") or {}
+                spec = obj.get("spec") or {}
+                status = obj.get("status") or {}
+                items.append({
+                    "name": meta.get("name", ""),
+                    "namespace": meta.get("namespace", ns),
+                    "deployment": labels.get("swirl-cloud.io/deployment", ""),
+                    "action": labels.get("swirl-cloud.io/office-hours-action", ""),
+                    "targetReplicas": int(labels.get("swirl-cloud.io/target-replicas", "0") or 0),
+                    "schedule": spec.get("schedule", ""),
+                    "timeZone": spec.get("timeZone", "UTC"),
+                    "suspend": bool(spec.get("suspend", False)),
+                    "lastScheduleTime": status.get("lastScheduleTime", ""),
+                    "createdAt": meta.get("creationTimestamp", ""),
+                })
+        return {"available": True, "items": items}
+
+    def apply_office_hours_schedule(
+        self,
+        namespace: str,
+        deployment: str,
+        *,
+        start_hour: int,
+        end_hour: int,
+        weekdays: list[int] | tuple[int, ...] = (0, 1, 2, 3, 4),
+        wake_replicas: int = 1,
+        timezone_name: str = "Europe/Paris",
+        runtime_image: str = "",
+    ) -> dict[str, Any]:
+        """Create/update PSS-restricted wake & sleep CronJobs for a non-prod Deployment."""
+        ns = _valid_name(namespace, "namespace")
+        if ns not in SLEEPABLE_NAMESPACES:
+            raise LiveK8sError(
+                f"Office-hours auto-sleep is strictly restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); production namespace {ns!r} is permanently protected",
+                status_code=403,
+            )
+        dep = _valid_name(deployment, "deployment")
+        if not (0 <= int(start_hour) <= 23) or not (1 <= int(end_hour) <= 24) or int(start_hour) >= int(end_hour):
+            raise LiveK8sError("Require 0 <= start_hour < end_hour <= 24", status_code=400)
+        replicas = int(wake_replicas)
+        if replicas < 1 or replicas > 10:
+            raise LiveK8sError("wake_replicas must be between 1 and 10", status_code=400)
+        try:
+            ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise LiveK8sError(f"Invalid IANA timezone: {timezone_name!r}", status_code=400) from exc
+
+        days = sorted({int(d) for d in weekdays})
+        if not days or any(d < 0 or d > 6 for d in days):
+            raise LiveK8sError("weekdays must contain values in 0..6 (Mon=0..Sun=6)", status_code=400)
+        # Convert Python weekday (Mon=0..Sun=6) to standard cron day-of-week (Sun=0, Mon=1..Sat=6)
+        cron_dows = ",".join(str((d + 1) % 7) for d in days)
+
+        image = (runtime_image or os.environ.get("CONSOLE_RUNTIME_IMAGE") or "").strip()
+        if not image:
+            image = "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+        if "@sha256:" not in image:
+            raise LiveK8sError("Office-hours CronJob runtime image must be pinned by @sha256 digest", status_code=400)
+
+        # Prefix fits well under Kubernetes 52-char CronJob name limit
+        base_slug = f"swirl-oh-{dep}"[:45].rstrip("-")
+        wake_name = f"{base_slug}-wake"
+        sleep_name = f"{base_slug}-sleep"
+        wake_cron = f"0 {int(start_hour)} * * {cron_dows}"
+        sleep_cron = f"0 {int(end_hour) % 24} * * {cron_dows}"
+
+        scale_py = (
+            "import json,os,ssl,urllib.request; "
+            "tok=open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip(); "
+            "ctx=ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'); "
+            "ns=os.environ['TARGET_NS']; dep=os.environ['TARGET_DEP']; rep=int(os.environ['TARGET_REPLICAS']); "
+            "url=f'https://kubernetes.default.svc/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale'; "
+            "req=urllib.request.Request(url,data=json.dumps({'spec':{'replicas':rep}}).encode(),method='PATCH',"
+            "headers={'Authorization':f'Bearer {tok}','Content-Type':'application/merge-patch+json'}); "
+            "resp=json.loads(urllib.request.urlopen(req,context=ctx,timeout=15).read()); "
+            "print(f'Scaled {ns}/{dep} -> replicas={resp.get(\"spec\",{}).get(\"replicas\")}')"
+        )
+
+        def _make_manifest(cj_name: str, schedule_expr: str, action: str, target_rep: int) -> dict[str, Any]:
+            return {
+                "apiVersion": "batch/v1",
+                "kind": "CronJob",
+                "metadata": {
+                    "name": cj_name,
+                    "namespace": ns,
+                    "labels": {
+                        "swirl-cloud.io/managed-by": "cloud-control-plane",
+                        "swirl-cloud.io/office-hours": "true",
+                        "swirl-cloud.io/deployment": dep,
+                        "swirl-cloud.io/office-hours-action": action,
+                        "swirl-cloud.io/target-replicas": str(target_rep),
+                    },
+                },
+                "spec": {
+                    "schedule": schedule_expr,
+                    "timeZone": timezone_name,
+                    "concurrencyPolicy": "Forbid",
+                    "successfulJobsHistoryLimit": 2,
+                    "failedJobsHistoryLimit": 2,
+                    "jobTemplate": {
+                        "spec": {
+                            "ttlSecondsAfterFinished": 3600,
+                            "template": {
+                                "spec": {
+                                    "serviceAccountName": "swirl-office-hours-scaler",
+                                    "automountServiceAccountToken": True,
+                                    "hostUsers": False,
+                                    "restartPolicy": "OnFailure",
+                                    "securityContext": {
+                                        "runAsNonRoot": True,
+                                        "runAsUser": 65532,
+                                        "runAsGroup": 65532,
+                                        "seccompProfile": {"type": "RuntimeDefault"},
+                                    },
+                                    "containers": [{
+                                        "name": "scaler",
+                                        "image": image,
+                                        "command": ["python3", "-c", scale_py],
+                                        "env": [
+                                            {"name": "TARGET_NS", "value": ns},
+                                            {"name": "TARGET_DEP", "value": dep},
+                                            {"name": "TARGET_REPLICAS", "value": str(target_rep)},
+                                        ],
+                                        "resources": {
+                                            "requests": {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "16Mi"},
+                                            "limits": {"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "32Mi"},
+                                        },
+                                        "securityContext": {
+                                            "allowPrivilegeEscalation": False,
+                                            "readOnlyRootFilesystem": True,
+                                            "capabilities": {"drop": ["ALL"]},
+                                        },
+                                    }],
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+
+        wake_res = self.apply_namespaced_resource("cronjob", ns, _make_manifest(wake_name, wake_cron, "wake", replicas))
+        sleep_res = self.apply_namespaced_resource("cronjob", ns, _make_manifest(sleep_name, sleep_cron, "sleep", 0))
+        return {
+            "applied": True,
+            "namespace": ns,
+            "deployment": dep,
+            "timeZone": timezone_name,
+            "wake": {**wake_res, "schedule": wake_cron, "targetReplicas": replicas},
+            "sleep": {**sleep_res, "schedule": sleep_cron, "targetReplicas": 0},
+        }
+
+    def delete_office_hours_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
+        """Delete a Console-managed office-hours CronJob in a non-prod namespace."""
+        ns = _valid_name(namespace, "namespace")
+        obj_name = _valid_name(name, "cronjob name")
+        if ns not in SLEEPABLE_NAMESPACES:
+            raise LiveK8sError(
+                f"Office-hours delete is restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        path = f"/apis/batch/v1/namespaces/{ns}/cronjobs/{obj_name}"
+        existing = self._request("GET", path)
+        labels = (existing.get("metadata") or {}).get("labels") or {}
+        if labels.get("swirl-cloud.io/office-hours") != "true" or labels.get("swirl-cloud.io/managed-by") != "cloud-control-plane":
+            raise LiveK8sError(
+                f"Refusing to delete cronjob/{ns}/{obj_name}: not a Console-managed office-hours schedule",
+                status_code=403,
+            )
+        self._request("DELETE", path)
+        return {"deleted": True, "namespace": ns, "name": obj_name}
 
     # ------------------------------------------------------------------
     # Live Argo CD Applications (read + real hard-refresh / sync trigger)

@@ -55,6 +55,12 @@ class CloudControlPlaneChartTests(unittest.TestCase):
             for rule in rbac_doc.get("rules") or []:
                 self.assertNotIn("secrets", rule.get("resources") or [])
 
+        # Office-hours scaler SA/Role/RoleBinding strictly scoped to non-prod namespaces only
+        oh_sa_ns = {d["metadata"]["namespace"] for d in docs if d["kind"] == "ServiceAccount" and d["metadata"]["name"] == "swirl-office-hours-scaler"}
+        self.assertEqual(oh_sa_ns, {"apps-int", "apps-uat"})
+        oh_role_ns = {d["metadata"]["namespace"] for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "swirl-office-hours-scaler"}
+        self.assertEqual(oh_role_ns, {"apps-int", "apps-uat"})
+
         dep = next(d for d in docs if d["kind"] == "Deployment")
         pod_spec = dep["spec"]["template"]["spec"]
         self.assertTrue(pod_spec["automountServiceAccountToken"])
