@@ -719,6 +719,34 @@ class LiveK8sClient:
         return {"deleted": True, "namespace": ns, "name": obj_name}
 
     # ------------------------------------------------------------------
+    # Live Partner White-Label Keycloak Theme Override (infra/keycloak-partner-theme)
+    # ------------------------------------------------------------------
+    def update_keycloak_partner_theme_css(self, css: str) -> dict[str, Any]:
+        """Patch ConfigMap/keycloak-partner-theme (override.css) in infra for live login branding."""
+        if not self.available:
+            return {"synced": False, "reason": "live_k8s_unavailable"}
+        text = str(css or "")
+        if len(text) > 16384:
+            raise LiveK8sError("Keycloak partner theme CSS exceeds 16 KiB limit", status_code=400)
+        lowered = text.lower()
+        for forbidden in ("</style", "<script", "javascript:", "@import", "url("):
+            if forbidden in lowered:
+                raise LiveK8sError(f"Keycloak partner theme CSS contains forbidden token: {forbidden!r}", status_code=400)
+        res = self._request(
+            "PATCH",
+            "/api/v1/namespaces/infra/configmaps/keycloak-partner-theme",
+            {"data": {"override.css": text}},
+            content_type="application/merge-patch+json",
+        )
+        return {
+            "synced": True,
+            "configMap": "infra/keycloak-partner-theme",
+            "key": "override.css",
+            "bytes": len(text.encode("utf-8")),
+            "resourceVersion": (res.get("metadata") or {}).get("resourceVersion", ""),
+        }
+
+    # ------------------------------------------------------------------
     # Live Argo CD Applications (read + real hard-refresh / sync trigger)
     # ------------------------------------------------------------------
     def list_argocd_applications(self) -> dict[str, Any]:

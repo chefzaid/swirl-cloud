@@ -99,6 +99,10 @@ spec:
     - group: apps
       kind: DaemonSet
       jqPathExpressions: ['.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"']
+    - kind: ConfigMap
+      name: keycloak-partner-theme
+      namespace: infra
+      jqPathExpressions: ['.data']
   syncPolicy:
     automated:
       enabled: true

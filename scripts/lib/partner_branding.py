@@ -242,6 +242,31 @@ def get_runtime_branding(plane) -> dict:
     }
 
 
+DEFAULT_KEYCLOAK_PARTNER_CSS = (
+    "/* Default login theme (managed dynamically by Cloud Console Partner Studio) */\n"
+)
+
+
+def render_keycloak_override_css(*, primary_color: str, accent_color: str, brand_name: str = "") -> str:
+    """Render sanitized Keycloak login CSS variable overrides from validated hex colors."""
+    p = str(primary_color or "").strip()
+    a = str(accent_color or "").strip()
+    if not HEX_COLOR_RE.fullmatch(p) or not HEX_COLOR_RE.fullmatch(a):
+        raise PartnerBrandingError("primaryColor and accentColor must be #RRGGBB hex values")
+    safe_brand = re.sub(r"[^A-Za-z0-9 ._-]+", "", str(brand_name or "Partner")).strip()[:64] or "Partner"
+    return (
+        f"/* Dynamic partner login theme override ({safe_brand}) */\n"
+        ":root,\n"
+        ":root.pf-v5-theme-dark {\n"
+        f"    --swirl-primary: {p};\n"
+        f"    --swirl-cta: {p};\n"
+        f"    --swirl-cta-hover: {a};\n"
+        f"    --swirl-highlight: {a};\n"
+        f"    --keycloak-card-top-color: {p};\n"
+        "}\n"
+    )
+
+
 def reset_runtime_branding(plane) -> dict:
     ensure_branding_schema(plane)
     plane.conn.execute("DELETE FROM active_partner_branding WHERE id = 'default'")

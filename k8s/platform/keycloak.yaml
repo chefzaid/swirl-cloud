@@ -37,6 +37,21 @@ data:
     # swirl-cloud:file keycloak-theme/messages_fr.properties
 
 ---
+# Dynamic partner white-label CSS override mounted into themes/swirl/login/resources/partner/override.css.
+# Updated live by Swirl Cloud Console Partner Studio (PUT/DELETE /v1/partner/branding/apply);
+# Argo CD ignores .data differences so dynamic branding never causes Sync drift.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-partner-theme
+  namespace: infra
+  labels:
+    app: keycloak
+data:
+  override.css: |
+    /* Default login theme (managed dynamically by Cloud Console Partner Studio) */
+
+---
 # Predictable passwords that still pass the realm's policy ("Password2026!"),
 # refused by both realms' passwordBlacklist policy (keycloak-sso.yaml). Generated
 # by scripts/generate-password-blacklist.py; Keycloak looks for it in
@@ -187,7 +202,27 @@ spec:
           mountPath: /opt/keycloak/data/import
           readOnly: true
         - name: theme
-          mountPath: /opt/keycloak/themes/swirl
+          mountPath: /opt/keycloak/themes/swirl/login/theme.properties
+          subPath: theme.properties
+          readOnly: true
+        - name: theme
+          mountPath: /opt/keycloak/themes/swirl/login/resources/css/swirl.css
+          subPath: swirl.css
+          readOnly: true
+        - name: theme
+          mountPath: /opt/keycloak/themes/swirl/login/resources/img/swirl-mark.svg
+          subPath: swirl-mark.svg
+          readOnly: true
+        - name: theme
+          mountPath: /opt/keycloak/themes/swirl/login/messages/messages_en.properties
+          subPath: messages_en.properties
+          readOnly: true
+        - name: theme
+          mountPath: /opt/keycloak/themes/swirl/login/messages/messages_fr.properties
+          subPath: messages_fr.properties
+          readOnly: true
+        - name: partner-theme
+          mountPath: /opt/keycloak/themes/swirl/login/resources/partner
           readOnly: true
         - name: password-blacklist
           mountPath: /opt/keycloak/data/password-blacklists
@@ -208,17 +243,10 @@ spec:
       - name: theme
         configMap:
           name: keycloak-theme
-          items:
-          - key: theme.properties
-            path: login/theme.properties
-          - key: swirl.css
-            path: login/resources/css/swirl.css
-          - key: swirl-mark.svg
-            path: login/resources/img/swirl-mark.svg
-          - key: messages_en.properties
-            path: login/messages/messages_en.properties
-          - key: messages_fr.properties
-            path: login/messages/messages_fr.properties
+      - name: partner-theme
+        configMap:
+          name: keycloak-partner-theme
+          optional: true
 
 ---
 # Outbound traffic: DNS, PostgreSQL, the other Keycloak pods' JGroups ports and the

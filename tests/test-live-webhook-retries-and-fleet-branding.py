@@ -171,6 +171,24 @@ class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
         self.assertEqual(200, code, rst)
         self.assertFalse(rst["active"])
 
+        # Keycloak theme CSS sanitizer & live ConfigMap patcher
+        import live_k8s_ops, partner_branding  # noqa: PLC0415
+        css = partner_branding.render_keycloak_override_css(
+            primary_color="#1B4332", accent_color="#6A33A6", brand_name="Nordic Sovereign Cloud",
+        )
+        self.assertIn("--swirl-primary: #1B4332;", css)
+        self.assertIn("--swirl-highlight: #6A33A6;", css)
+
+        patched = []
+        k8s = live_k8s_ops.LiveK8sClient(api_base="https://127.0.0.1:6443", token="tok")
+        k8s._request = lambda m, p, b=None, **kw: (patched.append((m, p, b)), {"metadata": {"resourceVersion": "99"}})[1]
+        sync_res = k8s.update_keycloak_partner_theme_css(css)
+        self.assertTrue(sync_res["synced"])
+        self.assertEqual(patched[0][0], "PATCH")
+        self.assertEqual(patched[0][1], "/api/v1/namespaces/infra/configmaps/keycloak-partner-theme")
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s.update_keycloak_partner_theme_css("@import url(https://evil.example/a.css);")
+
 
 if __name__ == "__main__":
     unittest.main()

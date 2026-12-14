@@ -6372,7 +6372,8 @@ function renderPartnerStudio(container) {
               languages: ["en"],
             });
             applyRuntimeBrandingToDom(applied);
-            toast(`Applied live white-label theme: ${applied.brandName}`, "ok");
+            const kcNote = (applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : "";
+            toast(`Applied live white-label theme: ${applied.brandName}${kcNote}`, "ok");
           } catch (e) { bErr.appendChild(renderActionableError(e)); }
         },
       }),
@@ -6382,9 +6383,10 @@ function renderPartnerStudio(container) {
         text: "Reset Default Theme",
         onclick: async () => {
           try {
-            await apiRequest("DELETE", "/partner/branding/apply", {});
+            const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
             applyRuntimeBrandingToDom({ active: false });
-            toast("Reset Console theme to Swirl Cloud defaults", "warn");
+            const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
+            toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
           } catch (e) { toast(e.message, "err"); }
         },
       }),
