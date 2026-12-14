@@ -140,6 +140,16 @@ class InfraIngress(unittest.TestCase):
         self.assertFalse(excluded(standard["allow-infra-internal"], {"app": "kafka"}))
         self.assertNotIn("kafka-clients", shared)
         self.assertIn("kafka-application-access", shared)
+        # With applicationData enabled, unauthenticated PLAINTEXT (9092) is restricted strictly to infra
+        kafka_ing = shared["kafka-application-access"]["spec"]["ingress"]
+        for rule in kafka_ing:
+            ports = {p["port"] for p in rule.get("ports") or []}
+            if 9092 in ports:
+                self.assertEqual(
+                    rule["from"],
+                    [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+                    "Kafka plaintext port 9092 must never be open to apps or corp",
+                )
         self.assertTrue(excluded(shared["allow-infra-internal"], {"app": "kafka"}))
         self.assertTrue(excluded(shared["allow-infra-internal"], {"app": "kafka-controller"}))
 

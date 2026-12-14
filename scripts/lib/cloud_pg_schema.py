@@ -76,6 +76,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "project_drains",
     "sleep_policies",
     "fleet_installations",
+    "fleet_enrollment_keys",
     "api_gateway_consumers",
     "operator_transparency_log",
     "hyok_bindings",

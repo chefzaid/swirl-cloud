@@ -40,14 +40,14 @@ spec:
       app: kafka
   policyTypes: [Ingress]
   ingress:
-    # infra, apps and corp keep the PLAINTEXT listener; labelled application
-    # namespaces (CI, environments) reach only the SCRAM listener.
+    # Unauthenticated PLAINTEXT (9092) is strictly restricted to infra platform
+    # components (kafka-exporter, kafka-ui, logstash, inter-broker replication).
+    # Application namespaces (apps, apps-int, apps-uat) and corp reach ONLY the
+    # authenticated SCRAM-SHA-512 listener (9094) with per-app ACLs (TODO §11).
     - from:
         - namespaceSelector:
-            matchExpressions:
-              - key: kubernetes.io/metadata.name
-                operator: In
-                values: [infra, apps, corp]
+            matchLabels:
+              kubernetes.io/metadata.name: infra
       ports:
         - {protocol: TCP, port: 9092}
         - {protocol: TCP, port: 9094}
@@ -55,6 +55,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               swirl-cloud.io/application-workloads: "true"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
       ports:
         - {protocol: TCP, port: 9094}
 ---
