@@ -433,6 +433,9 @@ def build_parser():
     live_sub.add_parser("governance", help="Inspect live Kubernetes PriorityClasses, PodDisruptionBudgets, LimitRanges, and StorageClasses")
     live_sub.add_parser("prom-targets", help="Inspect live Prometheus scrape targets health (UP/DOWN, latencies, errors) and TSDB series count")
     live_sub.add_parser("host-storage", help="Inspect live bare-metal host filesystems, NVMe firmware/wear endurance, disk I/O MB/s, and thermal sensors")
+    lsrch = live_sub.add_parser("search", help="Unified live cluster-wide search across Pods, Deployments, StatefulSets, Ingresses, CronJobs, and Argo CD apps")
+    lsrch.add_argument("query", nargs="?", default="")
+    lsrch.add_argument("--limit", type=int, default=40)
     return parser
 
 
@@ -871,6 +874,9 @@ def _run_remote(args):
             return 0
         if args.action == "host-storage":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/host/storage"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "search":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/search?q={quote(args.query, safe='')}&limit={args.limit}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

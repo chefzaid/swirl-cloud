@@ -2059,6 +2059,131 @@ class LiveK8sClient:
             "storageClasses": scs,
         }
 
+    def search_cluster_resources(self, query: str = "", *, limit: int = 60) -> dict[str, Any]:
+        """Unified live search across Pods, Deployments, StatefulSets, DaemonSets, Services, Ingress hosts, CronJobs, and Argo CD apps."""
+        if not self.available:
+            return {"available": False, "query": query, "total": 0, "items": []}
+        q = str(query or "").strip().lower()
+        cap = max(1, min(300, int(limit or 60)))
+        hits: list[dict[str, Any]] = []
+
+        def _match(haystack: str) -> bool:
+            return (not q) or (q in haystack.lower())
+
+        try:
+            argo = self.list_argocd_applications()
+            for a in argo.get("applications") or []:
+                nm = str(a.get("name") or "")
+                ns = str(a.get("namespace") or "infra")
+                if _match(f"argocd {nm} {ns}"):
+                    hits.append({
+                        "kind": "ArgoCDApp",
+                        "namespace": ns,
+                        "name": nm,
+                        "status": f"{a.get('syncStatus', '?')}/{a.get('healthStatus', '?')}",
+                        "detail": str(a.get("revision") or ""),
+                    })
+        except Exception:
+            pass
+
+        try:
+            rt = self.list_ingresses_and_certs()
+            for ing in rt.get("ingresses") or []:
+                ins = str(ing.get("namespace") or "")
+                inm = str(ing.get("name") or "")
+                for route in ing.get("routes") or []:
+                    host = str(route.get("host") or "")
+                    svc = str(route.get("service") or "")
+                    if host and _match(f"ingress route {ins} {inm} {host} {svc}"):
+                        hits.append({
+                            "kind": "Ingress",
+                            "namespace": ins,
+                            "name": host,
+                            "serviceName": svc,
+                            "status": "HTTPS",
+                            "detail": f"{inm} -> {svc}",
+                        })
+        except Exception:
+            pass
+
+        try:
+            wl = self.list_workloads()
+            for d in wl.get("deployments") or []:
+                dns = str(d.get("namespace") or "")
+                dnm = str(d.get("name") or "")
+                if _match(f"deployment {dns} {dnm}"):
+                    hits.append({
+                        "kind": "Deployment",
+                        "namespace": dns,
+                        "name": dnm,
+                        "status": f"{d.get('readyReplicas', 0)}/{d.get('replicas', 0)}",
+                        "detail": (d.get("images") or [""])[0],
+                    })
+            for p in wl.get("pods") or []:
+                pns = str(p.get("namespace") or "")
+                pnm = str(p.get("name") or "")
+                if _match(f"pod {pns} {pnm} {p.get('phase', '')}"):
+                    hits.append({
+                        "kind": "Pod",
+                        "namespace": pns,
+                        "name": pnm,
+                        "status": str(p.get("phase") or "Unknown"),
+                        "detail": f"restarts={p.get('restarts', 0)} ready={p.get('ready', False)}",
+                    })
+        except Exception:
+            pass
+
+        try:
+            sts = self.list_statefulsets_and_daemonsets()
+            for s in sts.get("statefulsets") or []:
+                sns = str(s.get("namespace") or "")
+                snm = str(s.get("name") or "")
+                if _match(f"statefulset {sns} {snm}"):
+                    hits.append({
+                        "kind": "StatefulSet",
+                        "namespace": sns,
+                        "name": snm,
+                        "status": f"{s.get('readyReplicas', 0)}/{s.get('replicas', 0)}",
+                        "detail": (s.get("images") or [""])[0],
+                    })
+            for ds in sts.get("daemonsets") or []:
+                dns = str(ds.get("namespace") or "")
+                dnm = str(ds.get("name") or "")
+                if _match(f"daemonset {dns} {dnm}"):
+                    hits.append({
+                        "kind": "DaemonSet",
+                        "namespace": dns,
+                        "name": dnm,
+                        "status": f"{ds.get('numberReady', 0)}/{ds.get('desiredNumberScheduled', 0)}",
+                        "detail": (ds.get("images") or [""])[0],
+                    })
+        except Exception:
+            pass
+
+        try:
+            cjs = self.list_cronjobs()
+            for cj in cjs.get("cronjobs") or []:
+                cns = str(cj.get("namespace") or "")
+                cnm = str(cj.get("name") or "")
+                if _match(f"cronjob {cns} {cnm}"):
+                    hits.append({
+                        "kind": "CronJob",
+                        "namespace": cns,
+                        "name": cnm,
+                        "status": "Suspended" if cj.get("suspend") else str(cj.get("schedule") or ""),
+                        "detail": str(cj.get("lastScheduleTime") or ""),
+                    })
+        except Exception:
+            pass
+
+        return {
+            "available": True,
+            "query": query,
+            "total": len(hits),
+            "returned": min(len(hits), cap),
+            "items": hits[:cap],
+        }
+
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
         patch: dict[str, Any] = {

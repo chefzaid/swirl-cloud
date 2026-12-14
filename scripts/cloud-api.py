@@ -445,6 +445,7 @@ def openapi_spec():
             "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
             "/v1/live/governance": {"get": {"summary": "Inspect live Kubernetes PriorityClasses (with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses"}},
+            "/v1/live/search": {"get": {"summary": "Unified live cluster-wide search across Pods, Deployments, StatefulSets, DaemonSets, HTTPS Ingress routes, CronJobs, and Argo CD Applications"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
@@ -3409,6 +3410,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.list_resource_quotas())
                     if parsed.path == "/v1/live/governance" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_governance())
+                    if parsed.path == "/v1/live/search" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        term = (q.get("q", [""])[0] or "").strip()
+                        lim = int(q.get("limit", ["60"])[0] or "60")
+                        return self._send(200, k8s_client.search_cluster_resources(term, limit=lim))
                     if parsed.path == "/v1/live/networkpolicies" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_network_policies(namespace=ns))

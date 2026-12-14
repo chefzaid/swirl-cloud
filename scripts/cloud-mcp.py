@@ -368,6 +368,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_search",
+        "description": "Read-only unified live cluster-wide search across Pods, Deployments, StatefulSets, DaemonSets, HTTPS Ingresses, CronJobs, and Argo CD apps (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -488,6 +493,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_governance": "/v1/live/governance",
     "swirl_live_prom_targets": "/v1/live/prometheus/targets",
     "swirl_live_host_storage": "/v1/live/host/storage",
+    "swirl_live_search": "/v1/live/search",
 }
 
 
