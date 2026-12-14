@@ -273,18 +273,49 @@ def _make_configmap(
     return cm
 
 
-# Pure-logic Python modules packed into deterministic DEFLATE zipimport archives
-# (libs.zip / docs-libs.zip) to keep both ConfigMaps far below Kubernetes's 1 MiB ceiling.
+# Pure-logic Python modules (zero __file__ disk lookups) packed into deterministic DEFLATE
+# zipimport archives (libs.zip / docs-libs.zip) to keep both ConfigMaps far below Kubernetes's 1 MiB ceiling.
 BUNDLE_ZIP_LIBS = frozenset({
+    "app_deployment_order.py",
+    "app_edge_rules.py",
+    "app_exec_broker.py",
+    "app_jobs_compiler.py",
+    "cloud_buckets.py",
+    "cloud_console_session.py",
     "cloud_control_plane.py",
+    "cloud_firewall.py",
+    "cloud_oidc.py",
+    "cloud_placement.py",
+    "cloud_regions.py",
+    "cloud_runner_cache.py",
+    "cloud_tofu.py",
+    "cloud_validation.py",
+    "cloud_vpn.py",
     "console_governance.py",
     "cozystack_driver.py",
+    "deployment_webhooks.py",
+    "office_hours.py",
+    "project_drains.py",
+    "ssh_ca_broker.py",
+    "support_access_broker.py",
+    "team_config_store.py",
+    "tenant_observability.py",
 })
 DOCS_ZIP_LIBS = frozenset({
-    "live_k8s_ops.py",
-    "live_vault_ops.py",
+    "ai_gateway_policy.py",
+    "cloud_dev_workspace.py",
+    "data_act_exit.py",
+    "env_clone.py",
+    "jml_lifecycle.py",
     "live_gitlab_ops.py",
+    "live_k8s_ops.py",
     "live_keycloak_ops.py",
+    "live_vault_ops.py",
+    "live_webhook_worker.py",
+    "oscal.py",
+    "partner_branding.py",
+    "rag_acl_index.py",
+    "ransomware_backup_policy.py",
 })
 
 
