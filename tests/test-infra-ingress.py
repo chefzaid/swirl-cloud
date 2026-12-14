@@ -149,7 +149,7 @@ class InfraIngress(unittest.TestCase):
                 self.assertEqual(
                     rule["from"],
                     [{"podSelector": {"matchExpressions": [{"key": "app", "operator": "In",
-                      "values": ["kafka", "kafka-controller", "kafka-exporter", "kafka-ui", "logstash", "keda-operator"]}]}}],
+                      "values": ["kafka", "kafka-controller", "kafka-exporter", "kafka-ui", "logstash"]}]}}],
                     "Kafka plaintext port 9092 must only admit explicit infra Kafka client pods",
                 )
         ctrl_ing = shared["kafka-controller-access"]["spec"]["ingress"]

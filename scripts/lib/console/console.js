@@ -7424,6 +7424,12 @@ async function renderLiveCluster(container) {
         ...nsSet.map((n) => el("option", { value: n, text: n })),
       );
       const qIn = el("input", { type: "search", placeholder: "Filter workloads & pods…", style: "max-width:240px" });
+      const podSortSel = el("select", { style: "max-width:165px" },
+        el("option", { value: "name", text: "Sort: Namespace/Name" }),
+        el("option", { value: "ram", text: "Sort: Highest RAM" }),
+        el("option", { value: "cpu", text: "Sort: Highest CPU" }),
+        el("option", { value: "restarts", text: "Sort: Most Restarts" }),
+      );
       const depSlot = el("div");
       const stsSlot = el("div");
       const podSlot = el("div");
@@ -7435,6 +7441,10 @@ async function renderLiveCluster(container) {
         const fSts = stss.filter((s) => (!ns || s.namespace === ns) && (!q || `${s.namespace}/${s.name} ${(s.images || []).join(" ")}`.toLowerCase().includes(q)));
         const fDs = dss.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
         const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
+        const sortBy = podSortSel.value;
+        if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
+        else if (sortBy === "cpu") fPods.sort((a, b) => (b.cpuMillicores ?? -1) - (a.cpuMillicores ?? -1));
+        else if (sortBy === "restarts") fPods.sort((a, b) => (b.restarts || 0) - (a.restarts || 0));
 
         depSlot.textContent = "";
         depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map((d) => {
@@ -7493,7 +7503,7 @@ async function renderLiveCluster(container) {
         ])) : el("div", { class: "card-sub", text: "No matching StatefulSets or DaemonSets." }));
 
         podSlot.textContent = "";
-        podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs / Exec"], fPods.map((p) => {
+        podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map((p) => {
           const isMutablePod = ["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace);
           const btns = el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLivePodDetailModal(p) }),
@@ -7532,12 +7542,16 @@ async function renderLiveCluster(container) {
               },
             }));
           }
+          const usageTxt = (p.cpuMillicores != null || p.memoryMiB != null)
+            ? `${p.cpuMillicores != null ? `${p.cpuMillicores}m` : "—"} · ${p.memoryMiB != null ? `${p.memoryMiB} MiB` : "—"}`
+            : ((p.containers || []).join(", ") || "—");
+          const usageHot = (p.memoryMiB != null && p.memoryMiB >= 1536) || (p.cpuMillicores != null && p.cpuMillicores >= 1000);
           return [
             p.namespace,
             el("span", { class: "mono", text: p.name }),
             el("span", { class: `pill ${p.ready ? "pill-ok" : (p.phase === "Succeeded" ? "pill-info" : "pill-warn")}`, text: p.ready ? "Ready" : p.phase }),
             el("span", { class: `pill ${p.restarts > 3 ? "pill-warn" : "pill-muted"}`, text: String(p.restarts) }),
-            (p.containers || []).join(", "),
+            el("span", { class: `mono ${usageHot ? "pill pill-warn" : ""}`, text: usageTxt }),
             btns,
           ];
         })));
@@ -7545,6 +7559,7 @@ async function renderLiveCluster(container) {
 
       nsSel.addEventListener("change", paintWorkloads);
       qIn.addEventListener("input", paintWorkloads);
+      podSortSel.addEventListener("change", paintWorkloads);
       paintWorkloads();
 
       slot.appendChild(el("div", { class: "card" },
@@ -7593,6 +7608,15 @@ async function renderLiveCluster(container) {
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("h3", { class: "card-title", text: `Live Running Pods & Log Streaming (${pods.length})` }),
+          el("div", { class: "page-actions" },
+            podSortSel,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")])),
+            }),
+          ),
         ),
         podSlot,
       ));

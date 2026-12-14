@@ -2435,7 +2435,28 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
                     if parsed.path == "/v1/live/workloads" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-                        return self._send(200, k8s_client.list_workloads(namespace=ns))
+                        wl_res = k8s_client.list_workloads(namespace=ns)
+                        if wl_res.get("available") and prom_base and wl_res.get("pods"):
+                            try:
+                                mem_q = 'sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})'
+                                cpu_q = 'sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))'
+                                mem_map = {
+                                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) / (1024 * 1024), 1)
+                                    for r in (_query_prom_instant(mem_q) or [])
+                                }
+                                cpu_map = {
+                                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) * 1000.0, 1)
+                                    for r in (_query_prom_instant(cpu_q) or [])
+                                }
+                                for p in wl_res["pods"]:
+                                    k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                                    if k_np in mem_map:
+                                        p["memoryMiB"] = mem_map[k_np]
+                                    if k_np in cpu_map:
+                                        p["cpuMillicores"] = cpu_map[k_np]
+                            except Exception:
+                                pass
+                        return self._send(200, wl_res)
                     if parsed.path == "/v1/live/cronjobs" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_cronjobs(namespace=ns))

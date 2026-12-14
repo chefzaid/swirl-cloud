@@ -67,7 +67,7 @@ def compile_scaled_object(
         topic = str(kafka_trigger.get("topic") or "").strip()
         group = str(kafka_trigger.get("consumer_group") or "").strip()
         lag = int(kafka_trigger.get("lag_threshold") or 100)
-        bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9093").strip()
+        bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9094").strip()
         auth_ref = str(kafka_trigger.get("auth_ref") or "").strip()
         if not TOPIC_RE.fullmatch(topic) or not TOPIC_RE.fullmatch(group):
             raise KedaAutoscalerError("Kafka trigger requires valid topic and consumer_group")

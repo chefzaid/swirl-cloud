@@ -31,6 +31,7 @@ class KedaAutoscalerTests(unittest.TestCase):
         types = [t["type"] for t in so["spec"]["triggers"]]
         self.assertEqual(["kafka", "prometheus", "cron"], types)
         self.assertEqual("orders-kafka-scram", so["spec"]["triggers"][0]["authenticationRef"]["name"])
+        self.assertEqual("kafka.infra.svc.cluster.local:9094", so["spec"]["triggers"][0]["metadata"]["bootstrapServers"])
         self.assertIn('namespace="apps-int"', so["spec"]["triggers"][1]["metadata"]["query"])
 
     def test_enforces_prod_scale_to_zero_guard_auth_ref_and_namespace_isolation(self) -> None:

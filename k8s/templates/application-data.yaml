@@ -56,7 +56,6 @@ spec:
                   - kafka-exporter
                   - kafka-ui
                   - logstash
-                  - keda-operator
       ports:
         - {protocol: TCP, port: 9092}
     - from:
