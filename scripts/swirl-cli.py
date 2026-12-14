@@ -425,6 +425,7 @@ def build_parser():
     lpm.add_argument("namespace")
     lpm.add_argument("pod")
     lpm.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    live_sub.add_parser("dr-readiness", help="Compute live Disaster Recovery & RPO Confidence Scorecard across Longhorn backups, restore drills, audit seal, and backup timers")
     return parser
 
 
@@ -845,6 +846,9 @@ def _run_remote(args):
             return 0
         if args.action == "pod-metrics":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/metrics?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "dr-readiness":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/dr/readiness"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

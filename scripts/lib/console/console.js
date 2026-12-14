@@ -2285,14 +2285,56 @@ async function renderSnapshots(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [data, liveBk] = await Promise.all([
+    const [data, liveBk, drRes] = await Promise.all([
       apiGet(`${scopeBase()}/snapshots`).catch(() => ({ items: [] })),
       apiGet("/v1/live/backups").catch(() => ({ available: false, backupVolumes: [], snapshots: [], pvcs: [] })),
+      apiGet("/v1/live/dr/readiness").catch(() => ({ available: false, controls: [], volumes: [], summary: {} })),
     ]);
     const items = data.items || [];
     slot.textContent = "";
+    if (drRes && drRes.available) {
+      const ds = drRes.summary || {};
+      const drTone = drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err");
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
+        kpiCard("RPO Controls Passing", `${ds.controlsPassed || 0} / ${ds.controlsTotal || 0}`, "Automated DR & backup proofs"),
+        kpiCard("Off-Site Volumes Fresh", `${ds.backupVolumesFresh24h || 0} / ${ds.backupVolumesTotal || 0}`, `${ds.offsiteStoredMiB || 0} MiB stored off-site`),
+        kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
+      ));
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Disaster Recovery & RPO Readiness Scorecard" }),
+            el("div", { class: "card-sub", text: `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: `pill ${drTone}`, text: `DR Score ${drRes.drScore}/100` }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export DR Proof CSV",
+              onclick: () => downloadCsv(
+                "swirl-dr-readiness-proof.csv",
+                ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
+                (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]),
+              ),
+            }),
+          ),
+        ),
+        buildTable(
+          ["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"],
+          (drRes.controls || []).map((c) => [
+            el("strong", { text: c.label }),
+            el("span", { class: "mono", style: "font-size:12px", text: c.target }),
+            el("span", { class: "mono", style: "font-size:12px", text: c.observed }),
+            el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : (c.status === "warn" ? "pill-warn" : "pill-err")}`, text: c.status.toUpperCase() }),
+            c.detail || "—",
+          ]),
+        ),
+      ));
+    }
     if (liveBk && liveBk.available) {
-      const bvs = liveBk.backupVolumes || [];
+      const bvs = (drRes && drRes.volumes && drRes.volumes.length) ? drRes.volumes : (liveBk.backupVolumes || []);
       const snaps = liveBk.snapshots || [];
       const pvcs = liveBk.pvcs || [];
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
@@ -2306,17 +2348,23 @@ async function renderSnapshots(container) {
               class: "btn btn-sm",
               type: "button",
               text: "Export CSV",
-              onclick: () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.dataStored])),
+              onclick: () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "AgeHours", "Fresh", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.ageHours ?? "", b.fresh ? "yes" : "no", b.dataStoredBytes ?? b.dataStored ?? ""])),
             }),
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Manage Backups & Restores", onclick: () => { state.liveTab = "backups"; navigate("live-cluster"); } }),
           ),
         ),
-        bvs.length ? buildTable(["Longhorn Volume", "Latest Off-Site Backup", "Last Backup Time", "Stored Size"], bvs.slice(0, 25).map((b) => [
-          el("strong", { class: "mono", text: b.name }),
-          el("span", { class: "mono", text: b.lastBackupName || "—" }),
-          formatDate(b.lastBackupAt),
-          b.dataStored ? `${(Number(b.dataStored) / (1024 * 1024)).toFixed(1)} MiB` : "—",
-        ])) : el("div", { class: "card-sub", text: "No off-site Longhorn backup volumes reported yet." }),
+        bvs.length ? buildTable(["Longhorn Volume", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
+          const sz = b.dataStoredBytes ?? b.dataStored ?? 0;
+          return [
+            el("strong", { class: "mono", text: b.name }),
+            el("span", { class: "mono", text: b.lastBackupName || "—" }),
+            el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
+              el("span", { text: formatDate(b.lastBackupAt) }),
+              b.ageHours != null ? el("span", { class: `pill ${b.fresh ? "pill-ok" : "pill-warn"}`, text: `${b.ageHours}h ago` }) : null,
+            ),
+            sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
+          ];
+        })) : el("div", { class: "card-sub", text: "No off-site Longhorn backup volumes reported yet." }),
       ));
     }
     const projCard = el("div", { class: "card" },

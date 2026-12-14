@@ -461,6 +461,7 @@ def openapi_spec():
             "/v1/live/backups/database-restore": {"post": {"summary": "Launch a live PSS-restricted PostgreSQL or MongoDB sandboxed restore verification or clone Job"}},
             "/v1/live/backups/database-jobs/{name}": {"delete": {"summary": "Delete a Console-managed database restore verification Job"}},
             "/v1/live/backups/platform": {"get": {"summary": "Live nightly backup jobs, weekly database restore check proof, and host security posture from Prometheus"}},
+            "/v1/live/dr/readiness": {"get": {"summary": "Live Disaster Recovery & RPO Confidence Scorecard (0-100) fusing Longhorn off-site backup freshness, CSI snapshots, weekly restore drill proof, audit seal, and host backup systemd timers"}},
             "/v1/live/jml/offboard": {"post": {"summary": "Execute real JML Leaver revocation against live Keycloak (disable, strip groups, revoke sessions) and Console keys"}},
             "/v1/live/apply/{kind}": {
                 "get": {"summary": "List live console-managed CronJobs or Traefik Middlewares in an application namespace"},
@@ -3373,6 +3374,173 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/backups" and method == "GET":
                         return self._send(200, k8s_client.list_backups_and_snapshots())
+                    if parsed.path == "/v1/live/dr/readiness" and method == "GET":
+                        now_ts = time.time()
+                        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
+                        bvs = bk.get("backupVolumes") or []
+                        snaps = bk.get("snapshots") or []
+                        pvcs = bk.get("pvcs") or []
+
+                        vol_rows = []
+                        fresh_24h = 0
+                        stale_24h = 0
+                        total_bytes = 0
+                        for b in bvs:
+                            ts_s = str(b.get("lastBackupAt") or "").strip()
+                            age_h = None
+                            if ts_s:
+                                try:
+                                    dt_obj = datetime.fromisoformat(ts_s.replace("Z", "+00:00"))
+                                    age_h = round(max(0.0, (now_ts - dt_obj.timestamp()) / 3600.0), 1)
+                                except Exception:
+                                    age_h = None
+                            if age_h is not None and age_h <= 26.0:
+                                fresh_24h += 1
+                            else:
+                                stale_24h += 1
+                            sz = int(b.get("dataStored") or 0) if str(b.get("dataStored") or "").isdigit() else 0
+                            total_bytes += sz
+                            vol_rows.append({
+                                "name": b.get("name") or "",
+                                "lastBackupName": b.get("lastBackupName") or "",
+                                "lastBackupAt": ts_s,
+                                "ageHours": age_h,
+                                "fresh": bool(age_h is not None and age_h <= 26.0),
+                                "dataStoredBytes": sz,
+                            })
+                        vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
+
+                        controls = []
+                        score = 100
+
+                        def _add_ctrl(cid, label, target, observed, status, detail):
+                            nonlocal score
+                            if status == "fail":
+                                score = max(0, score - 25)
+                            elif status == "warn":
+                                score = max(0, score - 12)
+                            controls.append({
+                                "id": cid,
+                                "label": label,
+                                "target": target,
+                                "observed": observed,
+                                "status": status,
+                                "detail": detail,
+                            })
+
+                        if bvs:
+                            st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
+                            _add_ctrl(
+                                "longhorn-offsite-rpo",
+                                "Longhorn Off-Site Volume Backups",
+                                "All backup volumes <= 24h old",
+                                f"{fresh_24h}/{len(bvs)} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
+                                st_lh,
+                                f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window",
+                            )
+                        else:
+                            _add_ctrl(
+                                "longhorn-offsite-rpo",
+                                "Longhorn Off-Site Volume Backups",
+                                "Off-site backup target populated",
+                                "0 backup volumes",
+                                "warn",
+                                "No Longhorn off-site backup volumes discovered",
+                            )
+
+                        _add_ctrl(
+                            "csi-snapshots",
+                            "Local CSI VolumeSnapshots",
+                            "Snapshot capability active",
+                            f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)",
+                            "pass" if len(pvcs) > 0 else "warn",
+                            "Instant point-in-time CSI VolumeSnapshot & sandbox restore available",
+                        )
+
+                        if prom_base:
+                            try:
+                                def _prom_one(expr):
+                                    rows = _query_prom_instant(expr) or []
+                                    return float(rows[0]["value"][1]) if rows else None
+
+                                rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+                                rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
+                                rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+                                rc_dur = _prom_one("swirl_cloud_restore_check_duration_seconds")
+                                if rc_ts and rc_ts > 0:
+                                    rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
+                                    _add_ctrl(
+                                        "weekly-restore-drill",
+                                        "Automated DB Restore Drill Proof",
+                                        "Verified restore <= 7.5d",
+                                        f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)",
+                                        "pass" if rc_age_d <= 7.5 else "warn",
+                                        "Sandboxed restore drill verified schema & integrity",
+                                    )
+                                else:
+                                    _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d", "No proof recorded", "warn", "Run weekly restore drill timer")
+
+                                seal_ts = _prom_one("swirl_cloud_audit_seal_last_success_timestamp_seconds")
+                                if seal_ts and seal_ts > 0:
+                                    seal_h = round((now_ts - seal_ts) / 3600.0, 1)
+                                    _add_ctrl(
+                                        "audit-log-seal",
+                                        "Daily Cryptographic Audit Seal",
+                                        "Sealed <= 36h",
+                                        f"{seal_h}h ago",
+                                        "pass" if seal_h <= 36.0 else "warn",
+                                        "SHA-256 hash-chained daily audit log seal",
+                                    )
+
+                                ev_ts = _prom_one("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+                                if ev_ts and ev_ts > 0:
+                                    ev_d = round((now_ts - ev_ts) / 86400.0, 1)
+                                    _add_ctrl(
+                                        "evidence-pack",
+                                        "Weekly Compliance Evidence Pack",
+                                        "Generated <= 8d",
+                                        f"{ev_d}d ago",
+                                        "pass" if ev_d <= 8.0 else "warn",
+                                        "Signed weekly compliance & DR evidence bundle",
+                                    )
+
+                                u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
+                                bk_units = [
+                                    (str((r.get("metric") or {}).get("unit") or ""), float(r["value"][1]) >= 1.0)
+                                    for r in u_ok
+                                    if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
+                                ]
+                                if bk_units:
+                                    failed_bk = [u for u, ok in bk_units if not ok]
+                                    _add_ctrl(
+                                        "host-backup-timers",
+                                        "Host Systemd Backup & Dump Timers",
+                                        "100% backup timers healthy",
+                                        f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy",
+                                        "pass" if not failed_bk else "fail",
+                                        f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green",
+                                    )
+                            except Exception:
+                                pass
+
+                        return self._send(200, {
+                            "available": bool(bk.get("available") or prom_base),
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "drScore": score,
+                            "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
+                            "summary": {
+                                "backupVolumesTotal": len(bvs),
+                                "backupVolumesFresh24h": fresh_24h,
+                                "backupVolumesStale": stale_24h,
+                                "csiSnapshotsTotal": len(snaps),
+                                "pvcsTotal": len(pvcs),
+                                "offsiteStoredMiB": round(total_bytes / (1024 * 1024), 1),
+                                "controlsPassed": sum(1 for c in controls if c["status"] == "pass"),
+                                "controlsTotal": len(controls),
+                            },
+                            "controls": controls,
+                            "volumes": vol_rows,
+                        })
                     if parsed.path == "/v1/live/backups/platform" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "systemdUnits": [], "restoreChecks": []})

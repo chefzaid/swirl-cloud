@@ -887,6 +887,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, pm_forbid = self.req("GET", "/v1/live/pods/kube-system/coredns-1/metrics", token="viewer-tok")
         self.assertEqual(403, code, pm_forbid)
 
+        code, dr = self.req("GET", "/v1/live/dr/readiness", token="viewer-tok")
+        self.assertEqual(200, code, dr)
+        self.assertTrue(dr["available"])
+        self.assertIn("drScore", dr)
+        self.assertGreaterEqual(len(dr["controls"]), 2)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)

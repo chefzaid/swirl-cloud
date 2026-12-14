@@ -338,6 +338,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_dr_readiness",
+        "description": "Read-only live Disaster Recovery & RPO Confidence Scorecard (0-100) across Longhorn off-site backup freshness, CSI snapshots, weekly restore drill proof, audit seal, and host backup timers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -452,6 +457,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_triage": "/v1/live/incidents/triage",
     "swirl_live_status": "/v1/live/status",
     "swirl_live_app_matrix": "/v1/live/apps/environments",
+    "swirl_live_dr_readiness": "/v1/live/dr/readiness",
 }
 
 
