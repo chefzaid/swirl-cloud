@@ -542,6 +542,7 @@ class LiveK8sClient:
                 {
                     "id": h.get("id"),
                     "revision": str(h.get("revision") or "")[:12],
+                    "fullRevision": str(h.get("revision") or ""),
                     "deployedAt": h.get("deployedAt", ""),
                 }
                 for h in (st.get("history") or [])[-5:]
@@ -592,6 +593,52 @@ class LiveK8sClient:
             "requestedAt": _utc_now_iso(),
         }
 
+    def rollback_argocd_application(self, app_name: str, revision: str, *, actor: str) -> dict[str, Any]:
+        """Trigger a real Argo CD sync to a verified prior revision from status.history."""
+        name = _valid_name(app_name, "application")
+        rev = (revision or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{4,64}", rev):
+            raise LiveK8sError(f"Invalid Argo CD revision: {rev!r}", status_code=400)
+        app_obj = self._request("GET", f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}")
+        history = (app_obj.get("status") or {}).get("history") or []
+        matched = next(
+            (str(h.get("revision") or "") for h in history if str(h.get("revision") or "").startswith(rev)),
+            None,
+        )
+        if not matched:
+            raise LiveK8sError(
+                f"Revision {rev!r} is not in Argo CD deployment history for {name!r}",
+                status_code=400,
+            )
+        patch: dict[str, Any] = {
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/refresh": "hard",
+                    "swirl-cloud.io/rollback-requested-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                }
+            },
+            "operation": {
+                "initiatedBy": {"username": actor},
+                "sync": {
+                    "revision": matched,
+                    "prune": False,
+                    "syncOptions": ["RespectIgnoreDifferences=true"],
+                },
+            },
+        }
+        self._request(
+            "PATCH",
+            f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}",
+            patch,
+            content_type="application/merge-patch+json",
+        )
+        return {
+            "application": name,
+            "rolledBackTo": matched,
+            "requestedBy": actor,
+            "requestedAt": _utc_now_iso(),
+        }
+
     # ------------------------------------------------------------------
     # Live Longhorn Backups & CSI VolumeSnapshots
     # ------------------------------------------------------------------
@@ -604,8 +651,16 @@ class LiveK8sClient:
             for bv in bv_raw.get("items") or []:
                 meta = bv.get("metadata") or {}
                 st = bv.get("status") or {}
+                k8s_lbl = ""
+                try:
+                    ks = json.loads((st.get("labels") or {}).get("KubernetesStatus") or "{}")
+                    if ks.get("namespace") and ks.get("pvcName"):
+                        k8s_lbl = f"{ks['namespace']}/{ks['pvcName']}"
+                except Exception:
+                    k8s_lbl = ""
                 volumes.append({
                     "name": meta.get("name"),
+                    "pvcRef": k8s_lbl,
                     "lastBackupName": st.get("lastBackupName", ""),
                     "lastBackupAt": st.get("lastBackupAt", ""),
                     "sizeBytes": int(st.get("dataStored") or st.get("size") or 0),
@@ -649,9 +704,12 @@ class LiveK8sClient:
                 pvcs.append({
                     "namespace": ns,
                     "name": meta.get("name"),
+                    "volumeName": spec.get("volumeName", ""),
                     "storageClass": spec.get("storageClassName", ""),
                     "capacity": (st.get("capacity") or {}).get("storage", ""),
                     "phase": st.get("phase", ""),
+                    "canRestoreSandbox": ns in MUTABLE_WORKLOAD_NAMESPACES and bool(spec.get("volumeName")),
+                    "isRestoreSandbox": (meta.get("labels") or {}).get("swirl-cloud.io/restore-sandbox") == "true",
                 })
         except LiveK8sError:
             pvcs = []
@@ -710,3 +768,143 @@ class LiveK8sClient:
             "snapshotClass": snapshot_class,
             "createdAt": _utc_now_iso(),
         }
+
+    def list_backup_history(self, volume_name: str) -> dict[str, Any]:
+        """Return completed off-site Longhorn backups for a Longhorn volume, newest first."""
+        vol = _valid_name(volume_name, "volume")
+        raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups")
+        items = []
+        for b in raw.get("items") or []:
+            st = b.get("status") or {}
+            if st.get("volumeName") != vol or st.get("state") != "Completed":
+                continue
+            items.append({
+                "name": (b.get("metadata") or {}).get("name", ""),
+                "volumeName": vol,
+                "createdAt": st.get("backupCreatedAt", ""),
+                "sizeBytes": int(st.get("size") or 0),
+                "compressionMethod": st.get("compressionMethod", ""),
+            })
+        items.sort(key=lambda x: x["createdAt"], reverse=True)
+        return {"available": True, "volumeName": vol, "backups": items[:20]}
+
+    def restore_backup_to_sandbox_pvc(
+        self,
+        namespace: str,
+        pvc_name: str,
+        backup_name: str,
+        *,
+        actor: str = "admin",
+    ) -> dict[str, Any]:
+        """Restore a completed Longhorn backup into a new sandbox PVC beside the live PVC (never touches live data)."""
+        ns = _valid_name(namespace, "namespace")
+        pvc = _valid_name(pvc_name, "pvc")
+        bname = _valid_name(backup_name, "backup_name")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Sandboxed backup restore via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        src_pvc = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
+        vol = ((src_pvc.get("spec") or {}).get("volumeName") or "").strip()
+        if not vol:
+            raise LiveK8sError(f"PVC {ns}/{pvc} is not bound to a volume", status_code=400)
+        storage_size = ((src_pvc.get("status") or {}).get("capacity") or {}).get("storage") or "5Gi"
+        storage_class = (src_pvc.get("spec") or {}).get("storageClassName") or "longhorn"
+        access_modes = (src_pvc.get("spec") or {}).get("accessModes") or ["ReadWriteOnce"]
+
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        restored = _valid_name(f"{pvc[:36]}-restored-{stamp}", "restored_pvc")
+        vsc_name = _valid_name(f"restore-{ns}-{restored}"[:63].rstrip("-"), "snapshot_content")
+
+        # 1. Retain-policy VolumeSnapshotContent pointing to bak://<vol>/<backup>
+        vsc = {
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshotContent",
+            "metadata": {
+                "name": vsc_name,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/restore-sandbox": "true",
+                },
+            },
+            "spec": {
+                "deletionPolicy": "Retain",
+                "driver": "driver.longhorn.io",
+                "source": {"snapshotHandle": f"bak://{vol}/{bname}"},
+                "volumeSnapshotRef": {"name": restored, "namespace": ns},
+            },
+        }
+        self._request("POST", "/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents", vsc)
+
+        # 2. VolumeSnapshot referencing the VolumeSnapshotContent
+        vs = {
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshot",
+            "metadata": {
+                "name": restored,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/restore-sandbox": "true",
+                },
+            },
+            "spec": {"source": {"volumeSnapshotContentName": vsc_name}},
+        }
+        self._request("POST", f"/apis/snapshot.storage.k8s.io/v1/namespaces/{ns}/volumesnapshots", vs)
+
+        # 3. Sandbox PersistentVolumeClaim provisioned beside the live PVC
+        new_pvc = {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {
+                "name": restored,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/restore-sandbox": "true",
+                },
+                "annotations": {
+                    "swirl-cloud.io/restored-from-pvc": pvc,
+                    "swirl-cloud.io/restored-from-backup": bname,
+                    "swirl-cloud.io/restored-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                },
+            },
+            "spec": {
+                "storageClassName": storage_class,
+                "accessModes": access_modes,
+                "resources": {"requests": {"storage": storage_size}},
+                "dataSource": {
+                    "apiGroup": "snapshot.storage.k8s.io",
+                    "kind": "VolumeSnapshot",
+                    "name": restored,
+                },
+            },
+        }
+        self._request("POST", f"/api/v1/namespaces/{ns}/persistentvolumeclaims", new_pvc)
+        return {
+            "namespace": ns,
+            "sourcePvc": pvc,
+            "volumeName": vol,
+            "backupName": bname,
+            "restoredPvc": restored,
+            "storageSize": storage_size,
+            "snapshotContent": vsc_name,
+            "requestedAt": _utc_now_iso(),
+        }
+
+    def delete_sandbox_pvc(self, namespace: str, pvc_name: str) -> dict[str, Any]:
+        """Delete a Console-created restore sandbox PVC (strictly refuses live PVCs)."""
+        ns = _valid_name(namespace, "namespace")
+        pvc = _valid_name(pvc_name, "pvc")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(f"Sandbox PVC delete denied in namespace {ns!r}", status_code=403)
+        existing = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
+        labels = (existing.get("metadata") or {}).get("labels") or {}
+        if labels.get("swirl-cloud.io/restore-sandbox") != "true":
+            raise LiveK8sError(
+                f"Refusing to delete live PVC {ns}/{pvc}: missing label swirl-cloud.io/restore-sandbox=true",
+                status_code=403,
+            )
+        self._request("DELETE", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
+        return {"deleted": True, "namespace": ns, "pvc": pvc}

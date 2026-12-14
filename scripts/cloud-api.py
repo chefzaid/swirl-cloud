@@ -408,8 +408,12 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
+            "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
             "/v1/live/backups": {"get": {"summary": "List live Longhorn backup volumes, CSI VolumeSnapshots, and PVCs"}},
+            "/v1/live/backups/history": {"get": {"summary": "List completed off-site Longhorn backups for a volume"}},
             "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
+            "/v1/live/backups/restore": {"post": {"summary": "Restore a completed Longhorn backup into a brand-new sandbox PVC beside the live PVC"}},
+            "/v1/live/backups/sandbox/{namespace}/{pvc}": {"delete": {"summary": "Delete a Console-created restore sandbox PVC (strictly refuses live PVCs)"}},
             "/v1/live/apply/{kind}": {
                 "get": {"summary": "List live console-managed CronJobs or Traefik Middlewares in an application namespace"},
                 "post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"},
@@ -1079,6 +1083,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         res = k8s_client.restart_deployment(parts[3], parts[4], actor=actor)
                         plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", "triggered live rollout restart", None)
                         plane.conn.commit()
+                        live_webhook_worker.dispatch_matching_webhooks(
+                            plane, event="deployment.started", env="int" if parts[3] == "apps-int" else ("uat" if parts[3] == "apps-uat" else "prod"),
+                            app=parts[4], actor=actor, message=f"Rollout restart triggered on {parts[3]}/{parts[4]}", transport=webhook_transport,
+                        )
                         return self._send(200, res)
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "scale" and method == "POST":
                         _require_live_dev_or_admin()
@@ -1101,9 +1109,28 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         )
                         plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
                         plane.conn.commit()
+                        live_webhook_worker.dispatch_matching_webhooks(
+                            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
+                            message=f"Argo CD sync triggered for {parts[4]}", transport=webhook_transport,
+                        )
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "rollback" and method == "POST":
+                        _require_live_admin()
+                        _check_any_active_freeze("prod")
+                        body = self._read_json()
+                        res = k8s_client.rollback_argocd_application(parts[4], str(body.get("revision") or ""), actor=actor)
+                        plane._record_audit(actor, role, "live.argocd.rollback", "cluster", "live", parts[4], None, res, "allowed", f"rolled back Argo CD app to {res['rolledBackTo']}", None)
+                        plane.conn.commit()
+                        live_webhook_worker.dispatch_matching_webhooks(
+                            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
+                            message=f"Argo CD rollback to {res['rolledBackTo']} triggered for {parts[4]}", transport=webhook_transport,
+                        )
                         return self._send(200, res)
                     if parsed.path == "/v1/live/backups" and method == "GET":
                         return self._send(200, k8s_client.list_backups_and_snapshots())
+                    if parsed.path == "/v1/live/backups/history" and method == "GET":
+                        vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
+                        return self._send(200, k8s_client.list_backup_history(vol))
                     if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
                         _require_live_admin()
                         body = self._read_json()
@@ -1117,6 +1144,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
                         plane.conn.commit()
                         return self._send(201, res)
+                    if parsed.path == "/v1/live/backups/restore" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json()
+                        res = k8s_client.restore_backup_to_sandbox_pvc(
+                            body["namespace"], body["pvc"], body["backupName"], actor=actor,
+                        )
+                        plane._record_audit(actor, role, "live.backup.restore_sandbox", "cluster", "live", f"{res['namespace']}/{res['restoredPvc']}", None, res, "allowed", f"restored backup {res['backupName']} into sandbox PVC", None)
+                        plane.conn.commit()
+                        return self._send(201, res)
+                    if len(parts) == 6 and parts[2] == "backups" and parts[3] == "sandbox" and method == "DELETE":
+                        _require_live_admin()
+                        res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
+                        plane._record_audit(actor, role, "live.backup.sandbox_delete", "cluster", "live", f"{res['namespace']}/{res['pvc']}", None, res, "allowed", "deleted restore sandbox PVC", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
                     if len(parts) == 4 and parts[2] == "apply" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
                         return self._send(200, k8s_client.list_managed_resources(parts[3], ns))

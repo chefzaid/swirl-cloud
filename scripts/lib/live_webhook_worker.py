@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -176,3 +177,67 @@ def list_webhook_deliveries(
         }
         for r in rows
     ]
+
+
+def dispatch_matching_webhooks(
+    plane: Any,
+    *,
+    event: str,
+    env: str,
+    app: str,
+    actor: str,
+    message: str,
+    transport: Callable[[str, bytes, dict[str, str]], tuple[int, str]] | None = None,
+    async_mode: bool = True,
+) -> list[dict[str, Any]]:
+    """Best-effort dispatch to active deployment webhooks matching event & env."""
+    ensure_delivery_schema(plane)
+    try:
+        rows = plane.conn.execute(
+            "SELECT id, org_id, project_id, url, events_json, environments_json, secret_sha256 FROM project_webhooks"
+        ).fetchall()
+    except Exception:
+        return []
+    targets = []
+    for r in rows:
+        try:
+            evs = json.loads(r[4] or "[]")
+            envs = json.loads(r[5] or "[]")
+        except Exception:
+            continue
+        if evs and event not in evs:
+            continue
+        if envs and env not in envs:
+            continue
+        targets.append({"id": r[0], "org_id": r[1], "project_id": r[2], "url": r[3], "signing_key": r[6] or "swirl-event"})
+    if not targets:
+        return []
+
+    def _run() -> list[dict[str, Any]]:
+        results = []
+        for t in targets:
+            try:
+                results.append(
+                    deliver_webhook_now(
+                        plane,
+                        webhook_id=t["id"],
+                        org_id=t["org_id"],
+                        project_id=t["project_id"],
+                        event=event,
+                        url=t["url"],
+                        signing_secret=t["signing_key"],
+                        payload={"app": app, "env": env, "actor": actor, "message": message},
+                        actor=actor,
+                        timeout=5,
+                        transport=transport,
+                        skip_ssrf_for_test=bool(transport is not None),
+                    )
+                )
+            except Exception:
+                pass
+        return results
+
+    if async_mode and transport is None:
+        threading.Thread(target=_run, daemon=True).start()
+        return []
+    return _run()

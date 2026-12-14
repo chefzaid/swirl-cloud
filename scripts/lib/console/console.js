@@ -6330,18 +6330,53 @@ async function renderLiveCluster(container) {
           el("span", { class: `pill ${a.healthStatus === "Healthy" ? "pill-ok" : "pill-warn"}`, text: a.healthStatus }),
           el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
           formatDate(a.finishedAt),
-          el("button", {
-            class: "btn btn-sm btn-primary",
-            type: "button",
-            text: "Hard Refresh & Sync",
-            onclick: async () => {
-              try {
-                await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
-                toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Hard Refresh & Sync",
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
+                  toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+            (a.history && a.history.length > 1) ? el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Rollback",
+              onclick: () => {
+                const body = el("div", null,
+                  el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Select a verified prior revision from Argo CD deployment history for ${a.name}.` }),
+                  buildTable(["#", "Revision", "Deployed At", "Action"], a.history.map((h) => [
+                    String(h.id),
+                    el("span", { class: "mono", text: h.revision }),
+                    formatDate(h.deployedAt),
+                    h.revision === a.revision
+                      ? el("span", { class: "pill pill-ok", text: "Current" })
+                      : el("button", {
+                        class: "btn btn-sm btn-danger",
+                        type: "button",
+                        text: "Roll Back Here",
+                        onclick: async () => {
+                          try {
+                            const r = await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/rollback`, { revision: h.fullRevision || h.revision });
+                            closeModal();
+                            toast(`Rolled back ${a.name} to ${(r.rolledBackTo || "").slice(0, 12)}`, "warn");
+                            renderView();
+                          } catch (e) { toast(e.message, "err"); }
+                        },
+                      }),
+                  ])),
+                );
+                openModal(`Argo CD Deployment History & Rollback — ${a.name}`, body, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              },
+            }) : null,
+          ),
         ])),
       ));
       return;
@@ -6358,7 +6393,8 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps." }),
           ),
         ),
-        buildTable(["Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
+        buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
+          el("strong", { text: b.pvcRef || "—" }),
           el("span", { class: "mono", text: b.name }),
           el("span", { class: "mono", text: b.lastBackupName || "—" }),
           formatDate(b.lastBackupAt),
@@ -6367,26 +6403,85 @@ async function renderLiveCluster(container) {
       ));
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Live PersistentVolumeClaims — 1-Click CSI Snapshot (${pvcs.length})` }),
+          el("h3", { class: "card-title", text: `Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})` }),
         ),
-        buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Action"], pvcs.map((p) => [
-          p.namespace,
-          el("strong", { text: p.name }),
-          p.storageClass || "—",
-          p.capacity || "—",
-          p.storageClass === "longhorn" ? el("button", {
-            class: "btn btn-sm btn-primary",
-            type: "button",
-            text: "Take Snapshot Now",
-            onclick: async () => {
-              try {
-                const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
-                toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }) : el("span", { class: "pill pill-muted", text: "Non-Longhorn" }),
-        ])),
+        buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
+          const btns = el("div", { class: "page-actions" });
+          if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
+            btns.appendChild(el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Snapshot Now",
+              onclick: async () => {
+                try {
+                  const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
+                  toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (p.canRestoreSandbox && !p.isRestoreSandbox) {
+            btns.appendChild(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Restore to Sandbox",
+              onclick: async () => {
+                try {
+                  const hist = await apiGet(`/live/backups/history?volume=${encodeURIComponent(p.volumeName)}`);
+                  const bks = hist.backups || [];
+                  openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? el("div", null,
+                    el("div", { class: "callout info", style: "margin-bottom:10px", text: "Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched." }),
+                    buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
+                      el("span", { class: "mono", text: bk.name }),
+                      formatDate(bk.createdAt),
+                      bk.sizeBytes ? `${(bk.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
+                      el("button", {
+                        class: "btn btn-sm btn-primary",
+                        type: "button",
+                        text: "Restore Beside Live",
+                        onclick: async () => {
+                          try {
+                            const r = await apiRequest("POST", "/live/backups/restore", { namespace: p.namespace, pvc: p.name, backupName: bk.name });
+                            closeModal();
+                            toast(`Started sandboxed restore -> ${r.namespace}/${r.restoredPvc}`, "ok");
+                            renderView();
+                          } catch (err) { toast(err.message, "err"); }
+                        },
+                      }),
+                    ])),
+                  ) : el("div", { class: "card-sub", text: `No completed off-site Longhorn backups found for ${p.volumeName}.` }), [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (p.isRestoreSandbox) {
+            btns.appendChild(el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Delete Sandbox PVC",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `/live/backups/sandbox/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+                  toast(`Deleted restore sandbox PVC ${p.namespace}/${p.name}`, "warn");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
+          if (!btns.children.length) {
+            btns.appendChild(el("span", { class: "pill pill-muted", text: "Non-Longhorn" }));
+          }
+          return [
+            p.namespace,
+            el("div", null, el("strong", { text: p.name }), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
+            p.storageClass || "—",
+            p.capacity || "—",
+            btns,
+          ];
+        })),
       ));
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },

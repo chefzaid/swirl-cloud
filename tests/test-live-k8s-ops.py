@@ -77,17 +77,40 @@ def make_mock_k8s():
                     "sync": {"status": "Synced", "revision": "abcdef1234567890"},
                     "health": {"status": "Healthy"},
                     "operationState": {"phase": "Succeeded", "finishedAt": "2026-12-14T15:00:00Z"},
-                    "history": [{"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"}],
+                    "history": [
+                        {"id": 0, "revision": "1111222233334444", "deployedAt": "2026-12-13T15:00:00Z"},
+                        {"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"},
+                    ],
                 },
             }]})
+        if method == "GET" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
+            return 200, json.dumps({
+                "metadata": {"name": "swirl-cloud"},
+                "status": {"history": [
+                    {"id": 0, "revision": "1111222233334444", "deployedAt": "2026-12-13T15:00:00Z"},
+                    {"id": 1, "revision": "abcdef1234567890", "deployedAt": "2026-12-14T15:00:00Z"},
+                ]},
+            })
         if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes":
             return 200, json.dumps({"items": [{"metadata": {"name": "pvc-123"}, "status": {"lastBackupName": "backup-1", "lastBackupAt": "2026-12-14T03:00:00Z", "dataStored": 10485760}}]})
+        if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups":
+            return 200, json.dumps({"items": [{"metadata": {"name": "backup-1"}, "status": {"volumeName": "pvc-123", "state": "Completed", "backupCreatedAt": "2026-12-14T03:00:00Z", "size": 10485760}}]})
         if method == "GET" and path == "/apis/snapshot.storage.k8s.io/v1/volumesnapshots":
             return 200, json.dumps({"items": []})
         if method == "GET" and path == "/api/v1/persistentvolumeclaims":
-            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "demo-data"}, "spec": {"storageClassName": "longhorn"}, "status": {"capacity": {"storage": "5Gi"}, "phase": "Bound"}}]})
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "demo-data"}, "spec": {"storageClassName": "longhorn", "volumeName": "pvc-123"}, "status": {"capacity": {"storage": "5Gi"}, "phase": "Bound"}}]})
+        if method == "GET" and path == "/api/v1/namespaces/apps-int/persistentvolumeclaims/demo-data":
+            return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-data", "labels": {}}, "spec": {"storageClassName": "longhorn", "volumeName": "pvc-123"}, "status": {"capacity": {"storage": "5Gi"}}})
+        if method == "GET" and path == "/api/v1/namespaces/apps-int/persistentvolumeclaims/demo-data-restored-1":
+            return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-data-restored-1", "labels": {"swirl-cloud.io/restore-sandbox": "true"}}})
+        if method == "POST" and path == "/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents":
+            return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
+        if method == "POST" and path == "/api/v1/namespaces/apps-int/persistentvolumeclaims":
+            return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
+        if method == "DELETE" and path == "/api/v1/namespaces/apps-int/persistentvolumeclaims/demo-data-restored-1":
+            return 200, json.dumps({"status": "Success"})
         if method == "POST" and path == "/apis/snapshot.storage.k8s.io/v1/namespaces/apps-int/volumesnapshots":
             return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
         if method == "POST" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs":
@@ -183,14 +206,41 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, ok_sync)
         self.assertEqual(ok_sync["refresh"], "hard")
 
-        # Longhorn backups + 1-click CSI snapshot
+        # Argo CD revision rollback verifies history membership
+        code, bad_rb = self.req("POST", "/v1/live/argocd/applications/swirl-cloud/rollback", {"revision": "deadbeef0000"}, token="admin-tok")
+        self.assertEqual(400, code, bad_rb)
+
+        code, ok_rb = self.req("POST", "/v1/live/argocd/applications/swirl-cloud/rollback", {"revision": "1111222233334444"}, token="admin-tok")
+        self.assertEqual(200, code, ok_rb)
+        self.assertEqual(ok_rb["rolledBackTo"], "1111222233334444")
+
+        # Longhorn backups + 1-click CSI snapshot + sandboxed backup restore + safe sandbox delete
         code, bks = self.req("GET", "/v1/live/backups")
         self.assertEqual(200, code, bks)
         self.assertEqual(len(bks["backupVolumes"]), 1)
 
+        code, hist = self.req("GET", "/v1/live/backups/history?volume=pvc-123")
+        self.assertEqual(200, code, hist)
+        self.assertEqual(hist["backups"][0]["name"], "backup-1")
+
         code, sn = self.req("POST", "/v1/live/backups/snapshot", {"namespace": "apps-int", "pvc": "demo-data"}, token="admin-tok")
         self.assertEqual(201, code, sn)
         self.assertEqual(sn["sourcePvc"], "demo-data")
+
+        code, infra_rst_bk = self.req("POST", "/v1/live/backups/restore", {"namespace": "infra", "pvc": "postgres", "backupName": "backup-1"}, token="admin-tok")
+        self.assertEqual(403, code, infra_rst_bk)
+
+        code, sb_rst = self.req("POST", "/v1/live/backups/restore", {"namespace": "apps-int", "pvc": "demo-data", "backupName": "backup-1"}, token="admin-tok")
+        self.assertEqual(201, code, sb_rst)
+        self.assertIn("demo-data-restored-", sb_rst["restoredPvc"])
+
+        # Refuse deleting live PVC; allow deleting labeled sandbox PVC
+        code, del_live = self.req("DELETE", "/v1/live/backups/sandbox/apps-int/demo-data", token="admin-tok")
+        self.assertEqual(403, code, del_live)
+
+        code, del_sb = self.req("DELETE", "/v1/live/backups/sandbox/apps-int/demo-data-restored-1", token="admin-tok")
+        self.assertEqual(200, code, del_sb)
+        self.assertTrue(del_sb["deleted"])
 
         # Live CronJob apply enforces PSS restricted
         bad_cj = {"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "bad-job"}, "spec": {"jobTemplate": {"spec": {"template": {"spec": {}}}}}}
