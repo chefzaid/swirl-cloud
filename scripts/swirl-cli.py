@@ -431,6 +431,7 @@ def build_parser():
     ltrf = live_sub.add_parser("traffic", help="Show live Traefik Ingress HTTP RPS, 2xx/4xx/5xx error rates, and P95 latency ms per service")
     ltrf.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     live_sub.add_parser("governance", help="Inspect live Kubernetes PriorityClasses, PodDisruptionBudgets, LimitRanges, and StorageClasses")
+    live_sub.add_parser("prom-targets", help="Inspect live Prometheus scrape targets health (UP/DOWN, latencies, errors) and TSDB series count")
     return parser
 
 
@@ -863,6 +864,9 @@ def _run_remote(args):
             return 0
         if args.action == "governance":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/governance"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "prom-targets":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/targets"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

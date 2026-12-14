@@ -358,6 +358,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_prom_targets",
+        "description": "Read-only live Prometheus scrape targets health (UP/DOWN, scrape durations, last error) grouped by job plus TSDB active series and storage size (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -476,6 +481,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_top": "/v1/live/metrics/top",
     "swirl_live_traffic": "/v1/live/routing/traffic",
     "swirl_live_governance": "/v1/live/governance",
+    "swirl_live_prom_targets": "/v1/live/prometheus/targets",
 }
 
 

@@ -909,6 +909,10 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("podDisruptionBudgets", gov)
         self.assertIn("storageClasses", gov)
 
+        code, pt = self.req("GET", "/v1/live/prometheus/targets", token="viewer-tok")
+        self.assertEqual(200, code, pt)
+        self.assertIn("targets", pt)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)

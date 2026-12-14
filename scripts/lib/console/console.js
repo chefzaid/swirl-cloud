@@ -10121,6 +10121,71 @@ async function renderLiveCluster(container) {
         ),
         pqOut,
       ));
+
+      const tgCard = el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "card-sub", text: "Loading live Prometheus scrape targets & TSDB health…" }));
+      slot.appendChild(tgCard);
+      apiGet("/v1/live/prometheus/targets").then((tg) => {
+        tgCard.textContent = "";
+        if (!tg || !tg.available) {
+          tgCard.appendChild(el("div", { class: "card-sub", text: "Live Prometheus scrape target inventory unavailable." }));
+          return;
+        }
+        const ts = tg.summary || {};
+        const targets = tg.targets || [];
+        const jobs = tg.jobs || [];
+        let tFilter = ts.targetsDown > 0 ? "down" : "all";
+        const jSel = el("select", { style: "max-width:180px" },
+          el("option", { value: "", text: `All jobs (${jobs.length})` }),
+          ...jobs.map((j) => el("option", { value: j.job, text: `${j.job} (${j.up}/${j.total})` })),
+        );
+        const fPills = el("div", { class: "filter-pills" });
+        const tSlot = el("div");
+        function paintTargets() {
+          const jf = jSel.value;
+          const vis = targets.filter((t) => {
+            if (jf && t.job !== jf) return false;
+            if (tFilter === "down") return t.health !== "up";
+            if (tFilter === "slow") return Number(t.scrapeDurationMs || 0) >= 500;
+            return true;
+          });
+          fPills.textContent = "";
+          for (const [id, lbl] of [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]]) {
+            fPills.appendChild(el("button", {
+              class: `filter-pill${tFilter === id ? " active" : ""}`,
+              type: "button",
+              text: lbl,
+              onclick: () => { tFilter = id; paintTargets(); },
+            }));
+          }
+          tSlot.textContent = "";
+          tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [
+            el("strong", { class: "mono", text: t.job }),
+            el("span", { class: "mono", style: "font-size:12px", text: t.instance }),
+            el("span", { class: `pill ${t.health === "up" ? "pill-ok" : "pill-err"}`, text: t.health.toUpperCase() }),
+            el("span", { class: `pill ${t.scrapeDurationMs >= 500 ? "pill-warn" : "pill-muted"} mono`, text: `${t.scrapeDurationMs} ms` }),
+            t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
+          ])) : el("div", { class: "card-sub", text: "No Prometheus scrape targets match this filter." }));
+        }
+        jSel.addEventListener("change", paintTargets);
+        paintTargets();
+        tgCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health` }),
+            el("div", { class: "card-sub", text: `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)` }),
+          ),
+          el("div", { class: "page-actions" },
+            fPills,
+            jSel,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError])),
+            }),
+          ),
+        ));
+        tgCard.appendChild(tSlot);
+      }).catch(() => {});
       return;
     }
 

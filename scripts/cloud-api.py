@@ -543,6 +543,7 @@ def openapi_spec():
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
+            "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
@@ -2123,6 +2124,80 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+                    if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=8) as r_tg:
+                                tg_payload = json.loads(r_tg.read().decode("utf-8"))
+                            active = ((tg_payload.get("data") or {}).get("activeTargets") or [])
+                            job_map = {}
+                            targets_out = []
+                            for t_item in active:
+                                lbls = t_item.get("labels") or {}
+                                job = str(lbls.get("job") or "unknown")
+                                inst = str(lbls.get("instance") or t_item.get("scrapeUrl") or "")
+                                health = str(t_item.get("health") or "unknown").lower()
+                                dur_ms = round(float(t_item.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
+                                err_s = str(t_item.get("lastError") or "")[:180]
+                                last_sc = str(t_item.get("lastScrape") or "")
+                                jrec = job_map.setdefault(job, {"job": job, "total": 0, "up": 0, "down": 0, "durSum": 0.0, "maxScrapeMs": 0.0})
+                                jrec["total"] += 1
+                                if health == "up":
+                                    jrec["up"] += 1
+                                else:
+                                    jrec["down"] += 1
+                                jrec["durSum"] += dur_ms
+                                if dur_ms > jrec["maxScrapeMs"]:
+                                    jrec["maxScrapeMs"] = dur_ms
+                                targets_out.append({
+                                    "job": job,
+                                    "instance": inst,
+                                    "namespace": str(lbls.get("namespace") or lbls.get("kubernetes_namespace") or ""),
+                                    "health": health,
+                                    "scrapeDurationMs": dur_ms,
+                                    "lastScrape": last_sc,
+                                    "lastError": err_s,
+                                })
+                            targets_out.sort(key=lambda x: (x["health"] == "up", -x["scrapeDurationMs"], x["job"], x["instance"]))
+                            jobs_out = [
+                                {
+                                    "job": j["job"],
+                                    "total": j["total"],
+                                    "up": j["up"],
+                                    "down": j["down"],
+                                    "avgScrapeMs": round(j["durSum"] / j["total"], 1) if j["total"] else 0.0,
+                                    "maxScrapeMs": j["maxScrapeMs"],
+                                }
+                                for j in sorted(job_map.values(), key=lambda x: (-x["down"], -x["total"], x["job"]))
+                            ]
+
+                            def _one_num(expr):
+                                rows = _query_prom_instant(expr) or []
+                                return float(rows[0]["value"][1]) if rows else None
+
+                            head_series = _one_num("prometheus_tsdb_head_series")
+                            stor_bytes = _one_num("prometheus_tsdb_storage_blocks_bytes")
+                            rule_fail = _one_num("sum(increase(prometheus_rule_evaluation_failures_total[1h]))")
+                            up_cnt = sum(1 for x in targets_out if x["health"] == "up")
+                            down_cnt = len(targets_out) - up_cnt
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "targetsTotal": len(targets_out),
+                                    "targetsUp": up_cnt,
+                                    "targetsDown": down_cnt,
+                                    "jobsTotal": len(jobs_out),
+                                    "headSeries": int(head_series) if head_series is not None else None,
+                                    "storageMiB": round(stor_bytes / (1024 * 1024), 1) if stor_bytes is not None else None,
+                                    "ruleEvalFailures1h": int(round(rule_fail)) if rule_fail is not None else 0,
+                                },
+                                "jobs": jobs_out,
+                                "targets": targets_out[:250],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": [], "targets": []})
                     if parsed.path == "/v1/live/prometheus/query" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "resultType": "vector", "results": []})
