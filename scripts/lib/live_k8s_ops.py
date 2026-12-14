@@ -1234,6 +1234,7 @@ class LiveK8sClient:
             script = (
                 "set -euo pipefail; set +x; "
                 "export PGHOST=postgres PGPORT=5432 PGUSER=\"$POSTGRES_USER\" PGPASSWORD=\"$POSTGRES_PASSWORD\"; "
+                "for _i in $(seq 1 15); do pg_isready -h postgres -p 5432 -U \"$POSTGRES_USER\" >/dev/null 2>&1 && break; sleep 1; done; "
                 "t0=$(date +%s); "
                 "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then psql -d postgres -v ON_ERROR_STOP=1 -c \"DROP DATABASE IF EXISTS \\\"${SANDBOX_DB}\\\" WITH (FORCE);\" >/dev/null 2>&1 || true; fi; }; "
                 "trap cleanup EXIT; "
@@ -1262,6 +1263,7 @@ class LiveK8sClient:
             ).strip()
             script = (
                 "set -euo pipefail; set +x; "
+                "for _i in $(seq 1 15); do mongosh --quiet \"mongodb://${MONGO_USER}:${MONGO_PASS}@mongodb:27017/admin\" --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 1; done; "
                 "t0=$(date +%s); "
                 "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet \"mongodb://${MONGO_USER}:${MONGO_PASS}@mongodb:27017/${SANDBOX_DB}?authSource=admin\" --eval 'db.dropDatabase()' >/dev/null 2>&1 || true; fi; }; "
                 "trap cleanup EXIT; "
