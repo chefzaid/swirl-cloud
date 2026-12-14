@@ -324,6 +324,9 @@ def build_parser():
     ltcj = live_sub.add_parser("trigger-cronjob", help="Trigger a manual one-off Job from a live CronJob")
     ltcj.add_argument("namespace")
     ltcj.add_argument("name")
+    lses = live_sub.add_parser("sync-secret", help="Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
+    lses.add_argument("namespace")
+    lses.add_argument("name")
     live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("probes", help="Show live synthetic HTTPS availability probes, 6h SLO uptime, page probes, and Keycloak SSO sign-in probes")
     live_sub.add_parser("certificates", help="Show live HTTPS endpoint TLS certificates, Traefik TLS certificates, and K3s PKI certificate expiration inventory")
@@ -627,6 +630,11 @@ def _run_remote(args):
             ns_q = quote(args.namespace, safe="")
             cj_q = quote(args.name, safe="")
             print(json.dumps(_remote_request(base, "POST", f"/v1/live/cronjobs/{ns_q}/{cj_q}/trigger", payload={}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "sync-secret":
+            ns_q = quote(args.namespace, safe="")
+            es_q = quote(args.name, safe="")
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/externalsecrets/{ns_q}/{es_q}/sync", payload={}), indent=2, sort_keys=True))
             return 0
         if args.action == "routing":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/routing"), indent=2, sort_keys=True))

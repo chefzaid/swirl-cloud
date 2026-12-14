@@ -1074,6 +1074,38 @@ class LiveK8sClient:
             "updatedAt": _utc_now_iso(),
         }
 
+    def sync_external_secret(self, namespace: str, name: str, *, actor: str) -> dict[str, Any]:
+        """Trigger an immediate External Secrets Operator sync via the force-sync annotation (application namespaces only, never infra)."""
+        ns = _valid_name(namespace, "namespace")
+        es_name = _valid_name(name, "externalsecret")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"ExternalSecret force-sync is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        token = str(int(dt.datetime.now(dt.timezone.utc).timestamp()))
+        patch = {
+            "metadata": {
+                "annotations": {
+                    "force-sync": token,
+                    "swirl-cloud.io/sync-requested-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                }
+            }
+        }
+        self._request(
+            "PATCH",
+            f"/apis/external-secrets.io/v1/namespaces/{ns}/externalsecrets/{es_name}",
+            patch,
+            content_type="application/merge-patch+json",
+        )
+        return {
+            "namespace": ns,
+            "name": es_name,
+            "forceSyncToken": token,
+            "requestedBy": actor,
+            "triggeredAt": _utc_now_iso(),
+        }
+
     def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
         ns = _valid_name(namespace, "namespace")
         if ns not in MUTABLE_WORKLOAD_NAMESPACES:

@@ -432,6 +432,7 @@ def openapi_spec():
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/pods/{namespace}/{pod}": {"delete": {"summary": "Safely delete (recreate) a controller-owned pod in apps/apps-int/apps-uat/corp (refuses infra and standalone pods)"}},
+            "/v1/live/externalsecrets/{namespace}/{name}/sync": {"post": {"summary": "Trigger an immediate External Secrets Operator Vault sync via force-sync annotation (application namespaces only, zero Secret reads)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/cronjobs": {"get": {"summary": "List live Kubernetes CronJobs and their most recent Job completion status across platform and application namespaces"}},
@@ -2479,6 +2480,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(
                             actor, role, "live.cronjob.trigger", "cluster", cj_ns,
                             f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "externalsecrets" and parts[5] == "sync" and method == "POST":
+                        es_ns, es_name = parts[3], parts[4]
+                        if es_ns not in ("apps", "apps-int", "apps-uat", "corp"):
+                            return self._send(403, {"error": f"ExternalSecret force-sync is restricted to application namespaces (refused {es_ns!r})"})
+                        if es_ns in ("apps-int", "apps-uat"):
+                            _require_live_dev_or_admin()
+                        else:
+                            _require_live_admin()
+                            _check_any_active_freeze(es_ns)
+                        res = k8s_client.sync_external_secret(es_ns, es_name, actor=actor)
+                        plane._record_audit(
+                            actor, role, "live.externalsecret.sync", "cluster", es_ns,
+                            f"{es_ns}/{es_name}", None, res, "allowed", f"triggered ESO force-sync ({res['forceSyncToken']})", None,
                         )
                         plane.conn.commit()
                         return self._send(200, res)

@@ -7862,6 +7862,34 @@ async function renderLiveCluster(container) {
                 } catch (e) { toast(e.message, "err"); }
               },
             }));
+            actions.appendChild(el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Scale…",
+              onclick: () => {
+                const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
+                openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
+                  el("div", { class: "callout info", style: "margin-bottom:10px", text: `Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.` }),
+                  el("div", { class: "field" }, el("label", { text: "Target Replicas (0 = sleep, 1..5 = active)" }), repIn),
+                ), [
+                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+                  el("button", {
+                    class: "btn btn-primary",
+                    type: "button",
+                    text: "Apply Scale",
+                    onclick: async () => {
+                      try {
+                        const targetRep = Math.max(0, Math.min(5, Number(repIn.value)));
+                        await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
+                        closeModal();
+                        toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
+                        renderView();
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }),
+                ]);
+              },
+            }));
           } else if (!d.canRestart) {
             actions.appendChild(el("span", { class: "pill pill-muted", text: "Protected (read-only)" }));
           }
@@ -9442,11 +9470,31 @@ async function renderLiveCluster(container) {
       ));
     }
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})` })),
-      buildTable(["Namespace", "ExternalSecret", "Status", "Reason"], (summary.externalSecrets || []).map((e) => [
-        e.namespace, e.name,
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})` }),
+          el("div", { class: "card-sub", text: "Force Sync triggers External Secrets Operator immediately in application namespaces (infra secrets remain protected; zero Secret reads)." }),
+        ),
+      ),
+      buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], (summary.externalSecrets || []).map((e) => [
+        e.namespace,
+        el("strong", { class: "mono", text: e.name }),
         el("span", { class: `pill ${e.ready ? "pill-ok" : "pill-err"}`, text: e.ready ? "SecretSynced" : "Error" }),
         e.reason || "—",
+        ["apps", "apps-int", "apps-uat", "corp"].includes(e.namespace)
+          ? el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Force Sync",
+            onclick: async () => {
+              try {
+                const r = await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
+                toast(`Triggered live Vault sync on ${r.namespace}/${r.name}`, "ok");
+                renderView();
+              } catch (err) { toast(err.message, "err"); }
+            },
+          })
+          : el("span", { class: "pill pill-muted", text: "Protected" }),
       ])),
     ));
     const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));

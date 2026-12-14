@@ -176,6 +176,8 @@ def make_mock_k8s():
             return 200, "2026-12-14T15:00:00Z INFO server started on :8080\n"
         if method == "GET" and path == "/apis/external-secrets.io/v1/externalsecrets":
             return 200, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "vault-es"}, "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "SecretSynced"}]}}]})
+        if method == "PATCH" and path == "/apis/external-secrets.io/v1/namespaces/apps-int/externalsecrets/demo-es":
+            return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-es"}})
         if method == "GET" and path.startswith("/api/v1/events"):
             return 200, json.dumps({"items": []})
         if method == "PATCH" and path.endswith("/deployments/demo-api"):
@@ -808,6 +810,15 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertNotIn("DO-NOT-LEAK-THIS-LITERAL-VALUE", json.dumps(wspec))
         self.assertEqual(wspec["containers"][0]["envKeys"][0]["source"], "literal (redacted)")
         self.assertEqual(wspec["containers"][0]["envKeys"][1]["source"], "secretKeyRef:demo-db/password")
+
+        # ExternalSecret force-sync: refuses infra (403) and viewer (403), allows dev/admin on apps-int
+        code, es_infra = self.req("POST", "/v1/live/externalsecrets/infra/vault-es/sync", {}, token="admin-tok")
+        self.assertEqual(403, code, es_infra)
+        code, es_view = self.req("POST", "/v1/live/externalsecrets/apps-int/demo-es/sync", {}, token="viewer-tok")
+        self.assertEqual(403, code, es_view)
+        code, es_ok = self.req("POST", "/v1/live/externalsecrets/apps-int/demo-es/sync", {}, token="dev-tok")
+        self.assertEqual(200, code, es_ok)
+        self.assertTrue(es_ok["forceSyncToken"].isdigit())
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
