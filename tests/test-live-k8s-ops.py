@@ -709,6 +709,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, evs_forbid = self.req("GET", "/v1/live/events?namespace=kube-system", token="viewer-tok")
         self.assertEqual(403, code, evs_forbid)
 
+        code, svcs = self.req("GET", "/v1/live/services", token="viewer-tok")
+        self.assertEqual(200, code, svcs)
+        self.assertTrue(svcs["available"])
+        self.assertIn("services", svcs)
+        code, svcs_forbid = self.req("GET", "/v1/live/services?namespace=kube-system", token="viewer-tok")
+        self.assertEqual(403, code, svcs_forbid)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,7 +92,7 @@ metadata:
     app.kubernetes.io/part-of: swirl-cloud
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods", "pods/log", "persistentvolumeclaims", "events"]
+    resources: ["nodes", "pods", "pods/log", "persistentvolumeclaims", "events", "services", "endpoints"]
     verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["namespaces"]

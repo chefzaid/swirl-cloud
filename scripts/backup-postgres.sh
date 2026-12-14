@@ -83,7 +83,9 @@ postgres_password="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.
 ' | gzip -9 > "$partial"
 unset postgres_username postgres_password
 # A dump that stopped early still decompresses; pg_dumpall ends with this line.
-gzip -dc "$partial" | tail -n 5 | grep -q '^-- PostgreSQL database cluster dump complete' || {
+# Capture the tail first so grep -q exiting early never trips pipefail (SIGPIPE 141) on tail.
+dump_tail="$(gzip -dc "$partial" | tail -n 5)"
+grep -q '^-- PostgreSQL database cluster dump complete' <<< "$dump_tail" || {
   echo "pg_dumpall did not finish; the partial dump was discarded." >&2
   exit 1
 }

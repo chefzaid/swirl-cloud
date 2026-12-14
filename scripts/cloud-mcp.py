@@ -268,6 +268,11 @@ TOOLS = [
         },
     },
     {
+        "name": "swirl_live_services",
+        "description": "Read-only list of live Kubernetes Services joined with live ready and not-ready Endpoint counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -311,6 +316,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_events": "/v1/live/events",
     "swirl_live_iam_oidc": "/v1/live/iam/oidc-status",
     "swirl_live_registry": "/v1/live/gitlab/registry",
+    "swirl_live_services": "/v1/live/services",
 }
 
 
@@ -394,7 +400,7 @@ class McpServer:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             query = None
-            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening"):
+            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services"):
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}

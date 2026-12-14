@@ -7537,7 +7537,7 @@ async function renderLiveCluster(container) {
         }
         npSearch.addEventListener("input", paintNps);
         paintNps();
-        slot.appendChild(el("details", { class: "card" },
+        slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
           el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
             el("div", null,
               el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
@@ -7547,6 +7547,50 @@ async function renderLiveCluster(container) {
           ),
           el("div", { style: "margin:8px 0" }, npSearch),
           npSlot,
+        ));
+      }
+
+      const svcRes = await apiGet("/v1/live/services").catch(() => ({ available: false, services: [] }));
+      if (svcRes && svcRes.available) {
+        const svcs = svcRes.services || [];
+        const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
+        const sNsSel = el("select", { style: "max-width:170px" },
+          el("option", { value: "", text: "All namespaces" }),
+          ...sNsSet.map((n) => el("option", { value: n, text: n })),
+        );
+        const sUnhealthy = el("input", { type: "checkbox", checked: false });
+        const sSlot = el("div");
+        function paintSvcs() {
+          const nf = sNsSel.value;
+          const uo = sUnhealthy.checked;
+          const rows = svcs.filter((s) => (!nf || s.namespace === nf) && (!uo || !s.healthy));
+          sSlot.textContent = "";
+          sSlot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type / IP", "Ports", "Ready Endpoints"], rows.map((s) => [
+            el("span", { class: "pill pill-muted", text: s.namespace }),
+            el("strong", { class: "mono", text: s.name }),
+            el("span", { class: "mono", text: `${s.type} · ${s.clusterIP || "Headless"}` }),
+            el("span", { class: "mono", style: "font-size:12px", text: (s.ports || []).slice(0, 4).join(", ") || "—" }),
+            el("span", {
+              class: `pill ${s.healthy ? "pill-ok" : "pill-err"}`,
+              text: s.hasSelector ? `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}` : "External / Headless",
+            }),
+          ])) : el("div", { class: "callout ok", text: "Zero matching unhealthy Services — all Service backends have Ready Endpoints." }));
+        }
+        sNsSel.addEventListener("change", paintSvcs);
+        sUnhealthy.addEventListener("change", paintSvcs);
+        paintSvcs();
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Kubernetes Services & Endpoint Health (${svcs.length})` }),
+              el("div", { class: "card-sub", text: `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.` }),
+            ),
+            el("div", { class: "page-actions" },
+              el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"),
+              sNsSel,
+            ),
+          ),
+          sSlot,
         ));
       }
       return;

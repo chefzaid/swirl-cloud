@@ -2495,3 +2495,67 @@ class LiveK8sClient:
             "warningCount": sum(1 for e in out if e["type"] == "Warning"),
             "events": out,
         }
+
+    def list_services(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """List live Kubernetes Services joined with live ready/not-ready Endpoints across readable namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "unhealthyCount": 0, "services": []}
+        namespaces = sorted(READABLE_NAMESPACES)
+        if namespace:
+            ns_clean = _valid_name(namespace, "namespace")
+            if ns_clean not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
+            namespaces = [ns_clean]
+
+        services: list[dict[str, Any]] = []
+        for ns_name in namespaces:
+            try:
+                svc_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns_name)}/services")
+            except LiveK8sError:
+                continue
+            ep_map: dict[str, tuple[int, int]] = {}
+            try:
+                ep_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns_name)}/endpoints")
+                for ep in (ep_raw.get("items") or []):
+                    ename = (ep.get("metadata") or {}).get("name", "")
+                    ready = 0
+                    not_ready = 0
+                    for sub in (ep.get("subsets") or []):
+                        ready += len(sub.get("addresses") or [])
+                        not_ready += len(sub.get("notReadyAddresses") or [])
+                    ep_map[ename] = (ready, not_ready)
+            except LiveK8sError:
+                pass
+            for s in (svc_raw.get("items") or []):
+                meta = s.get("metadata") or {}
+                spec = s.get("spec") or {}
+                sname = meta.get("name", "")
+                stype = str(spec.get("type") or "ClusterIP")
+                has_selector = bool(spec.get("selector"))
+                ready_ep, not_ready_ep = ep_map.get(sname, (0, 0))
+                ports = [
+                    f"{p.get('port')}/{str(p.get('protocol') or 'TCP').lower()}"
+                    + (f" ({p.get('name')})" if p.get("name") else "")
+                    for p in (spec.get("ports") or [])
+                ]
+                healthy = (ready_ep > 0) if has_selector else True
+                services.append({
+                    "namespace": ns_name,
+                    "name": sname,
+                    "type": stype,
+                    "clusterIP": str(spec.get("clusterIP") or ""),
+                    "ports": ports,
+                    "hasSelector": has_selector,
+                    "readyEndpoints": ready_ep,
+                    "notReadyEndpoints": not_ready_ep,
+                    "healthy": healthy,
+                })
+
+        services.sort(key=lambda x: (x["healthy"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "count": len(services),
+            "unhealthyCount": sum(1 for x in services if not x["healthy"]),
+            "services": services,
+        }

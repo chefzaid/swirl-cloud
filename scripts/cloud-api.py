@@ -509,6 +509,7 @@ def openapi_spec():
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
+            "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1187,6 +1188,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ev_type = (q.get("type") or [""])[0].strip() or None
                         lim = int((q.get("limit") or ["100"])[0] or "100")
                         return self._send(200, k8s_client.list_events(namespace=ns_filter, event_type=ev_type, limit=lim))
+                    if parsed.path == "/v1/live/services" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.list_services(namespace=ns_filter))
                     if parsed.path == "/v1/live/datastores" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
