@@ -695,12 +695,14 @@ function openCommandPalette() {
     { label: "Toggle Dark / Light Theme", key: "theme", run: () => toggleTheme() },
     { label: t("helpTitle"), key: "help", run: () => openHelpDrawer(state.view) },
   ];
-  const input = el("input", { type: "text", placeholder: t("cmdPlaceholder"), autofocus: true });
+  const input = el("input", { type: "text", placeholder: (state.me && state.me.live_k8s) ? "Search views, docs, live pods, deployments, Argo CD apps…" : t("cmdPlaceholder"), autofocus: true });
   const listEl = el("div", { class: "cmd-list" });
+  let liveCommands = [];
   function paint(q) {
     listEl.textContent = "";
     const term = q.trim().toLowerCase();
-    commands.filter((c) => !term || c.label.toLowerCase().includes(term) || c.key.includes(term)).forEach((c) => {
+    const pool = term ? [...commands, ...liveCommands] : commands;
+    pool.filter((c) => !term || c.label.toLowerCase().includes(term) || c.key.toLowerCase().includes(term)).slice(0, 40).forEach((c) => {
       listEl.appendChild(el("button", {
         class: "cmd-item",
         type: "button",
@@ -712,6 +714,50 @@ function openCommandPalette() {
   paint("");
   openModal("Command Palette (Ctrl/Cmd + K)", el("div", null, input, listEl), []);
   setTimeout(() => input.focus(), 20);
+  if (state.me && state.me.live_k8s) {
+    const nowMs = Date.now();
+    const cache = state._cmdLiveCache;
+    const loadLiveCmds = (cache && (nowMs - cache.at) < 30_000)
+      ? Promise.resolve(cache.items)
+      : Promise.all([
+        apiGet("/v1/live/workloads").catch(() => ({ deployments: [], pods: [] })),
+        apiGet("/v1/live/argocd/applications").catch(() => ({ applications: [] })),
+      ]).then(([wl, argo]) => {
+        const items = [];
+        for (const a of (argo.applications || [])) {
+          items.push({
+            label: `Argo CD: ${a.name} (${a.syncStatus}/${a.healthStatus})`,
+            key: `argo:${a.name}`,
+            run: () => goLiveTab("argocd"),
+          });
+        }
+        for (const d of (wl.deployments || [])) {
+          items.push({
+            label: `Deployment: ${d.namespace}/${d.name} (${d.readyReplicas}/${d.replicas})`,
+            key: `deploy:${d.namespace}`,
+            run: () => goLiveTab("workloads"),
+          });
+        }
+        for (const p of (wl.pods || []).slice(0, 120)) {
+          items.push({
+            label: `Pod Detail: ${p.namespace}/${p.name} (${p.phase})`,
+            key: `pod:${p.namespace}`,
+            run: () => openLivePodDetailModal(p),
+          });
+          items.push({
+            label: `Pod Logs: ${p.namespace}/${p.name}`,
+            key: `logs:${p.namespace}`,
+            run: () => openLivePodLogsModal(p),
+          });
+        }
+        state._cmdLiveCache = { at: Date.now(), items };
+        return items;
+      });
+    loadLiveCmds.then((items) => {
+      liveCommands = items;
+      if (input.value.trim()) paint(input.value);
+    });
+  }
 }
 
 /* ---------- Sidebar, Topbar & Scope Controls ---------- */
@@ -1382,6 +1428,8 @@ function renderOverview(container) {
   if (me.live_k8s || me.live_vault || me.live_keycloak || me.live_gitlab) {
     const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
       kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
+      kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
+      kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
       kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
       kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
       kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
@@ -1416,11 +1464,13 @@ function renderOverview(container) {
 
     Promise.all([
       apiGet("/v1/live/cluster/summary").catch(() => null),
+      apiGet("/v1/live/capacity").catch(() => null),
+      apiGet("/v1/live/datastores").catch(() => null),
       apiGet("/v1/live/argocd/applications").catch(() => null),
       apiGet("/v1/live/alerts").catch(() => null),
       apiGet("/v1/compliance/live").catch(() => null),
       apiGet("/v1/live/metering").catch(() => null),
-    ]).then(([sum, argoRes, alertsRes, comp, met]) => {
+    ]).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
       liveKpiSlot.textContent = "";
       const nodes = (sum && sum.nodes) || [];
       const readyNodes = nodes.filter((n) => n.ready).length;
@@ -1431,6 +1481,20 @@ function renderOverview(container) {
         "Live Cluster",
         `${readyNodes}/${nodes.length || 1} Ready`,
         `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`,
+      ));
+
+      const ct = (capRes && capRes.available && capRes.totals) || null;
+      liveKpiSlot.appendChild(kpiCard(
+        "Server Headroom",
+        ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—",
+        ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget",
+      ));
+
+      const dsm = (dsRes && dsRes.available && dsRes.summary) || null;
+      liveKpiSlot.appendChild(kpiCard(
+        "Datastores & Storage",
+        dsm ? `${dsm.servicesHealthy}/${dsm.servicesTotal} UP` : "—",
+        dsm ? `LH ${dsm.longhornHealthy}/${dsm.longhornVolumes} · ${dsm.longhornDiskUsedGiB}/${dsm.longhornDiskCapacityGiB} GiB` : "PG · Redis · Kafka · Longhorn",
       ));
 
       const apps = (argoRes && argoRes.applications) || [];
@@ -7571,8 +7635,8 @@ async function renderLiveCluster(container) {
             el("span", { class: "mono", text: `${s.type} · ${s.clusterIP || "Headless"}` }),
             el("span", { class: "mono", style: "font-size:12px", text: (s.ports || []).slice(0, 4).join(", ") || "—" }),
             el("span", {
-              class: `pill ${s.healthy ? "pill-ok" : "pill-err"}`,
-              text: s.hasSelector ? `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}` : "External / Headless",
+              class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
+              text: !s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`),
             }),
           ])) : el("div", { class: "callout ok", text: "Zero matching unhealthy Services — all Service backends have Ready Endpoints." }));
         }

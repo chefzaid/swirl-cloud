@@ -2531,14 +2531,16 @@ class LiveK8sClient:
                 spec = s.get("spec") or {}
                 sname = meta.get("name", "")
                 stype = str(spec.get("type") or "ClusterIP")
-                has_selector = bool(spec.get("selector"))
+                selector = spec.get("selector") or {}
+                has_selector = bool(selector)
+                standby_optional = str(selector.get("vault-active") or "").lower() == "false"
                 ready_ep, not_ready_ep = ep_map.get(sname, (0, 0))
                 ports = [
                     f"{p.get('port')}/{str(p.get('protocol') or 'TCP').lower()}"
                     + (f" ({p.get('name')})" if p.get("name") else "")
                     for p in (spec.get("ports") or [])
                 ]
-                healthy = (ready_ep > 0) if has_selector else True
+                healthy = (ready_ep > 0) if (has_selector and not standby_optional) else True
                 services.append({
                     "namespace": ns_name,
                     "name": sname,
@@ -2546,6 +2548,7 @@ class LiveK8sClient:
                     "clusterIP": str(spec.get("clusterIP") or ""),
                     "ports": ports,
                     "hasSelector": has_selector,
+                    "standbyOptional": standby_optional,
                     "readyEndpoints": ready_ep,
                     "notReadyEndpoints": not_ready_ep,
                     "healthy": healthy,
