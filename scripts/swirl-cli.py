@@ -306,6 +306,12 @@ def build_parser():
     ls_p.add_argument("deployment")
     ls_p.add_argument("--replicas", type=int, required=True)
     live_sub.add_parser("argocd", help="List live Argo CD GitOps Applications")
+    lcj = live_sub.add_parser("cronjobs", help="List live Kubernetes CronJobs and recent Job status")
+    lcj.add_argument("--namespace", help="Filter CronJobs by namespace")
+    ltcj = live_sub.add_parser("trigger-cronjob", help="Trigger a manual one-off Job from a live CronJob")
+    ltcj.add_argument("namespace")
+    ltcj.add_argument("name")
+    live_sub.add_parser("routing", help="List live Kubernetes Ingress routes and cert-manager TLS Certificates")
     live_sub.add_parser("db-roles", help="List layered Vault dynamic PostgreSQL database roles")
     ldc = live_sub.add_parser("db-creds", help="Mint short-lived personal PostgreSQL credentials from Vault")
     ldc.add_argument("role", help="Vault database role name (e.g. app-swirl_demo_app_int-rw)")
@@ -532,6 +538,17 @@ def _run_remote(args):
             return 0
         if args.action == "argocd":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/applications"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "cronjobs":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cronjobs", query={"namespace": args.namespace}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "trigger-cronjob":
+            ns_q = quote(args.namespace, safe="")
+            cj_q = quote(args.name, safe="")
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/cronjobs/{ns_q}/{cj_q}/trigger", payload={}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "routing":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing"), indent=2, sort_keys=True))
             return 0
         if args.action == "db-roles":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/db-access/roles"), indent=2, sort_keys=True))

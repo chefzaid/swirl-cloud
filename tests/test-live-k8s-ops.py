@@ -53,6 +53,51 @@ def make_mock_k8s():
                     "status": {"readyReplicas": 2, "availableReplicas": 2},
                 },
             ]})
+        if method == "GET" and path.startswith("/apis/apps/v1/") and "statefulsets" in path:
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "postgres", "creationTimestamp": "2026-12-01T00:00:00Z"},
+                "spec": {"replicas": 1, "template": {"spec": {"containers": [{"image": "docker.io/library/postgres:18@sha256:aaa"}]}}},
+                "status": {"readyReplicas": 1},
+            }]})
+        if method == "GET" and path.startswith("/apis/apps/v1/") and "daemonsets" in path:
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "node-exporter"},
+                "spec": {"template": {"spec": {"containers": [{"image": "quay.io/prometheus/node-exporter:v1@sha256:bbb"}]}}},
+                "status": {"desiredNumberScheduled": 1, "numberReady": 1},
+            }]})
+        if method == "GET" and path == "/apis/batch/v1/cronjobs":
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "security-detection"},
+                "spec": {"schedule": "*/5 * * * *", "suspend": False},
+                "status": {"lastScheduleTime": "2026-12-14T18:00:00Z", "lastSuccessfulTime": "2026-12-14T18:00:10Z"},
+            }]})
+        if method == "GET" and path == "/apis/batch/v1/jobs":
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "security-detection-123", "creationTimestamp": "2026-12-14T18:00:00Z", "ownerReferences": [{"kind": "CronJob", "name": "security-detection"}]},
+                "status": {"succeeded": 1, "startTime": "2026-12-14T18:00:00Z", "completionTime": "2026-12-14T18:00:08Z"},
+            }]})
+        if method == "GET" and path == "/apis/batch/v1/namespaces/infra/cronjobs/security-detection":
+            return 200, json.dumps({
+                "metadata": {"namespace": "infra", "name": "security-detection"},
+                "spec": {"jobTemplate": {"metadata": {"labels": {"app": "security-detection"}}, "spec": {"template": {"spec": {"containers": [{"name": "scan", "image": "busybox"}]}}}}},
+            })
+        if method == "POST" and path == "/apis/batch/v1/namespaces/infra/jobs":
+            return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
+        if method == "GET" and path == "/apis/networking.k8s.io/v1/ingresses":
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "console"},
+                "spec": {
+                    "ingressClassName": "traefik",
+                    "tls": [{"secretName": "wildcard-tls", "hosts": ["console.example.eu"]}],
+                    "rules": [{"host": "console.example.eu", "http": {"paths": [{"path": "/", "backend": {"service": {"name": "cloud-control-plane", "port": {"number": 8090}}}}]}}],
+                },
+            }]})
+        if method == "GET" and path == "/apis/cert-manager.io/v1/certificates":
+            return 200, json.dumps({"items": [{
+                "metadata": {"namespace": "infra", "name": "wildcard-cert"},
+                "spec": {"secretName": "wildcard-tls", "issuerRef": {"name": "letsencrypt-prod"}, "dnsNames": ["*.example.eu"]},
+                "status": {"notAfter": "2027-03-01T00:00:00Z", "conditions": [{"type": "Ready", "status": "True", "reason": "Ready"}]},
+            }]})
         if method == "GET" and path.startswith("/api/v1/") and "/pods" in path and "/log" not in path:
             return 200, json.dumps({"items": [{
                 "metadata": {"namespace": "apps-int", "name": "demo-api-0"},
@@ -584,6 +629,29 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, res)
         self.assertEqual(res["totalDomains"], 11)
         self.assertIn("--export", res["cliCommand"])
+
+    def test_live_statefulsets_cronjobs_trigger_and_routing(self) -> None:
+        code, wl = self.req("GET", "/v1/live/workloads", token="viewer-tok")
+        self.assertEqual(200, code, wl)
+        self.assertEqual(wl["statefulSets"][0]["name"], "postgres")
+        self.assertEqual(wl["daemonSets"][0]["name"], "node-exporter")
+
+        code, cjs = self.req("GET", "/v1/live/cronjobs", token="viewer-tok")
+        self.assertEqual(200, code, cjs)
+        self.assertEqual(cjs["cronJobs"][0]["name"], "security-detection")
+        self.assertEqual(cjs["cronJobs"][0]["lastJob"]["status"], "Complete")
+
+        # Non-admin refused triggering infra CronJob; admin succeeds
+        code, denied = self.req("POST", "/v1/live/cronjobs/infra/security-detection/trigger", {}, token="viewer-tok")
+        self.assertEqual(403, code, denied)
+        code, trig = self.req("POST", "/v1/live/cronjobs/infra/security-detection/trigger", {}, token="admin-tok")
+        self.assertEqual(200, code, trig)
+        self.assertTrue(trig["jobName"].startswith("security-detection-manual-"))
+
+        code, rt = self.req("GET", "/v1/live/routing", token="viewer-tok")
+        self.assertEqual(200, code, rt)
+        self.assertEqual(rt["ingresses"][0]["routes"][0]["host"], "console.example.eu")
+        self.assertTrue(rt["certificates"][0]["ready"])
 
 
 if __name__ == "__main__":

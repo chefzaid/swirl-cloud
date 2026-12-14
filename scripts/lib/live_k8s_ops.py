@@ -234,9 +234,25 @@ class LiveK8sClient:
                 raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
             dep_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments")
             pod_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
+            try:
+                sts_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/statefulsets")
+            except LiveK8sError:
+                sts_raw = {"items": []}
+            try:
+                ds_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/daemonsets")
+            except LiveK8sError:
+                ds_raw = {"items": []}
         else:
             dep_raw = self._request("GET", "/apis/apps/v1/deployments")
             pod_raw = self._request("GET", "/api/v1/pods")
+            try:
+                sts_raw = self._request("GET", "/apis/apps/v1/statefulsets")
+            except LiveK8sError:
+                sts_raw = {"items": []}
+            try:
+                ds_raw = self._request("GET", "/apis/apps/v1/daemonsets")
+            except LiveK8sError:
+                ds_raw = {"items": []}
 
         deployments = []
         for d in dep_raw.get("items") or []:
@@ -286,7 +302,217 @@ class LiveK8sClient:
                 "startedAt": st.get("startTime", ""),
             })
         pods.sort(key=lambda x: (x["namespace"], x["name"]))
-        return {"available": True, "deployments": deployments, "pods": pods}
+
+        statefulsets = []
+        for s in sts_raw.get("items") or []:
+            meta = s.get("metadata") or {}
+            s_ns = meta.get("namespace", "")
+            if s_ns not in READABLE_NAMESPACES:
+                continue
+            spec = s.get("spec") or {}
+            st = s.get("status") or {}
+            containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+            statefulsets.append({
+                "namespace": s_ns,
+                "name": meta.get("name"),
+                "replicas": int(spec.get("replicas") if spec.get("replicas") is not None else 1),
+                "readyReplicas": int(st.get("readyReplicas") or 0),
+                "images": [c.get("image", "") for c in containers],
+                "createdAt": meta.get("creationTimestamp", ""),
+            })
+        statefulsets.sort(key=lambda x: (x["namespace"], x["name"]))
+
+        daemonsets = []
+        for ds in ds_raw.get("items") or []:
+            meta = ds.get("metadata") or {}
+            ds_ns = meta.get("namespace", "")
+            if ds_ns not in READABLE_NAMESPACES:
+                continue
+            st = ds.get("status") or {}
+            containers = (((ds.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+            daemonsets.append({
+                "namespace": ds_ns,
+                "name": meta.get("name"),
+                "desired": int(st.get("desiredNumberScheduled") or 0),
+                "ready": int(st.get("numberReady") or 0),
+                "images": [c.get("image", "") for c in containers],
+            })
+        daemonsets.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {"available": True, "deployments": deployments, "statefulSets": statefulsets, "daemonSets": daemonsets, "pods": pods}
+
+    def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "cronJobs": []}
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            cj_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs")
+            job_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/jobs")
+        else:
+            cj_raw = self._request("GET", "/apis/batch/v1/cronjobs")
+            job_raw = self._request("GET", "/apis/batch/v1/jobs")
+
+        # Index most recent Job status per CronJob (ownerReference or manual trigger label)
+        recent_jobs: dict[tuple[str, str], dict[str, Any]] = {}
+        for j in sorted(
+            job_raw.get("items") or [],
+            key=lambda o: (o.get("metadata") or {}).get("creationTimestamp", ""),
+        ):
+            meta = j.get("metadata") or {}
+            j_ns = meta.get("namespace", "")
+            if j_ns not in READABLE_NAMESPACES:
+                continue
+            owner_name = (meta.get("labels") or {}).get("swirl-cloud.io/triggered-cronjob", "")
+            if not owner_name:
+                for ref in meta.get("ownerReferences") or []:
+                    if ref.get("kind") == "CronJob":
+                        owner_name = ref.get("name", "")
+                        break
+            if not owner_name:
+                continue
+            st = j.get("status") or {}
+            if st.get("active"):
+                jstatus = "Active"
+            elif st.get("succeeded"):
+                jstatus = "Complete"
+            elif st.get("failed"):
+                jstatus = "Failed"
+            else:
+                jstatus = "Pending"
+            recent_jobs[(j_ns, owner_name)] = {
+                "jobName": meta.get("name", ""),
+                "status": jstatus,
+                "startTime": st.get("startTime", ""),
+                "completionTime": st.get("completionTime", ""),
+            }
+
+        cronjobs = []
+        for cj in cj_raw.get("items") or []:
+            meta = cj.get("metadata") or {}
+            c_ns = meta.get("namespace", "")
+            if c_ns not in READABLE_NAMESPACES:
+                continue
+            spec = cj.get("spec") or {}
+            st = cj.get("status") or {}
+            name = meta.get("name", "")
+            cronjobs.append({
+                "namespace": c_ns,
+                "name": name,
+                "schedule": spec.get("schedule", ""),
+                "suspend": bool(spec.get("suspend")),
+                "active": len(st.get("active") or []),
+                "lastScheduleTime": st.get("lastScheduleTime", ""),
+                "lastSuccessfulTime": st.get("lastSuccessfulTime", ""),
+                "lastJob": recent_jobs.get((c_ns, name)),
+                "canTrigger": c_ns in ("infra", "apps", "apps-int", "apps-uat", "corp"),
+            })
+        cronjobs.sort(key=lambda x: (x["namespace"], x["name"]))
+        return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs)}
+
+    def trigger_cronjob(self, namespace: str, name: str, *, actor: str) -> dict[str, Any]:
+        ns = _valid_name(namespace, "namespace")
+        cj_name = _valid_name(name, "cronjob")
+        if ns not in ("infra", "apps", "apps-int", "apps-uat", "corp"):
+            raise LiveK8sError(f"CronJob trigger refused for namespace {ns!r}", status_code=403)
+        cj = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs/{cj_name}")
+        job_tmpl = (cj.get("spec") or {}).get("jobTemplate") or {}
+        if not job_tmpl.get("spec"):
+            raise LiveK8sError(f"CronJob {ns}/{cj_name} has no valid jobTemplate.spec", status_code=400)
+        ts_tag = re.sub(r"[^0-9]", "", _utc_now_iso())[-6:]
+        job_name = f"{cj_name[:44].rstrip('-')}-manual-{ts_tag}"
+        job_spec = dict(job_tmpl["spec"])
+        job_spec.setdefault("ttlSecondsAfterFinished", 1800)
+        labels = dict((job_tmpl.get("metadata") or {}).get("labels") or {})
+        labels["swirl-cloud.io/managed-by"] = "cloud-control-plane"
+        labels["swirl-cloud.io/triggered-cronjob"] = cj_name
+        job_body = {
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {
+                "name": job_name,
+                "namespace": ns,
+                "labels": labels,
+                "annotations": {
+                    "cronjob.kubernetes.io/instantiate": "manual",
+                    "swirl-cloud.io/triggered-by": str(actor)[:63],
+                },
+            },
+            "spec": job_spec,
+        }
+        created = self._request("POST", f"/apis/batch/v1/namespaces/{ns}/jobs", body=job_body)
+        return {
+            "namespace": ns,
+            "cronJob": cj_name,
+            "jobName": (created.get("metadata") or {}).get("name", job_name),
+            "triggeredBy": actor,
+            "triggeredAt": _utc_now_iso(),
+        }
+
+    def list_ingresses_and_certs(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "ingresses": [], "certificates": []}
+        ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        ingresses = []
+        for ing in ing_raw.get("items") or []:
+            meta = ing.get("metadata") or {}
+            i_ns = meta.get("namespace", "")
+            if i_ns not in READABLE_NAMESPACES:
+                continue
+            spec = ing.get("spec") or {}
+            tls_hosts = set()
+            tls_secrets = []
+            for t in spec.get("tls") or []:
+                if t.get("secretName"):
+                    tls_secrets.append(t["secretName"])
+                for h in t.get("hosts") or []:
+                    tls_hosts.add(h)
+            routes = []
+            for r in spec.get("rules") or []:
+                host = r.get("host", "")
+                for p in (r.get("http") or {}).get("paths") or []:
+                    svc = ((p.get("backend") or {}).get("service") or {})
+                    port_obj = svc.get("port") or {}
+                    routes.append({
+                        "host": host,
+                        "path": p.get("path", "/"),
+                        "service": svc.get("name", ""),
+                        "port": port_obj.get("number") or port_obj.get("name") or "",
+                        "tls": host in tls_hosts,
+                    })
+            ingresses.append({
+                "namespace": i_ns,
+                "name": meta.get("name", ""),
+                "ingressClass": spec.get("ingressClassName", ""),
+                "tlsSecrets": tls_secrets,
+                "routes": routes,
+            })
+        ingresses.sort(key=lambda x: (x["namespace"], x["name"]))
+
+        certs = []
+        try:
+            cert_raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
+            for c in cert_raw.get("items") or []:
+                meta = c.get("metadata") or {}
+                spec = c.get("spec") or {}
+                st = c.get("status") or {}
+                conds = st.get("conditions") or []
+                ready_cond = next((x for x in conds if x.get("type") == "Ready"), {})
+                certs.append({
+                    "namespace": meta.get("namespace", ""),
+                    "name": meta.get("name", ""),
+                    "secretName": spec.get("secretName", ""),
+                    "issuer": (spec.get("issuerRef") or {}).get("name", ""),
+                    "dnsNames": spec.get("dnsNames") or [],
+                    "ready": ready_cond.get("status") == "True",
+                    "reason": ready_cond.get("reason", ""),
+                    "notAfter": st.get("notAfter", ""),
+                    "renewalTime": st.get("renewalTime", ""),
+                })
+            certs.sort(key=lambda x: (x["namespace"], x["name"]))
+        except LiveK8sError:
+            certs = []
+        return {"available": True, "ingresses": ingresses, "certificates": certs}
 
     def list_platform_workload_health(self) -> dict[str, dict[str, Any]]:
         """Map live Deployment/StatefulSet names in platform namespaces to readiness counts."""

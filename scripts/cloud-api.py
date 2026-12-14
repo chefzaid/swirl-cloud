@@ -425,6 +425,9 @@ def openapi_spec():
             "/v1/live/pods/{namespace}/{pod}/exec": {"post": {"summary": "Execute an audited diagnostic command inside a live app container over K8s WebSocket (prod requires active dual-person JIT grant)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
+            "/v1/live/cronjobs": {"get": {"summary": "List live Kubernetes CronJobs and their most recent Job completion status across platform and application namespaces"}},
+            "/v1/live/cronjobs/{namespace}/{name}/trigger": {"post": {"summary": "Trigger an audited manual one-off Job from an existing GitOps-managed CronJob template"}},
+            "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
@@ -1536,6 +1539,25 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_workloads(namespace=ns))
+                    if parsed.path == "/v1/live/cronjobs" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.list_cronjobs(namespace=ns))
+                    if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
+                        cj_ns, cj_name = parts[3], parts[4]
+                        if cj_ns in ("apps-int", "apps-uat"):
+                            _require_live_dev_or_admin()
+                        else:
+                            _require_live_admin()
+                        _check_any_active_freeze(cj_ns)
+                        res = k8s_client.trigger_cronjob(cj_ns, cj_name, actor=actor)
+                        plane._record_audit(
+                            actor, role, "live.cronjob.trigger", "cluster", cj_ns,
+                            f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None,
+                        )
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if parsed.path == "/v1/live/routing" and method == "GET":
+                        return self._send(200, k8s_client.list_ingresses_and_certs())
                     if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["200"])[0] or "200")

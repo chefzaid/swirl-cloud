@@ -6993,6 +6993,8 @@ async function renderLiveCluster(container) {
 
   const tabs = [
     { id: "workloads", label: "Workloads & Pod Logs" },
+    { id: "cronjobs", label: "CronJobs" },
+    { id: "routing", label: "Ingresses & TLS" },
     { id: "argocd", label: "Argo CD GitOps Fleet" },
     { id: "backups", label: "Longhorn Backups & Snapshots" },
     { id: "db-access", label: "DB Access (Vault)" },
@@ -7035,20 +7037,25 @@ async function renderLiveCluster(container) {
 
     if (state.liveTab === "workloads") {
       const deps = workloads.deployments || [];
+      const stss = workloads.statefulSets || [];
+      const dss = workloads.daemonSets || [];
       const pods = workloads.pods || [];
-      const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
+      const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
       const nsSel = el("select", { style: "max-width:170px" },
         el("option", { value: "", text: "All namespaces" }),
         ...nsSet.map((n) => el("option", { value: n, text: n })),
       );
-      const qIn = el("input", { type: "search", placeholder: "Filter deployments & pods…", style: "max-width:240px" });
+      const qIn = el("input", { type: "search", placeholder: "Filter workloads & pods…", style: "max-width:240px" });
       const depSlot = el("div");
+      const stsSlot = el("div");
       const podSlot = el("div");
 
       function paintWorkloads() {
         const ns = nsSel.value;
         const q = qIn.value.trim().toLowerCase();
         const fDeps = deps.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
+        const fSts = stss.filter((s) => (!ns || s.namespace === ns) && (!q || `${s.namespace}/${s.name} ${(s.images || []).join(" ")}`.toLowerCase().includes(q)));
+        const fDs = dss.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
         const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
 
         depSlot.textContent = "";
@@ -7094,6 +7101,19 @@ async function renderLiveCluster(container) {
           return [d.namespace, el("strong", { text: d.name }), repPill, el("span", { class: "mono", text: shortImg }), actions];
         })));
 
+        stsSlot.textContent = "";
+        const combined = [
+          ...fSts.map((s) => ({ kind: "StatefulSet", ns: s.namespace, name: s.name, ready: s.readyReplicas, total: s.replicas, img: (s.images && s.images[0]) || "" })),
+          ...fDs.map((d) => ({ kind: "DaemonSet", ns: d.namespace, name: d.name, ready: d.ready, total: d.desired, img: (d.images && d.images[0]) || "" })),
+        ];
+        stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image"], combined.map((w) => [
+          w.ns,
+          el("span", { class: "pill pill-info", text: w.kind }),
+          el("strong", { text: w.name }),
+          el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
+          el("span", { class: "mono", text: w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—" }),
+        ])) : el("div", { class: "card-sub", text: "No matching StatefulSets or DaemonSets." }));
+
         podSlot.textContent = "";
         podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Containers", "Logs / Exec"], fPods.map((p) => {
           const isMutablePod = ["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace);
@@ -7135,9 +7155,97 @@ async function renderLiveCluster(container) {
       ));
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)` }),
+        ),
+        stsSlot,
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
           el("h3", { class: "card-title", text: `Live Running Pods & Log Streaming (${pods.length})` }),
         ),
         podSlot,
+      ));
+      return;
+    }
+
+    if (state.liveTab === "cronjobs") {
+      const cjRes = await apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] }));
+      const cjs = cjRes.cronJobs || [];
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Kubernetes CronJobs (${cjs.length})` }),
+            el("div", { class: "card-sub", text: "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template." }),
+          ),
+        ),
+        cjs.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], cjs.map((cj) => {
+          const lj = cj.lastJob || {};
+          const stText = lj.status || (cj.lastSuccessfulTime ? "Complete" : "Never");
+          const stClass = stText === "Complete" ? "pill-ok" : (stText === "Active" ? "pill-info" : (stText === "Failed" ? "pill-err" : "pill-muted"));
+          return [
+            cj.namespace,
+            el("strong", { class: "mono", text: cj.name }),
+            el("code", { class: "mono", text: cj.schedule }),
+            el("span", { class: `pill ${cj.suspend ? "pill-warn" : "pill-ok"}`, text: cj.suspend ? "Suspended" : "Active" }),
+            el("div", null,
+              el("span", { class: `pill ${stClass}`, text: stText }),
+              cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
+            ),
+            cj.canTrigger ? el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Run Now",
+              onclick: async () => {
+                try {
+                  const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
+                  toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }) : el("span", { class: "pill pill-muted", text: "Read-only" }),
+          ];
+        })) : el("div", { class: "card-sub", text: "No CronJobs found." }),
+      ));
+      return;
+    }
+
+    if (state.liveTab === "routing") {
+      const rt = await apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] }));
+      const ings = rt.ingresses || [];
+      const certs = rt.certificates || [];
+      const flatRoutes = [];
+      for (const ing of ings) {
+        for (const r of (ing.routes || [])) {
+          flatRoutes.push({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls });
+        }
+      }
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)` }),
+            el("div", { class: "card-sub", text: "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1." }),
+          ),
+        ),
+        flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS"], flatRoutes.map((r) => [
+          r.ns,
+          r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
+          el("span", { class: "mono", text: r.path || "/" }),
+          el("span", { class: "mono", text: r.svc }),
+          el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "HTTPS/TLS" : "HTTP" }),
+        ])) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
+      ));
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live cert-manager TLS Certificates (${certs.length})` }),
+        ),
+        certs.length ? buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
+          c.namespace,
+          el("strong", { class: "mono", text: c.name }),
+          c.issuer || "—",
+          el("span", { class: "mono", text: (c.dnsNames || []).join(", ") }),
+          el("span", { class: `pill ${c.ready ? "pill-ok" : "pill-err"}`, text: c.ready ? "Ready" : (c.reason || "NotReady") }),
+          c.notAfter ? formatDate(c.notAfter) : "—",
+        ])) : el("div", { class: "card-sub", text: "No cert-manager Certificate objects found." }),
       ));
       return;
     }

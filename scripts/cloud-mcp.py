@@ -174,6 +174,16 @@ TOOLS = [
         "description": "Read-only live Prometheus bare-metal NVMe SMART, Lynis hardening, K3s TLS cert expiry, datastore SLIs, 14 governance duties, and AWS cost savings benchmark (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cronjobs",
+        "description": "Read-only list of live Kubernetes CronJobs and their latest Job status (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_routing",
+        "description": "Read-only list of live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -185,6 +195,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_db_roles": "/v1/live/db-access/roles",
     "swirl_live_export_readiness": "/v1/live/export/readiness",
     "swirl_live_posture": "/v1/live/telemetry/posture",
+    "swirl_live_cronjobs": "/v1/live/cronjobs",
+    "swirl_live_routing": "/v1/live/routing",
 }
 
 
@@ -234,7 +246,7 @@ class McpServer:
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            query = {"namespace": args.get("namespace")} if name == "swirl_live_workloads" else None
+            query = {"namespace": args.get("namespace")} if name in ("swirl_live_workloads", "swirl_live_cronjobs") else None
             return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
