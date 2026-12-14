@@ -489,6 +489,7 @@ def openapi_spec():
             "/v1/live/finops/office-hours": {"get": {"summary": "List live Console-managed non-prod office-hours sleep/wake Kubernetes CronJobs"}},
             "/v1/live/finops/office-hours/apply": {"post": {"summary": "Apply live PSS-restricted sleep and wake Kubernetes CronJobs for a non-prod Deployment (prod permanently blocked)"}},
             "/v1/live/finops/office-hours/{namespace}/{name}": {"delete": {"summary": "Delete a live Console-managed non-prod office-hours CronJob"}},
+            "/v1/live/finops/rightsizing": {"get": {"summary": "Live FinOps container right-sizing & OOM-risk advisor comparing Prometheus actual CPU/RAM usage against Kubernetes requests and limits"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
@@ -2547,6 +2548,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/finops/office-hours" and method == "GET":
                         return self._send(200, k8s_client.list_office_hours_cronjobs())
+                    if parsed.path == "/v1/live/finops/rightsizing" and method == "GET":
+                        cpu_m, mem_m = {}, {}
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
+                                    m = r.get("metric") or {}
+                                    cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(float(r["value"][1]) * 1000.0, 1)
+                                for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
+                                    m = r.get("metric") or {}
+                                    mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(float(r["value"][1]) / (1024 * 1024), 1)
+                            except Exception:
+                                pass
+                        return self._send(200, k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m))
                     if parsed.path == "/v1/live/finops/office-hours/apply" and method == "POST":
                         _require_live_admin()
                         body = self._read_json()

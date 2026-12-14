@@ -2800,6 +2800,103 @@ class LiveK8sClient:
         except ValueError:
             return 0.0
 
+    def analyze_pod_rightsizing(
+        self,
+        *,
+        actual_cpu_map: dict[tuple[str, str, str], float] | None = None,
+        actual_mem_mib_map: dict[tuple[str, str, str], float] | None = None,
+    ) -> dict[str, Any]:
+        """Compare live Prometheus container CPU/RAM usage against K8s requests & limits to flag OOM-risk, throttling, and over-provisioned containers."""
+        if not self.available:
+            return {"available": False, "summary": {}, "containers": []}
+        cpu_m = actual_cpu_map or {}
+        mem_m = actual_mem_mib_map or {}
+        pods_raw = self._request("GET", "/api/v1/pods")
+        rows = []
+        reclaim_mem_mib = 0.0
+        reclaim_cpu_mc = 0.0
+        for p in pods_raw.get("items") or []:
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            pname = str(meta.get("name") or "")
+            if (p.get("status") or {}).get("phase") != "Running":
+                continue
+            for c in (p.get("spec") or {}).get("containers") or []:
+                cname = str(c.get("name") or "")
+                res = c.get("resources") or {}
+                reqs = res.get("requests") or {}
+                lims = res.get("limits") or {}
+                req_cpu = round(self._parse_cpu_cores(reqs.get("cpu")) * 1000.0, 1)
+                lim_cpu = round(self._parse_cpu_cores(lims.get("cpu")) * 1000.0, 1)
+                req_mem = round(self._parse_mem_gib(reqs.get("memory")) * 1024.0, 1)
+                lim_mem = round(self._parse_mem_gib(lims.get("memory")) * 1024.0, 1)
+                act_cpu = cpu_m.get((ns, pname, cname))
+                act_mem = mem_m.get((ns, pname, cname))
+
+                mem_lim_pct = round((act_mem / lim_mem) * 100.0, 1) if (act_mem is not None and lim_mem > 0) else None
+                cpu_lim_pct = round((act_cpu / lim_cpu) * 100.0, 1) if (act_cpu is not None and lim_cpu > 0) else None
+                status = "right-sized"
+                advice = "Balanced request/limit headroom"
+                if mem_lim_pct is not None and mem_lim_pct >= 80.0:
+                    status = "oom-risk"
+                    rec_mem_mib = int(max(lim_mem * 1.5, act_mem * 1.6))
+                    advice = f"Near OOM ceiling ({mem_lim_pct}% of limit) — raise memory limit to ~{rec_mem_mib} MiB"
+                elif cpu_lim_pct is not None and cpu_lim_pct >= 80.0:
+                    status = "cpu-throttled"
+                    rec_cpu_mc = int(max(lim_cpu * 1.5, act_cpu * 1.5))
+                    advice = f"CPU near limit ({cpu_lim_pct}%) — raise CPU limit to ~{rec_cpu_mc}m"
+                elif lim_mem <= 0 or lim_cpu <= 0:
+                    status = "missing-limits"
+                    advice = "Declare explicit CPU and memory limits for predictable QoS"
+                elif (act_mem is not None and req_mem >= 256.0 and act_mem < req_mem * 0.25) or (act_cpu is not None and req_cpu >= 250.0 and act_cpu < req_cpu * 0.15):
+                    status = "over-provisioned"
+                    save_m = max(0.0, req_mem - max(act_mem * 2.0, 64.0)) if (act_mem is not None and req_mem >= 256.0 and act_mem < req_mem * 0.25) else 0.0
+                    save_c = max(0.0, req_cpu - max(act_cpu * 2.5, 50.0)) if (act_cpu is not None and req_cpu >= 250.0 and act_cpu < req_cpu * 0.15) else 0.0
+                    reclaim_mem_mib += save_m
+                    reclaim_cpu_mc += save_c
+                    rec_mem_mib = int(max(act_mem * 2.0, 64.0)) if save_m > 0 else int(req_mem)
+                    rec_cpu_mc = int(max(act_cpu * 2.5, 50.0)) if save_c > 0 else int(req_cpu)
+                    parts_adv = []
+                    if save_m >= 32:
+                        parts_adv.append(f"RAM req {int(req_mem)} -> {rec_mem_mib} MiB")
+                    if save_c >= 50:
+                        parts_adv.append(f"CPU req {int(req_cpu)}m -> {rec_cpu_mc}m")
+                    advice = "Reclaimable headroom: " + (", ".join(parts_adv) if parts_adv else "low utilization vs request")
+
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "container": cname,
+                    "status": status,
+                    "actualCpuMillicores": act_cpu,
+                    "reqCpuMillicores": req_cpu,
+                    "limCpuMillicores": lim_cpu,
+                    "actualMemoryMiB": act_mem,
+                    "reqMemoryMiB": req_mem,
+                    "limMemoryMiB": lim_mem,
+                    "memLimitPct": mem_lim_pct,
+                    "cpuLimitPct": cpu_lim_pct,
+                    "advice": advice,
+                })
+        rank = {"oom-risk": 0, "cpu-throttled": 1, "over-provisioned": 2, "missing-limits": 3, "right-sized": 4}
+        rows.sort(key=lambda r: (rank.get(r["status"], 9), -(r["memLimitPct"] or 0.0), -(r["reqMemoryMiB"] or 0.0), r["namespace"], r["pod"]))
+        return {
+            "available": True,
+            "summary": {
+                "totalContainers": len(rows),
+                "oomRisk": sum(1 for r in rows if r["status"] == "oom-risk"),
+                "cpuThrottled": sum(1 for r in rows if r["status"] == "cpu-throttled"),
+                "overProvisioned": sum(1 for r in rows if r["status"] == "over-provisioned"),
+                "missingLimits": sum(1 for r in rows if r["status"] == "missing-limits"),
+                "rightSized": sum(1 for r in rows if r["status"] == "right-sized"),
+                "reclaimableMemoryGiB": round(reclaim_mem_mib / 1024.0, 2),
+                "reclaimableCpuCores": round(reclaim_cpu_mc / 1000.0, 2),
+            },
+            "containers": rows,
+        }
+
     def get_cluster_capacity(self) -> dict[str, Any]:
         """Compute live cluster CPU/RAM/pod allocatable vs requested headroom per node and namespace."""
         if not self.available:

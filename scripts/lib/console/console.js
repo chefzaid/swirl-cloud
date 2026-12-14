@@ -2519,6 +2519,7 @@ async function renderFinops(container) {
   const tabs = [
     ["quotas", "Quotas, Invoice & Price Promise"],
     ["live-metering", "Live Cluster Metering (Prometheus)"],
+    ["rightsizing", "Right-Sizing & OOM Advisor"],
     ["quote", "Hyperscaler Bill-to-Swirl Quote"],
     ["office-hours", "Office-Hours Non-Prod Scheduler"],
   ];
@@ -2667,6 +2668,77 @@ async function renderFinops(container) {
       ));
       await loadSealedInvoices();
     } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
+    return;
+  }
+
+  if (state.finopsTab === "rightsizing") {
+    const rSlot = el("div", { class: "card", text: t("loading") });
+    container.appendChild(rSlot);
+    try {
+      const rs = await apiGet("/v1/live/finops/rightsizing");
+      rSlot.textContent = "";
+      if (!rs || !rs.available) {
+        rSlot.appendChild(el("div", { class: "callout info", text: "Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics." }));
+        return;
+      }
+      const sm = rs.summary || {};
+      const list = rs.containers || [];
+      const stSel = el("select", { style: "max-width:190px" },
+        el("option", { value: "", text: `All containers (${list.length})` }),
+        el("option", { value: "oom-risk", text: `OOM Risk (${sm.oomRisk || 0})` }),
+        el("option", { value: "cpu-throttled", text: `CPU Throttled (${sm.cpuThrottled || 0})` }),
+        el("option", { value: "over-provisioned", text: `Over-Provisioned (${sm.overProvisioned || 0})` }),
+        el("option", { value: "missing-limits", text: `Missing Limits (${sm.missingLimits || 0})` }),
+        el("option", { value: "right-sized", text: `Right-Sized (${sm.rightSized || 0})` }),
+      );
+      const nsSet = Array.from(new Set(list.map((x) => x.namespace))).sort();
+      const nsSel = el("select", { style: "max-width:160px" },
+        el("option", { value: "", text: "All namespaces" }),
+        ...nsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const tblSlot = el("div");
+      const statusCls = (st) => st === "right-sized" ? "pill-ok" : (st === "oom-risk" ? "pill-err" : (st === "over-provisioned" ? "pill-info" : "pill-warn"));
+      function paintRs() {
+        const sf = stSel.value;
+        const nf = nsSel.value;
+        const rows = list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf));
+        tblSlot.textContent = "";
+        tblSlot.appendChild(rows.length ? buildTable(["Namespace", "Pod / Container", "Status", "RAM (Act / Req / Lim)", "CPU (Act / Req / Lim)", "Advice"], rows.map((x) => [
+          el("span", { class: "pill pill-muted", text: x.namespace }),
+          el("strong", { class: "mono", text: `${x.pod} (${x.container})` }),
+          el("span", { class: `pill ${statusCls(x.status)}`, text: x.status }),
+          el("span", { class: "mono", style: "font-size:12px", text: `${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}` }),
+          el("span", { class: "mono", style: "font-size:12px", text: `${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m` }),
+          el("span", { style: "font-size:12px", text: x.advice }),
+        ])) : el("div", { class: "callout ok", text: "No containers match the selected filter." }));
+      }
+      stSel.addEventListener("change", paintRs);
+      nsSel.addEventListener("change", paintRs);
+      paintRs();
+      rSlot.appendChild(el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)` }),
+          el("div", { class: "card-sub", text: "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods." }),
+        ),
+        el("div", { class: "page-actions" },
+          stSel,
+          nsSel,
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice])),
+          }),
+        ),
+      ));
+      rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
+        kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
+        kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"),
+        kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),
+      ));
+      rSlot.appendChild(tblSlot);
+    } catch (err) { rSlot.textContent = ""; rSlot.appendChild(renderActionableError(err)); }
     return;
   }
 

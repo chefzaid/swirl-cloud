@@ -352,6 +352,7 @@ def build_parser():
     ldr.add_argument("database")
     ldr.add_argument("--mode", choices=("verify", "clone"), default="verify")
     live_sub.add_parser("metering", help="Show live per-namespace Prometheus resource & EUR metering")
+    live_sub.add_parser("rightsizing", help="Show live FinOps container right-sizing, OOM-risk, and reclaimable CPU/RAM headroom")
     live_sub.add_parser("invoices", help="List sealed monthly metered EUR invoices")
     live_sub.add_parser("compliance", help="Show live Prometheus compliance proof scores and check statuses")
     live_sub.add_parser("posture", help="Show live bare-metal NVMe SMART, Lynis, TLS cert expiry, SLOs, and 14 governance duties")
@@ -701,6 +702,9 @@ def _run_remote(args):
             return 0
         if args.action == "metering":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/metering"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "rightsizing":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/rightsizing"), indent=2, sort_keys=True))
             return 0
         if args.action == "invoices":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/invoices"), indent=2, sort_keys=True))

@@ -313,6 +313,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_rightsizing",
+        "description": "Read-only live FinOps container right-sizing and OOM-risk advisor comparing Prometheus CPU/RAM usage against Kubernetes requests and limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -400,6 +405,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_images": "/v1/live/images",
     "swirl_live_trends": "/v1/live/metrics/trends",
     "swirl_live_apps": "/v1/live/apps",
+    "swirl_live_rightsizing": "/v1/live/finops/rightsizing",
 }
 
 

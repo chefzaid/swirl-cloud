@@ -241,7 +241,7 @@ vm.runInContext(src, context);
   try {
     const invCheck = await api.apiGet("/v1/live/finops/invoices");
     if (!Array.isArray(invCheck.invoices)) errors.push("Expected /v1/live/finops/invoices to return invoices array");
-    for (const ftab of ["live-metering", "office-hours"]) {
+    for (const ftab of ["live-metering", "rightsizing", "office-hours"]) {
       api.state.finopsTab = ftab;
       api.navigate("finops");
       await sleep(70);
