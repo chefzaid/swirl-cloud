@@ -236,3 +236,206 @@ def render_auditor_room(
     }
     (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {"bundle": bundle, "manifest": manifest, "output_dir": str(out)}
+
+
+# ----------------------------------------------------------------------
+# Live Token-Scoped Read-Only Auditor's Room Tokens & Q&A (TODO §67 B)
+# ----------------------------------------------------------------------
+def ensure_auditor_schema(plane) -> None:
+    plane.conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auditor_room_tokens (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            auditor_email TEXT NOT NULL,
+            token_sha256 TEXT NOT NULL UNIQUE,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    plane.conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auditor_room_qa (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            token_id TEXT NOT NULL,
+            asked_by TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT,
+            answered_by TEXT,
+            created_at TEXT NOT NULL,
+            answered_at TEXT
+        )
+        """
+    )
+    plane.conn.commit()
+
+
+def create_auditor_token(plane, *, org_id: str, label: str, auditor_email: str, ttl_days: int = 14, actor: str = "admin") -> dict:
+    import datetime as _dt  # noqa: PLC0415
+    import secrets as _secrets  # noqa: PLC0415
+    import uuid as _uuid  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    lbl = (label or "").strip()
+    mail = (auditor_email or "").strip().lower()
+    if not lbl:
+        raise ValueError("Auditor token label is required")
+    if "@" not in mail or "." not in mail.split("@")[-1]:
+        raise ValueError(f"Valid auditor email required, got {mail!r}")
+    days = max(1, min(int(ttl_days), 30))
+    now = _dt.datetime.now(_dt.timezone.utc)
+    exp = now + _dt.timedelta(days=days)
+    raw_token = f"swirl_aud_{_secrets.token_hex(24)}"
+    tok_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    tok_id = f"audtok-{_uuid.uuid4().hex[:10]}"
+    now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    exp_s = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    plane.conn.execute(
+        """
+        INSERT INTO auditor_room_tokens (id, org_id, label, auditor_email, token_sha256, expires_at, revoked_at, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
+        """,
+        (tok_id, org_id, lbl, mail, tok_hash, exp_s, actor, now_s),
+    )
+    plane.conn.commit()
+    return {
+        "id": tok_id,
+        "org_id": org_id,
+        "label": lbl,
+        "auditor_email": mail,
+        "token": raw_token,
+        "portal_path": f"/v1/auditor-portal/{raw_token}",
+        "expires_at": exp_s,
+        "created_at": now_s,
+    }
+
+
+def list_auditor_tokens(plane, *, org_id: str) -> list[dict]:
+    import datetime as _dt  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = plane.conn.execute(
+        """
+        SELECT id, label, auditor_email, expires_at, revoked_at, created_by, created_at
+        FROM auditor_room_tokens
+        WHERE org_id = ?
+        ORDER BY created_at DESC
+        """,
+        (org_id,),
+    ).fetchall()
+    return [
+        {
+            "id": r[0],
+            "label": r[1],
+            "auditor_email": r[2],
+            "expires_at": r[3],
+            "revoked_at": r[4],
+            "created_by": r[5],
+            "created_at": r[6],
+            "status": "revoked" if r[4] else ("expired" if r[3] < now_s else "active"),
+        }
+        for r in rows
+    ]
+
+
+def revoke_auditor_token(plane, *, org_id: str, token_id: str) -> dict:
+    import datetime as _dt  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = plane.conn.execute(
+        "UPDATE auditor_room_tokens SET revoked_at = ? WHERE id = ? AND org_id = ?",
+        (now_s, token_id, org_id),
+    )
+    plane.conn.commit()
+    if cur.rowcount == 0:
+        raise KeyError(f"Auditor token {token_id!r} not found")
+    return {"revoked": True, "id": token_id, "revoked_at": now_s}
+
+
+def verify_auditor_token(plane, raw_token: str) -> dict | None:
+    import datetime as _dt  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    tok = (raw_token or "").strip()
+    if not tok.startswith("swirl_aud_"):
+        return None
+    tok_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+    row = plane.conn.execute(
+        "SELECT id, org_id, label, auditor_email, expires_at, revoked_at FROM auditor_room_tokens WHERE token_sha256 = ?",
+        (tok_hash,),
+    ).fetchone()
+    if not row or row[5] is not None:
+        return None
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if row[4] < now_s:
+        return None
+    return {"id": row[0], "org_id": row[1], "label": row[2], "auditor_email": row[3], "expires_at": row[4]}
+
+
+def list_qa(plane, *, org_id: str) -> list[dict]:
+    ensure_auditor_schema(plane)
+    rows = plane.conn.execute(
+        """
+        SELECT id, token_id, asked_by, question, answer, answered_by, created_at, answered_at
+        FROM auditor_room_qa
+        WHERE org_id = ?
+        ORDER BY created_at DESC
+        """,
+        (org_id,),
+    ).fetchall()
+    return [
+        {
+            "id": r[0],
+            "token_id": r[1],
+            "asked_by": r[2],
+            "question": r[3],
+            "answer": r[4],
+            "answered_by": r[5],
+            "created_at": r[6],
+            "answered_at": r[7],
+        }
+        for r in rows
+    ]
+
+
+def add_question(plane, *, org_id: str, token_id: str, asked_by: str, question: str) -> dict:
+    import datetime as _dt  # noqa: PLC0415
+    import uuid as _uuid  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    q = (question or "").strip()
+    if len(q) < 4 or len(q) > 2000:
+        raise ValueError("Question must be between 4 and 2000 characters")
+    qid = f"qa-{_uuid.uuid4().hex[:10]}"
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    plane.conn.execute(
+        "INSERT INTO auditor_room_qa (id, org_id, token_id, asked_by, question, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (qid, org_id, token_id, asked_by, q, now_s),
+    )
+    plane.conn.commit()
+    return {"id": qid, "org_id": org_id, "asked_by": asked_by, "question": q, "created_at": now_s}
+
+
+def answer_question(plane, *, org_id: str, qa_id: str, answer: str, answered_by: str) -> dict:
+    import datetime as _dt  # noqa: PLC0415
+
+    ensure_auditor_schema(plane)
+    ans = (answer or "").strip()
+    if not ans or len(ans) > 4000:
+        raise ValueError("Answer must be between 1 and 4000 characters")
+    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = plane.conn.execute(
+        "UPDATE auditor_room_qa SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ? AND org_id = ?",
+        (ans, answered_by, now_s, qa_id, org_id),
+    )
+    plane.conn.commit()
+    if cur.rowcount == 0:
+        raise KeyError(f"Auditor question {qa_id!r} not found")
+    return {"id": qa_id, "answer": ans, "answered_by": answered_by, "answered_at": now_s}

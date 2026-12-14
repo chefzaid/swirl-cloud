@@ -165,6 +165,31 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    resourceNames: ["swirl-support-readonly"]
+    verbs: ["bind"]
+---
+# Strictly read-only Role bound only when a customer approves a time-limited
+# support-access grant (TODO §39/§67 B). Explicitly grants ZERO Secret access.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: swirl-support-readonly
+  namespace: {{ $ns }}
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "events", "persistentvolumeclaims"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

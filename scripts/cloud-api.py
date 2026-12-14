@@ -193,6 +193,15 @@ def openapi_spec():
             "/v1/orgs/{org}/hyok/withdraw": {"post": {"summary": "Trigger HYOK KMS kill-switch (withdraw customer key)"}},
             "/v1/orgs/{org}/hyok/restore": {"post": {"summary": "Restore a withdrawn HYOK KMS binding"}},
             "/v1/orgs/{org}/auditor-room": {"post": {"summary": "Generate SHA-256 sealed read-only Auditor's Room governance & control bundle"}},
+            "/v1/orgs/{org}/auditor-room/tokens": {
+                "get": {"summary": "List time-limited read-only Auditor's Room access tokens"},
+                "post": {"summary": "Issue a time-limited SHA-256 hashed read-only Auditor's Room access token"},
+            },
+            "/v1/orgs/{org}/auditor-room/tokens/{id}": {"delete": {"summary": "Immediately revoke an Auditor's Room access token"}},
+            "/v1/orgs/{org}/auditor-room/qa": {"get": {"summary": "List persistent Auditor's Room questions and answers"}},
+            "/v1/orgs/{org}/auditor-room/qa/{id}/answer": {"post": {"summary": "Post an organization administrator's answer to an Auditor's Room question"}},
+            "/v1/auditor-portal/{token}": {"get": {"summary": "Token-scoped read-only external Auditor's Room portal (live compliance score, controls, Q&A)"}},
+            "/v1/auditor-portal/{token}/questions": {"post": {"summary": "Submit a question inside the token-scoped read-only Auditor's Room portal"}},
             "/v1/projects/{org}/{project}/config": {
                 "get": {"summary": "List and resolve hierarchical project/env/app config & write-only secrets"},
                 "post": {"summary": "Set config key or bulk-import .env (secrets stored write-only)"},
@@ -804,6 +813,39 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send_console_asset(rel)
             if parsed.path == "/v1/health" and method == "GET":
                 return self._send(200, {"status": "ok"})
+            if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
+                tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
+                if not tok_meta:
+                    return self._send(401, {"error": "Invalid, expired, or revoked Auditor's Room token"})
+                if len(parts) == 3 and method == "GET":
+                    raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                    live_comp = _fetch_live_compliance()
+                    qa_items = auditor_room.list_qa(plane, org_id=tok_meta["org_id"])
+                    return self._send(200, {
+                        "read_only": True,
+                        "org_id": tok_meta["org_id"],
+                        "label": tok_meta["label"],
+                        "auditor_email": tok_meta["auditor_email"],
+                        "expires_at": tok_meta["expires_at"],
+                        "frameworks": raw_ctrl.get("frameworks") or {},
+                        "controls_count": len(raw_ctrl.get("controls") or []),
+                        "live_compliance": live_comp,
+                        "qa": qa_items,
+                    })
+                if len(parts) == 4 and parts[3] == "questions" and method == "POST":
+                    try:
+                        body = self._read_json()
+                        q = auditor_room.add_question(
+                            plane,
+                            org_id=tok_meta["org_id"],
+                            token_id=tok_meta["id"],
+                            asked_by=tok_meta["auditor_email"],
+                            question=str(body.get("question") or ""),
+                        )
+                        return self._send(201, {"question": q})
+                    except ValueError as exc:
+                        return self._send(400, {"error": str(exc)})
+                return self._send(404, {"error": "Not found"})
             if parsed.path == "/v1/metrics" and method == "GET":
                 return self._send_text(200, plane.prometheus_metrics())
             if parsed.path == "/v1/openapi.json" and method == "GET":
@@ -1730,11 +1772,28 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"grant": g})
                         if len(parts) == 6 and parts[5] == "approve" and method == "POST":
+                            body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
                             g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
-                            return self._send(200, {"grant": g})
+                            live_rbac = None
+                            if k8s_client.available:
+                                target_ns = str(body.get("namespace") or "apps-int").strip()
+                                try:
+                                    live_rbac = k8s_client.create_support_access_rolebinding(
+                                        g["id"], target_ns, g["vendor_engineer"],
+                                        expires_at=g["expires_at"], ticket_ref=g.get("ticket_ref", ""),
+                                    )
+                                except live_k8s_ops.LiveK8sError as exc:
+                                    live_rbac = {"error": str(exc)}
+                            return self._send(200, {"grant": g, "live_rbac": live_rbac})
                         if len(parts) == 6 and parts[5] == "revoke" and method == "POST":
                             g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
-                            return self._send(200, {"grant": g})
+                            live_rbac_revoked = None
+                            if k8s_client.available:
+                                try:
+                                    live_rbac_revoked = k8s_client.delete_support_access_rolebinding(g["id"])
+                                except live_k8s_ops.LiveK8sError as exc:
+                                    live_rbac_revoked = {"error": str(exc)}
+                            return self._send(200, {"grant": g, "live_rbac_revoked": live_rbac_revoked})
                     if sub == "hyok":
                         if len(parts) == 4 and method == "GET":
                             return self._send(200, {"binding": console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role)})
@@ -1756,6 +1815,45 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 reason=body.get("reason", ""), actor=actor, role=role,
                             )
                             return self._send(200, {"binding": b})
+                    if sub == "auditor-room" and len(parts) == 5 and parts[4] == "tokens":
+                        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+                        if method == "GET":
+                            return self._send(200, {"items": auditor_room.list_auditor_tokens(plane, org_id=target_org)})
+                        if method == "POST":
+                            if role not in ("admin", "owner"):
+                                raise cp.AuthorizationError("Only organization owners/admins may issue Auditor's Room tokens")
+                            body = self._read_json()
+                            tok = auditor_room.create_auditor_token(
+                                plane,
+                                org_id=target_org,
+                                label=str(body.get("label") or ""),
+                                auditor_email=str(body.get("auditor_email") or ""),
+                                ttl_days=int(body.get("ttl_days", 14)),
+                                actor=actor,
+                            )
+                            plane._record_audit(actor, role, "auditor_room.token.create", target_org, "platform", tok["id"], None, {"label": tok["label"], "auditor_email": tok["auditor_email"], "expires_at": tok["expires_at"]}, "allowed", "issued read-only Auditor's Room token", None)
+                            plane.conn.commit()
+                            return self._send(201, {"token": tok})
+                    if sub == "auditor-room" and len(parts) == 6 and parts[4] == "tokens" and method == "DELETE":
+                        if role not in ("admin", "owner"):
+                            raise cp.AuthorizationError("Only organization owners/admins may revoke Auditor's Room tokens")
+                        res = auditor_room.revoke_auditor_token(plane, org_id=target_org, token_id=parts[5])
+                        plane._record_audit(actor, role, "auditor_room.token.revoke", target_org, "platform", parts[5], None, res, "allowed", "revoked Auditor's Room token", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if sub == "auditor-room" and len(parts) == 5 and parts[4] == "qa" and method == "GET":
+                        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+                        return self._send(200, {"items": auditor_room.list_qa(plane, org_id=target_org)})
+                    if sub == "auditor-room" and len(parts) == 7 and parts[4] == "qa" and parts[6] == "answer" and method == "POST":
+                        if role not in ("admin", "owner", "operator"):
+                            raise cp.AuthorizationError("Only admins/operators may answer Auditor's Room questions")
+                        body = self._read_json()
+                        ans = auditor_room.answer_question(
+                            plane, org_id=target_org, qa_id=parts[5], answer=str(body.get("answer") or ""), answered_by=actor,
+                        )
+                        plane._record_audit(actor, role, "auditor_room.qa.answer", target_org, "platform", parts[5], None, ans, "allowed", "answered Auditor's Room question", None)
+                        plane.conn.commit()
+                        return self._send(200, {"qa": ans})
                     if sub == "auditor-room" and len(parts) == 4 and method == "POST":
                         plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                         body = self._read_json()

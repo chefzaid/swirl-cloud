@@ -5256,6 +5256,121 @@ async function renderSecurityTrust(container) {
       audOut,
     ));
 
+    // 3b. Live Token-Scoped Read-Only Auditor's Room Portal & Persistent Q&A
+    const audTokSlot = el("div", { class: "card-sub", text: t("loading") });
+    const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
+    const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
+    const aTtlIn = el("input", { type: "number", value: "14", min: "1", max: "30" });
+    const aErr = el("div");
+    async function loadAuditorRoomLive() {
+      try {
+        const [tokRes, qaRes] = await Promise.all([
+          apiGet(`/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens`),
+          apiGet(`/orgs/${encodeURIComponent(state.org)}/auditor-room/qa`),
+        ]);
+        const toks = tokRes.items || [];
+        const qas = qaRes.items || [];
+        audTokSlot.textContent = "";
+        audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
+          el("strong", { text: tk.label }),
+          tk.auditor_email,
+          el("span", { class: `pill ${tk.status === "active" ? "pill-ok" : "pill-muted"}`, text: tk.status }),
+          formatDate(tk.expires_at),
+          tk.status === "active" ? el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Revoke",
+            onclick: async () => {
+              try {
+                await apiRequest("DELETE", `/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens/${encodeURIComponent(tk.id)}`);
+                toast(`Revoked auditor token ${tk.label}`, "warn");
+                loadAuditorRoomLive();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }) : el("span", { class: "card-sub", text: "—" }),
+        ])) : el("div", { class: "card-sub", text: "No external Auditor's Room access tokens issued yet." }));
+
+        if (qas.length) {
+          audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
+          audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
+            q.asked_by,
+            q.question,
+            q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : el("span", { class: "pill pill-warn", text: "Awaiting Answer" }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: q.answer ? "Edit Answer" : "Answer",
+              onclick: () => {
+                const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
+                ansIn.value = q.answer || "";
+                openModal("Answer Auditor Question", el("div", null,
+                  el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }),
+                  ansIn,
+                ), [
+                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+                  el("button", {
+                    class: "btn btn-primary",
+                    type: "button",
+                    text: "Save Answer",
+                    onclick: async () => {
+                      try {
+                        await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() });
+                        closeModal();
+                        toast("Saved Auditor's Room answer", "ok");
+                        loadAuditorRoomLive();
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }),
+                ]);
+              },
+            }),
+          ])));
+        }
+      } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
+    }
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live Token-Scoped Auditor's Room Portal & Q&A" }),
+          el("div", { class: "card-sub", text: "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A." }),
+        ),
+        el("span", { class: "pill pill-ok", text: "LIVE · SHA-256 HASHED" }),
+      ),
+      aErr,
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Audit Label" }), aLblIn),
+        el("div", { class: "field" }, el("label", { text: "Auditor Email" }), aMailIn),
+        el("div", { class: "field" }, el("label", { text: "TTL Days (1-30)" }), aTtlIn),
+      ),
+      el("button", {
+        class: "btn btn-primary btn-sm",
+        style: "margin-bottom:12px",
+        type: "button",
+        text: "Issue Read-Only Auditor Token",
+        onclick: async () => {
+          aErr.textContent = "";
+          try {
+            const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens`, {
+              label: aLblIn.value.trim(),
+              auditor_email: aMailIn.value.trim(),
+              ttl_days: Number(aTtlIn.value) || 14,
+            });
+            const tk = res.token;
+            openModal("Read-Only Auditor's Room Token (Shown Once)", el("div", null,
+              el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.` }),
+              el("pre", { class: "code-box", text: `${window.location.origin}${tk.portal_path}` }),
+            ), [
+              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Portal URL", onclick: () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL") }),
+              el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+            ]);
+            loadAuditorRoomLive();
+          } catch (e) { aErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+      audTokSlot,
+    ));
+    loadAuditorRoomLive();
+
     // 4. Joiner / Mover / Leaver (JML) ISO 27001 A.5.18 Identity Lifecycle Planner
     const jmlEvSel = el("select", null,
       el("option", { value: "joiner", text: "Joiner (Onboard across 6 systems)" }),

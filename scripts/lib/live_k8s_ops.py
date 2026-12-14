@@ -908,3 +908,84 @@ class LiveK8sClient:
             )
         self._request("DELETE", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
         return {"deleted": True, "namespace": ns, "pvc": pvc}
+
+    # ------------------------------------------------------------------
+    # Live Support-Access Strictly Read-Only RBAC RoleBindings (§39/§67 B)
+    # ------------------------------------------------------------------
+    def create_support_access_rolebinding(
+        self,
+        grant_id: str,
+        namespace: str,
+        engineer_email: str,
+        *,
+        expires_at: str,
+        ticket_ref: str = "",
+    ) -> dict[str, Any]:
+        """Bind an approved vendor support engineer to read-only Role/swirl-support-readonly (ZERO secrets)."""
+        ns = _valid_name(namespace, "namespace")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Support-access RBAC is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        slug = re.sub(r"[^a-z0-9-]", "-", str(grant_id).lower()).strip("-")[:40]
+        rb_name = _valid_name(f"swirl-support-{slug}", "rolebinding")
+        body = {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {
+                "name": rb_name,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/support-grant": slug,
+                },
+                "annotations": {
+                    "swirl-cloud.io/expires-at": str(expires_at)[:64],
+                    "swirl-cloud.io/ticket-ref": str(ticket_ref)[:64],
+                },
+            },
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "swirl-support-readonly",
+            },
+            "subjects": [
+                {
+                    "apiGroup": "rbac.authorization.k8s.io",
+                    "kind": "User",
+                    "name": engineer_email.strip(),
+                }
+            ],
+        }
+        try:
+            self._request("POST", f"/apis/rbac.authorization.k8s.io/v1/namespaces/{ns}/rolebindings", body)
+            action = "created"
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+            action = "existing"
+        return {"action": action, "namespace": ns, "roleBinding": rb_name, "role": "swirl-support-readonly", "subject": engineer_email.strip(), "expiresAt": expires_at}
+
+    def delete_support_access_rolebinding(self, grant_id: str, namespace: str | None = None) -> dict[str, Any]:
+        """Delete the live support-access RoleBinding(s) for a revoked grant."""
+        slug = re.sub(r"[^a-z0-9-]", "-", str(grant_id).lower()).strip("-")[:40]
+        rb_name = _valid_name(f"swirl-support-{slug}", "rolebinding")
+        target_ns = [namespace] if namespace else sorted(MUTABLE_WORKLOAD_NAMESPACES)
+        deleted = []
+        for ns in target_ns:
+            if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+                continue
+            path = f"/apis/rbac.authorization.k8s.io/v1/namespaces/{ns}/rolebindings/{rb_name}"
+            try:
+                existing = self._request("GET", path)
+            except LiveK8sError as exc:
+                if exc.status_code == 404:
+                    continue
+                raise
+            labels = (existing.get("metadata") or {}).get("labels") or {}
+            if labels.get("swirl-cloud.io/support-grant") != slug:
+                continue
+            self._request("DELETE", path)
+            deleted.append(f"{ns}/{rb_name}")
+        return {"deleted": deleted, "grantId": grant_id}
