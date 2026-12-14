@@ -546,6 +546,7 @@ def openapi_spec():
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
+            "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -2398,6 +2399,103 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+                    if parsed.path == "/v1/live/host/storage" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}})
+                        try:
+                            fs_filter = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs|proc|sysfs|devtmpfs|autofs|fuse.*"'
+                            sz_rows = _query_prom_instant(f"node_filesystem_size_bytes{{{fs_filter}}}") or []
+                            av_map = {}
+                            for r in (_query_prom_instant(f"node_filesystem_avail_bytes{{{fs_filter}}}") or []):
+                                m = r.get("metric") or {}
+                                av_map[(str(m.get("node") or ""), str(m.get("mountpoint") or ""))] = float(r["value"][1])
+                            fs_out = []
+                            seen_fs = set()
+                            for r in sz_rows:
+                                m = r.get("metric") or {}
+                                node = str(m.get("node") or "")
+                                mp = str(m.get("mountpoint") or "")
+                                if not mp or (node, mp) in seen_fs:
+                                    continue
+                                seen_fs.add((node, mp))
+                                sz_b = float(r["value"][1])
+                                if sz_b <= 0:
+                                    continue
+                                av_b = av_map.get((node, mp), 0.0)
+                                used_b = max(0.0, sz_b - av_b)
+                                pct = round((used_b / sz_b) * 100.0, 1)
+                                fs_out.append({
+                                    "node": node,
+                                    "device": str(m.get("device") or ""),
+                                    "mountpoint": mp,
+                                    "fstype": str(m.get("fstype") or ""),
+                                    "sizeGiB": round(sz_b / (1024 ** 3), 2),
+                                    "usedGiB": round(used_b / (1024 ** 3), 2),
+                                    "availGiB": round(av_b / (1024 ** 3), 2),
+                                    "usedPct": pct,
+                                })
+                            fs_out.sort(key=lambda x: (-x["usedPct"], x["mountpoint"]))
+
+                            wear_map = {}
+                            for r in (_query_prom_instant("swirl_cloud_nvme_percentage_used") or []):
+                                dev = str((r.get("metric") or {}).get("device") or "").replace("/dev/", "")
+                                if dev:
+                                    wear_map[dev] = int(round(float(r["value"][1])))
+                            rd_map = {
+                                str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / (1024 * 1024), 2)
+                                for r in (_query_prom_instant('sum by (device) (rate(node_disk_read_bytes_total{device=~"nvme.*|md.*|sd.*"}[5m]))') or [])
+                            }
+                            wr_map = {
+                                str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / (1024 * 1024), 2)
+                                for r in (_query_prom_instant('sum by (device) (rate(node_disk_written_bytes_total{device=~"nvme.*|md.*|sd.*"}[5m]))') or [])
+                            }
+                            nvmes = []
+                            for r in (_query_prom_instant("node_nvme_info") or []):
+                                m = r.get("metric") or {}
+                                dev = str(m.get("device") or "")
+                                wear = wear_map.get(dev)
+                                rd_mbs = rd_map.get(f"{dev}n1", rd_map.get(dev, 0.0))
+                                wr_mbs = wr_map.get(f"{dev}n1", wr_map.get(dev, 0.0))
+                                nvmes.append({
+                                    "node": str(m.get("node") or ""),
+                                    "device": dev,
+                                    "model": str(m.get("model") or ""),
+                                    "firmware": str(m.get("firmware_revision") or ""),
+                                    "serial": str(m.get("serial") or ""),
+                                    "state": str(m.get("state") or "live"),
+                                    "wearPct": wear,
+                                    "remainingLifePct": (100 - wear) if wear is not None else None,
+                                    "readMBs": rd_mbs,
+                                    "writeMBs": wr_mbs,
+                                })
+                            nvmes.sort(key=lambda x: x["device"])
+
+                            temps = [float(r["value"][1]) for r in (_query_prom_instant("node_hwmon_temp_celsius") or [])]
+                            temps = [t for t in temps if 0.0 < t < 130.0]
+                            thermals = {
+                                "sensorCount": len(temps),
+                                "minC": round(min(temps), 1) if temps else None,
+                                "avgC": round(sum(temps) / len(temps), 1) if temps else None,
+                                "maxC": round(max(temps), 1) if temps else None,
+                            }
+                            max_fs_pct = max((f["usedPct"] for f in fs_out), default=0.0)
+                            max_wear = max((n["wearPct"] for n in nvmes if n["wearPct"] is not None), default=None)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "filesystemsTotal": len(fs_out),
+                                    "maxFilesystemUsedPct": max_fs_pct,
+                                    "nvmeDrivesTotal": len(nvmes),
+                                    "maxNvmeWearPct": max_wear,
+                                    "maxTempC": thermals["maxC"],
+                                },
+                                "filesystems": fs_out,
+                                "nvmeDrives": nvmes,
+                                "thermals": thermals,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}})
                     if parsed.path == "/v1/live/host/maintenance" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}})

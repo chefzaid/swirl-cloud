@@ -2718,12 +2718,13 @@ async function renderHosts(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [data, liveSum, liveCap, livePost, liveGov] = await Promise.all([
+    const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
       apiGet("/hosts").catch(() => ({ items: [] })),
       apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
       apiGet("/v1/live/governance").catch(() => ({ available: false, summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] })),
+      apiGet("/v1/live/host/storage").catch(() => ({ available: false, summary: {}, filesystems: [], nvmeDrives: [], thermals: {} })),
     ]);
     const items = data.items || [];
     slot.textContent = "";
@@ -2817,6 +2818,51 @@ async function renderHosts(container) {
             return el("span", { class: "pill pill-muted mono", text: `LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})` });
           }),
         ) : null,
+      ));
+    }
+    if (liveStor && liveStor.available && ((liveStor.filesystems || []).length || (liveStor.nvmeDrives || []).length)) {
+      const ss = liveStor.summary || {};
+      const th = liveStor.thermals || {};
+      const fss = liveStor.filesystems || [];
+      const nvs = liveStor.nvmeDrives || [];
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals` }),
+            el("div", { class: "card-sub", text: `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export Hardware CSV",
+            onclick: () => downloadCsv(
+              "swirl-host-storage-hardware.csv",
+              ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"],
+              [
+                ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
+                ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
+              ],
+            ),
+          }),
+        ),
+        fss.length ? el("div", { style: "margin-bottom:12px" },
+          buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
+            el("span", { class: "mono", text: f.node }),
+            el("strong", { class: "mono", text: f.mountpoint }),
+            el("span", { class: "mono", style: "font-size:12px", text: `${f.device} (${f.fstype})` }),
+            el("span", { class: "mono", text: `${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)` }),
+            el("span", { class: `pill ${f.usedPct >= 85 ? "pill-err" : (f.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${f.usedPct}%` }),
+          ])),
+        ) : null,
+        nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
+          el("strong", { class: "mono", text: `/dev/${n.device}` }),
+          el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
+          el("span", { class: `pill ${n.state === "live" ? "pill-ok" : "pill-warn"}`, text: (n.state || "live").toUpperCase() }),
+          n.wearPct != null
+            ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` })
+            : "—",
+          el("span", { class: "mono", text: `R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s` }),
+        ])) : null,
       ));
     }
     const hvCard = el("div", { class: "card" },

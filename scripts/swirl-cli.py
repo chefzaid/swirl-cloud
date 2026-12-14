@@ -432,6 +432,7 @@ def build_parser():
     ltrf.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     live_sub.add_parser("governance", help="Inspect live Kubernetes PriorityClasses, PodDisruptionBudgets, LimitRanges, and StorageClasses")
     live_sub.add_parser("prom-targets", help="Inspect live Prometheus scrape targets health (UP/DOWN, latencies, errors) and TSDB series count")
+    live_sub.add_parser("host-storage", help="Inspect live bare-metal host filesystems, NVMe firmware/wear endurance, disk I/O MB/s, and thermal sensors")
     return parser
 
 
@@ -867,6 +868,9 @@ def _run_remote(args):
             return 0
         if args.action == "prom-targets":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/targets"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "host-storage":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/host/storage"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

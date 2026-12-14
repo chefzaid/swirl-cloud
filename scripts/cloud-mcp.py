@@ -363,6 +363,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_host_storage",
+        "description": "Read-only live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O MB/s, and hardware thermal sensors from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -482,6 +487,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_traffic": "/v1/live/routing/traffic",
     "swirl_live_governance": "/v1/live/governance",
     "swirl_live_prom_targets": "/v1/live/prometheus/targets",
+    "swirl_live_host_storage": "/v1/live/host/storage",
 }
 
 
