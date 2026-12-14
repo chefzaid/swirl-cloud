@@ -493,6 +493,7 @@ def openapi_spec():
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
+            "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/jobs": {"get": {"summary": "List individual CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline"}},
             "/v1/live/gitlab/projects/{project_id}/jobs/{job_id}/trace": {"get": {"summary": "Fetch ANSI-stripped tail log trace for a live GitLab CI/CD job"}},
             "/v1/live/gitlab/registry": {"get": {"summary": "List OCI container image repositories in the live GitLab Container Registry with Prometheus online-GC health"}},
@@ -1376,9 +1377,29 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 vname = str(m.get("volume") or "")
                                 if vname in lh_vols:
                                     lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
-                            lh_list = sorted(lh_vols.values(), key=lambda x: (-x["actualGiB"], x["namespace"], x["pvc"]))
+                            pvc_used_map = {
+                                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1])
+                                for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])
+                            }
+                            pvc_cap_map = {
+                                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1])
+                                for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])
+                            }
+                            pvc_days_map = {
+                                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): round(float(r["value"][1]), 1)
+                                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or [])
+                            }
+                            for v in lh_vols.values():
+                                k_pvc = (v["namespace"], v["pvc"])
+                                if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
+                                    v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
+                                    v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
+                                if k_pvc in pvc_days_map:
+                                    v["daysUntilFull"] = pvc_days_map[k_pvc]
+                            lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
                             lh_disk_used = round(sum(float(r["value"][1]) for r in lh_du_r) / (1024 ** 3), 1)
                             lh_disk_cap = round(sum(float(r["value"][1]) for r in lh_dc_r) / (1024 ** 3), 1)
+                            min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
 
                             pg_up = _fval(pg_up_r) >= 1.0
                             redis_up = _fval(redis_up_r) >= 1.0
@@ -1410,6 +1431,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
                                     "longhornDiskUsedGiB": lh_disk_used,
                                     "longhornDiskCapacityGiB": lh_disk_cap,
+                                    "minVolumeDaysUntilFull": min_vol_days,
                                 },
                                 "services": services,
                                 "postgres": {"up": pg_up, "databases": pg_dbs},
@@ -2975,6 +2997,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._record_audit(
                                 actor, role, "live.gitlab.pipeline.retry", "cluster", "gitlab",
                                 f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", "retried live GitLab CI pipeline", None,
+                            )
+                            plane.conn.commit()
+                            return self._send(200, res)
+                        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "cancel" and method == "POST":
+                            _require_live_dev_or_admin()
+                            res = gl_client.cancel_pipeline(int(parts[4]), int(parts[5]))
+                            plane._record_audit(
+                                actor, role, "live.gitlab.pipeline.cancel", "cluster", "gitlab",
+                                f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", "canceled live GitLab CI pipeline", None,
                             )
                             plane.conn.commit()
                             return self._send(200, res)

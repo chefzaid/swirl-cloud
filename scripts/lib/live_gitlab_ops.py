@@ -467,6 +467,20 @@ class LiveGitLabClient:
             "webUrl": str(res.get("web_url") or ""),
         }
 
+    def cancel_pipeline(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
+        pid = int(project_id)
+        plid = int(pipeline_id)
+        if pid <= 0 or plid <= 0:
+            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        res = self._api("POST", f"/projects/{pid}/pipelines/{plid}/cancel")
+        return {
+            "projectId": pid,
+            "pipelineId": res.get("id", plid),
+            "status": str(res.get("status") or ""),
+            "ref": str(res.get("ref") or ""),
+            "webUrl": str(res.get("web_url") or ""),
+        }
+
     def list_pipeline_jobs(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
         pid = int(project_id)
         plid = int(pipeline_id)

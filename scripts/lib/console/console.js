@@ -8736,14 +8736,22 @@ async function renderLiveCluster(container) {
         const nf = vNsSel.value;
         const rows = lhVols.filter((v) => !nf || v.namespace === nf);
         vSlot.textContent = "";
-        vSlot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Robustness", "Actual / Provisioned", "Usage", "Node"], rows.map((v) => [
-          el("span", { class: "pill pill-muted", text: v.namespace || "—" }),
-          el("strong", { class: "mono", text: v.pvc || v.volume }),
-          el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : (v.robustness === "degraded" ? "pill-warn" : "pill-err")}`, text: v.robustness }),
-          `${v.actualGiB} / ${v.capacityGiB} GiB`,
-          el("div", { style: "min-width:110px" }, meter(v.actualGiB, v.capacityGiB || 1), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${v.usedPct}%` })),
-          el("span", { class: "mono", text: v.node || "—" }),
-        ])) : el("div", { class: "card-sub", text: "No Longhorn volumes match this filter." }));
+        vSlot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Robustness", "Actual / Provisioned", "FS Used / Fill Runway", "Node"], rows.map((v) => {
+          const fsPct = v.fsUsedPct != null ? v.fsUsedPct : v.usedPct;
+          const rwDays = v.daysUntilFull;
+          const hotVol = (fsPct >= 75) || (rwDays != null && rwDays <= 14);
+          return [
+            el("span", { class: "pill pill-muted", text: v.namespace || "—" }),
+            el("strong", { class: "mono", text: v.pvc || v.volume }),
+            el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : (v.robustness === "degraded" ? "pill-warn" : "pill-err")}`, text: v.robustness }),
+            `${v.actualGiB} / ${v.capacityGiB} GiB`,
+            el("div", { style: "min-width:130px" },
+              meter(v.fsUsedGiB != null ? v.fsUsedGiB : v.actualGiB, v.capacityGiB || 1),
+              el("div", { class: `mono ${hotVol ? "pill pill-warn" : ""}`, style: "font-size:11px;margin-top:2px", text: `${fsPct}%${rwDays != null ? ` · ${rwDays}d runway` : ""}` }),
+            ),
+            el("span", { class: "mono", text: v.node || "—" }),
+          ];
+        })) : el("div", { class: "card-sub", text: "No Longhorn volumes match this filter." }));
       }
       vNsSel.addEventListener("change", paintVols);
       paintVols();
@@ -8751,9 +8759,17 @@ async function renderLiveCluster(container) {
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Longhorn Persistent Volumes (${lhVols.length})` }),
-            el("div", { class: "card-sub", text: `Live replica robustness and actual-vs-provisioned disk footprints (${sm.longhornDegraded || 0} degraded).` }),
+            el("div", { class: "card-sub", text: `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).` }),
           ),
-          vNsSel,
+          el("div", { class: "page-actions" },
+            vNsSel,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node])),
+            }),
+          ),
         ),
         vSlot,
       ));
@@ -8833,6 +8849,20 @@ async function renderLiveCluster(container) {
           );
           if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
             acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
+          }
+          if (p.status === "running" || p.status === "pending" || p.status === "created") {
+            acts.appendChild(el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Cancel",
+              onclick: async () => {
+                try {
+                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/cancel`, {});
+                  toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn");
+                  renderView();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
           }
           if (p.status === "failed" || p.status === "canceled") {
             acts.appendChild(el("button", {
