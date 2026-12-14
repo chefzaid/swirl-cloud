@@ -240,6 +240,28 @@ class CliGovernanceTests(unittest.TestCase):
                 )
                 self.assertEqual(r_un.returncode, 0, r_un.stderr)
                 self.assertFalse(json.loads(r_un.stdout)["suspended"])
+
+                # Live platform subcommands over HTTP (summary, compliance, export-readiness, invoices, db-roles)
+                r_live_local = run_cli("live", "summary")
+                self.assertNotEqual(r_live_local.returncode, 0)
+                self.assertIn("--api-url", r_live_local.stderr)
+
+                r_comp = run_cli("--api-url", base_url, "live", "compliance", api_key=owner_tok)
+                self.assertEqual(r_comp.returncode, 0, r_comp.stderr)
+                self.assertIn("frameworks", json.loads(r_comp.stdout))
+
+                r_exp = run_cli("--api-url", base_url, "live", "export-readiness", api_key=owner_tok)
+                self.assertEqual(r_exp.returncode, 0, r_exp.stderr)
+                exp_data = json.loads(r_exp.stdout)
+                self.assertEqual(exp_data["totalDomains"], 11)
+
+                r_inv = run_cli("--api-url", base_url, "live", "invoices", api_key=owner_tok)
+                self.assertEqual(r_inv.returncode, 0, r_inv.stderr)
+                self.assertIn("invoices", json.loads(r_inv.stdout))
+
+                r_dbr = run_cli("--api-url", base_url, "live", "db-roles", api_key=owner_tok)
+                self.assertEqual(r_dbr.returncode, 0, r_dbr.stderr)
+                self.assertIn("roles", json.loads(r_dbr.stdout))
             finally:
                 srv.shutdown()
                 srv.server_close()

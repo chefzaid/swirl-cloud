@@ -16,9 +16,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 import yaml
@@ -276,6 +277,47 @@ def build_parser():
     sr = snap_sub.add_parser("restore")
     sr.add_argument("snapshot_id")
     sr.add_argument("--name", required=True)
+
+    live_p = sub.add_parser(
+        "live",
+        help="Operate the live Swirl Cloud cluster via --api-url (K8s, Argo CD, Vault DB creds, FinOps, compliance)",
+    )
+    live_sub = live_p.add_subparsers(dest="action", required=True)
+    live_sub.add_parser("summary", help="Show live cluster node, workload, ExternalSecret, and warning event summary")
+    lw = live_sub.add_parser("workloads", help="List live Deployments and Pods")
+    lw.add_argument("--namespace", help="Filter workloads by namespace")
+    ll = live_sub.add_parser("logs", help="Fetch live pod container logs")
+    ll.add_argument("namespace")
+    ll.add_argument("pod")
+    ll.add_argument("--tail", type=int, default=100)
+    ll.add_argument("--container")
+    ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
+    le = live_sub.add_parser("exec", help="Execute an audited command inside a live app pod (prod requires JIT grant)")
+    le.add_argument("namespace")
+    le.add_argument("pod")
+    le.add_argument("--cmd", required=True, help="Shell/diagnostic command string to execute")
+    le.add_argument("--container")
+    le.add_argument("--jit", dest="jit_grant_id", help="Approved JIT grant ID (required for prod namespaces)")
+    lr = live_sub.add_parser("restart", help="Trigger a rolling restart on a live Kubernetes Deployment")
+    lr.add_argument("namespace")
+    lr.add_argument("deployment")
+    ls_p = live_sub.add_parser("scale", help="Scale a live non-prod Kubernetes Deployment")
+    ls_p.add_argument("namespace")
+    ls_p.add_argument("deployment")
+    ls_p.add_argument("--replicas", type=int, required=True)
+    live_sub.add_parser("argocd", help="List live Argo CD GitOps Applications")
+    live_sub.add_parser("db-roles", help="List layered Vault dynamic PostgreSQL database roles")
+    ldc = live_sub.add_parser("db-creds", help="Mint short-lived personal PostgreSQL credentials from Vault")
+    ldc.add_argument("role", help="Vault database role name (e.g. app-swirl_demo_app_int-rw)")
+    ldc.add_argument("--export-env", action="store_true", help="Emit shell PG* export lines for psql")
+    ldr = live_sub.add_parser("db-restore", help="Launch a sandboxed PostgreSQL or MongoDB restore verify/clone Job")
+    ldr.add_argument("engine", choices=("postgres", "mongodb"))
+    ldr.add_argument("database")
+    ldr.add_argument("--mode", choices=("verify", "clone"), default="verify")
+    live_sub.add_parser("metering", help="Show live per-namespace Prometheus resource & EUR metering")
+    live_sub.add_parser("invoices", help="List sealed monthly metered EUR invoices")
+    live_sub.add_parser("compliance", help="Show live Prometheus compliance proof scores and check statuses")
+    live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
     return parser
 
 
@@ -447,6 +489,88 @@ def _run_remote(args):
         if args.action == "retire":
             print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{args.host_id}/retire"), indent=2, sort_keys=True))
             return 0
+    if args.command == "live":
+        if args.action == "summary":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/summary"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "workloads":
+            res = _remote_request(base, "GET", "/v1/live/workloads", query={"namespace": args.namespace})
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "logs":
+            ns_q = quote(args.namespace, safe="")
+            pod_q = quote(args.pod, safe="")
+            res = _remote_request(
+                base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/logs",
+                query={"tail": args.tail, "container": args.container},
+            )
+            if args.raw:
+                print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
+            else:
+                print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "exec":
+            ns_q = quote(args.namespace, safe="")
+            pod_q = quote(args.pod, safe="")
+            payload = {"command": shlex.split(args.cmd)}
+            if args.container:
+                payload["container"] = args.container
+            if args.jit_grant_id:
+                payload["jit_grant_id"] = args.jit_grant_id
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/pods/{ns_q}/{pod_q}/exec", payload=payload), indent=2, sort_keys=True))
+            return 0
+        if args.action == "restart":
+            ns_q = quote(args.namespace, safe="")
+            dep_q = quote(args.deployment, safe="")
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{ns_q}/{dep_q}/restart", payload={}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "scale":
+            ns_q = quote(args.namespace, safe="")
+            dep_q = quote(args.deployment, safe="")
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{ns_q}/{dep_q}/scale", payload={"replicas": args.replicas}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/applications"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "db-roles":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/db-access/roles"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "db-creds":
+            res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
+            if args.export_env:
+                cred = res.get("credentials") or res
+                conn = cred.get("connection") or {}
+                lines = [
+                    f"export PGHOST={shlex.quote(str(conn.get('host') or 'postgres.infra.svc.cluster.local'))}",
+                    f"export PGPORT={shlex.quote(str(conn.get('port') or 5432))}",
+                    f"export PGDATABASE={shlex.quote(str(conn.get('database') or cred.get('database') or ''))}",
+                    f"export PGUSER={shlex.quote(str(cred.get('username') or ''))}",
+                    f"export PGPASSWORD={shlex.quote(str(cred.get('password') or ''))}",
+                ]
+                print("\n".join(lines))
+            else:
+                print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "db-restore":
+            res = _remote_request(
+                base, "POST", "/v1/live/backups/database-restore",
+                payload={"engine": args.engine, "database": args.database, "mode": args.mode},
+            )
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "metering":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/metering"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "invoices":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/invoices"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "compliance":
+            print(json.dumps(_remote_request(base, "GET", "/v1/compliance/live"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "export-readiness":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))
+            return 0
+
     if args.command == "key":
         if args.action == "list":
             res = _remote_request(base, "GET", f"{proj_prefix}/keys")
@@ -516,6 +640,10 @@ def main(argv=None):
     if args.command == "price-promise":
         print(json.dumps(cloud_billing.load_and_validate_price_history(), indent=2, sort_keys=True))
         return 0
+
+    if args.command == "live":
+        print("ERROR: 'live' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
+        return 1
 
     if not args.db:
         print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)

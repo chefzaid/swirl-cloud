@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the read-only-first Swirl Cloud MCP server and agent audit trail."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +146,48 @@ class CloudMcpTests(unittest.TestCase):
         self.assertFalse(wr_res[0]["result"]["isError"])
         self.assertIn("mr-9", json.loads(wr_res[0]["result"]["content"][0]["text"])["preview"]["preview_url"])
         self.assertEqual(1, len(json.loads(wr_res[1]["result"]["content"][0]["text"])["items"]))
+
+    def test_live_readonly_mcp_tools_over_remote_api(self):
+        spec = importlib.util.spec_from_file_location("cloud_api_mcp_test", ROOT / "scripts/cloud-api.py")
+        api_mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(api_mod)
+        ro_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="mcp-live-ro", role="agent",
+            actor="alice", actor_role="admin",
+        )["token"]
+        srv = api_mod.ThreadingHTTPServer(("127.0.0.1", 0), api_mod.make_handler(self.plane, {}))
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            base_url = f"http://127.0.0.1:{port}"
+            env = dict(os.environ)
+            env["SWIRL_CLOUD_API_KEY"] = ro_key
+            stdin = "\n".join(json.dumps(r) for r in [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "swirl_live_export_readiness", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "swirl_live_compliance", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "swirl_live_db_roles", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "swirl_list_resources", "arguments": {}}},
+            ]) + "\n"
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/cloud-mcp.py"), "--api-url", base_url],
+                input=stdin, capture_output=True, text=True, env=env, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            res = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            self.assertFalse(res[0]["result"]["isError"])
+            self.assertEqual(json.loads(res[0]["result"]["content"][0]["text"])["totalDomains"], 11)
+            self.assertFalse(res[1]["result"]["isError"])
+            self.assertIn("frameworks", json.loads(res[1]["result"]["content"][0]["text"]))
+            self.assertFalse(res[2]["result"]["isError"])
+            self.assertIn("roles", json.loads(res[2]["result"]["content"][0]["text"]))
+            # Non-live tool cleanly reports that --db is required in remote-only mode
+            self.assertTrue(res[3]["result"]["isError"])
+            self.assertIn("--db", res[3]["result"]["content"][0]["text"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

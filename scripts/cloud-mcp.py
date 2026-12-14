@@ -12,6 +12,9 @@ import json
 import os
 from pathlib import Path
 import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
@@ -128,13 +131,90 @@ TOOLS = [
             "properties": {"framework": {"type": "string"}},
         },
     },
+    {
+        "name": "swirl_live_cluster_summary",
+        "description": "Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workloads",
+        "description": "Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"namespace": {"type": "string"}},
+        },
+    },
+    {
+        "name": "swirl_live_argocd",
+        "description": "Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_compliance",
+        "description": "Read-only live Prometheus compliance framework passing ratios and individual check statuses from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_metering",
+        "description": "Read-only live per-namespace Prometheus CPU, RAM, PVC storage, and monthly EUR metering from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_db_roles",
+        "description": "Read-only list of layered Vault dynamic PostgreSQL database roles (non-prod RW/RO, prod RO-only, zero platform DBs) from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_export_readiness",
+        "description": "Read-only live 11-domain sovereign exit export readiness matrix from the live Swirl Cloud API (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
+
+LIVE_READONLY_ROUTES = {
+    "swirl_live_cluster_summary": "/v1/live/cluster/summary",
+    "swirl_live_workloads": "/v1/live/workloads",
+    "swirl_live_argocd": "/v1/live/argocd/applications",
+    "swirl_live_compliance": "/v1/compliance/live",
+    "swirl_live_metering": "/v1/live/metering",
+    "swirl_live_db_roles": "/v1/live/db-access/roles",
+    "swirl_live_export_readiness": "/v1/live/export/readiness",
+}
+
+
+def _live_api_get(api_url, path, *, token="", query=None):
+    if not api_url:
+        raise cp.ControlPlaneError("Live MCP tools require --api-url (or SWIRL_CLOUD_API_URL)")
+    url = api_url.rstrip("/") + path
+    if query:
+        qs = urlencode({k: v for k, v in query.items() if v is not None and str(v).strip()})
+        if qs:
+            url = f"{url}?{qs}"
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = Request(url, method="GET", headers=headers)
+    try:
+        with urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError as err:
+        with err:
+            raw = err.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(raw).get("error", raw)
+            except json.JSONDecodeError:
+                detail = raw
+            raise cp.ControlPlaneError(f"Live API HTTP {err.code}: {detail}") from None
+    except URLError as err:
+        raise cp.ControlPlaneError(f"Live API connection error: {err.reason}") from None
 
 
 class McpServer:
-    def __init__(self, plane, principal):
+    def __init__(self, plane, principal, *, api_url=None, api_token=""):
         self.plane = plane
         self.principal = principal
+        self.api_url = (api_url or "").strip() or None
+        self.api_token = (api_token or "").strip()
 
     def _call_tool(self, name, arguments):
         args = arguments or {}
@@ -145,6 +225,13 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name in LIVE_READONLY_ROUTES:
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            query = {"namespace": args.get("namespace")} if name == "swirl_live_workloads" else None
+            return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
+        if self.plane is None:
+            raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
         if name == "swirl_list_sizes":
             return cloud_sizes.list_sizes(args.get("category"), path=self.plane.catalog_path)
         if name == "swirl_list_resources":
@@ -268,33 +355,51 @@ class McpServer:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", required=True, help="Durable control-plane SQLite database path")
+    parser.add_argument("--db", help="Durable control-plane SQLite database path (optional when --api-url is set for live read-only mode)")
+    parser.add_argument("--api-url", default=os.environ.get("SWIRL_CLOUD_API_URL"), help="Live Swirl Cloud HTTP API base URL for swirl_live_* read-only tools")
     parser.add_argument("--org", help="Organization (only used when SWIRL_CLOUD_API_KEY is unset for read-only local mode)")
     parser.add_argument("--project", help="Project (only used when SWIRL_CLOUD_API_KEY is unset for read-only local mode)")
     args = parser.parse_args(argv)
 
-    plane = cp.CloudControlPlane(args.db)
+    api_key = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+    if not args.db and not args.api_url:
+        print("ERROR: Provide --db PATH and/or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
+        return 1
+
+    plane = cp.CloudControlPlane(args.db) if args.db else None
     try:
-        api_key = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
-        if api_key:
-            principal = plane.authenticate_api_key(api_key)
-            if principal is None:
-                print("ERROR: SWIRL_CLOUD_API_KEY is invalid, expired or revoked", file=sys.stderr)
-                return 1
+        if plane is not None:
+            if api_key:
+                principal = plane.authenticate_api_key(api_key)
+                if principal is None:
+                    print("ERROR: SWIRL_CLOUD_API_KEY is invalid, expired or revoked", file=sys.stderr)
+                    return 1
+            else:
+                if not args.org or not args.project:
+                    print("ERROR: Provide SWIRL_CLOUD_API_KEY or both --org and --project for read-only local mode", file=sys.stderr)
+                    return 1
+                principal = {
+                    "actor": "mcp:local-readonly",
+                    "role": "agent",
+                    "org_id": args.org,
+                    "project_id": args.project,
+                    "allowed_actions": set(cp.READ_ACTIONS),
+                    "tag_scope": None,
+                }
         else:
-            if not args.org or not args.project:
-                print("ERROR: Provide SWIRL_CLOUD_API_KEY or both --org and --project for read-only local mode", file=sys.stderr)
+            if not api_key:
+                print("ERROR: Remote-only --api-url MCP mode requires SWIRL_CLOUD_API_KEY", file=sys.stderr)
                 return 1
             principal = {
-                "actor": "mcp:local-readonly",
+                "actor": "mcp:remote-readonly",
                 "role": "agent",
-                "org_id": args.org,
-                "project_id": args.project,
+                "org_id": args.org or "default",
+                "project_id": args.project or "default",
                 "allowed_actions": set(cp.READ_ACTIONS),
                 "tag_scope": None,
             }
 
-        server = McpServer(plane, principal)
+        server = McpServer(plane, principal, api_url=args.api_url, api_token=api_key)
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:
@@ -305,7 +410,8 @@ def main(argv=None):
                 sys.stdout.flush()
         return 0
     finally:
-        plane.close()
+        if plane is not None:
+            plane.close()
 
 
 if __name__ == "__main__":
