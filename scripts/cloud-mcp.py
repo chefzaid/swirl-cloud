@@ -329,6 +329,19 @@ TOOLS = [
             "properties": {"application": {"type": "string"}},
         },
     },
+    {
+        "name": "swirl_live_workload_inspect",
+        "description": "Read-only safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, limits, securityContext, volumes, and env key sources without secret values (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["namespace", "kind", "name"],
+            "properties": {
+                "namespace": {"type": "string"},
+                "kind": {"type": "string", "enum": ["deployment", "statefulset", "daemonset"]},
+                "name": {"type": "string"},
+            },
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -408,6 +421,16 @@ class McpServer:
         allowed_actions = self.principal.get("allowed_actions")
         tag_scope = self.principal.get("tag_scope")
 
+        if name == "swirl_live_workload_inspect":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote
+            ns = str(args.get("namespace") or "").strip()
+            kd = str(args.get("kind") or "").strip().lower()
+            nm = str(args.get("name") or "").strip()
+            if not ns or not kd or not nm:
+                raise ValueError("namespace, kind, and name are required")
+            return _live_api_get(self.api_url, f"/v1/live/workloads/{_quote(ns, safe='')}/{_quote(kd, safe='')}/{_quote(nm, safe='')}", token=self.api_token)
         if name == "swirl_live_argocd_details":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

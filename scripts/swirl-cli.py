@@ -286,6 +286,10 @@ def build_parser():
     live_sub.add_parser("summary", help="Show live cluster node, workload, ExternalSecret, and warning event summary")
     lw = live_sub.add_parser("workloads", help="List live Deployments and Pods")
     lw.add_argument("--namespace", help="Filter workloads by namespace")
+    lwi = live_sub.add_parser("workload-inspect", help="Safely inspect a live Deployment, StatefulSet, or DaemonSet (strategy, probes, security, env key sources — zero secret values)")
+    lwi.add_argument("namespace")
+    lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
+    lwi.add_argument("name")
     ll = live_sub.add_parser("logs", help="Fetch live pod container logs")
     ll.add_argument("namespace")
     ll.add_argument("pod")
@@ -564,6 +568,9 @@ def _run_remote(args):
         if args.action == "workloads":
             res = _remote_request(base, "GET", "/v1/live/workloads", query={"namespace": args.namespace})
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "workload-inspect":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.kind, safe='')}/{quote(args.name, safe='')}"), indent=2, sort_keys=True))
             return 0
         if args.action == "pod-detail":
             ns_q = quote(args.namespace, safe="")

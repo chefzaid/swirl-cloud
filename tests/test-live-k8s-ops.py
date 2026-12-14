@@ -40,6 +40,33 @@ def make_mock_k8s():
                     "allocatable": {"cpu": "16", "memory": "128Gi"},
                 },
             }]})
+        if method == "GET" and path == "/apis/apps/v1/namespaces/apps-int/deployments/demo-api":
+            return 200, json.dumps({
+                "metadata": {"namespace": "apps-int", "name": "demo-api", "generation": 4, "creationTimestamp": "2026-12-01T00:00:00Z"},
+                "spec": {
+                    "replicas": 1,
+                    "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": "25%", "maxUnavailable": "25%"}},
+                    "template": {"spec": {
+                        "serviceAccountName": "demo-sa",
+                        "securityContext": {"runAsNonRoot": True},
+                        "containers": [{
+                            "name": "api",
+                            "image": "registry.example.eu/swirl/demo:v1@sha256:abcdef",
+                            "ports": [{"containerPort": 8080, "protocol": "TCP"}],
+                            "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "500m", "memory": "512Mi"}},
+                            "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}},
+                            "securityContext": {"runAsNonRoot": True, "readOnlyRootFilesystem": True, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+                            "env": [
+                                {"name": "SPRING_PROFILES_ACTIVE", "value": "DO-NOT-LEAK-THIS-LITERAL-VALUE"},
+                                {"name": "DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "demo-db", "key": "password"}}},
+                            ],
+                            "envFrom": [{"secretRef": {"name": "demo-env"}}],
+                        }],
+                        "volumes": [{"name": "tmp", "emptyDir": {}}],
+                    }},
+                },
+                "status": {"observedGeneration": 4, "readyReplicas": 1, "updatedReplicas": 1},
+            })
         if method == "GET" and path.startswith("/apis/apps/v1/") and "deployments" in path:
             return 200, json.dumps({"items": [
                 {
@@ -774,6 +801,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, prev_logs)
         self.assertTrue(prev_logs["previous"])
         self.assertIn("server started", prev_logs["logs"])
+
+        code, wspec = self.req("GET", "/v1/live/workloads/apps-int/deployment/demo-api", token="viewer-tok")
+        self.assertEqual(200, code, wspec)
+        self.assertEqual(wspec["kind"], "Deployment")
+        self.assertNotIn("DO-NOT-LEAK-THIS-LITERAL-VALUE", json.dumps(wspec))
+        self.assertEqual(wspec["containers"][0]["envKeys"][0]["source"], "literal (redacted)")
+        self.assertEqual(wspec["containers"][0]["envKeys"][1]["source"], "secretKeyRef:demo-db/password")
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")

@@ -7623,6 +7623,53 @@ function openLivePodExecModal(pod) {
   ]);
 }
 
+async function openLiveWorkloadDetailModal(namespace, kind, name) {
+  const holder = el("div", { class: "card-sub", text: `Loading ${kind} ${namespace}/${name}…` });
+  openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const d = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(kind.toLowerCase())}/${encodeURIComponent(name)}`);
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+      kpiCard("Replicas Ready", `${d.readyReplicas ?? 0} / ${d.replicas ?? 0}`, `Gen ${d.observedGeneration ?? 0}/${d.generation ?? 0}`),
+      kpiCard("Rollout Strategy", d.strategy || "RollingUpdate", `SA: ${d.serviceAccount || "default"}`),
+      kpiCard("Containers / Volumes", `${(d.containers || []).length} / ${(d.volumes || []).length}`, "Env values strictly redacted"),
+    ));
+    for (const c of (d.containers || [])) {
+      const sc = c.securityContext || {};
+      const pr = c.probes || {};
+      holder.appendChild(el("div", { class: "card", style: "margin-bottom:10px" },
+        el("div", { class: "card-header" },
+          el("strong", { class: "mono", text: `Container: ${c.name}` }),
+          el("span", { class: `pill ${sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "pill-ok" : "pill-warn"}`, text: sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext" }),
+        ),
+        el("div", { class: "mono", style: "font-size:12px;margin-bottom:6px;word-break:break-all", text: c.image || "—" }),
+        el("div", { class: "card-sub", style: "margin-bottom:8px", text: `Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}` }),
+        (c.envFrom && c.envFrom.length) ? el("div", { style: "margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" },
+          ...c.envFrom.map((ef) => el("span", { class: "pill pill-info mono", text: `envFrom ${ef.kind}: ${ef.name}` })),
+        ) : null,
+        (c.envKeys && c.envKeys.length) ? el("details", null,
+          el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
+          el("div", { style: "margin-top:6px" }, buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [
+            el("strong", { class: "mono", text: ek.name }),
+            el("span", { class: "mono", text: ek.source }),
+          ]))),
+        ) : null,
+      ));
+    }
+    if (d.volumes && d.volumes.length) {
+      holder.appendChild(buildTable(["Volume Name", "Source / Type"], d.volumes.map((v) => [
+        el("strong", { class: "mono", text: v.name }),
+        el("span", { class: "mono", text: v.type }),
+      ])));
+    }
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+  }
+}
+
 async function openLiveArgocdDetailsModal(appName) {
   const holder = el("div", { class: "card-sub", text: `Loading managed resource tree for ${appName}…` });
   openModal(`Argo CD Resource Tree — ${appName}`, holder, [
@@ -7784,7 +7831,9 @@ async function renderLiveCluster(container) {
             text: isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`,
           });
           const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
-          const actions = el("div", { class: "page-actions" });
+          const actions = el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name) }),
+          );
           if (d.canRestart) {
             actions.appendChild(el("button", {
               class: "btn btn-sm",
@@ -7824,12 +7873,13 @@ async function renderLiveCluster(container) {
           ...fSts.map((s) => ({ kind: "StatefulSet", ns: s.namespace, name: s.name, ready: s.readyReplicas, total: s.replicas, img: (s.images && s.images[0]) || "" })),
           ...fDs.map((d) => ({ kind: "DaemonSet", ns: d.namespace, name: d.name, ready: d.ready, total: d.desired, img: (d.images && d.images[0]) || "" })),
         ];
-        stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image"], combined.map((w) => [
+        stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
           w.ns,
           el("span", { class: "pill pill-info", text: w.kind }),
           el("strong", { text: w.name }),
           el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
           el("span", { class: "mono", text: w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—" }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name) }),
         ])) : el("div", { class: "card-sub", text: "No matching StatefulSets or DaemonSets." }));
 
         podSlot.textContent = "";
