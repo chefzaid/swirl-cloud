@@ -256,6 +256,8 @@ spec:
           env:
             - name: PYTHONPATH
               value: "/app:/app-docs"
+            - name: VAULT_ADDR
+              value: {{ printf "http://vault.%s:8200" $internalZone | quote }}
           command:
             - python3
             - /app/cloud-api.py
@@ -328,6 +330,9 @@ spec:
             - name: console
               mountPath: /var/lib/swirl-cloud-console
               readOnly: true
+            - name: vault-token
+              mountPath: /var/run/secrets/vault
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -346,6 +351,13 @@ spec:
         - name: console
           emptyDir:
             sizeLimit: 16Mi
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 600
+                  path: token
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

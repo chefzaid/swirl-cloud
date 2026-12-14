@@ -45,12 +45,26 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         kinds = {d["kind"] for d in docs}
         self.assertEqual(
             kinds,
-            {"ServiceAccount", "PersistentVolumeClaim", "Deployment", "Service", "Middleware", "Ingress", "NetworkPolicy"},
+            {
+                "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding",
+                "PersistentVolumeClaim", "Deployment", "Service", "Middleware", "Ingress", "NetworkPolicy",
+            },
         )
+        # Strict least-privilege invariant: cloud-control-plane RBAC NEVER accesses Kubernetes Secret objects
+        for rbac_doc in (d for d in docs if d["kind"] in ("ClusterRole", "Role")):
+            for rule in rbac_doc.get("rules") or []:
+                self.assertNotIn("secrets", rule.get("resources") or [])
 
         dep = next(d for d in docs if d["kind"] == "Deployment")
         pod_spec = dep["spec"]["template"]["spec"]
-        self.assertFalse(pod_spec["automountServiceAccountToken"])
+        self.assertTrue(pod_spec["automountServiceAccountToken"])
+        self.assertTrue(
+            any(
+                v.get("name") == "vault-token"
+                and v.get("projected", {}).get("sources", [{}])[0].get("serviceAccountToken", {}).get("audience") == "vault"
+                for v in pod_spec.get("volumes") or []
+            )
+        )
         self.assertEqual(pod_spec["securityContext"]["runAsNonRoot"], True)
         self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
         init_c = pod_spec["initContainers"][0]

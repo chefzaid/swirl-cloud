@@ -58,6 +58,8 @@ import data_act_exit  # noqa: E402
 import env_clone  # noqa: E402
 import jml_lifecycle  # noqa: E402
 import live_k8s_ops  # noqa: E402
+import live_vault_ops  # noqa: E402
+import live_webhook_worker  # noqa: E402
 import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import oscal  # noqa: E402
@@ -412,11 +414,17 @@ def openapi_spec():
                 "post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"},
             },
             "/v1/live/apply/{kind}/{namespace}/{name}": {"delete": {"summary": "Delete a live console-managed CronJob or Traefik Middleware"}},
+            "/v1/live/vault/apps/{app}/{env}": {
+                "get": {"summary": "Read Vault KV v2 metadata and managed key names for an application (write-only, never returns secret values)"},
+                "post": {"summary": "Write or patch application secrets directly into HashiCorp Vault KV v2 (write-only)"},
+            },
+            "/v1/live/vault/apps/{app}/{env}/{subkey}": {"delete": {"summary": "Delete an application secret path from HashiCorp Vault KV v2"}},
+            "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
         },
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, webhook_transport=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -430,6 +438,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
     k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
+    vault_client = live_vault if live_vault is not None else live_vault_ops.LiveVaultClient()
     console_files = {
         "index.html": "text/html; charset=utf-8",
         "console.css": "text/css; charset=utf-8",
@@ -916,12 +925,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "auth_mode": principal.get("auth_mode", "token"),
                         "driver": driver_name,
                         "live_k8s": k8s_client.available,
+                        "live_vault": vault_client.available,
                         "api_version": "1.2.0",
                         "capabilities": [
                             "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
                             "postgres-pitr", "snapshots", "peerings", "approvals",
                             "freezes", "keys", "hosts", "drains", "transparency-log",
                             "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
+                            "live-vault-secrets", "live-webhooks",
                         ],
                     })
                 # ------------------------------------------------------------------
@@ -1022,6 +1033,61 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         _check_any_active_freeze(parts[4])
                         res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
                         plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    # Live HashiCorp Vault KV v2 write-only application secrets (apps/<app>/<env>/<subkey>)
+                    if len(parts) == 6 and parts[2] == "vault" and parts[3] == "apps":
+                        app_slug, env_slug = parts[4], parts[5]
+                        q = parse_qs(parsed.query)
+                        subkey = (q.get("subkey", ["app"])[0] or "app").strip()
+                        if method == "GET":
+                            paths_res = vault_client.list_app_secret_paths(app_slug, env_slug)
+                            meta_res = vault_client.get_secret_metadata(app_slug, env_slug, subkey=subkey)
+                            return self._send(200, {
+                                "available": bool(paths_res.get("available")),
+                                "app": app_slug,
+                                "env": env_slug,
+                                "subkey": subkey,
+                                "paths": paths_res.get("paths") or [],
+                                "metadata": meta_res,
+                            })
+                        if method == "POST":
+                            _require_live_dev_or_admin()
+                            if env_slug == "prod":
+                                _require_live_admin()
+                            _check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
+                            body = self._read_json()
+                            target_subkey = str(body.get("subkey") or subkey or "app").strip()
+                            secrets_map = dict(body.get("secrets") or {})
+                            dotenv_raw = str(body.get("dotenv_text") or "").strip()
+                            if dotenv_raw:
+                                for raw_line in dotenv_raw.splitlines():
+                                    line = raw_line.strip()
+                                    if not line or line.startswith("#") or "=" not in line:
+                                        continue
+                                    k, v = line.split("=", 1)
+                                    secrets_map[k.strip()] = v.strip().strip('"').strip("'")
+                            res = vault_client.write_app_secrets(
+                                app_slug,
+                                env_slug,
+                                secrets_map,
+                                subkey=target_subkey,
+                                actor=actor,
+                                patch=bool(body.get("patch", True)),
+                            )
+                            plane._record_audit(
+                                actor, role, "live.vault.secret.write", "cluster", "live", res["path"], None,
+                                {"writtenKeys": res["writtenKeys"], "version": res["version"]},
+                                "allowed", f"wrote {len(res['writtenKeys'])} write-only secret key(s) to Vault", None,
+                            )
+                            plane.conn.commit()
+                            return self._send(200, res)
+                    if len(parts) == 7 and parts[2] == "vault" and parts[3] == "apps" and method == "DELETE":
+                        _require_live_admin()
+                        env_slug = parts[5]
+                        _check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
+                        res = vault_client.delete_app_secret_path(parts[4], env_slug, subkey=parts[6])
+                        plane._record_audit(actor, role, "live.vault.secret.delete", "cluster", "live", res["path"], None, res, "allowed", "deleted Vault application secret path", None)
                         plane.conn.commit()
                         return self._send(200, res)
                 if parsed.path == "/v1/me/ssh-keys":
@@ -2300,8 +2366,47 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(201, {"webhook": wh})
                         if len(parts) == 6 and method == "DELETE":
                             return self._send(200, console_governance.delete_webhook(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5], actor=actor, role=role))
+                        if len(parts) == 7 and parts[6] == "deliveries" and method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            items = live_webhook_worker.list_webhook_deliveries(
+                                plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
+                            )
+                            return self._send(200, {"items": items})
                         if len(parts) == 7 and parts[6] == "test" and method == "POST":
                             body = self._read_json()
+                            if body.get("live"):
+                                plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                                hooks = console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)
+                                hook = next((h for h in hooks if h["id"] == parts[5]), None)
+                                if not hook:
+                                    raise cp.NotFoundError(f"Webhook {parts[5]!r} not found")
+                                delivery = live_webhook_worker.deliver_webhook_now(
+                                    plane,
+                                    webhook_id=hook["id"],
+                                    org_id=org_id,
+                                    project_id=project_id,
+                                    event=str(body.get("event") or "deployment.succeeded"),
+                                    url=hook["url"],
+                                    signing_secret=str(body.get("signing_secret") or "swirl-live-test-signing-key"),
+                                    payload={
+                                        "org": org_id,
+                                        "project": project_id,
+                                        "app": str(body.get("app") or f"{project_id}-web"),
+                                        "env": str(body.get("env") or "int"),
+                                        "actor": actor,
+                                        "message": "Live signed webhook delivery test from Swirl Cloud Console",
+                                    },
+                                    actor=actor,
+                                    transport=webhook_transport,
+                                    skip_ssrf_for_test=bool(webhook_transport is not None),
+                                )
+                                plane._record_audit(
+                                    actor, role, "webhook.live_test", org_id, project_id, hook["id"], None,
+                                    {"http_status": delivery["http_status"], "ok": delivery["ok"], "duration_ms": delivery["duration_ms"]},
+                                    "allowed", "dispatched real signed webhook POST", None,
+                                )
+                                plane.conn.commit()
+                                return self._send(200, {"live": True, "delivery": delivery})
                             ping = console_governance.build_webhook_test_ping(
                                 plane, org_id=org_id, project_id=project_id,
                                 webhook_id=parts[5],
@@ -2568,7 +2673,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             role_filter=role_filter, actor=actor, role=role,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
-            except live_k8s_ops.LiveK8sError as exc:
+            except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError) as exc:
                 return self._send(exc.status_code, {"error": str(exc)})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})

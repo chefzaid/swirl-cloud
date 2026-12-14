@@ -368,6 +368,27 @@ vault_cmd_auth "$root_token" write auth/kubernetes/role/credential-age \
   token_ttl=5m \
   token_max_ttl=15m >/dev/null
 
+# Cloud Console write-only + metadata application secrets (TODO §67 B):
+# strictly scoped to secret/data/apps/* (no read!) and secret/metadata/apps/*.
+# Never grants access to secret/data/infra/* or reading plaintext values.
+cat <<'EOF' | vault_stdin_auth "$root_token" policy write cloud-control-plane-apps-kv >/dev/null
+path "secret/data/apps/*" {
+  capabilities = ["create", "update", "patch", "delete"]
+}
+
+path "secret/metadata/apps/*" {
+  capabilities = ["create", "update", "read", "list", "delete"]
+}
+EOF
+
+vault_cmd_auth "$root_token" write auth/kubernetes/role/cloud-control-plane \
+  bound_service_account_names=cloud-control-plane \
+  bound_service_account_namespaces="$NAMESPACE" \
+  audience=vault \
+  policies=cloud-control-plane-apps-kv \
+  token_ttl=5m \
+  token_max_ttl=15m >/dev/null
+
 postgres_default_username="${POSTGRES_DEFAULT_USERNAME:-admin}"
 postgres_default_password="${POSTGRES_DEFAULT_PASSWORD:-}"
 postgres_secret="$(kubectl get secret postgres-secret -n "$NAMESPACE" --ignore-not-found -o json)"

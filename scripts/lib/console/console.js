@@ -4654,6 +4654,139 @@ async function renderConfigWebhooks(container) {
       ]);
       slot.textContent = "";
 
+      // 0. Live HashiCorp Vault KV v2 Write-Only Application Secrets Backend
+      const isLiveVault = Boolean(state.me && state.me.live_vault);
+      if (isLiveVault) {
+        const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
+        const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
+        const vSubIn = el("input", { type: "text", value: "app", placeholder: "subpath (default: app)" });
+        const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
+        const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
+        const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
+        const vErr = el("div");
+        const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
+
+        const loadVaultMeta = async () => {
+          vErr.textContent = "";
+          vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
+          try {
+            const a = vAppIn.value.trim();
+            const e = vEnvSel.value;
+            const s = vSubIn.value.trim() || "app";
+            const res = await apiGet(`/v1/live/vault/apps/${encodeURIComponent(a)}/${encodeURIComponent(e)}?subkey=${encodeURIComponent(s)}`);
+            const m = res.metadata || {};
+            vMetaSlot.textContent = "";
+            if (!m.exists) {
+              vMetaSlot.appendChild(el("div", { class: "callout info", text: `Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.` }));
+            } else {
+              vMetaSlot.appendChild(el("div", { class: "callout ok" },
+                el("strong", { text: `LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}` }),
+                el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
+                el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
+              ));
+            }
+          } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
+        };
+
+        slot.appendChild(el("div", { class: "card" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: "Live HashiCorp Vault KV v2 Backend (Write-Only)" }),
+              el("div", { class: "card-sub", text: "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads." }),
+            ),
+            el("span", { class: "pill pill-ok", text: "LIVE VAULT · WRITE-ONLY" }),
+          ),
+          vErr,
+          el("div", { class: "form-row" },
+            el("div", { class: "field" }, el("label", { text: "Application Slug" }), vAppIn),
+            el("div", { class: "field" }, el("label", { text: "Environment" }), vEnvSel),
+            el("div", { class: "field" }, el("label", { text: "Secret Subpath" }), vSubIn),
+            el("div", { class: "field", style: "justify-content:flex-end" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Load Vault Metadata", onclick: loadVaultMeta }),
+            ),
+          ),
+          vMetaSlot,
+          el("div", { class: "form-row" },
+            el("div", { class: "field" }, el("label", { text: "Secret Key Name" }), vKeyIn),
+            el("div", { class: "field" }, el("label", { text: "Secret Value (Write-Only)" }), vValIn),
+          ),
+          el("div", { class: "toolbar" },
+            el("button", {
+              class: "btn btn-primary btn-sm",
+              type: "button",
+              text: "Write / Patch Key to Live Vault",
+              onclick: async () => {
+                vErr.textContent = "";
+                try {
+                  const k = vKeyIn.value.trim();
+                  const v = vValIn.value;
+                  const r = await apiRequest("POST", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`, {
+                    subkey: vSubIn.value.trim() || "app",
+                    secrets: { [k]: v },
+                    patch: true,
+                  });
+                  vValIn.value = "";
+                  vKeyIn.value = "";
+                  toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok");
+                  loadVaultMeta();
+                } catch (e) { vErr.appendChild(renderActionableError(e)); }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Delete Vault Subpath",
+              onclick: () => {
+                const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${vSubIn.value.trim() || "app"}`;
+                openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null,
+                  el("div", { class: "callout warn", text: `This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.` }),
+                ), [
+                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+                  el("button", {
+                    class: "btn btn-danger",
+                    type: "button",
+                    text: "Confirm Delete in Live Vault",
+                    onclick: async () => {
+                      closeModal();
+                      try {
+                        await apiRequest("DELETE", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}/${encodeURIComponent(vSubIn.value.trim() || "app")}`);
+                        toast(`Deleted Vault path secret/${pathLabel}`, "warn");
+                        loadVaultMeta();
+                      } catch (e) { vErr.appendChild(renderActionableError(e)); }
+                    },
+                  }),
+                ]);
+              },
+            }),
+          ),
+          el("details", { style: "margin-top:8px" },
+            el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
+            el("div", { style: "margin-top:8px" },
+              vDotenvIn,
+              el("button", {
+                class: "btn btn-sm",
+                style: "margin-top:6px",
+                type: "button",
+                text: "Write .env Lines to Vault",
+                onclick: async () => {
+                  vErr.textContent = "";
+                  try {
+                    const r = await apiRequest("POST", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`, {
+                      subkey: vSubIn.value.trim() || "app",
+                      dotenv_text: vDotenvIn.value,
+                      patch: true,
+                    });
+                    vDotenvIn.value = "";
+                    toast(`Wrote ${r.writtenKeys.length} secret(s) to Vault ${r.path} (v${r.version})`, "ok");
+                    loadVaultMeta();
+                  } catch (e) { vErr.appendChild(renderActionableError(e)); }
+                },
+              }),
+            ),
+          ),
+        ));
+      }
+
       // 1. Hierarchical Config & Write-Only Secrets Card
       const cErr = el("div");
       const scopeSel = el("select", null,
@@ -4801,12 +4934,50 @@ async function renderConfigWebhooks(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
-                text: "Test Ping",
+                text: "Dry-Run Preview",
                 onclick: async () => {
                   try {
                     const p = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, {});
                     openModal(`Signed Test-Ping Preview: ${w.name}`, el("pre", { class: "code-box", text: JSON.stringify(p, null, 2) }), [
                       el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload") }),
+                      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                    ]);
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm btn-primary",
+                type: "button",
+                text: "Send Live POST",
+                onclick: async () => {
+                  try {
+                    const res = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, { live: true });
+                    const d = res.delivery || {};
+                    toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
+                    openModal(`Live Webhook Delivery Result: ${w.name}`, el("pre", { class: "code-box", text: JSON.stringify(d, null, 2) }), [
+                      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                    ]);
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Deliveries",
+                onclick: async () => {
+                  try {
+                    const h = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/deliveries`);
+                    const rows = h.items || [];
+                    openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
+                      ["Time", "Event", "Status", "Latency", "Error"],
+                      rows.map((d) => [
+                        formatDate(d.created_at),
+                        el("span", { class: "mono", text: d.event }),
+                        el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }),
+                        `${d.duration_ms} ms`,
+                        d.error || "—",
+                      ]),
+                    ) : el("div", { class: "card-sub", text: "No live webhook deliveries recorded yet." }), [
                       el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
                     ]);
                   } catch (e) { toast(e.message, "err"); }
