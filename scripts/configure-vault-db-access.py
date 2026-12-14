@@ -99,7 +99,13 @@ def build_role_statements(database: str, owner: str, *, mode: str) -> tuple[list
         ]
 
     creation = [
+        "SET log_statement = 'none';",
+        "SET log_min_duration_statement = -1;",
+        "SET log_min_error_statement = panic;",
         'CREATE ROLE "{{name}}" WITH LOGIN PASSWORD \'{{password}}\' VALID UNTIL \'{{expiration}}\' CONNECTION LIMIT 5;',
+        "RESET log_statement;",
+        "RESET log_min_duration_statement;",
+        "RESET log_min_error_statement;",
         f'GRANT CONNECT ON DATABASE "{database}" TO "{{{{name}}}}";',
         *grants,
     ]

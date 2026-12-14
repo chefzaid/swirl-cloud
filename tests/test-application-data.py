@@ -290,7 +290,11 @@ class DataContract(unittest.TestCase):
         self.assertTrue(values["applicationData"]["enabled"])
         controller_policy = next(r for r in enabled if r and r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == "kafka-controller-access")
         self.assertEqual({"matchLabels": {"app": "kafka-controller"}}, controller_policy["spec"]["podSelector"])
-        self.assertEqual([{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}], "ports": [{"protocol": "TCP", "port": 9093}]}], controller_policy["spec"]["ingress"])
+        self.assertEqual(
+            [{"from": [{"podSelector": {"matchExpressions": [{"key": "app", "operator": "In", "values": ["kafka", "kafka-controller"]}]}}],
+              "ports": [{"protocol": "TCP", "port": 9093}]}],
+            controller_policy["spec"]["ingress"],
+        )
         self.assertTrue(values["redis-ha"]["auth"])
         self.assertEqual("/etc/redis-acl/users.acl", values["redis-ha"]["redis"]["config"]["aclfile"])
         ha = ["--set", "highAvailabilityEnabled=true", "--values", str(ROOT / "config/kafka-ha-values.yaml"),
