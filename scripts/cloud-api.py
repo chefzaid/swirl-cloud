@@ -431,6 +431,8 @@ def openapi_spec():
                 "put": {"summary": "Add a live Keycloak user to a realm group"},
                 "delete": {"summary": "Remove a live Keycloak user from a realm group (blocks removing self from platform-admins)"},
             },
+            "/v1/live/metering": {"get": {"summary": "Live per-namespace Kubernetes CPU, RAM, PVC storage, and transparent monthly EUR metering from Prometheus"}},
+            "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
         },
     }
@@ -974,6 +976,85 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/metering" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "namespaces": []})
+                        try:
+                            cpu_rows = _query_prom_instant('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})') or []
+                            mem_rows = _query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824') or []
+                            pvc_rows = _query_prom_instant('sum by (namespace) (kube_persistentvolumeclaim_resource_requests_storage_bytes) / 1073741824') or []
+                            pod_rows = _query_prom_instant('count by (namespace) (kube_pod_info)') or []
+                            ns_map = {}
+
+                            def _slot(ns_name):
+                                return ns_map.setdefault(ns_name, {"namespace": ns_name, "pods": 0, "cpuCores": 0.0, "memoryGiB": 0.0, "storageGiB": 0.0})
+
+                            for r in pod_rows:
+                                ns = (r.get("metric") or {}).get("namespace", "")
+                                if ns:
+                                    _slot(ns)["pods"] = int(float(r["value"][1]))
+                            for r in cpu_rows:
+                                ns = (r.get("metric") or {}).get("namespace", "")
+                                if ns:
+                                    _slot(ns)["cpuCores"] = round(float(r["value"][1]), 3)
+                            for r in mem_rows:
+                                ns = (r.get("metric") or {}).get("namespace", "")
+                                if ns:
+                                    _slot(ns)["memoryGiB"] = round(float(r["value"][1]), 2)
+                            for r in pvc_rows:
+                                ns = (r.get("metric") or {}).get("namespace", "")
+                                if ns:
+                                    _slot(ns)["storageGiB"] = round(float(r["value"][1]), 1)
+
+                            # Transparent bare-metal unit rates: EUR 5/vCPU-mo, EUR 2/GiB-RAM-mo, EUR 0.10/GiB-NVMe-mo
+                            rows = []
+                            tot_eur = 0.0
+                            for ns in sorted(ns_map):
+                                item = ns_map[ns]
+                                est = round(item["cpuCores"] * 5.0 + item["memoryGiB"] * 2.0 + item["storageGiB"] * 0.10, 2)
+                                item["estimatedMonthlyEur"] = est
+                                tot_eur += est
+                                rows.append(item)
+                            rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
+                            return self._send(200, {
+                                "available": True,
+                                "unitRatesEur": {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10},
+                                "totals": {
+                                    "namespaces": len(rows),
+                                    "pods": sum(x["pods"] for x in rows),
+                                    "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
+                                    "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
+                                    "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
+                                    "estimatedMonthlyEur": round(tot_eur, 2),
+                                },
+                                "namespaces": rows,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "namespaces": []})
+                    if parsed.path == "/v1/live/catalog/status" and method == "GET":
+                        cat = _load_module_catalog()
+                        live_map = k8s_client.list_platform_workload_health()
+                        statuses = {}
+                        live_count = 0
+                        for mod in cat.get("modules") or []:
+                            slug = str(mod.get("slug") or "")
+                            if not slug:
+                                continue
+                            tokens = [slug, slug.replace("-", ""), slug.split("-")[0]]
+                            matched = [
+                                info for wname, info in live_map.items()
+                                if wname == slug or wname.startswith(slug + "-") or any(t and len(t) >= 4 and wname == t for t in tokens)
+                            ]
+                            installed = len(matched) > 0
+                            healthy = installed and all(m["healthy"] for m in matched)
+                            if installed:
+                                live_count += 1
+                            statuses[slug] = {
+                                "installed": installed,
+                                "healthy": healthy,
+                                "workloads": matched[:4],
+                            }
+                        return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
                     if parsed.path == "/v1/live/workloads" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_workloads(namespace=ns))

@@ -2110,6 +2110,7 @@ async function renderFinops(container) {
 
   const tabs = [
     ["quotas", "Quotas, Invoice & Price Promise"],
+    ["live-metering", "Live Cluster Metering (Prometheus)"],
     ["quote", "Hyperscaler Bill-to-Swirl Quote"],
     ["office-hours", "Office-Hours Non-Prod Scheduler"],
   ];
@@ -2121,6 +2122,60 @@ async function renderFinops(container) {
       onclick: () => { state.finopsTab = id; renderView(); },
     })
   )));
+
+  if (state.finopsTab === "live-metering") {
+    const mSlot = el("div", { text: t("loading") });
+    container.appendChild(mSlot);
+    try {
+      const m = await apiGet("/v1/live/metering");
+      mSlot.textContent = "";
+      if (!m.available) {
+        mSlot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}` })));
+        return;
+      }
+      const tot = m.totals || {};
+      const rows = m.namespaces || [];
+      mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
+        kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
+        kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
+        kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
+      ));
+      mSlot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation" }),
+            el("div", { class: "card-sub", text: "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo)." }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export Metering CSV",
+            onclick: () => {
+              const csv = [
+                "Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,EstimatedMonthlyEur",
+                ...rows.map((r) => `${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur}`),
+              ].join("\n") + "\n";
+              downloadFile("swirl-live-namespace-metering.csv", csv, "text/csv");
+              toast("Downloaded live namespace metering CSV", "ok");
+            },
+          }),
+        ),
+        buildTable(
+          ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
+          rows.map((r) => [
+            el("strong", { class: "mono", text: r.namespace }),
+            String(r.pods),
+            `${r.cpuCores} vCPU`,
+            `${r.memoryGiB} GiB`,
+            `${r.storageGiB} GiB`,
+            el("span", { class: "pill pill-info", text: formatEur(r.estimatedMonthlyEur) }),
+          ]),
+        ),
+      ));
+    } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
+    return;
+  }
 
   if (state.finopsTab === "quote") {
     const sampleCsv = [
@@ -2920,11 +2975,12 @@ async function renderAppsMarketplace(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [rtData, addonData, mktData, modData, depData, prvData] = await Promise.all([
+    const [rtData, addonData, mktData, modData, modLive, depData, prvData] = await Promise.all([
       apiGet("/catalog/runtimes"),
       apiGet("/catalog/addons"),
       apiGet("/catalog/marketplace-apps").catch(() => ({ apps: [] })),
       apiGet("/catalog/modules").catch(() => ({ modules: [], summary: {} })),
+      (state.me && state.me.live_k8s) ? apiGet("/v1/live/catalog/status").catch(() => ({ statuses: {} })) : Promise.resolve({ statuses: {} }),
       apiGet(`${scopeBase()}/deployments`).catch(() => ({ items: [] })),
       apiGet(`${scopeBase()}/previews`).catch(() => ({ items: [] })),
     ]);
@@ -3113,7 +3169,13 @@ async function renderAppsMarketplace(container) {
             el("span", { class: "pill pill-info", text: m.spdxLicence || "OSS" }),
           ),
           el("div", { class: "page-actions", style: "margin-bottom:6px" },
-            el("span", { class: `pill ${m.valuesToggle ? "pill-ok" : "pill-muted"}`, text: m.valuesToggle ? "Opt-In Helm" : "Core" }),
+            (() => {
+              const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
+              if (st && st.installed) {
+                return el("span", { class: `pill ${st.healthy ? "pill-ok" : "pill-warn"}`, text: st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)" });
+              }
+              return el("span", { class: `pill ${m.valuesToggle ? "pill-info" : "pill-muted"}`, text: m.valuesToggle ? "Opt-In Helm" : "Core" });
+            })(),
             el("span", { class: "pill pill-muted", text: `${m.category} · ns:${m.namespace}` }),
           ),
           el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),

@@ -297,7 +297,12 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
-        data[src.name] = src.read_text(encoding="utf-8")
+        raw_bytes = src.read_bytes()
+        if src.name == "console.js":
+            gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
+            binary_data["console.js.gz"] = base64.b64encode(gz_bytes).decode("ascii")
+        else:
+            data[src.name] = raw_bytes.decode("utf-8")
 
     for rel in DOCS_PYTHON_LIBS:
         src = root / rel

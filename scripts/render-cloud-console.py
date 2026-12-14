@@ -14,6 +14,7 @@ and DOM-XSS-safe rendering (zero innerHTML).
 from __future__ import annotations
 
 import argparse
+import gzip
 import html
 import json
 import pathlib
@@ -38,6 +39,9 @@ def _load_asset(filename: str) -> str:
     for candidate in candidates:
         if candidate.is_file():
             return candidate.read_text(encoding="utf-8")
+        gz_candidate = candidate.with_name(candidate.name + ".gz")
+        if gz_candidate.is_file():
+            return gzip.decompress(gz_candidate.read_bytes()).decode("utf-8")
     raise FileNotFoundError(f"Console asset {filename!r} not found beside {here}")
 
 

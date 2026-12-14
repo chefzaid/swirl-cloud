@@ -117,14 +117,19 @@ class LiveKeycloakClient:
         return tok
 
     def _admin_json(self, method: str, subpath: str, body: Any = None) -> tuple[int, Any]:
-        tok = self._ensure_token()
-        headers = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
-        data = None
-        if body is not None:
-            data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
         path = f"/admin/realms/{quote(self.realm, safe='')}{subpath}"
-        status, text = self._raw(method, path, body=data, headers=headers)
+        for attempt in range(2):
+            tok = self._ensure_token()
+            headers = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            status, text = self._raw(method, path, body=data, headers=headers)
+            if status == 401 and attempt == 0:
+                self._token = ""
+                self._token_expires_at = 0.0
+                continue
+            break
         if status >= 400:
             try:
                 msg = json.loads(text).get("errorMessage") or json.loads(text).get("error") or text[:240]
