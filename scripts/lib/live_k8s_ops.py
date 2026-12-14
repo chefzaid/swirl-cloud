@@ -122,7 +122,7 @@ class LiveK8sClient:
         url = f"{self.api_base}{path}"
         headers = {
             "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json" if expect_json else "text/plain",
+            "Accept": "application/json" if expect_json else "text/plain, */*",
         }
         data = None
         if body is not None:
@@ -429,6 +429,64 @@ class LiveK8sClient:
             "name": name,
             "resourceVersion": (res.get("metadata") or {}).get("resourceVersion", ""),
         }
+
+    def list_managed_resources(self, kind: str, namespace: str) -> dict[str, Any]:
+        """List console-managed CronJobs or Traefik Middlewares in an application namespace."""
+        ns = _valid_name(namespace, "namespace")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Live listing is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        kind_key = (kind or "").strip().lower()
+        if kind_key == "cronjob":
+            base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
+        elif kind_key == "middleware":
+            base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
+        else:
+            raise LiveK8sError(f"Unsupported kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
+        raw = self._request("GET", f"{base}?labelSelector=swirl-cloud.io%2Fmanaged-by%3Dcloud-control-plane")
+        items = []
+        for obj in raw.get("items") or []:
+            meta = obj.get("metadata") or {}
+            spec = obj.get("spec") or {}
+            status = obj.get("status") or {}
+            items.append({
+                "name": meta.get("name", ""),
+                "namespace": meta.get("namespace", ns),
+                "kind": kind_key,
+                "createdAt": meta.get("creationTimestamp", ""),
+                "schedule": spec.get("schedule", ""),
+                "lastScheduleTime": status.get("lastScheduleTime", ""),
+                "specKeys": sorted(spec.keys()),
+            })
+        return {"available": True, "kind": kind_key, "namespace": ns, "items": items}
+
+    def delete_managed_resource(self, kind: str, namespace: str, name: str) -> dict[str, Any]:
+        """Delete a console-managed CronJob or Traefik Middleware (refuses non-console objects)."""
+        ns = _valid_name(namespace, "namespace")
+        obj_name = _valid_name(name, "resource name")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Live delete is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+                status_code=403,
+            )
+        kind_key = (kind or "").strip().lower()
+        if kind_key == "cronjob":
+            path = f"/apis/batch/v1/namespaces/{ns}/cronjobs/{obj_name}"
+        elif kind_key == "middleware":
+            path = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares/{obj_name}"
+        else:
+            raise LiveK8sError(f"Unsupported kind {kind!r} (allowed: cronjob, middleware)", status_code=400)
+        existing = self._request("GET", path)
+        labels = (existing.get("metadata") or {}).get("labels") or {}
+        if labels.get("swirl-cloud.io/managed-by") != "cloud-control-plane":
+            raise LiveK8sError(
+                f"Refusing to delete {kind_key}/{ns}/{obj_name}: missing label swirl-cloud.io/managed-by=cloud-control-plane",
+                status_code=403,
+            )
+        self._request("DELETE", path)
+        return {"deleted": True, "kind": kind_key, "namespace": ns, "name": obj_name}
 
     # ------------------------------------------------------------------
     # Live Argo CD Applications (read + real hard-refresh / sync trigger)

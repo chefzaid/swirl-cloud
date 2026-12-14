@@ -92,6 +92,14 @@ def make_mock_k8s():
             return 201, json.dumps({"metadata": {"name": body["metadata"]["name"]}})
         if method == "POST" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs":
             return 201, json.dumps({"kind": "CronJob", "metadata": {"name": body["metadata"]["name"], "resourceVersion": "42"}})
+        if method == "GET" and path.startswith("/apis/batch/v1/namespaces/apps-int/cronjobs?labelSelector="):
+            return 200, json.dumps({"items": [{"metadata": {"name": "ok-job", "namespace": "apps-int", "labels": {"swirl-cloud.io/managed-by": "cloud-control-plane"}}, "spec": {"schedule": "0 3 * * *"}}]})
+        if method == "GET" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs/ok-job":
+            return 200, json.dumps({"metadata": {"name": "ok-job", "namespace": "apps-int", "labels": {"swirl-cloud.io/managed-by": "cloud-control-plane"}}})
+        if method == "GET" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs/foreign-job":
+            return 200, json.dumps({"metadata": {"name": "foreign-job", "namespace": "apps-int", "labels": {}}})
+        if method == "DELETE" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs/ok-job":
+            return 200, json.dumps({"status": "Success"})
         return 404, json.dumps({"message": f"Unhandled mock path {method} {path}"})
 
     return live_k8s_ops.LiveK8sClient(transport=transport), calls
@@ -197,11 +205,51 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, ok_res)
         self.assertEqual(ok_res["action"], "created")
 
+        # List and delete console-managed CronJobs; refuse non-console-managed objects
+        code, listed = self.req("GET", "/v1/live/apply/cronjob?namespace=apps-int")
+        self.assertEqual(200, code, listed)
+        self.assertEqual(listed["items"][0]["name"], "ok-job")
+
+        code, refused_del = self.req("DELETE", "/v1/live/apply/cronjob/apps-int/foreign-job")
+        self.assertEqual(403, code, refused_del)
+
+        code, ok_del = self.req("DELETE", "/v1/live/apply/cronjob/apps-int/ok-job")
+        self.assertEqual(200, code, ok_del)
+        self.assertTrue(ok_del["deleted"])
+
         # Release freeze blocks live mutations
         self.plane.set_release_freeze("acme", "web", env="int", frozen=True, reason="Maintenance", actor="alice@example.eu", role="admin")
         code, frozen = self.req("POST", "/v1/live/workloads/apps-int/demo-api/restart", {}, token="admin-tok")
         self.assertEqual(403, code, frozen)
         self.assertIn("Release Freeze", frozen["error"])
+
+    def test_pod_logs_accept_header_avoids_k8s_406(self) -> None:
+        captured: list[dict[str, str]] = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return b"2026-12-14T15:00:00Z INFO ready\n"
+
+        orig = live_k8s_ops.urlopen
+
+        def fake_urlopen(req, timeout=10, context=None):
+            captured.append(dict(req.header_items()))
+            return _FakeResp()
+
+        live_k8s_ops.urlopen = fake_urlopen
+        try:
+            client = live_k8s_ops.LiveK8sClient(api_base="https://127.0.0.1:6443", token="tok")
+            res = client.get_pod_logs("infra", "kafka-0", tail_lines=5)
+            self.assertIn("ready", res["logs"])
+            self.assertEqual(captured[0].get("Accept"), "text/plain, */*")
+        finally:
+            live_k8s_ops.urlopen = orig
 
 
 if __name__ == "__main__":

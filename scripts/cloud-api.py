@@ -407,7 +407,11 @@ def openapi_spec():
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/backups": {"get": {"summary": "List live Longhorn backup volumes, CSI VolumeSnapshots, and PVCs"}},
             "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
-            "/v1/live/apply/{kind}": {"post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"}},
+            "/v1/live/apply/{kind}": {
+                "get": {"summary": "List live console-managed CronJobs or Traefik Middlewares in an application namespace"},
+                "post": {"summary": "Apply a validated CronJob or Traefik Middleware directly to an application namespace"},
+            },
+            "/v1/live/apply/{kind}/{namespace}/{name}": {"delete": {"summary": "Delete a live console-managed CronJob or Traefik Middleware"}},
         },
     }
 
@@ -1002,12 +1006,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
                         plane.conn.commit()
                         return self._send(201, res)
+                    if len(parts) == 4 and parts[2] == "apply" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
+                        return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
                     if len(parts) == 4 and parts[2] == "apply" and method == "POST":
                         _require_live_admin()
                         body = self._read_json()
                         _check_any_active_freeze(body["namespace"])
                         res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
                         plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
+                        plane.conn.commit()
+                        return self._send(200, res)
+                    if len(parts) == 6 and parts[2] == "apply" and method == "DELETE":
+                        _require_live_admin()
+                        _check_any_active_freeze(parts[4])
+                        res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
+                        plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
                         plane.conn.commit()
                         return self._send(200, res)
                 if parsed.path == "/v1/me/ssh-keys":

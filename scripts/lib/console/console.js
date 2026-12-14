@@ -5148,19 +5148,55 @@ function renderDevStudio(container) {
   if (state.devTab === "edge") {
     const appIn = el("input", { type: "text", value: `${state.project}-web` });
     const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => el("option", { value: x, text: x })));
+    const nsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => el("option", { value: x, text: x })));
     const ipIn = el("input", { type: "text", value: "198.51.100.0/24", placeholder: "Optional CIDRs (comma-separated)" });
     const avgIn = el("input", { type: "number", value: "100" });
     const burstIn = el("input", { type: "number", value: "200" });
     const staffCb = el("input", { type: "checkbox" });
+    const liveSlot = el("div");
+    const isLive = Boolean(state.me && state.me.live_k8s);
+    const loadManagedMiddlewares = async () => {
+      if (!isLive) return;
+      liveSlot.textContent = "";
+      try {
+        const res = await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`);
+        const items = res.items || [];
+        liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: `Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})` }),
+            el("span", { class: "pill pill-ok", text: "LIVE K3s" }),
+          ),
+          items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
+            el("span", { class: "mono", text: m.name }),
+            (m.specKeys || []).join(", ") || "—",
+            formatDate(m.createdAt),
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Delete Live",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
+                  toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
+                  loadManagedMiddlewares();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: `No console-managed Traefik Middlewares in ${nsSel.value} yet.` }),
+        ));
+      } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
+    };
+    nsSel.onchange = loadManagedMiddlewares;
     container.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Declarative Traefik Gateway Edge Rules" }),
-        el("span", { class: "pill pill-info", text: "Previews Default to Staff-Only" }),
+        el("span", { class: isLive ? "pill pill-ok" : "pill pill-info", text: isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only" }),
       ),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "App Name" }), appIn),
         el("div", { class: "field" }, el("label", { text: "Environment" }), envSel),
+        el("div", { class: "field" }, el("label", { text: "Live Cluster Namespace" }), nsSel),
         el("div", { class: "field" }, el("label", { text: "IP Allowlist CIDRs" }), ipIn),
       ),
       el("div", { class: "form-row" },
@@ -5179,15 +5215,38 @@ function renderDevStudio(container) {
             const cidrs = ipIn.value.split(",").map((s) => s.trim()).filter(Boolean);
             const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
               app_name: appIn.value.trim(),
+              namespace: nsSel.value,
               env: envSel.value,
               ip_allowlist: cidrs.length ? cidrs : null,
               rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
               staff_gate: staffCb.checked ? true : null,
             });
+            const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
+            const actions = [
+              el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Edge rules YAML") }),
+            ];
+            if (isLive && middlewares.length) {
+              actions.push(el("button", {
+                class: "btn btn-sm btn-primary",
+                type: "button",
+                text: `Apply ${middlewares.length} Live to ${nsSel.value}`,
+                onclick: async () => {
+                  try {
+                    const results = [];
+                    for (const mw of middlewares) {
+                      const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: nsSel.value, manifest: mw });
+                      results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
+                    }
+                    toast(`Applied live: ${results.join(", ")}`, "ok");
+                    loadManagedMiddlewares();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }));
+            }
             outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
               el("div", { class: "card-header" },
                 el("h3", { class: "card-title", text: `Traefik Edge Middlewares (${(r.manifests || []).length} objects)` }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Edge rules YAML") }),
+                el("div", { class: "row-actions" }, ...actions),
               ),
               el("pre", { class: "code-box", text: r.yaml || JSON.stringify(r, null, 2) }),
             ));
@@ -5195,7 +5254,8 @@ function renderDevStudio(container) {
           } catch (e) { errSlot.appendChild(renderActionableError(e)); }
         },
       }),
-    ), outSlot);
+    ), outSlot, liveSlot);
+    loadManagedMiddlewares();
     return;
   }
 
@@ -5395,19 +5455,55 @@ function renderDevStudio(container) {
 
   // Tab 3: Scheduled CronJobs
   const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
+  const jNsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => el("option", { value: x, text: x })));
   const jNameIn = el("input", { type: "text", value: "nightly-cleanup" });
   const jSchedIn = el("input", { type: "text", value: "0 3 * * *" });
   const jTzIn = el("input", { type: "text", value: "Europe/Paris" });
   const jImgIn = el("input", { type: "text", value: "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000" });
   const jCmdIn = el("input", { type: "text", value: "/bin/sh -c 'echo nightly maintenance'" });
+  const isLive = Boolean(state.me && state.me.live_k8s);
+  const liveJobsSlot = el("div");
+  const loadManagedCronJobs = async () => {
+    if (!isLive) return;
+    liveJobsSlot.textContent = "";
+    try {
+      const res = await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(jNsSel.value)}`);
+      const items = res.items || [];
+      liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+        el("div", { class: "card-header" },
+          el("h3", { class: "card-title", text: `Live Console-Managed CronJobs in ${jNsSel.value} (${items.length})` }),
+          el("span", { class: "pill pill-ok", text: "LIVE K3s" }),
+        ),
+        items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
+          el("span", { class: "mono", text: j.name }),
+          el("span", { class: "mono", text: j.schedule }),
+          j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Delete Live",
+            onclick: async () => {
+              try {
+                await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
+                toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
+                loadManagedCronJobs();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ])) : el("div", { class: "card-sub", text: `No console-managed CronJobs in ${jNsSel.value} yet.` }),
+      ));
+    } catch (e) { liveJobsSlot.appendChild(renderActionableError(e)); }
+  };
+  jNsSel.onchange = loadManagedCronJobs;
   container.appendChild(el("div", { class: "card" },
     el("div", { class: "card-header" },
       el("h3", { class: "card-title", text: "Hardened Scheduled CronJob + Missed-Run Alert Compiler" }),
-      el("span", { class: "pill pill-ok", text: "Digest-Pinned · PSS Restricted" }),
+      el("span", { class: "pill pill-ok", text: isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted" }),
     ),
     errSlot,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "App Name" }), jAppIn),
+      el("div", { class: "field" }, el("label", { text: "Live Namespace" }), jNsSel),
       el("div", { class: "field" }, el("label", { text: "Job Name" }), jNameIn),
       el("div", { class: "field" }, el("label", { text: "5-Field Cron" }), jSchedIn),
       el("div", { class: "field" }, el("label", { text: "IANA Timezone" }), jTzIn),
@@ -5424,16 +5520,35 @@ function renderDevStudio(container) {
         try {
           const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
             app_name: jAppIn.value.trim(),
+            namespace: jNsSel.value,
             job_name: jNameIn.value.trim(),
             schedule: jSchedIn.value.trim(),
             timezone: jTzIn.value.trim(),
             image: jImgIn.value.trim(),
             command: jCmdIn.value.trim().split(/\s+/),
           });
+          const cronDoc = (r.manifests || []).find((d) => d && d.kind === "CronJob");
+          const actions = [
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "CronJob YAML") }),
+          ];
+          if (isLive && cronDoc) {
+            actions.push(el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: `Apply CronJob Live to ${jNsSel.value}`,
+              onclick: async () => {
+                try {
+                  const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace: jNsSel.value, manifest: cronDoc });
+                  toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
+                  loadManagedCronJobs();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }));
+          }
           outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
             el("div", { class: "card-header" },
               el("h3", { class: "card-title", text: `CronJob + Alert Manifests (${r.manifests.length} objects)` }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "CronJob YAML") }),
+              el("div", { class: "row-actions" }, ...actions),
             ),
             el("pre", { class: "code-box", text: r.yaml }),
           ));
@@ -5441,7 +5556,8 @@ function renderDevStudio(container) {
         } catch (e) { errSlot.appendChild(renderActionableError(e)); }
       },
     }),
-  ), outSlot);
+  ), outSlot, liveJobsSlot);
+  loadManagedCronJobs();
 }
 
 /* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
