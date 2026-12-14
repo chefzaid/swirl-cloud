@@ -273,6 +273,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
     },
     {
+        "name": "swirl_live_diagnostics",
+        "description": "Read-only redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, Argo CD, unhealthy services, hardening, alerts, compliance, warning events — zero secrets) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -317,6 +322,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_iam_oidc": "/v1/live/iam/oidc-status",
     "swirl_live_registry": "/v1/live/gitlab/registry",
     "swirl_live_services": "/v1/live/services",
+    "swirl_live_diagnostics": "/v1/live/diagnostics/snapshot",
 }
 
 

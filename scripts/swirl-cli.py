@@ -365,6 +365,8 @@ def build_parser():
     lil = live_sub.add_parser("iam-logout", help="Immediately revoke all active SSO sessions for a live Keycloak user")
     lil.add_argument("user_id")
     live_sub.add_parser("export-readiness", help="Show live 11-domain sovereign exit export readiness matrix")
+    ldiag = live_sub.add_parser("diagnostics", help="Export a redacted SHA-256 checksummed live platform diagnostic snapshot")
+    ldiag.add_argument("--output", help="Optional output file path (prints JSON to stdout if omitted)")
     return parser
 
 
@@ -699,6 +701,15 @@ def _run_remote(args):
             return 0
         if args.action == "export-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/export/readiness"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "diagnostics":
+            res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
+            payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
+            if args.output:
+                Path(args.output).write_text(payload, encoding="utf-8")
+                print(json.dumps({"written": args.output, "sha256": res.get("sha256", "")}, indent=2, sort_keys=True))
+            else:
+                print(payload, end="")
             return 0
 
     if args.command == "key":

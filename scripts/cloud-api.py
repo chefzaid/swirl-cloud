@@ -510,6 +510,7 @@ def openapi_spec():
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
+            "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1192,6 +1193,74 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.list_services(namespace=ns_filter))
+                    if parsed.path == "/v1/live/diagnostics/snapshot" and method == "GET":
+                        def _diag_safe(fn, default):
+                            try:
+                                return fn()
+                            except Exception:
+                                return default
+
+                        summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
+                        cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
+                        argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
+                        svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
+                        hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
+                        ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
+                        comp_d = _diag_safe(_fetch_live_compliance, {"available": False})
+                        alerts_d = {"available": False, "alerts": []}
+                        if prom_base:
+                            try:
+                                with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
+                                    al_list = ((json.loads(r_al.read().decode("utf-8")).get("data") or {}).get("alerts") or [])
+                                alerts_d = {
+                                    "available": True,
+                                    "count": len(al_list),
+                                    "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
+                                    "alerts": [
+                                        {
+                                            "alertname": (a.get("labels") or {}).get("alertname", ""),
+                                            "severity": (a.get("labels") or {}).get("severity", ""),
+                                            "state": a.get("state", ""),
+                                            "namespace": (a.get("labels") or {}).get("namespace", ""),
+                                            "summary": (a.get("annotations") or {}).get("summary", ""),
+                                        }
+                                        for a in al_list
+                                    ],
+                                }
+                            except Exception:
+                                alerts_d = {"available": False, "alerts": []}
+                        snap_payload = {
+                            "schemaVersion": 1,
+                            "redacted": True,
+                            "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "generatedBy": actor,
+                            "cluster": {
+                                "available": bool(summary_d.get("available")),
+                                "nodes": summary_d.get("nodes") or [],
+                                "counts": summary_d.get("counts") or {},
+                                "unhealthyExternalSecrets": [e for e in (summary_d.get("externalSecrets") or []) if not e.get("ready")],
+                            },
+                            "capacity": cap_d.get("totals") or {},
+                            "argocd": [
+                                {"name": a.get("name"), "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus"), "revision": a.get("revision")}
+                                for a in (argo_d.get("applications") or [])
+                            ],
+                            "unhealthyServices": [s for s in (svcs_d.get("services") or []) if not s.get("healthy")],
+                            "servicesTotal": svcs_d.get("count", 0),
+                            "hardeningSummary": hard_d.get("summary") or {},
+                            "alerts": alerts_d,
+                            "compliance": {
+                                "available": bool(comp_d.get("available")),
+                                "frameworks": comp_d.get("frameworks") or {},
+                                "failingChecks": [k for k, v in (comp_d.get("checks") or {}).items() if v == 0],
+                            },
+                            "warningEvents": (ev_d.get("events") or [])[:50],
+                        }
+                        snap_sha = hashlib.sha256(json.dumps(snap_payload, sort_keys=True).encode("utf-8")).hexdigest()
+                        snap_payload["sha256"] = snap_sha
+                        plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
+                        plane.conn.commit()
+                        return self._send(200, snap_payload)
                     if parsed.path == "/v1/live/datastores" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})

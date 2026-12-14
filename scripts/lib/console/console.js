@@ -660,6 +660,7 @@ function openCommandPalette() {
     { label: "Live Cluster Ops — Longhorn Backups & Sandboxed DB Restore", key: "live-backups", run: () => goLiveTab("backups") },
     { label: "Live Cluster Ops — Layered Vault Dynamic PostgreSQL Credentials", key: "live-db-access", run: () => goLiveTab("db-access") },
     { label: "Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", key: "live-nodes", run: () => goLiveTab("nodes") },
+    { label: "Live Cluster Ops — Download Redacted Diagnostic Snapshot JSON", key: "live-diagnostics", run: () => downloadLiveDiagnosticsSnapshot() },
     { label: `${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, key: "live-iam", run: () => navigate("live-iam") },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
@@ -1405,6 +1406,17 @@ function openCreateView(kind) {
   navigate("resources");
 }
 
+async function downloadLiveDiagnosticsSnapshot() {
+  try {
+    const snap = await apiGet("/v1/live/diagnostics/snapshot");
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+    downloadFile(`swirl-cloud-diagnostics-${stamp}Z.json`, JSON.stringify(snap, null, 2), "application/json");
+    toast(`Exported redacted diagnostic snapshot (SHA-256 ${String(snap.sha256 || "").slice(0, 12)})`, "ok");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
 function renderOverview(container) {
   const u = (state.quota && state.quota.used) || {};
   const l = (state.quota && state.quota.limits) || {};
@@ -1417,6 +1429,9 @@ function renderOverview(container) {
     "overview",
     [
       el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
+      (state.me && state.me.live_k8s)
+        ? el("button", { class: "btn", type: "button", text: "Export Diagnostics", onclick: () => downloadLiveDiagnosticsSnapshot() })
+        : null,
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn btn-primary", type: "button", text: "Live Cluster Ops", onclick: () => navigate("live-cluster") })
         : el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),

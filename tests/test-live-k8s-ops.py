@@ -716,6 +716,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, svcs_forbid = self.req("GET", "/v1/live/services?namespace=kube-system", token="viewer-tok")
         self.assertEqual(403, code, svcs_forbid)
 
+        code, diag = self.req("GET", "/v1/live/diagnostics/snapshot", token="viewer-tok")
+        self.assertEqual(200, code, diag)
+        self.assertTrue(diag["redacted"])
+        self.assertEqual(len(diag["sha256"]), 64)
+        self.assertIn("capacity", diag)
+        self.assertIn("hardeningSummary", diag)
+
 
 if __name__ == "__main__":
     unittest.main()
