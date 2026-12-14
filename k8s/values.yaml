@@ -522,12 +522,6 @@ securityAwareness:
     storageClassName: longhorn
     storageSize: 2Gi
 
-# Opt-in ASF Apache Kafka 4.x (Apache-2.0) KRaft reference template for migrating k8s/datastores/kafka.yaml (TODO §32).
-apacheKafka:
-  enabled: false
-  storageClassName: longhorn
-  storageSize: 20Gi
-
 # Opt-in KEDA 2.x (Apache-2.0, CNCF graduated) event-driven & scale-to-zero autoscaler (TODO §49).
 autoscaling:
   keda:

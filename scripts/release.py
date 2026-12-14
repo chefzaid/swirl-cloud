@@ -347,7 +347,7 @@ def changelog(since, until="HEAD"):
 CHECKED_UPDATES = {"docker.io/library/postgres": "PostgreSQL", "ghcr.io/cloudnative-pg/postgresql": "PostgreSQL",
                    "docker.io/hashicorp/vault": "Vault", "docker.io/gitlab/gitlab-ce": "GitLab",
                    "quay.io/keycloak/keycloak": "Keycloak", "docker.io/library/sonarqube": "SonarQube",
-                   "docker.io/library/mongo": "MongoDB", "docker.io/confluentinc/cp-kafka": "Kafka"}
+                   "docker.io/library/mongo": "MongoDB", "docker.io/apache/kafka": "Kafka"}
 UPGRADE_NOTES_DIR = "docs/upgrade-notes"
 
 

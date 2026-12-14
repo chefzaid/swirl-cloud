@@ -113,7 +113,7 @@ addons:
     status: active
     licence: Apache-2.0
     hostedMultiTenant: true
-    licenceRegisterRef: docker.io/confluentinc/cp-kafka
+    licenceRegisterRef: docker.io/apache/kafka
     catalogCategory: null
     sizes: [shared-quota, dedicated-cluster]
     lifecycle:
@@ -138,7 +138,7 @@ addons:
       ports: [9092]
       policy: Default-deny NetworkPolicy admitting only owning application namespaces
     upgrade:
-      strategy: Rolling broker upgrade; transition from cp-kafka to ASF apache/kafka
+      strategy: Rolling broker upgrade on official ASF apache/kafka (Apache-2.0)
     exitExport:
       method: MirrorMaker 2 / kafka-console-consumer topic dump (Data Act)
 

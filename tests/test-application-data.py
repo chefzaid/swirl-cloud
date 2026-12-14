@@ -369,23 +369,25 @@ class LiveDataIsolation(unittest.TestCase):
 
     def test_real_kafka_scram_and_acl_reject_other_environment_topics_and_groups(self):
         prefix = "swirl-cloud-kafka-test-" + uuid.uuid4().hex[:10]
-        image = "docker.io/confluentinc/cp-kafka:8.4.1@sha256:edda4e9ae47bc58b71559e99144f4e4e78233666373036311a946f141ed7b3a4"
+        image = "docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f"
         controller, broker = prefix + "-controller", prefix + "-broker"
         shared = {"CLUSTER_ID": "8ipNY9RxQtWkattTais5yQ", "KAFKA_CONTROLLER_QUORUM_VOTERS": "3000@controller:9093",
                   "KAFKA_CONTROLLER_LISTENER_NAMES": "CONTROLLER", "KAFKA_AUTHORIZER_CLASS_NAME": "org.apache.kafka.metadata.authorizer.StandardAuthorizer",
-                  "KAFKA_SUPER_USERS": "User:ANONYMOUS", "KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND": "false", "KAFKA_HEAP_OPTS": "-Xms128m -Xmx256m"}
+                  "KAFKA_SUPER_USERS": "User:ANONYMOUS", "KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND": "false", "KAFKA_HEAP_OPTS": "-Xms128m -Xmx256m",
+                  "LOG_DIR": "/tmp/kafka-logs"}
         def env_args(values):
             return [item for key, value in values.items() for item in ("-e", key + "=" + value)]
         try:
             self.docker("network", "create", prefix)
             controller_env = dict(shared, KAFKA_PROCESS_ROLES="controller", KAFKA_NODE_ID="3000",
                                   KAFKA_LISTENERS="CONTROLLER://0.0.0.0:9093", KAFKA_ADVERTISED_LISTENERS="CONTROLLER://controller:9093",
-                                  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP="CONTROLLER:PLAINTEXT")
-            start = '. /etc/confluent/docker/bash-config; ub path /etc/kafka/ writable; ub render-template "/etc/confluent/docker/${COMPONENT}.properties.template" > "/etc/${COMPONENT}/${COMPONENT}.properties"; ub render-template /etc/confluent/docker/log4j2.yaml.template > /etc/kafka/log4j2.yaml; ub render-template /etc/confluent/docker/tools-log4j2.yaml.template > /etc/kafka/tools-log4j2.yaml; /etc/confluent/docker/ensure; exec /etc/confluent/docker/launch'
-            self.docker("run", "-d", "--name", controller, "--network", prefix, "--network-alias", "controller", *env_args(controller_env), image, "bash", "-ec", start)
+                                  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP="CONTROLLER:PLAINTEXT", KAFKA_LOG_DIRS="/tmp/controller")
+            self.docker("run", "-d", "--name", controller, "--network", prefix, "--network-alias", "controller",
+                        "--mount", f"type=bind,source={ROOT / 'k8s/files'},target=/opt/swirl-cloud,readonly",
+                        *env_args(controller_env), image, "bash", "/opt/swirl-cloud/kafka-remote-start.sh")
             broker_env = dict(shared, KAFKA_PROCESS_ROLES="broker", KAFKA_NODE_ID="1", KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR="1",
                               KAFKA_ADVERTISED_LISTENERS="PLAINTEXT://kafka-0:9092", KAFKA_LISTENER_SECURITY_PROTOCOL_MAP="PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT",
-                              BM_KAFKA_REMOTE_ENABLED="true", BM_KAFKA_REMOTE_BROKERS="kafka-0:9094")
+                              KAFKA_LOG_DIRS="/tmp/broker", BM_KAFKA_REMOTE_ENABLED="true", BM_KAFKA_REMOTE_BROKERS="kafka-0:9094")
             self.docker("run", "-d", "--name", broker, "--hostname", "kafka-0", "--network", prefix, "--network-alias", "kafka-0",
                         "--mount", f"type=bind,source={ROOT / 'k8s/files'},target=/opt/swirl-cloud,readonly", *env_args(broker_env), image, "bash", "/opt/swirl-cloud/kafka-remote-start.sh")
             for _ in range(90):
@@ -401,12 +403,12 @@ class LiveDataIsolation(unittest.TestCase):
                     data.provision_kafka(None, data.identity("swirl-demo-app", env))
                 config = f'security.protocol=SASL_PLAINTEXT\nsasl.mechanism=SCRAM-SHA-512\nsasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="swirl_demo_app_{env}" password="{env * 20}";\ndefault.api.timeout.ms=5000\nrequest.timeout.ms=5000\n'
                 execute("sh", "-ec", 'cat > "$1"', "config", "/tmp/" + env + ".properties", payload=config)
-            execute("kafka-topics", "--bootstrap-server", "kafka-0:9094", "--command-config", "/tmp/int.properties", "--create", "--topic", "swirl-demo-app.int.order_topic", "--partitions", "1", "--replication-factor", "1")
-            execute("kafka-console-producer", "--bootstrap-server", "kafka-0:9094", "--producer.config", "/tmp/int.properties", "--topic", "swirl-demo-app.int.order_topic", "--producer-property", "enable.idempotence=true", payload="environment-isolation\n")
-            received = execute("kafka-console-consumer", "--bootstrap-server", "kafka-0:9094", "--consumer.config", "/tmp/int.properties", "--topic", "swirl-demo-app.int.order_topic", "--group", "swirl-demo-app.int.fixture", "--from-beginning", "--max-messages", "1", "--timeout-ms", "10000")
+            execute("/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka-0:9094", "--command-config", "/tmp/int.properties", "--create", "--topic", "swirl-demo-app.int.order_topic", "--partitions", "1", "--replication-factor", "1")
+            execute("/opt/kafka/bin/kafka-console-producer.sh", "--bootstrap-server", "kafka-0:9094", "--producer.config", "/tmp/int.properties", "--topic", "swirl-demo-app.int.order_topic", "--producer-property", "enable.idempotence=true", payload="environment-isolation\n")
+            received = execute("/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "kafka-0:9094", "--consumer.config", "/tmp/int.properties", "--topic", "swirl-demo-app.int.order_topic", "--group", "swirl-demo-app.int.fixture", "--from-beginning", "--max-messages", "1", "--timeout-ms", "10000")
             self.assertIn("environment-isolation", received)
             for credential, group, error in (("uat", "swirl-demo-app.uat.fixture", "TopicAuthorizationException"), ("int", "swirl-demo-app.uat.fixture", "GroupAuthorizationException")):
-                result = subprocess.run(["docker", "exec", broker, "kafka-console-consumer", "--bootstrap-server", "kafka-0:9094", "--consumer.config", "/tmp/" + credential + ".properties", "--topic", "swirl-demo-app.int.order_topic", "--group", group, "--from-beginning", "--max-messages", "1", "--timeout-ms", "5000"], text=True, capture_output=True, timeout=30)
+                result = subprocess.run(["docker", "exec", broker, "/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "kafka-0:9094", "--consumer.config", "/tmp/" + credential + ".properties", "--topic", "swirl-demo-app.int.order_topic", "--group", group, "--from-beginning", "--max-messages", "1", "--timeout-ms", "5000"], text=True, capture_output=True, timeout=30)
                 self.assertNotIn("environment-isolation", result.stdout)
                 self.assertIn(error, result.stderr)
         finally:

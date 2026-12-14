@@ -245,7 +245,8 @@ class Migration:
         raise RuntimeError("No Ready Kafka broker")
 
     def admin(self, program, *args):
-        return self.tool(self.broker(), [program, "--bootstrap-server", "localhost:9092", *args])
+        binary = program if program.startswith("/") or program.endswith(".sh") else f"/opt/kafka/bin/{program}.sh"
+        return self.tool(self.broker(), [binary, "--bootstrap-server", "localhost:9092", *args])
 
     def status(self):
         return quorum_status(self.admin("kafka-metadata-quorum", "describe", "--status"))
@@ -395,7 +396,7 @@ class Migration:
                 if node_id not in voter_ids(self.status()):
                     self.wait(lambda node_id=node_id: caught_up(self.admin("kafka-metadata-quorum", "describe", "--replication"), node_id),
                               "New controller did not catch up as an observer")
-                    self.tool(f"kafka-controller-{ordinal}", ["kafka-metadata-quorum", "--command-config", "/etc/kafka/kafka.properties",
+                    self.tool(f"kafka-controller-{ordinal}", ["/opt/kafka/bin/kafka-metadata-quorum.sh", "--command-config", "/etc/kafka/server.properties",
                               "--bootstrap-controller", "kafka-controller-0.kafka-controller.infra.svc.cluster.local:9093", "add-controller"])
                     self.wait(lambda node_id=node_id: node_id in voter_ids(self.status()), "New controller was not admitted to the voter set")
             require(voter_ids(self.status()) == CONTROLLERS, "Unexpected controller membership")

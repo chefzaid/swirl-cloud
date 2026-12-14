@@ -91,9 +91,9 @@ def postgres(app):
 
 
 def kafka(app):
-    users = run("kubectl", "-n", "infra", "exec", "kafka-0", "--", "kafka-configs", "--bootstrap-server", "localhost:9092",
+    users = run("kubectl", "-n", "infra", "exec", "kafka-0", "--", "/opt/kafka/bin/kafka-configs.sh", "--bootstrap-server", "localhost:9092",
                 "--describe", "--entity-type", "users")
-    topics = run("kubectl", "-n", "infra", "exec", "kafka-0", "--", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list")
+    topics = run("kubectl", "-n", "infra", "exec", "kafka-0", "--", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list")
     prefix = app.replace("-", "_") + "_"
     found = sorted({f"user {match}" for match in re.findall(r"user-principal '([^']+)'", users) if match.startswith(prefix)})
     return found + sorted(f"topic {topic}" for topic in topics.split() if topic.startswith(app + "."))

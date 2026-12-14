@@ -122,18 +122,6 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Each release is supported for one year from its release date; 2026.11.2 was released on 2026-11-23.
-  - name: docker.io/confluentinc/cp-kafka
-    licence: Apache-2.0
-    source: https://github.com/confluentinc/kafka-images
-    maintainer: Confluent, Inc.
-    jurisdiction: United States
-    end_of_life: unverified
-    support_source: https://docs.confluent.io/platform/current/installation/versions-interoperability.html
-    customer_use: allowed
-    obligations: Keep the licence text and any NOTICE file in copies.
-    notes: Confluent's packaging of Apache Kafka; the terms of its base layer were not reviewed. The alternative
-      is the ASF's apache/kafka image (Apache-2.0).
-      Decided by the owner on 2026-11-28, replace it with the ASF image apache/kafka (TODO §32).
   - name: docker.io/axllent/mailpit
     licence: MIT
     source: https://github.com/axllent/mailpit
@@ -719,7 +707,7 @@ components:
     support_source: https://kafka.apache.org/downloads
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
-    notes: Opt-in official ASF Apache Kafka KRaft image replacing Confluent cp-kafka (TODO §32).
+    notes: Official ASF Apache Kafka KRaft datastore image (k8s/datastores/kafka.yaml, migrated from Confluent cp-kafka 2026-12-14, TODO §32).
   - name: ghcr.io/kedacore/keda
     licence: Apache-2.0
     source: https://github.com/kedacore/keda

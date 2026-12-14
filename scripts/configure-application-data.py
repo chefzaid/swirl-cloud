@@ -431,7 +431,7 @@ def kafka(*args, payload=None):
 
 def kafka_acls(spec):
     principal = KAFKA_USER + spec["username"]
-    base = ["kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--add", "--allow-principal", principal]
+    base = ["/opt/kafka/bin/kafka-acls.sh", "--bootstrap-server", KAFKA_BOOTSTRAP, "--add", "--allow-principal", principal]
     return [base + ["--topic", spec["prefix"], "--resource-pattern-type", "prefixed", "--operation", "Read", "--operation", "Write", "--operation", "Describe", "--operation", "Create"],
             base + ["--group", spec["prefix"], "--resource-pattern-type", "prefixed", "--operation", "Read", "--operation", "Describe"],
             base + ["--cluster", "--operation", "IdempotentWrite"]]
@@ -448,7 +448,7 @@ KAFKA_QUOTAS = {"prod": {"producer_byte_rate": 16 * MIB, "consumer_byte_rate": 3
 
 def kafka_quotas(spec):
     quotas = KAFKA_QUOTAS[spec["environment"]]
-    return ["kafka-configs", "--bootstrap-server", KAFKA_BOOTSTRAP, "--alter", "--entity-type", "users",
+    return ["/opt/kafka/bin/kafka-configs.sh", "--bootstrap-server", KAFKA_BOOTSTRAP, "--alter", "--entity-type", "users",
             "--entity-name", spec["username"], "--add-config", ",".join(f"{key}={value}" for key, value in quotas.items())]
 
 
@@ -498,20 +498,20 @@ def validate_kafka_acls(output, spec, *, complete=False, wildcard=False):
 
 def provision_kafka(api, spec):
     for principal, wildcard in (("User:*", True), (KAFKA_USER + spec["username"], False)):
-        listing = kafka("kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", principal)
+        listing = kafka("/opt/kafka/bin/kafka-acls.sh", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", principal)
         validate_kafka_acls(listing, spec, wildcard=wildcard)
     value = credentials(api, f"apps/{spec['application']}/{spec['environment']}/kafka", {"username": spec["username"]})
     # Keep the generated password out of process arguments and kubectl audit URLs.
     script = ('set -eu; umask 077; cfg=$(mktemp); trap \'rm -f "$cfg"\' EXIT; cat > "$cfg"; '
-              'kafka-configs --bootstrap-server localhost:9092 --alter --entity-type users --entity-name "$1" --add-config-file "$cfg"')
+              '/opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type users --entity-name "$1" --add-config-file "$cfg"')
     kafka("sh", "-ec", script, "scram", spec["username"],
           payload="SCRAM-SHA-512=iterations=8192,password=" + value["password"] + "\n")
     for args in kafka_acls(spec):
         kafka(*args)
-    listing = kafka("kafka-acls", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", KAFKA_USER + spec["username"])
+    listing = kafka("/opt/kafka/bin/kafka-acls.sh", "--bootstrap-server", KAFKA_BOOTSTRAP, "--list", "--principal", KAFKA_USER + spec["username"])
     validate_kafka_acls(listing, spec, complete=True)
     kafka(*kafka_quotas(spec))
-    validate_kafka_quotas(kafka("kafka-configs", "--bootstrap-server", KAFKA_BOOTSTRAP, "--describe", "--entity-type", "users",
+    validate_kafka_quotas(kafka("/opt/kafka/bin/kafka-configs.sh", "--bootstrap-server", KAFKA_BOOTSTRAP, "--describe", "--entity-type", "users",
                                 "--entity-name", spec["username"]), spec)
 
 

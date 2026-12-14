@@ -57,7 +57,7 @@ def parse_kafka_configs_describe(output: str) -> dict[str, dict]:
 
 def collect_live_kafka_topics() -> dict[str, dict]:
     topics_out = _kubectl_exec(
-        "kafka-0", None, ["kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+        "kafka-0", None, ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
     )
     topics = [t.strip() for t in topics_out.splitlines() if dg.parse_kafka_topic_prefix(t.strip())]
     configs = {t: {} for t in topics}
@@ -66,7 +66,7 @@ def collect_live_kafka_topics() -> dict[str, dict]:
     desc = _kubectl_exec(
         "kafka-0",
         None,
-        ["kafka-configs", "--bootstrap-server", "localhost:9092", "--describe", "--entity-type", "topics", "--all"],
+        ["/opt/kafka/bin/kafka-configs.sh", "--bootstrap-server", "localhost:9092", "--describe", "--entity-type", "topics", "--all"],
     )
     parsed = parse_kafka_configs_describe(desc)
     for t in topics:

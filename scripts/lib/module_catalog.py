@@ -222,11 +222,9 @@ BUILTIN_MODULES: dict[str, ModuleDescriptor] = {
         storage_gib=20,
         keycloak_client="swirl-portal",
         vault_secret_path="infra/apache-kafka",
-        network_policy="apache-kafka-policy",
+        network_policy="kafka-egress",
         restore_test_script="scripts/test-backup-restore.sh",
         alert_group="swirl-cloud.messaging",
-        helm_template="apache-kafka.yaml",
-        values_toggle="apacheKafka.enabled",
     ),
     "nats": ModuleDescriptor(
         slug="nats",

@@ -128,7 +128,7 @@ def plan_kafka_retention_enforcement(
                 "updates": updates,
                 "reasons": reasons,
                 "command": [
-                    "kafka-configs",
+                    "/opt/kafka/bin/kafka-configs.sh",
                     "--bootstrap-server",
                     bootstrap_server,
                     "--alter",

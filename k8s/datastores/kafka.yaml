@@ -36,6 +36,7 @@ spec:
     spec:
       priorityClassName: platform-critical
       hostUsers: false
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 1000
@@ -46,19 +47,8 @@ spec:
           type: RuntimeDefault
       containers:
       - name: kafka-controller
-        image: docker.io/confluentinc/cp-kafka:8.4.1@sha256:edda4e9ae47bc58b71559e99144f4e4e78233666373036311a946f141ed7b3a4
-        # CP 8.3's wrapper rejects an advertised controller listener, which
-        # Kafka 4.3 requires: render the templates and keep ensure/launch.
-        command: ["/bin/bash", "-ec"]
-        args:
-        - >-
-          . /etc/confluent/docker/bash-config;
-          ub path /etc/kafka/ writable;
-          ub render-template "/etc/confluent/docker/${COMPONENT}.properties.template" > "/etc/${COMPONENT}/${COMPONENT}.properties";
-          ub render-template /etc/confluent/docker/log4j2.yaml.template > "/etc/${COMPONENT}/log4j2.yaml";
-          ub render-template /etc/confluent/docker/tools-log4j2.yaml.template > "/etc/${COMPONENT}/tools-log4j2.yaml";
-          /etc/confluent/docker/ensure;
-          exec /etc/confluent/docker/launch
+        image: docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+        command: ["/bin/bash", "/opt/swirl-cloud/kafka-remote-start.sh"]
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -72,6 +62,10 @@ spec:
             name: application-data-access
             optional: true
         env:
+        - name: PATH
+          value: "/opt/kafka/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        - name: LOG_DIR
+          value: "/var/log/kafka"
         - name: CLUSTER_ID
           value: "__KAFKA_CLUSTER_ID__"
         - name: KAFKA_PROCESS_ROLES
@@ -93,6 +87,9 @@ spec:
         volumeMounts:
         - name: controller-data
           mountPath: /var/lib/kafka/data
+        - name: remote-startup
+          mountPath: /opt/swirl-cloud
+          readOnly: true
         - name: runtime-config
           mountPath: /etc/kafka
         - name: runtime-logs
@@ -125,6 +122,9 @@ spec:
             memory: 1Gi
             ephemeral-storage: 4Gi
       volumes:
+      - name: remote-startup
+        configMap:
+          name: kafka-remote-startup
       - name: runtime-config
         emptyDir:
           sizeLimit: 64Mi
@@ -185,6 +185,7 @@ spec:
     spec:
       priorityClassName: platform-critical
       hostUsers: false
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 1000
@@ -196,7 +197,7 @@ spec:
       containers:
       - name: kafka
         command: ["/bin/bash", "/opt/swirl-cloud/kafka-remote-start.sh"]
-        image: docker.io/confluentinc/cp-kafka:8.4.1@sha256:edda4e9ae47bc58b71559e99144f4e4e78233666373036311a946f141ed7b3a4
+        image: docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -212,6 +213,10 @@ spec:
             name: application-data-access
             optional: true
         env:
+        - name: PATH
+          value: "/opt/kafka/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        - name: LOG_DIR
+          value: "/var/log/kafka"
         - name: CLUSTER_ID
           value: "__KAFKA_CLUSTER_ID__"
         - name: KAFKA_PROCESS_ROLES
