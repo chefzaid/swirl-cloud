@@ -199,7 +199,7 @@ const context = vm.createContext(Object.assign({}, windowObj, {
 }));
 
 // Expose internal console helpers for E2E verification without mutating shipped code
-const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, renderView, refreshCoreData, apiGet };\n";
+const src = fs.readFileSync(jsPath, "utf8") + "\n;globalThis.__E2E__ = { state, navigate, openResourceDrawer, openCommandPalette, openHelpDrawer, openLivePodDetailModal, openLivePodLogsModal, openLivePodExecModal, downloadLiveDiagnosticsSnapshot, renderView, refreshCoreData, apiGet };\n";
 vm.runInContext(src, context);
 
 (async () => {
@@ -275,6 +275,16 @@ vm.runInContext(src, context);
       api.navigate(liveView);
       await sleep(50);
     }
+    // Exercise live modals, live-aware Cmd+K, and redacted diagnostic download helper
+    api.openCommandPalette();
+    await sleep(40);
+    api.openLivePodDetailModal({ namespace: "apps-int", name: "demo-0", containers: ["app"] });
+    await sleep(30);
+    api.openLivePodLogsModal({ namespace: "apps-int", name: "demo-0", containers: ["app"] });
+    await sleep(30);
+    api.openLivePodExecModal({ namespace: "apps-int", name: "demo-0", containers: ["app"] });
+    await sleep(20);
+    await api.downloadLiveDiagnosticsSnapshot();
     api.state.me = origMe;
   } catch (err) {
     errors.push(`Live Console tab E2E check failed: ${err.message}`);

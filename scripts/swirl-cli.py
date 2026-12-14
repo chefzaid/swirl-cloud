@@ -295,6 +295,9 @@ def build_parser():
     lpd = live_sub.add_parser("pod-detail", help="Inspect live pod status, container resources/security, volumes, and events")
     lpd.add_argument("namespace")
     lpd.add_argument("pod")
+    ldp = live_sub.add_parser("delete-pod", help="Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
+    ldp.add_argument("namespace")
+    ldp.add_argument("pod")
     le = live_sub.add_parser("exec", help="Execute an audited command inside a live app pod (prod requires JIT grant)")
     le.add_argument("namespace")
     le.add_argument("pod")
@@ -550,6 +553,11 @@ def _run_remote(args):
             ns_q = quote(args.namespace, safe="")
             pod_q = quote(args.pod, safe="")
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/detail"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "delete-pod":
+            ns_q = quote(args.namespace, safe="")
+            pod_q = quote(args.pod, safe="")
+            print(json.dumps(_remote_request(base, "DELETE", f"/v1/live/pods/{ns_q}/{pod_q}"), indent=2, sort_keys=True))
             return 0
         if args.action == "logs":
             ns_q = quote(args.namespace, safe="")

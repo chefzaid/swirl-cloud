@@ -2562,3 +2562,34 @@ class LiveK8sClient:
             "unhealthyCount": sum(1 for x in services if not x["healthy"]),
             "services": services,
         }
+
+    def delete_pod(self, namespace: str, pod: str, *, actor: str = "") -> dict[str, Any]:
+        """Safely delete a controller-owned pod in an application namespace so Kubernetes recreates it.
+
+        Hard-refuses infra/system namespaces and standalone pods lacking ownerReferences.
+        """
+        ns = _valid_name(namespace, "namespace")
+        pod_name = _valid_name(pod, "pod")
+        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+            raise LiveK8sError(
+                f"Pod deletion is refused in protected namespace {ns!r} (only apps, apps-int, apps-uat, corp permitted)",
+                status_code=403,
+            )
+        raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/pods/{quote(pod_name)}")
+        owners = (raw.get("metadata") or {}).get("ownerReferences") or []
+        if not owners:
+            raise LiveK8sError(
+                f"Refusing to delete standalone pod {ns}/{pod_name} with no controller ownerReferences",
+                status_code=400,
+            )
+        owner = owners[0]
+        self._request("DELETE", f"/api/v1/namespaces/{quote(ns)}/pods/{quote(pod_name)}")
+        return {
+            "namespace": ns,
+            "pod": pod_name,
+            "deleted": True,
+            "ownerKind": str(owner.get("kind") or ""),
+            "ownerName": str(owner.get("name") or ""),
+            "actor": actor,
+            "deletedAt": _utc_now_iso(),
+        }

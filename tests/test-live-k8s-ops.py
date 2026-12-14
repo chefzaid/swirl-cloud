@@ -100,7 +100,12 @@ def make_mock_k8s():
             }]})
         if method == "GET" and path == "/api/v1/namespaces/apps-int/pods/demo-api-0":
             return 200, json.dumps({
-                "metadata": {"namespace": "apps-int", "name": "demo-api-0", "creationTimestamp": "2026-12-01T00:00:00Z"},
+                "metadata": {
+                    "namespace": "apps-int",
+                    "name": "demo-api-0",
+                    "creationTimestamp": "2026-12-01T00:00:00Z",
+                    "ownerReferences": [{"kind": "ReplicaSet", "name": "demo-api-abc"}],
+                },
                 "spec": {
                     "nodeName": "node-01",
                     "serviceAccountName": "demo-sa",
@@ -122,6 +127,10 @@ def make_mock_k8s():
                     "containerStatuses": [{"name": "api", "ready": True, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-01T00:00:05Z"}}}],
                 },
             })
+        if method == "GET" and path == "/api/v1/namespaces/apps-int/pods/standalone-pod":
+            return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "standalone-pod"}})
+        if method == "DELETE" and path == "/api/v1/namespaces/apps-int/pods/demo-api-0":
+            return 200, json.dumps({"status": "Success"})
         if method == "GET" and path.startswith("/api/v1/namespaces/apps-int/events"):
             return 200, json.dumps({"items": [{"type": "Normal", "reason": "Started", "count": 1, "message": "Started container api"}]})
         if method == "GET" and path.startswith("/api/v1/") and "/pods" in path and "/log" not in path:
@@ -722,6 +731,17 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(len(diag["sha256"]), 64)
         self.assertIn("capacity", diag)
         self.assertIn("hardeningSummary", diag)
+
+        # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
+        code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
+        self.assertEqual(403, code, del_infra)
+        code, del_viewer = self.req("DELETE", "/v1/live/pods/apps-int/demo-api-0", token="viewer-tok")
+        self.assertEqual(403, code, del_viewer)
+        code, del_orphan = self.req("DELETE", "/v1/live/pods/apps-int/standalone-pod", token="admin-tok")
+        self.assertEqual(400, code, del_orphan)
+        code, del_ok = self.req("DELETE", "/v1/live/pods/apps-int/demo-api-0", token="dev-tok")
+        self.assertEqual(200, code, del_ok)
+        self.assertTrue(del_ok["deleted"])
 
 
 if __name__ == "__main__":

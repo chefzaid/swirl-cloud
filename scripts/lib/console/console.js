@@ -7431,6 +7431,31 @@ async function renderLiveCluster(container) {
               text: "Audited Exec",
               onclick: () => openLivePodExecModal(p),
             }));
+            btns.appendChild(el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Recreate",
+              onclick: () => {
+                openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, el("div", null,
+                  el("div", { class: "callout warn", text: `Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.` }),
+                ), [
+                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+                  el("button", {
+                    class: "btn btn-danger",
+                    type: "button",
+                    text: "Delete & Recreate Pod",
+                    onclick: async () => {
+                      try {
+                        const r = await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+                        closeModal();
+                        toast(`Deleted ${r.namespace}/${r.pod} (controller ${r.ownerKind}/${r.ownerName} recreating)`, "warn");
+                        renderView();
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }),
+                ]);
+              },
+            }));
           }
           return [
             p.namespace,

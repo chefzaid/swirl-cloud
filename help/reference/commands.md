@@ -198,7 +198,7 @@ Authenticate with a hashed project API key via `SWIRL_CLOUD_API_KEY` (never pass
 
 | Tool | Subcommands / Tools | Notes |
 | --- | --- | --- |
-| `scripts/swirl-cli.py --api-url URL live ...` | `summary`, `workloads`, `pod-detail`, `logs`, `exec`, `restart`, `scale`, `cronjobs`, `trigger-cronjob`, `routing`, `services`, `netpols`, `quotas`, `alerts`, `vulnerabilities`, `hardening`, `datastores`, `capacity`, `events`, `hotspots`, `pipelines`, `pipeline-jobs`, `job-trace`, `registry`, `registry-tags`, `iam-oidc`, `iam-sessions`, `iam-logout`, `argocd`, `db-roles`, `db-creds --export-env`, `db-restore`, `metering`, `invoices`, `compliance`, `posture`, `audit`, `credential-ages`, `export-readiness`, `diagnostics` | Live cluster & platform operations through the Console `/v1/live/*` API with full RBAC & audit trail |
+| `scripts/swirl-cli.py --api-url URL live ...` | `summary`, `workloads`, `pod-detail`, `delete-pod`, `logs`, `exec`, `restart`, `scale`, `cronjobs`, `trigger-cronjob`, `routing`, `services`, `netpols`, `quotas`, `alerts`, `vulnerabilities`, `hardening`, `datastores`, `capacity`, `events`, `hotspots`, `pipelines`, `pipeline-jobs`, `job-trace`, `registry`, `registry-tags`, `iam-oidc`, `iam-sessions`, `iam-logout`, `argocd`, `db-roles`, `db-creds --export-env`, `db-restore`, `metering`, `invoices`, `compliance`, `posture`, `audit`, `credential-ages`, `export-readiness`, `diagnostics` | Live cluster & platform operations through the Console `/v1/live/*` API with full RBAC & audit trail |
 | `scripts/cloud-mcp.py --api-url URL` | 26 strictly read-only `swirl_live_*` MCP JSON-RPC tools over stdio | Safe AI operations inspection for Claude Code, Codex, and Cursor; zero cluster mutations permitted |
 
 ```bash
