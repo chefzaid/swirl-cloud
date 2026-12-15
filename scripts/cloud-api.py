@@ -505,6 +505,7 @@ def openapi_spec():
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
+            "/v1/live/gitlab/runners": {"get": {"summary": "Live GitLab CI Runner fleet capacity, active jobs, 24h job pass/fail throughput, and 6h queue P90 wait time from Prometheus"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
@@ -1904,6 +1905,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
                             pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
                             redis_up = _fval(redis_up_r) >= 1.0
+                            redis_hits = _fval(_query_prom_instant("redis_keyspace_hits_total") or [])
+                            redis_misses = _fval(_query_prom_instant("redis_keyspace_misses_total") or [])
+                            redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
+                            redis_cmds_s = round(_fval(_query_prom_instant("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
+                            redis_keys = int(_fval(_query_prom_instant("sum(redis_db_keys)") or []))
+                            redis_evict = int(_fval(_query_prom_instant("redis_evicted_keys_total") or []))
                             kafka_brokers = int(_fval(kafka_br_r))
                             mongo_up = _fval(mongo_up_r) >= 1.0
                             es_up = es_color in ("green", "yellow")
@@ -1912,9 +1919,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 pg_det += f" · {pg_cache_hit}% cache hit"
                             if pg_tx_s is not None:
                                 pg_det += f" · {pg_tx_s} tx/s"
+                            redis_det = f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s"
+                            if redis_hit_pct is not None:
+                                redis_det += f" · {redis_hit_pct}% hit"
                             services = [
                                 {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
-                                {"name": "Redis", "up": redis_up, "detail": f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB used"},
+                                {"name": "Redis", "up": redis_up, "detail": redis_det},
                                 {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
                                 {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
                                 {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
@@ -1935,6 +1945,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "postgresDeadlocks": pg_deadlocks,
                                     "redisClients": int(_fval(redis_cl_r)),
                                     "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
+                                    "redisKeys": redis_keys,
+                                    "redisHitRatePct": redis_hit_pct,
+                                    "redisCmdsPerSec": redis_cmds_s,
+                                    "redisEvictedKeys": redis_evict,
                                     "kafkaBrokers": kafka_brokers,
                                     "kafkaTopics": len(kafka_topics_list),
                                     "longhornVolumes": len(lh_list),
@@ -4406,6 +4420,55 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, res)
                     # Live GitLab GitOps & App Onboarding MR API (Developer-scoped group token)
                     if len(parts) >= 4 and parts[2] == "gitlab":
+                        if parsed.path == "/v1/live/gitlab/runners" and method == "GET":
+                            if not prom_base:
+                                return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "runners": []})
+                            try:
+                                conc_rows = _query_prom_instant("gitlab_runner_concurrent") or []
+                                active_rows = _query_prom_instant("sum by (pod, instance) (gitlab_runner_jobs)") or []
+                                active_map = {str((r.get("metric") or {}).get("pod") or (r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in active_rows}
+                                runners_out = []
+                                for r in conc_rows:
+                                    m = r.get("metric") or {}
+                                    pod_nm = str(m.get("pod") or m.get("instance") or "runner")
+                                    slots = int(round(float(r["value"][1])))
+                                    runners_out.append({
+                                        "runner": pod_nm,
+                                        "namespace": str(m.get("namespace") or ""),
+                                        "concurrentSlots": slots,
+                                        "activeJobs": active_map.get(pod_nm, 0),
+                                    })
+                                runners_out.sort(key=lambda x: x["runner"])
+
+                                def _pr(expr):
+                                    rows = _query_prom_instant(expr) or []
+                                    if not rows:
+                                        return None
+                                    v = float(rows[0]["value"][1])
+                                    return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                                jobs_24h = _pr("sum(increase(gitlab_runner_jobs_total[24h]))")
+                                fail_24h = _pr("sum(increase(gitlab_runner_failed_jobs_total[24h]))")
+                                q_p90 = _pr("histogram_quantile(0.90, sum by (le) (rate(gitlab_runner_job_queue_duration_seconds_bucket[6h])))")
+                                j_tot = int(round(jobs_24h)) if jobs_24h is not None else 0
+                                j_fail = int(round(fail_24h)) if fail_24h is not None else 0
+                                pass_pct = round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0
+                                return self._send(200, {
+                                    "available": True,
+                                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "summary": {
+                                        "runnerPools": len(runners_out),
+                                        "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
+                                        "activeJobs": sum(x["activeJobs"] for x in runners_out),
+                                        "jobs24h": j_tot,
+                                        "failedJobs24h": j_fail,
+                                        "passRate24hPct": pass_pct,
+                                        "queueP90Seconds": round(q_p90, 1) if q_p90 is not None else None,
+                                    },
+                                    "runners": runners_out,
+                                })
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "runners": []})
                         if parsed.path == "/v1/live/gitlab/projects" and method == "GET":
                             search = (parse_qs(parsed.query).get("search", [""])[0] or "").strip()
                             return self._send(200, gl_client.list_projects(search=search))

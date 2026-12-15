@@ -388,6 +388,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_runners",
+        "description": "Read-only live GitLab CI Runner fleet concurrency slots, active running jobs, 24h job pass/fail rate, and queue P90 wait time from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -512,6 +517,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_logging": "/v1/live/observability/logging",
     "swirl_live_vault_status": "/v1/live/vault/status",
     "swirl_live_argocd_metrics": "/v1/live/argocd/metrics",
+    "swirl_live_runners": "/v1/live/gitlab/runners",
 }
 
 

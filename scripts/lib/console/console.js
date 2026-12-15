@@ -8681,8 +8681,25 @@ function openLivePodExecModal(pod) {
       }
     },
   });
+  const execPresets = [
+    ["Identity & Kernel", "id && uname -a"],
+    ["Processes", "ps aux 2>/dev/null || ps -ef"],
+    ["Disk Usage", "df -h"],
+    ["DNS Config", "cat /etc/resolv.conf"],
+    ["Env Keys Only", "env | cut -d= -f1 | sort"],
+    ["Open Ports", "ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || cat /proc/net/tcp"],
+  ];
+  const presetBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" },
+    ...execPresets.map(([lbl, cmd]) => el("button", {
+      class: "filter-pill",
+      type: "button",
+      text: lbl,
+      onclick: () => { cmdIn.value = cmd; cmdIn.focus(); },
+    })),
+  );
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
     metaSlot,
+    presetBar,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Container" }), cSel),
       el("div", { class: "field" }, el("label", { text: "Shell Command" }), cmdIn),
@@ -8691,6 +8708,7 @@ function openLivePodExecModal(pod) {
     outPre,
   ), [
     runBtn,
+    el("button", { class: "btn btn-sm", type: "button", text: "Copy Output", onclick: () => copyText(outPre.textContent || "") }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
 }
@@ -10587,7 +10605,19 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "pipelines") {
-      const plRes = await apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} }));
+      const [plRes, runRes] = await Promise.all([
+        apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
+        apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
+      ]);
+      if (runRes && runRes.available && runRes.summary) {
+        const rs = runRes.summary;
+        slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+          kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
+          kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`),
+          kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"),
+          kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
+        ));
+      }
       if (!plRes.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: "Live GitLab API credentials not configured." })));
         return;
