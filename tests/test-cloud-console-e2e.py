@@ -383,6 +383,29 @@ class CloudConsoleE2ETests(unittest.TestCase):
                 out = json.loads(proc.stdout.strip().splitlines()[-1])
                 self.assertTrue(out["ok"])
                 self.assertEqual(27, out["views_verified"])
+
+                # Verify HTTP gzip compression & ETag 304 caching on static console assets and OpenAPI JSON
+                import gzip as _gzip  # noqa: PLC0415
+                from urllib.error import HTTPError as _HTTPError  # noqa: PLC0415
+                from urllib.request import Request as _Request, urlopen as _urlopen  # noqa: PLC0415
+
+                raw_js_len = (console_dir / "console.js").stat().st_size
+                with _urlopen(_Request(f"http://127.0.0.1:{port}/console/console.js", headers={"Accept-Encoding": "gzip"})) as r_js:
+                    self.assertEqual("gzip", r_js.headers.get("Content-Encoding"))
+                    etag = r_js.headers.get("ETag")
+                    self.assertTrue(etag and etag.startswith('"'))
+                    gz_body = r_js.read()
+                    self.assertLess(len(gz_body) * 3, raw_js_len, "Expected >3x gzip compression on console.js")
+                    self.assertEqual(raw_js_len, len(_gzip.decompress(gz_body)))
+
+                with self.assertRaises(_HTTPError) as ctx304:
+                    _urlopen(_Request(f"http://127.0.0.1:{port}/console/console.js", headers={"If-None-Match": etag}))
+                self.assertEqual(304, ctx304.exception.code)
+
+                with _urlopen(_Request(f"http://127.0.0.1:{port}/v1/openapi.json", headers={"Accept-Encoding": "gzip"})) as r_oa:
+                    self.assertEqual("gzip", r_oa.headers.get("Content-Encoding"))
+                    oa_doc = json.loads(_gzip.decompress(r_oa.read()).decode("utf-8"))
+                    self.assertGreaterEqual(len(oa_doc.get("paths") or {}), 230)
             finally:
                 server.shutdown()
                 server.server_close()

@@ -579,6 +579,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         "console.css": "text/css; charset=utf-8",
         "console.js": "application/javascript; charset=utf-8",
     }
+    console_asset_cache = {}
 
     def _query_prom_instant(expr):
         if not prom_base:
@@ -812,8 +813,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
         def _send(self, code, payload, *, extra_headers=None):
             body = json.dumps(payload, sort_keys=True).encode("utf-8")
+            ae = (self.headers.get("Accept-Encoding") or "").lower()
+            use_gzip = len(body) >= 1024 and "gzip" in ae
+            if use_gzip:
+                body = gzip.compress(body, compresslevel=5)
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             for hk, hv in (extra_headers or {}).items():
                 self.send_header(hk, str(hv))
@@ -892,9 +900,34 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             target = (console_root / filename).resolve()
             if target.parent != console_root or not target.is_file():
                 return self._send(404, {"error": "Not found"})
-            body = target.read_bytes()
+            st = target.stat()
+            cache_key = (filename, st.st_mtime_ns, st.st_size)
+            cached = console_asset_cache.get(filename)
+            if cached is None or cached[0] != cache_key:
+                raw_bytes = target.read_bytes()
+                etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+                gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
+                cached = (cache_key, raw_bytes, gz_bytes, etag)
+                console_asset_cache[filename] = cached
+            _, raw_bytes, gz_bytes, etag = cached
+            inm = (self.headers.get("If-None-Match") or "").strip()
+            if inm and any(tok.strip().removeprefix("W/") == etag for tok in inm.split(",")):
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Vary", "Accept-Encoding")
+                self.end_headers()
+                return
+            ae = (self.headers.get("Accept-Encoding") or "").lower()
+            use_gzip = "gzip" in ae and len(gz_bytes) < len(raw_bytes)
+            body = gz_bytes if use_gzip else raw_bytes
             self.send_response(200)
             self.send_header("Content-Type", console_files[filename])
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.send_header(
                 "Content-Security-Policy",
