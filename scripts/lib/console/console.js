@@ -10420,7 +10420,10 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "datastores") {
-      const ds = await apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }));
+      const [ds, logTel] = await Promise.all([
+        apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} })),
+        apiGet("/v1/live/observability/logging").catch(() => ({ available: false, elasticsearch: {}, fluentbit: {} })),
+      ]);
       if (!ds.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: ds.reason || "Live Prometheus datastore telemetry unavailable." })));
         return;
@@ -10437,6 +10440,32 @@ async function renderLiveCluster(container) {
         kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
         kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
       ));
+      if (logTel && logTel.available) {
+        const es = logTel.elasticsearch || {};
+        const fb = logTel.fluentbit || {};
+        const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: "Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry" }),
+              el("div", { class: "card-sub", text: `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)` }),
+            ),
+            el("div", { class: "page-actions" },
+              el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }),
+              el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }),
+            ),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+            kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
+            kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
+            kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
+            kpiCard("Fluent Bit Pipeline", `${fb.recordsPerSec || 0} rec/s`, `${fb.throughputKiBs || 0} KiB/s · ${(fb.outputs || []).length} output(s)`),
+          ),
+          (fb.outputs && fb.outputs.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+            ...fb.outputs.map((o) => el("span", { class: "pill pill-muted mono", text: `${o.output}: ${o.recordsPerSec} rec/s` })),
+          ) : null,
+        ));
+      }
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,

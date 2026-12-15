@@ -373,6 +373,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}}},
     },
     {
+        "name": "swirl_live_logging",
+        "description": "Read-only live Elasticsearch cluster health (docs, shards, JVM heap %, disk %, indexing docs/s) and Fluent Bit shipping throughput/drops from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -494,6 +499,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_targets": "/v1/live/prometheus/targets",
     "swirl_live_host_storage": "/v1/live/host/storage",
     "swirl_live_search": "/v1/live/search",
+    "swirl_live_logging": "/v1/live/observability/logging",
 }
 
 

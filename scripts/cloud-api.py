@@ -545,6 +545,7 @@ def openapi_spec():
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
+            "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
@@ -2159,6 +2160,70 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+                    if parsed.path == "/v1/live/observability/logging" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "elasticsearch": {}, "fluentbit": {}})
+                        try:
+                            def _prom_f(expr):
+                                rows = _query_prom_instant(expr) or []
+                                return float(rows[0]["value"][1]) if rows else None
+
+                            es_color = "unknown"
+                            for r in (_query_prom_instant("elasticsearch_cluster_health_status") or []):
+                                if float(r["value"][1]) >= 1.0:
+                                    es_color = str((r.get("metric") or {}).get("color") or "unknown")
+                                    break
+                            es_docs = _prom_f("sum(elasticsearch_indices_docs)")
+                            es_idx_rate = _prom_f("sum(rate(elasticsearch_indices_indexing_index_total[5m]))")
+                            es_heap_used = _prom_f('sum(elasticsearch_jvm_memory_used_bytes{area="heap"})')
+                            es_heap_max = _prom_f('sum(elasticsearch_jvm_memory_max_bytes{area="heap"})')
+                            es_fs_size = _prom_f("sum(elasticsearch_filesystem_data_size_bytes)")
+                            es_fs_avail = _prom_f("sum(elasticsearch_filesystem_data_available_bytes)")
+                            es_act_sh = _prom_f("sum(elasticsearch_cluster_health_active_shards)")
+                            es_un_sh = _prom_f("sum(elasticsearch_cluster_health_unassigned_shards)")
+
+                            es_heap_pct = round((es_heap_used / es_heap_max) * 100.0, 1) if (es_heap_used is not None and es_heap_max and es_heap_max > 0) else None
+                            es_used_b = max(0.0, (es_fs_size or 0.0) - (es_fs_avail or 0.0)) if (es_fs_size and es_fs_avail is not None) else None
+                            es_disk_pct = round((es_used_b / es_fs_size) * 100.0, 1) if (es_used_b is not None and es_fs_size and es_fs_size > 0) else None
+
+                            fb_rps = _prom_f("sum(rate(fluentbit_output_proc_records_total[5m]))")
+                            fb_kibs = _prom_f("sum(rate(fluentbit_output_proc_bytes_total[5m])) / 1024")
+                            fb_err = _prom_f("sum(increase(fluentbit_output_errors_total[1h]))")
+                            fb_drop = _prom_f("sum(increase(fluentbit_output_dropped_records_total[1h]))")
+                            fb_outputs = []
+                            for r in (_query_prom_instant("sum by (name) (rate(fluentbit_output_proc_records_total[5m]))") or []):
+                                nm = str((r.get("metric") or {}).get("name") or "")
+                                if nm:
+                                    fb_outputs.append({"output": nm, "recordsPerSec": round(float(r["value"][1]), 2)})
+                            fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
+
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "elasticsearch": {
+                                    "color": es_color,
+                                    "totalDocs": int(es_docs) if es_docs is not None else 0,
+                                    "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
+                                    "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
+                                    "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
+                                    "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
+                                    "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
+                                    "jvmHeapPct": es_heap_pct,
+                                    "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
+                                    "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
+                                    "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
+                                    "dataUsedPct": es_disk_pct,
+                                },
+                                "fluentbit": {
+                                    "recordsPerSec": round(fb_rps, 1) if fb_rps is not None else 0.0,
+                                    "throughputKiBs": round(fb_kibs, 1) if fb_kibs is not None else 0.0,
+                                    "outputErrors1h": int(round(fb_err)) if fb_err is not None else 0,
+                                    "droppedRecords1h": int(round(fb_drop)) if fb_drop is not None else 0,
+                                    "outputs": fb_outputs,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "elasticsearch": {}, "fluentbit": {}})
                     if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})

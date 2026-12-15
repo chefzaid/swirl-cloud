@@ -436,6 +436,7 @@ def build_parser():
     lsrch = live_sub.add_parser("search", help="Unified live cluster-wide search across Pods, Deployments, StatefulSets, Ingresses, CronJobs, and Argo CD apps")
     lsrch.add_argument("query", nargs="?", default="")
     lsrch.add_argument("--limit", type=int, default=40)
+    live_sub.add_parser("logging", help="Inspect live Elasticsearch cluster health, document count, JVM heap, disk fill, and Fluent Bit shipping rate")
     return parser
 
 
@@ -877,6 +878,9 @@ def _run_remote(args):
             return 0
         if args.action == "search":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/search?q={quote(args.query, safe='')}&limit={args.limit}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "logging":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/observability/logging"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
