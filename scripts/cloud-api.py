@@ -542,6 +542,8 @@ def openapi_spec():
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
+            "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
+            "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
@@ -1403,6 +1405,113 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.list_services(namespace=ns_filter))
+                    if parsed.path == "/v1/live/slo/budgets" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+                        try:
+                            obj_rows = _query_prom_instant("swirl_cloud_slo:objective") or []
+                            objective = float(obj_rows[0]["value"][1]) if obj_rows else 0.995
+                            if not (0.5 < objective < 1.0):
+                                objective = 0.995
+                            err_budget = max(1e-6, 1.0 - objective)
+
+                            def _rate_map(expr):
+                                out = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    inst = str((r.get("metric") or {}).get("instance") or "").strip()
+                                    if inst:
+                                        try:
+                                            v = float(r["value"][1])
+                                            if v == v:
+                                                out[inst] = max(0.0, min(1.0, v))
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out
+
+                            m5 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate5m")
+                            m30 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate30m")
+                            m1h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate1h")
+                            m6h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate6h")
+                            all_urls = sorted(set(m5) | set(m30) | set(m1h) | set(m6h))
+                            svcs = []
+                            for u_key in all_urls:
+                                r5 = m5.get(u_key)
+                                r30 = m30.get(u_key)
+                                r1 = m1h.get(u_key)
+                                r6 = m6h.get(u_key)
+                                burn1h = round((1.0 - r1) / err_budget, 2) if r1 is not None else 0.0
+                                burn6h = round((1.0 - r6) / err_budget, 2) if r6 is not None else 0.0
+                                status = "fast-burn" if (burn1h >= 6.0 or burn6h >= 6.0) else ("slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy")
+                                svcs.append({
+                                    "url": u_key,
+                                    "rate5mPct": round(r5 * 100.0, 2) if r5 is not None else None,
+                                    "rate30mPct": round(r30 * 100.0, 2) if r30 is not None else None,
+                                    "rate1hPct": round(r1 * 100.0, 2) if r1 is not None else None,
+                                    "rate6hPct": round(r6 * 100.0, 2) if r6 is not None else None,
+                                    "burnRate1h": burn1h,
+                                    "burnRate6h": burn6h,
+                                    "status": status,
+                                })
+                            svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "objectivePct": round(objective * 100.0, 2),
+                                    "servicesTotal": len(svcs),
+                                    "healthyCount": sum(1 for x in svcs if x["status"] == "healthy"),
+                                    "slowBurnCount": sum(1 for x in svcs if x["status"] == "slow-burn"),
+                                    "fastBurnCount": sum(1 for x in svcs if x["status"] == "fast-burn"),
+                                },
+                                "services": svcs,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/network/telemetry" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": [], "namespaces": []})
+                        try:
+                            nic_filter = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
+                            rx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))") or [])}
+                            tx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nic_filter}}}[5m]))") or [])}
+                            drop_map = {str((r.get("metric") or {}).get("device") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant(f"sum by (device) (increase(node_network_receive_drop_total{{{nic_filter}}}[1h]) + increase(node_network_transmit_drop_total{{{nic_filter}}}[1h]))") or [])}
+                            ifaces = []
+                            for dev in sorted(set(rx_map) | set(tx_map)):
+                                if not dev:
+                                    continue
+                                ifaces.append({
+                                    "device": dev,
+                                    "rxMbps": rx_map.get(dev, 0.0),
+                                    "txMbps": tx_map.get(dev, 0.0),
+                                    "drops1h": drop_map.get(dev, 0),
+                                })
+                            ifaces.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
+
+                            ns_rx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
+                            ns_tx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+                            ns_list = [
+                                {"namespace": ns_k, "rxKiBs": ns_rx.get(ns_k, 0.0), "txKiBs": ns_tx.get(ns_k, 0.0), "totalKiBs": round(ns_rx.get(ns_k, 0.0) + ns_tx.get(ns_k, 0.0), 1)}
+                                for ns_k in sorted(set(ns_rx) | set(ns_tx)) if ns_k
+                            ]
+                            ns_list.sort(key=lambda x: (-x["totalKiBs"], x["namespace"]))
+
+                            estab_r = _query_prom_instant("sum(node_netstat_Tcp_CurrEstab)") or []
+                            tw_r = _query_prom_instant("sum(node_sockstat_TCP_tw)") or []
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
+                                    "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
+                                    "totalRxMbps": round(sum(x["rxMbps"] for x in ifaces), 2),
+                                    "totalTxMbps": round(sum(x["txMbps"] for x in ifaces), 2),
+                                    "totalDrops1h": sum(x["drops1h"] for x in ifaces),
+                                },
+                                "interfaces": ifaces,
+                                "namespaces": ns_list,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": [], "namespaces": []})
                     if parsed.path == "/v1/live/routing/traffic" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "summary": {}, "services": []})

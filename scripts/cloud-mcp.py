@@ -403,6 +403,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
     },
     {
+        "name": "swirl_live_slo",
+        "description": "Read-only live multi-window SRE SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all published HTTPS services (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_network",
+        "description": "Read-only live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -530,6 +540,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_runners": "/v1/live/gitlab/runners",
     "swirl_live_controlplane": "/v1/live/cluster/controlplane",
     "swirl_live_restarts": "/v1/live/workloads/restarts",
+    "swirl_live_slo": "/v1/live/slo/budgets",
+    "swirl_live_network": "/v1/live/network/telemetry",
 }
 
 

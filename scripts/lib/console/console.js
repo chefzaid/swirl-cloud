@@ -9776,6 +9776,47 @@ async function renderLiveCluster(container) {
         }
         paintTrafficCard(trfRes);
       }
+      const netTelCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+      slot.appendChild(netTelCard);
+      apiGet("/v1/live/network/telemetry").then((nt) => {
+        if (!nt || !nt.available) return;
+        const ns = nt.summary || {};
+        const ifs = nt.interfaces || [];
+        const nss = nt.namespaces || [];
+        netTelCard.style.display = "";
+        netTelCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Bare-Metal Network Interfaces, TCP Sockets & Namespace Pod Bandwidth" }),
+            el("div", { class: "card-sub", text: `Host NICs: RX ${ns.totalRxMbps ?? 0} Mbps · TX ${ns.totalTxMbps ?? 0} Mbps · TCP Established: ${ns.tcpEstablished || 0} (TIME_WAIT: ${ns.tcpTimeWait || 0}) · Drops (1h): ${ns.totalDrops1h || 0}` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-network-bandwidth.csv", ["Namespace", "RxKiBs", "TxKiBs", "TotalKiBs"], nss.map((x) => [x.namespace, x.rxKiBs, x.txKiBs, x.totalKiBs])),
+          }),
+        ));
+        netTelCard.appendChild(el("div", { class: "grid-2" },
+          el("div", null,
+            el("h4", { style: "margin:0 0 6px", text: "Host Physical NICs (5m avg)" }),
+            buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [
+              el("strong", { class: "mono", text: i.device }),
+              `${i.rxMbps}`,
+              `${i.txMbps}`,
+              el("span", { class: `pill ${i.drops1h > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(i.drops1h) }),
+            ])),
+          ),
+          el("div", null,
+            el("h4", { style: "margin:0 0 6px", text: "Pod Bandwidth by Namespace (5m avg)" }),
+            buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s"], nss.slice(0, 10).map((n) => [
+              el("strong", { class: "mono", text: n.namespace }),
+              String(n.rxKiBs),
+              String(n.txKiBs),
+              el("span", { class: "mono", text: `${n.totalKiBs}` }),
+            ])),
+          ),
+        ));
+      }).catch(() => {});
       if (probeRes && probeRes.available) {
         const ps = probeRes.summary || {};
         const avs = probeRes.availabilityProbes || [];
@@ -10048,6 +10089,38 @@ async function renderLiveCluster(container) {
         ),
         el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
       ));
+      const sloCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+      slot.appendChild(sloCard);
+      apiGet("/v1/live/slo/budgets").then((sloRes) => {
+        if (!sloRes || !sloRes.available || !(sloRes.services || []).length) return;
+        const ss = sloRes.summary || {};
+        const svcs = sloRes.services || [];
+        sloCard.style.display = "";
+        sloCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)` }),
+            el("div", { class: "card-sub", text: `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export SLO CSV",
+            onclick: () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status])),
+          }),
+        ));
+        sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {
+          const bCls = x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok");
+          return [
+            el("span", { class: "mono", style: "font-size:12px", text: x.url.replace("https://", "") }),
+            x.rate5mPct != null ? `${x.rate5mPct}%` : "—",
+            x.rate30mPct != null ? `${x.rate30mPct}%` : "—",
+            x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
+            x.rate6hPct != null ? `${x.rate6hPct}%` : "—",
+            el("span", { class: "mono", text: `${x.burnRate1h}x / ${x.burnRate6h}x` }),
+            el("span", { class: `pill ${bCls}`, text: x.status.toUpperCase() }),
+          ];
+        })));
+      }).catch(() => {});
       function openSilenceModal(presetAlert) {
         const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
         const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
