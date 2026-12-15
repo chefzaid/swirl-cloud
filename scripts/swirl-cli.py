@@ -445,6 +445,7 @@ def build_parser():
     lrst.add_argument("--namespace", default="")
     live_sub.add_parser("slo", help="Show live multi-window SLO availability (5m/30m/1h/6h) and error-budget burn rates across all services")
     live_sub.add_parser("network", help="Show live host NIC bandwidth (Mbps), TCP socket states, packet drops, and per-namespace pod traffic")
+    live_sub.add_parser("pvcs", help="Show all live Kubernetes PVCs joined with Prometheus byte fill %, inode utilization %, and fill runway days")
     return parser
 
 
@@ -911,6 +912,9 @@ def _run_remote(args):
             return 0
         if args.action == "network":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/network/telemetry"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "pvcs":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/pvcs"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

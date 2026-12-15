@@ -9637,14 +9637,26 @@ async function renderLiveCluster(container) {
     if (state.liveTab === "cronjobs") {
       const cjRes = await apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] }));
       const cjs = cjRes.cronJobs || [];
-      slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Kubernetes CronJobs (${cjs.length})` }),
-            el("div", { class: "card-sub", text: "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template." }),
-          ),
-        ),
-        cjs.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], cjs.map((cj) => {
+      const cjActive = cjs.filter((c) => !c.suspend).length;
+      const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
+        kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
+        kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), "Tracked Job runs"),
+      ));
+      const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
+      const cjNsSel = el("select", { style: "max-width:165px" },
+        el("option", { value: "", text: `All namespaces (${cjs.length})` }),
+        ...cjNsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const cjSearch = el("input", { type: "search", placeholder: "Search CronJobs…", style: "max-width:200px" });
+      const cjTblSlot = el("div");
+      function paintCronJobs() {
+        const nf = cjNsSel.value;
+        const q = cjSearch.value.trim().toLowerCase();
+        const vis = cjs.filter((cj) => (!nf || cj.namespace === nf) && (!q || `${cj.namespace} ${cj.name} ${cj.schedule}`.toLowerCase().includes(q)));
+        cjTblSlot.textContent = "";
+        cjTblSlot.appendChild(vis.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], vis.map((cj) => {
           const lj = cj.lastJob || {};
           const stText = lj.status || (cj.lastSuccessfulTime ? "Complete" : "Never");
           const stClass = stText === "Complete" ? "pill-ok" : (stText === "Active" ? "pill-info" : (stText === "Failed" ? "pill-err" : "pill-muted"));
@@ -9670,7 +9682,29 @@ async function renderLiveCluster(container) {
               },
             }) : el("span", { class: "pill pill-muted", text: "Read-only" }),
           ];
-        })) : el("div", { class: "card-sub", text: "No CronJobs found." }),
+        })) : el("div", { class: "card-sub", text: "No CronJobs match the current filter." }));
+      }
+      cjNsSel.addEventListener("change", paintCronJobs);
+      cjSearch.addEventListener("input", paintCronJobs);
+      paintCronJobs();
+      slot.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Kubernetes CronJobs (${cjs.length})` }),
+            el("div", { class: "card-sub", text: "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template." }),
+          ),
+          el("div", { class: "page-actions" },
+            cjNsSel,
+            cjSearch,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""])),
+            }),
+          ),
+        ),
+        cjTblSlot,
       ));
       const rJobs = cjRes.recentJobs || [];
       if (rJobs.length) {
@@ -10716,6 +10750,34 @@ async function renderLiveCluster(container) {
         ),
         vSlot,
       ));
+      const pvcCard = el("div", { class: "card", style: "margin-top:14px;display:none" });
+      slot.appendChild(pvcCard);
+      apiGet("/v1/live/storage/pvcs").then((pvcRes) => {
+        if (!pvcRes || !pvcRes.available || !(pvcRes.pvcs || []).length) return;
+        const ps = pvcRes.summary || {};
+        const rows = pvcRes.pvcs || [];
+        pvcCard.style.display = "";
+        pvcCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live All-Cluster PersistentVolumeClaims & Inode Health (${ps.pvcsTotal || rows.length} PVCs)` }),
+            el("div", { class: "card-sub", text: `${ps.totalUsedGiB ?? 0} / ${ps.totalCapacityGiB ?? 0} GiB used · >=75% byte fill: ${ps.highFillCount || 0} · >=75% inode fill: ${ps.highInodeCount || 0} · <=14d runway: ${ps.shortRunwayCount || 0}` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export PVC CSV",
+            onclick: () => downloadCsv("swirl-live-pvcs-inodes.csv", ["Namespace", "PVC", "StorageClass", "UsedGiB", "CapacityGiB", "UsedPct", "InodeUsedPct", "DaysUntilFull"], rows.map((p) => [p.namespace, p.name, p.storageClass, p.usedGiB ?? "", p.capacityGiB ?? "", p.usedPct ?? "", p.inodeUsedPct ?? "", p.daysUntilFull ?? ""])),
+          }),
+        ));
+        pvcCard.appendChild(buildTable(["Namespace", "PVC", "Used / Capacity", "Byte Fill", "Inode Fill", "Runway"], rows.slice(0, 40).map((p) => [
+          el("span", { class: "pill pill-muted mono", text: p.namespace }),
+          el("div", null, el("strong", { class: "mono", text: p.name }), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
+          p.usedGiB != null ? el("span", { class: "mono", text: `${p.usedGiB} / ${p.capacityGiB} GiB` }) : (p.capacity || "—"),
+          p.usedPct != null ? el("span", { class: `pill ${p.usedPct >= 85 ? "pill-err" : (p.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${p.usedPct}%` }) : "—",
+          p.inodeUsedPct != null ? el("span", { class: `pill ${p.inodeUsedPct >= 80 ? "pill-warn" : "pill-muted"} mono`, text: `${p.inodeUsedPct}%` }) : "—",
+          p.daysUntilFull != null ? el("span", { class: `pill ${p.daysUntilFull <= 7 ? "pill-err" : (p.daysUntilFull <= 14 ? "pill-warn" : "pill-ok")} mono`, text: `${p.daysUntilFull}d` }) : "—",
+        ])));
+      }).catch(() => {});
       return;
     }
 

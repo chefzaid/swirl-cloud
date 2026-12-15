@@ -413,6 +413,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_pvcs",
+        "description": "Read-only live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -542,6 +547,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_restarts": "/v1/live/workloads/restarts",
     "swirl_live_slo": "/v1/live/slo/budgets",
     "swirl_live_network": "/v1/live/network/telemetry",
+    "swirl_live_pvcs": "/v1/live/storage/pvcs",
 }
 
 

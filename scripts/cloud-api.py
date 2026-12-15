@@ -544,6 +544,7 @@ def openapi_spec():
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
+            "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
@@ -1467,6 +1468,93 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/storage/pvcs" and method == "GET":
+                        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
+                        pvcs_raw = bk.get("pvcs") or []
+                        used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = {}, {}, {}, {}, {}
+                        if prom_base:
+                            try:
+                                def _pvc_map(expr):
+                                    out = {}
+                                    for r in (_query_prom_instant(expr) or []):
+                                        m = r.get("metric") or {}
+                                        ns_k = str(m.get("namespace") or "")
+                                        nm_k = str(m.get("persistentvolumeclaim") or "")
+                                        if ns_k and nm_k:
+                                            try:
+                                                v = float(r["value"][1])
+                                                if v == v:
+                                                    out[(ns_k, nm_k)] = v
+                                            except (ValueError, TypeError):
+                                                pass
+                                    return out
+
+                                used_b_map = _pvc_map("kubelet_volume_stats_used_bytes")
+                                cap_b_map = _pvc_map("kubelet_volume_stats_capacity_bytes")
+                                ino_u_map = _pvc_map("kubelet_volume_stats_inodes_used")
+                                ino_t_map = _pvc_map("kubelet_volume_stats_inodes")
+                                days_map = _pvc_map("swirl_cloud_capacity:volume_days_until_full")
+                            except Exception:
+                                pass
+
+                        pvc_rows = []
+                        seen = set()
+                        for p in pvcs_raw:
+                            pns = str(p.get("namespace") or "")
+                            pnm = str(p.get("name") or "")
+                            seen.add((pns, pnm))
+                            ub = used_b_map.get((pns, pnm))
+                            cb = cap_b_map.get((pns, pnm))
+                            iu = ino_u_map.get((pns, pnm))
+                            it = ino_t_map.get((pns, pnm))
+                            df = days_map.get((pns, pnm))
+                            used_pct = round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None
+                            ino_pct = round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None
+                            pvc_rows.append({
+                                "namespace": pns,
+                                "name": pnm,
+                                "storageClass": str(p.get("storageClass") or ""),
+                                "capacity": str(p.get("capacity") or ""),
+                                "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
+                                "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
+                                "usedPct": used_pct,
+                                "inodeUsedPct": ino_pct,
+                                "daysUntilFull": round(df, 1) if df is not None else None,
+                                "canSnapshot": bool(p.get("canSnapshot")),
+                            })
+                        for (pns, pnm), cb in cap_b_map.items():
+                            if (pns, pnm) in seen:
+                                continue
+                            ub = used_b_map.get((pns, pnm))
+                            iu = ino_u_map.get((pns, pnm))
+                            it = ino_t_map.get((pns, pnm))
+                            df = days_map.get((pns, pnm))
+                            pvc_rows.append({
+                                "namespace": pns,
+                                "name": pnm,
+                                "storageClass": "",
+                                "capacity": f"{round(cb / (1024 ** 3), 1)}Gi",
+                                "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
+                                "capacityGiB": round(cb / (1024 ** 3), 2),
+                                "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb > 0) else None,
+                                "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
+                                "daysUntilFull": round(df, 1) if df is not None else None,
+                                "canSnapshot": False,
+                            })
+                        pvc_rows.sort(key=lambda x: (-(x["usedPct"] if x["usedPct"] is not None else -1.0), x["namespace"], x["name"]))
+                        return self._send(200, {
+                            "available": bool(bk.get("available") or prom_base),
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "pvcsTotal": len(pvc_rows),
+                                "highFillCount": sum(1 for x in pvc_rows if (x["usedPct"] or 0) >= 75.0),
+                                "highInodeCount": sum(1 for x in pvc_rows if (x["inodeUsedPct"] or 0) >= 75.0),
+                                "shortRunwayCount": sum(1 for x in pvc_rows if x["daysUntilFull"] is not None and x["daysUntilFull"] <= 14.0),
+                                "totalUsedGiB": round(sum(x["usedGiB"] or 0.0 for x in pvc_rows), 1),
+                                "totalCapacityGiB": round(sum(x["capacityGiB"] or 0.0 for x in pvc_rows), 1),
+                            },
+                            "pvcs": pvc_rows,
+                        })
                     if parsed.path == "/v1/live/network/telemetry" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": [], "namespaces": []})
