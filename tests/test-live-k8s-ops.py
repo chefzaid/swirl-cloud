@@ -965,6 +965,11 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(pvcs["available"])
         self.assertIn("pvcs", pvcs)
 
+        code, rep = self.req("GET", "/v1/live/executive/report", token="viewer-tok")
+        self.assertEqual(200, code, rep)
+        self.assertTrue(rep["available"])
+        self.assertIn("# Swirl Cloud", rep["markdown"])
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)

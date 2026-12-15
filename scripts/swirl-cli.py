@@ -446,6 +446,8 @@ def build_parser():
     live_sub.add_parser("slo", help="Show live multi-window SLO availability (5m/30m/1h/6h) and error-budget burn rates across all services")
     live_sub.add_parser("network", help="Show live host NIC bandwidth (Mbps), TCP socket states, packet drops, and per-namespace pod traffic")
     live_sub.add_parser("pvcs", help="Show all live Kubernetes PVCs joined with Prometheus byte fill %, inode utilization %, and fill runway days")
+    lrep = live_sub.add_parser("report", help="Generate live Executive Platform Health & Sovereignty Report (JSON or --markdown)")
+    lrep.add_argument("--markdown", action="store_true", help="Print ready-to-share GFM Markdown instead of JSON")
     return parser
 
 
@@ -915,6 +917,13 @@ def _run_remote(args):
             return 0
         if args.action == "pvcs":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/pvcs"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "report":
+            res = _remote_request(base, "GET", "/v1/live/executive/report")
+            if args.markdown:
+                print(res.get("markdown", ""), end="")
+            else:
+                print(json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

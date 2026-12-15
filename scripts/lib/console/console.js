@@ -762,6 +762,7 @@ function openCommandPalette() {
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
     { label: "Live OpenAPI Explorer — Search & Test 225+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status & Keyboard Shortcuts — Backend Latency Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
+    { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -1568,6 +1569,50 @@ async function downloadLiveDiagnosticsSnapshot() {
   }
 }
 
+async function openExecutiveReportModal() {
+  const holder = el("div", { class: "card-sub", text: "Compiling live Executive Platform Health & Sovereignty Report across Kubernetes, Argo CD, Vault, Prometheus, Elasticsearch, and GitLab…" });
+  let cachedRep = null;
+  openModal("Swirl Cloud — Executive Platform Health & Sovereignty Report", holder, [
+    el("button", {
+      class: "btn btn-sm btn-primary",
+      type: "button",
+      text: "Download Markdown (.md)",
+      onclick: () => {
+        if (!cachedRep) return;
+        const stamp = new Date().toISOString().slice(0, 10);
+        downloadBlob(`swirl-cloud-executive-report-${stamp}.md`, cachedRep.markdown || "", "text/markdown");
+      },
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Download JSON",
+      onclick: () => {
+        if (!cachedRep) return;
+        const stamp = new Date().toISOString().slice(0, 10);
+        downloadBlob(`swirl-cloud-executive-report-${stamp}.json`, JSON.stringify(cachedRep, null, 2), "application/json");
+      },
+    }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const rep = await apiGet("/v1/live/executive/report");
+    cachedRep = rep;
+    holder.textContent = "";
+    if (!rep || !rep.available) {
+      holder.appendChild(el("div", { class: "callout warn", text: "Live executive report requires Kubernetes or Prometheus connectivity." }));
+      return;
+    }
+    const mdBox = renderSafeMarkdown(rep.markdown || "");
+    mdBox.style.maxHeight = "65vh";
+    mdBox.style.overflow = "auto";
+    holder.appendChild(mdBox);
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(renderActionableError(e));
+  }
+}
+
 function renderOverview(container) {
   const u = (state.quota && state.quota.used) || {};
   const l = (state.quota && state.quota.limits) || {};
@@ -1580,6 +1625,9 @@ function renderOverview(container) {
     "overview",
     [
       el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
+      (state.me && state.me.live_k8s)
+        ? el("button", { class: "btn", type: "button", text: "Executive Report", onclick: () => openExecutiveReportModal() })
+        : null,
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Export Diagnostics", onclick: () => downloadLiveDiagnosticsSnapshot() })
         : null,
