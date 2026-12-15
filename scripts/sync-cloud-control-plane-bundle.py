@@ -339,7 +339,19 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
-        if src.name in BUNDLE_ZIP_LIBS:
+        if src.name == "cloud-api.py":
+            zip_entries.append((src.name, src.read_bytes()))
+            data[src.name] = (
+                "#!/usr/bin/env python3\n"
+                '"""Compressed ConfigMap launcher for cloud-api.py (preserves __file__ and module globals)."""\n'
+                "from pathlib import Path\n"
+                "import zipfile\n\n"
+                'with zipfile.ZipFile(Path(__file__).resolve().parent / "libs.zip") as _zf:\n'
+                '    _SRC = _zf.read("cloud-api.py").decode("utf-8")\n'
+                "del _zf\n"
+                'exec(compile(_SRC, __file__, "exec"), globals())\n'
+            )
+        elif src.name in BUNDLE_ZIP_LIBS:
             zip_entries.append((src.name, src.read_bytes()))
         else:
             data[src.name] = src.read_text(encoding="utf-8")
