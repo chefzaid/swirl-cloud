@@ -378,6 +378,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_vault_status",
+        "description": "Read-only live Vault KMS seal/active/version health and External Secrets Operator 24h sync calls, errors, and readiness matrix (--api-url, zero secret reads).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -500,6 +505,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_host_storage": "/v1/live/host/storage",
     "swirl_live_search": "/v1/live/search",
     "swirl_live_logging": "/v1/live/observability/logging",
+    "swirl_live_vault_status": "/v1/live/vault/status",
 }
 
 

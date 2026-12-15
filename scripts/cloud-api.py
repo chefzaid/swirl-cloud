@@ -546,6 +546,7 @@ def openapi_spec():
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
+            "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
@@ -2160,6 +2161,72 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+                    if parsed.path == "/v1/live/vault/status" and method == "GET":
+                        v_info = {"configured": vault_client.available, "initialized": None, "sealed": None, "active": None, "version": "", "clusterName": "", "runtimeAllocMiB": None}
+                        if vault_client.available:
+                            try:
+                                v_code, v_data = vault_client._raw_request("GET", "/v1/sys/health")
+                                v_info["initialized"] = bool(v_data.get("initialized"))
+                                v_info["sealed"] = bool(v_data.get("sealed"))
+                                v_info["active"] = (v_code == 200) and not v_info["sealed"]
+                                v_info["version"] = str(v_data.get("version") or "")
+                                v_info["clusterName"] = str(v_data.get("cluster_name") or "")
+                            except Exception as exc:
+                                v_info["error"] = str(exc)[:180]
+                        sync_24h, err_24h = None, None
+                        if prom_base:
+                            try:
+                                def _pv(expr):
+                                    rows = _query_prom_instant(expr) or []
+                                    return float(rows[0]["value"][1]) if rows else None
+
+                                alloc_b = _pv("vault_runtime_alloc_bytes")
+                                if alloc_b is not None:
+                                    v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
+                                if v_info["sealed"] is None:
+                                    un_v = _pv("vault_core_unsealed")
+                                    if un_v is not None:
+                                        v_info["sealed"] = not (un_v >= 1.0)
+                                if v_info["active"] is None:
+                                    ac_v = _pv("vault_core_active")
+                                    if ac_v is not None:
+                                        v_info["active"] = (ac_v >= 1.0)
+                                sync_24h = _pv("sum(increase(externalsecret_sync_calls_total[24h]))")
+                                err_24h = _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
+                            except Exception:
+                                pass
+                        es_list = []
+                        if k8s_client.available:
+                            try:
+                                cs_es = k8s_client.get_cluster_summary()
+                                for es in (cs_es.get("externalSecrets") or []):
+                                    ens = str(es.get("namespace") or "")
+                                    es_list.append({
+                                        "namespace": ens,
+                                        "name": str(es.get("name") or ""),
+                                        "ready": bool(es.get("ready")),
+                                        "reason": str(es.get("reason") or ""),
+                                        "canSync": ens in live_k8s_ops.MUTABLE_WORKLOAD_NAMESPACES,
+                                    })
+                                es_list.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
+                            except Exception:
+                                pass
+                        s_tot = int(round(sync_24h)) if sync_24h is not None else None
+                        s_err = int(round(err_24h)) if err_24h is not None else None
+                        s_pct = round(((s_tot - (s_err or 0)) / s_tot) * 100.0, 2) if (s_tot and s_tot > 0) else (100.0 if s_tot == 0 else None)
+                        return self._send(200, {
+                            "available": bool(vault_client.available or k8s_client.available or prom_base),
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "vault": v_info,
+                            "eso": {
+                                "syncCalls24h": s_tot,
+                                "syncErrors24h": s_err,
+                                "syncSuccessPct": s_pct,
+                                "readyTotal": sum(1 for x in es_list if x["ready"]),
+                                "total": len(es_list),
+                            },
+                            "externalSecrets": es_list,
+                        })
                     if parsed.path == "/v1/live/observability/logging" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "elasticsearch": {}, "fluentbit": {}})

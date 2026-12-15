@@ -928,6 +928,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("elasticsearch", ltel)
         self.assertIn("fluentbit", ltel)
 
+        code, vst = self.req("GET", "/v1/live/vault/status", token="viewer-tok")
+        self.assertEqual(200, code, vst)
+        self.assertTrue(vst["available"])
+        self.assertIn("vault", vst)
+        self.assertIn("eso", vst)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)

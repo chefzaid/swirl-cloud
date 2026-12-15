@@ -3593,20 +3593,23 @@ async function renderKeys(container) {
     Promise.all([
       apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
       apiGet("/v1/live/vault/db-roles").catch(() => ({ available: false, roles: [] })),
-      apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, counts: {} })),
+      apiGet("/v1/live/vault/status").catch(() => ({ available: false, vault: {}, eso: {}, externalSecrets: [] })),
       apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
-    ]).then(([oidc, dbr, cs, certs]) => {
-      const hasAny = (oidc && oidc.available) || (dbr && dbr.available) || (cs && cs.available) || (certs && certs.available);
+    ]).then(([oidc, dbr, vst, certs]) => {
+      const hasAny = (oidc && oidc.available) || (dbr && dbr.available) || (vst && vst.available) || (certs && certs.available);
       if (!hasAny) return;
       const jwks = (oidc && oidc.keys) || [];
       const roles = (dbr && dbr.roles) || [];
-      const c = (cs && cs.counts) || {};
+      const vk = (vst && vst.vault) || {};
+      const eso = (vst && vst.eso) || {};
+      const esList = (vst && vst.externalSecrets) || [];
       const cm = (certs && certs.summary) || {};
+      const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
       liveKeySlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: "Live Platform Cryptographic Identity, Vault KMS & PKI Posture" }),
-            el("div", { class: "card-sub", text: "Live Keycloak OIDC JWKS signing keys, Vault dynamic JIT DB roles, ExternalSecrets sync health, and TLS/PKI certs (zero plaintext secret reads)." }),
+            el("div", { class: "card-sub", text: `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.` }),
           ),
           el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Vault DB Access", onclick: () => { state.liveTab = "db-access"; navigate("live-cluster"); } }),
@@ -3614,17 +3617,45 @@ async function renderKeys(container) {
           ),
         ),
         el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-          kpiCard("OIDC JWKS Signing Keys", String(jwks.length), (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak OIDC"),
-          kpiCard("Vault Dynamic DB Roles", String(roles.length), roles.length ? roles.map((r) => r.name || r).slice(0, 3).join(", ") : "Short-lived JIT DB creds"),
-          kpiCard("Vault ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, "Synced via ESO without raw reads"),
+          kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
+          kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
+          kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
           kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
         ),
-        jwks.length ? buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
+        jwks.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
           el("span", { class: "mono", text: String(k.kid || "—").slice(0, 24) }),
           el("span", { class: "pill pill-info", text: k.alg || "—" }),
           el("span", { class: "mono", text: k.kty || "—" }),
           k.use || "—",
-        ])) : null,
+        ]))) : null,
+        esList.length ? el("div", null,
+          el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
+            el("h4", { style: "margin:0", text: `Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)` }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"])),
+            }),
+          ),
+          buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
+            el("span", { class: "pill pill-muted mono", text: e.namespace }),
+            el("strong", { class: "mono", text: e.name }),
+            el("span", { class: `pill ${e.ready ? "pill-ok" : "pill-err"}`, text: e.ready ? "SecretSynced" : "Error" }),
+            e.reason || "—",
+            e.canSync ? el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Force Sync",
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
+                  toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
+                } catch (err) { toast(err.message, "err"); }
+              },
+            }) : el("span", { class: "card-sub", text: "Infra protected" }),
+          ])),
+        ) : null,
       ));
     });
   }
