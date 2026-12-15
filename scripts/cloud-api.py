@@ -427,6 +427,7 @@ def openapi_spec():
             },
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
+            "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -1269,6 +1270,49 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/cluster/controlplane" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "coredns": {}, "apiserver": {}})
+                        try:
+                            def _pc(expr):
+                                rows = _query_prom_instant(expr) or []
+                                if not rows:
+                                    return None
+                                v = float(rows[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            dns_qps = _pc("sum(rate(coredns_dns_requests_total[5m]))")
+                            dns_hit = _pc("sum(rate(coredns_cache_hits_total[5m])) / (sum(rate(coredns_cache_hits_total[5m])) + sum(rate(coredns_cache_misses_total[5m]))) * 100")
+                            dns_entries = _pc("sum(coredns_cache_entries)")
+                            dns_p95_ms = _pc("histogram_quantile(0.95, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket[5m]))) * 1000")
+                            rcodes = {}
+                            for r in (_query_prom_instant("sum by (rcode) (increase(coredns_dns_responses_total[1h]))") or []):
+                                rc = str((r.get("metric") or {}).get("rcode") or "")
+                                if rc:
+                                    rcodes[rc] = int(round(float(r["value"][1])))
+
+                            api_rps = _pc("sum(rate(apiserver_request_total[5m]))")
+                            api_5xx = _pc('sum(rate(apiserver_request_total{code=~"5.."}[5m]))')
+                            api_p95_ms = _pc('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000')
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "coredns": {
+                                    "queriesPerSec": round(dns_qps, 1) if dns_qps is not None else 0.0,
+                                    "cacheHitPct": round(dns_hit, 1) if dns_hit is not None else None,
+                                    "cacheEntries": int(round(dns_entries)) if dns_entries is not None else 0,
+                                    "p95LatencyMs": round(dns_p95_ms, 2) if dns_p95_ms is not None else None,
+                                    "rcodes1h": rcodes,
+                                    "servfail1h": rcodes.get("SERVFAIL", 0),
+                                },
+                                "apiserver": {
+                                    "requestsPerSec": round(api_rps, 2) if api_rps is not None else 0.0,
+                                    "errors5xxPerSec": round(api_5xx, 3) if api_5xx is not None else 0.0,
+                                    "sliP95LatencyMs": round(api_p95_ms, 1) if api_p95_ms is not None else None,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "coredns": {}, "apiserver": {}})
                     if parsed.path == "/v1/live/security/vulnerabilities" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "workloads": [], "hostVulnerabilities": []})

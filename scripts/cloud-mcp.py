@@ -393,6 +393,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_controlplane",
+        "description": "Read-only live Kubernetes control-plane telemetry: CoreDNS QPS, cache hit %, P95 latency ms, rcode breakdown, and K3s API server SLI latency & 5xx rate (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -518,6 +523,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_vault_status": "/v1/live/vault/status",
     "swirl_live_argocd_metrics": "/v1/live/argocd/metrics",
     "swirl_live_runners": "/v1/live/gitlab/runners",
+    "swirl_live_controlplane": "/v1/live/cluster/controlplane",
 }
 
 

@@ -8958,12 +8958,18 @@ async function openLiveIncidentTriageModal() {
       holder.appendChild(el("div", { class: "callout ok", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
       return;
     }
-    holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
       el("button", {
         class: "btn btn-sm",
         type: "button",
         text: "Export Triage CSV",
         onclick: () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail])),
+      }),
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Export JSON",
+        onclick: () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json"),
       }),
     ));
     holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
@@ -8977,8 +8983,9 @@ async function openLiveIncidentTriageModal() {
       } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
         btn = el("button", { class: "btn btn-sm", type: "button", text: "Open Tab", onclick: () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); } });
       }
+      const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
       return [
-        el("span", { class: `pill ${f.severity === "critical" ? "pill-err" : "pill-warn"}`, text: f.severity }),
+        el("span", { class: `pill ${sevCls}`, text: f.severity }),
         el("span", { class: "pill pill-muted", text: f.category }),
         el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
         el("div", null, el("strong", { text: f.title }), el("div", { class: "card-sub", text: f.detail })),
@@ -11306,13 +11313,34 @@ async function renderLiveCluster(container) {
     }
 
     // Tab 4: Nodes, Hardware/SLO Posture, Host Maintenance, Capacity Budget, Quotas, ExternalSecrets & Events Explorer
-    const [posture, maintRes, quotasRes, capRes, eventsRes] = await Promise.all([
+    const [posture, maintRes, quotasRes, capRes, eventsRes, cpTel] = await Promise.all([
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
       apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, summary: {}, systemdUnits: [], integrity: {}, backups: {}, mailRelay: {} })),
       apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/events?limit=120").catch(() => ({ available: false, events: [] })),
+      apiGet("/v1/live/cluster/controlplane").catch(() => ({ available: false, coredns: {}, apiserver: {} })),
     ]);
+    if (cpTel && cpTel.available) {
+      const dns = cpTel.coredns || {};
+      const api = cpTel.apiserver || {};
+      const rcodes = dns.rcodes1h || {};
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: "Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry" }),
+            el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
+          ),
+          el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
+        ),
+        el("div", { class: "kpi-grid" },
+          kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
+          kpiCard("CoreDNS Cache Hit", dns.cacheHitPct != null ? `${dns.cacheHitPct}%` : "—", `${(dns.cacheEntries || 0).toLocaleString()} cached DNS entries`),
+          kpiCard("CoreDNS SERVFAIL (1h)", String(dns.servfail1h || 0), `${(rcodes.NOERROR || 0).toLocaleString()} NOERROR`),
+          kpiCard("K3s API Server SLI", api.sliP95LatencyMs != null ? `${api.sliP95LatencyMs} ms P95` : "—", `5xx rate: ${api.errors5xxPerSec ?? 0}/s`),
+        ),
+      ));
+    }
     if (capRes && capRes.available && capRes.totals) {
       const ct = capRes.totals;
       const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
