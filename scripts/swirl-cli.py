@@ -441,6 +441,8 @@ def build_parser():
     live_sub.add_parser("argocd-metrics", help="Inspect live Argo CD GitOps controller reconciliation rate, P95 latency, Git fetch ms, and 24h sync counts")
     live_sub.add_parser("runners", help="Inspect live GitLab CI Runner fleet concurrency slots, active jobs, 24h job pass rate, and queue P90 latency")
     live_sub.add_parser("controlplane", help="Inspect live CoreDNS query rate/cache hit/P95 latency and K3s API server SLI telemetry")
+    lrst = live_sub.add_parser("restarts", help="Forensic audit of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and termination exit codes")
+    lrst.add_argument("--namespace", default="")
     return parser
 
 
@@ -897,6 +899,10 @@ def _run_remote(args):
             return 0
         if args.action == "controlplane":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/controlplane"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "restarts":
+            qs = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/restarts{qs}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

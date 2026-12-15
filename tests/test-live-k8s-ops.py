@@ -947,6 +947,11 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("coredns", cp_tel)
         self.assertIn("apiserver", cp_tel)
 
+        code, rst = self.req("GET", "/v1/live/workloads/restarts", token="viewer-tok")
+        self.assertEqual(200, code, rst)
+        self.assertTrue(rst["available"])
+        self.assertIn("items", rst)
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)

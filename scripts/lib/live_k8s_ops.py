@@ -3630,3 +3630,67 @@ class LiveK8sClient:
             "actor": actor,
             "deletedAt": _utc_now_iso(),
         }
+
+    def list_container_restarts(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit live container restarts, OOMKills (exit 137), CrashLoopBackOff, and waiting anomalies across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "items": []}
+        if namespace:
+            ns_clean = _valid_name(namespace, "namespace")
+            if ns_clean not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_clean!r} is outside allowed console scope", status_code=403)
+            raw = self._request("GET", f"/api/v1/namespaces/{ns_clean}/pods")
+        else:
+            raw = self._request("GET", "/api/v1/pods")
+
+        items: list[dict[str, Any]] = []
+        for p in raw.get("items") or []:
+            meta = p.get("metadata") or {}
+            p_ns = str(meta.get("namespace") or "")
+            if p_ns not in READABLE_NAMESPACES:
+                continue
+            p_name = str(meta.get("name") or "")
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "Unknown")
+            all_cs = (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or [])
+            for cs in all_cs:
+                restarts = int(cs.get("restartCount") or 0)
+                cur = cs.get("state") or {}
+                last = cs.get("lastState") or {}
+                waiting = cur.get("waiting") or {}
+                term_cur = cur.get("terminated") or {}
+                term_last = last.get("terminated") or {}
+                wait_reason = str(waiting.get("reason") or "")
+                last_reason = str(term_last.get("reason") or term_cur.get("reason") or "")
+                exit_code = term_last.get("exitCode") if term_last else (term_cur.get("exitCode") if term_cur else None)
+                finished_at = str(term_last.get("finishedAt") or term_cur.get("finishedAt") or "")
+                is_oom = (last_reason == "OOMKilled") or (exit_code == 137)
+                is_crash = wait_reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError")
+                if restarts <= 0 and not is_oom and not is_crash:
+                    continue
+                items.append({
+                    "namespace": p_ns,
+                    "pod": p_name,
+                    "container": str(cs.get("name") or ""),
+                    "phase": phase,
+                    "ready": bool(cs.get("ready")),
+                    "restarts": restarts,
+                    "waitingReason": wait_reason,
+                    "lastTerminatedReason": last_reason or ("Running" if not wait_reason else wait_reason),
+                    "lastExitCode": exit_code,
+                    "lastFinishedAt": finished_at,
+                    "oomKilled": is_oom,
+                    "crashLoop": is_crash,
+                })
+        items.sort(key=lambda x: (not x["crashLoop"], not x["oomKilled"], -x["restarts"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersAffected": len(items),
+                "totalRestarts": sum(x["restarts"] for x in items),
+                "oomKilledCount": sum(1 for x in items if x["oomKilled"]),
+                "crashLoopCount": sum(1 for x in items if x["crashLoop"]),
+            },
+            "items": items[:100],
+        }

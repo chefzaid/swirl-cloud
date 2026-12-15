@@ -9358,6 +9358,41 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "workloads") {
+      const rstRes = await apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] }));
+      if (rstRes && rstRes.available && (rstRes.items || []).length) {
+        const rs = rstRes.summary || {};
+        const rItems = rstRes.items || [];
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)` }),
+              el("div", { class: "card-sub", text: `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.` }),
+            ),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])),
+            }),
+          ),
+          buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
+            const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
+            const pillCls = (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn";
+            const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
+            return [
+              el("span", { class: "pill pill-muted mono", text: x.namespace }),
+              el("div", null, el("strong", { class: "mono", text: x.pod }), el("div", { class: "mono card-sub", text: x.container })),
+              el("span", { class: `pill ${pillCls} mono`, text: String(x.restarts) }),
+              el("span", { class: `pill ${pillCls} mono`, text: x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause }),
+              formatDate(x.lastFinishedAt),
+              el("div", { class: "page-actions" },
+                el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal(pRef) }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Charts", onclick: () => openLivePodDetailModal(pRef) }),
+              ),
+            ];
+          })),
+        ));
+      }
       const deps = workloads.deployments || [];
       const stss = workloads.statefulSets || [];
       const dss = workloads.daemonSets || [];

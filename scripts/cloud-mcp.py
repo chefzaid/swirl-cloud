@@ -398,6 +398,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_restarts",
+        "description": "Read-only forensic audit of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -524,6 +529,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_argocd_metrics": "/v1/live/argocd/metrics",
     "swirl_live_runners": "/v1/live/gitlab/runners",
     "swirl_live_controlplane": "/v1/live/cluster/controlplane",
+    "swirl_live_restarts": "/v1/live/workloads/restarts",
 }
 
 
