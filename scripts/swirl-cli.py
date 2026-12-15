@@ -438,6 +438,7 @@ def build_parser():
     lsrch.add_argument("--limit", type=int, default=40)
     live_sub.add_parser("logging", help="Inspect live Elasticsearch cluster health, document count, JVM heap, disk fill, and Fluent Bit shipping rate")
     live_sub.add_parser("vault-status", help="Inspect live Vault KMS seal/active/version status and External Secrets Operator 24h sync health (zero secret reads)")
+    live_sub.add_parser("argocd-metrics", help="Inspect live Argo CD GitOps controller reconciliation rate, P95 latency, Git fetch ms, and 24h sync counts")
     return parser
 
 
@@ -885,6 +886,9 @@ def _run_remote(args):
             return 0
         if args.action == "vault-status":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/vault/status"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd-metrics":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/metrics"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

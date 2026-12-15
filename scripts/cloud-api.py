@@ -448,6 +448,7 @@ def openapi_spec():
             "/v1/live/search": {"get": {"summary": "Unified live cluster-wide search across Pods, Deployments, StatefulSets, DaemonSets, HTTPS Ingress routes, CronJobs, and Argo CD Applications"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
+            "/v1/live/argocd/metrics": {"get": {"summary": "Live Argo CD GitOps controller performance telemetry from Prometheus: reconciliation rate, P95 reconcile latency, P95 Git fetch latency, 24h sync counts, and Git ls-remote failures"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
             "/v1/live/apps/environments": {"get": {"summary": "Live Multi-Environment Promotion & Rollout Drift Matrix comparing int/uat/prod/corp Git revisions, container image tags, replica readiness, and Argo CD sync parity"}},
             "/v1/live/apps/{name}/timeline": {"get": {"summary": "Unified newest-first change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events"}},
@@ -3725,6 +3726,45 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/argocd/applications" and method == "GET":
                         return self._send(200, k8s_client.list_argocd_applications())
+                    if parsed.path == "/v1/live/argocd/metrics" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+                        try:
+                            def _pa(expr):
+                                rows = _query_prom_instant(expr) or []
+                                if not rows:
+                                    return None
+                                v = float(rows[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            rec_rate = _pa("sum(rate(argocd_app_reconcile_count[5m]))")
+                            rec_p95 = _pa("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))")
+                            git_p95 = _pa("histogram_quantile(0.95, sum by (le) (rate(argocd_git_request_duration_seconds_bucket[15m])))")
+                            git_fail_24h = _pa("sum(increase(argocd_git_lsremote_fail_total[24h]))")
+                            k8s_p95 = _pa("histogram_quantile(0.95, sum by (le) (rate(argocd_kubectl_request_duration_seconds_bucket[15m])))")
+                            syncs_ok, syncs_fail = 0, 0
+                            for r in (_query_prom_instant("sum by (phase) (increase(argocd_app_sync_total[24h]))") or []):
+                                ph = str((r.get("metric") or {}).get("phase") or "").lower()
+                                cnt = int(round(float(r["value"][1])))
+                                if ph == "succeeded":
+                                    syncs_ok += cnt
+                                elif ph in ("failed", "error"):
+                                    syncs_fail += cnt
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "reconcilePerSec": round(rec_rate, 3) if rec_rate is not None else 0.0,
+                                    "reconcileP95Seconds": round(rec_p95, 2) if rec_p95 is not None else None,
+                                    "gitFetchP95Ms": round(git_p95 * 1000.0, 1) if git_p95 is not None else None,
+                                    "kubectlP95Ms": round(k8s_p95 * 1000.0, 1) if k8s_p95 is not None else None,
+                                    "syncsSucceeded24h": syncs_ok,
+                                    "syncsFailed24h": syncs_fail,
+                                    "gitFailures24h": int(round(git_fail_24h)) if git_fail_24h is not None else 0,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
                     if parsed.path == "/v1/live/apps" and method == "GET":
                         apps_res = k8s_client.list_live_applications_360()
                         if apps_res.get("available") and prom_base and apps_res.get("applications"):

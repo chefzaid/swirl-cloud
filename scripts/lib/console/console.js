@@ -10841,18 +10841,37 @@ async function renderLiveCluster(container) {
 
     if (state.liveTab === "argocd") {
       const apps = argo.applications || [];
+      const argoMet = await apiGet("/v1/live/argocd/metrics").catch(() => ({ available: false, summary: {} }));
+      if (argoMet && argoMet.available && argoMet.summary) {
+        const am = argoMet.summary;
+        slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+          kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
+          kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`),
+          kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"),
+          kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
+        ));
+      }
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Argo CD GitOps Fleet (${apps.length})` }),
             el("div", { class: "card-sub", text: "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git." }),
           ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""])),
+          }),
         ),
         buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
           el("strong", { text: a.name }),
           el("span", { class: `pill ${a.syncStatus === "Synced" ? "pill-ok" : "pill-warn"}`, text: a.syncStatus }),
           el("span", { class: `pill ${a.healthStatus === "Healthy" ? "pill-ok" : "pill-warn"}`, text: a.healthStatus }),
-          el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
+          el("div", { style: "display:flex;gap:6px;align-items:center" },
+            el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
+            a.revision ? el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(a.revision) }) : null,
+          ),
           formatDate(a.finishedAt),
           el("div", { class: "page-actions" },
             el("button", {
@@ -11403,6 +11422,13 @@ async function renderLiveCluster(container) {
     ));
     const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));
     const evNsSet = Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort();
+    const reasonCounts = {};
+    for (const ev of allEvents) {
+      const rsn = ev.reason || "Unknown";
+      reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1);
+    }
+    const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    let activeReason = "";
     const evTypeSel = el("select", { style: "max-width:140px" },
       el("option", { value: "", text: `All (${allEvents.length})` }),
       el("option", { value: "Warning", text: `Warning (${allEvents.filter((e) => e.type === "Warning").length})` }),
@@ -11412,11 +11438,36 @@ async function renderLiveCluster(container) {
       el("option", { value: "", text: "All namespaces" }),
       ...evNsSet.map((n) => el("option", { value: n, text: n })),
     );
+    const evSearch = el("input", { type: "search", placeholder: "Search object or message…", style: "max-width:210px" });
+    const reasonBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
     const evSlot = el("div");
     function paintEvents() {
       const tf = evTypeSel.value;
       const nf = evNsSel.value;
-      const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf));
+      const q = evSearch.value.trim().toLowerCase();
+      reasonBar.textContent = "";
+      if (topReasons.length) {
+        reasonBar.appendChild(el("button", {
+          class: `filter-pill${!activeReason ? " active" : ""}`,
+          type: "button",
+          text: "All Reasons",
+          onclick: () => { activeReason = ""; paintEvents(); },
+        }));
+        for (const [rsn, cnt] of topReasons) {
+          reasonBar.appendChild(el("button", {
+            class: `filter-pill${activeReason === rsn ? " active" : ""}`,
+            type: "button",
+            text: `${rsn} (${cnt})`,
+            onclick: () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); },
+          }));
+        }
+      }
+      const rows = allEvents.filter((e) =>
+        (!tf || e.type === tf)
+        && (!nf || e.namespace === nf)
+        && (!activeReason || (e.reason || "Unknown") === activeReason)
+        && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)),
+      );
       evSlot.textContent = "";
       evSlot.appendChild(rows.length
         ? buildTable(["Type", "Namespace", "Object", "Reason", "Count", "Last Seen", "Message"], rows.slice(0, 80).map((ev) => [
@@ -11432,15 +11483,27 @@ async function renderLiveCluster(container) {
     }
     evTypeSel.addEventListener("change", paintEvents);
     evNsSel.addEventListener("change", paintEvents);
+    evSearch.addEventListener("input", paintEvents);
     paintEvents();
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("div", null,
           el("h3", { class: "card-title", text: `Live Cluster Events Explorer (${allEvents.length})` }),
-          el("div", { class: "card-sub", text: "Newest-first Warning and Normal events across all readable namespaces." }),
+          el("div", { class: "card-sub", text: "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips." }),
         ),
-        el("div", { class: "page-actions" }, evTypeSel, evNsSel),
+        el("div", { class: "page-actions" },
+          evTypeSel,
+          evNsSel,
+          evSearch,
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message])),
+          }),
+        ),
       ),
+      reasonBar,
       evSlot,
     ));
   } catch (err) {

@@ -383,6 +383,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_argocd_metrics",
+        "description": "Read-only live Argo CD GitOps controller performance telemetry from Prometheus: reconciliation rate, P95 reconcile & Git fetch latency, and 24h sync counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -506,6 +511,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_search": "/v1/live/search",
     "swirl_live_logging": "/v1/live/observability/logging",
     "swirl_live_vault_status": "/v1/live/vault/status",
+    "swirl_live_argocd_metrics": "/v1/live/argocd/metrics",
 }
 
 
