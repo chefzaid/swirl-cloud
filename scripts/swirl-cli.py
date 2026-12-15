@@ -448,6 +448,9 @@ def build_parser():
     live_sub.add_parser("pvcs", help="Show all live Kubernetes PVCs joined with Prometheus byte fill %, inode utilization %, and fill runway days")
     lrep = live_sub.add_parser("report", help="Generate live Executive Platform Health & Sovereignty Report (JSON or --markdown)")
     lrep.add_argument("--markdown", action="store_true", help="Print ready-to-share GFM Markdown instead of JSON")
+    lep = live_sub.add_parser("env-power", help="Batch sleep (replicas=0) or wake (replicas=1) all Deployments in apps-int or apps-uat")
+    lep.add_argument("namespace", choices=["apps-int", "apps-uat"])
+    lep.add_argument("power_action", choices=["sleep", "wake"])
     return parser
 
 
@@ -924,6 +927,9 @@ def _run_remote(args):
                 print(res.get("markdown", ""), end="")
             else:
                 print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "env-power":
+            print(json.dumps(_remote_request(base, "POST", "/v1/live/apps/sleep-env", payload={"namespace": args.namespace, "action": args.power_action}), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

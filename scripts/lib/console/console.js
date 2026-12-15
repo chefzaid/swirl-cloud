@@ -9189,7 +9189,7 @@ async function renderLiveCluster(container) {
     class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`,
     type: "button",
     text: tb.label,
-    onclick: () => { state.liveTab = tb.id; renderView(); },
+    onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
   }))));
 
   const slot = el("div", { text: t("loading") });
@@ -9264,6 +9264,47 @@ async function renderLiveCluster(container) {
               el("h3", { class: "card-title", text: `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)` }),
               el("div", { class: "card-sub", text: `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod` }),
             ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Non-Prod Sleep/Wake…",
+              onclick: () => {
+                const nsSel = el("select", null,
+                  el("option", { value: "apps-int", text: "apps-int (Integration)" }),
+                  el("option", { value: "apps-uat", text: "apps-uat (UAT)" }),
+                );
+                const actSel = el("select", null,
+                  el("option", { value: "sleep", text: "Sleep Environment (scale all Deployments -> 0)" }),
+                  el("option", { value: "wake", text: "Wake Environment (scale all Deployments -> 1)" }),
+                );
+                const errEl = el("div");
+                openModal("Non-Production Environment Sleep / Wake", el("div", null,
+                  errEl,
+                  el("div", { class: "callout info", style: "margin-bottom:10px", text: "Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected." }),
+                  el("div", { class: "form-row" },
+                    el("div", { class: "field" }, el("label", { text: "Target Non-Prod Namespace" }), nsSel),
+                    el("div", { class: "field" }, el("label", { text: "Power Action" }), actSel),
+                  ),
+                ), [
+                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+                  el("button", {
+                    class: "btn btn-primary",
+                    type: "button",
+                    text: "Apply Power Action",
+                    onclick: async () => {
+                      errEl.textContent = "";
+                      try {
+                        const r = await apiRequest("POST", "/v1/live/apps/sleep-env", { namespace: nsSel.value, action: actSel.value });
+                        closeModal();
+                        toast(`${r.action.toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
+                        renderView();
+                      } catch (e) { errEl.appendChild(renderActionableError(e)); }
+                    },
+                  }),
+                ]);
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
@@ -9283,6 +9324,7 @@ async function renderLiveCluster(container) {
                 }),
               ),
             }),
+          ),
           ),
           buildTable(
             ["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"],
@@ -11829,9 +11871,38 @@ function renderView() {
   (views[state.view] || renderOverview)(content);
 }
 
+function syncUrlHash() {
+  try {
+    if (typeof window === "undefined" || !window.location) return;
+    const desired = state.view === "live-cluster" ? `#live-cluster/${state.liveTab || "apps360"}` : `#${state.view}`;
+    if (window.location.hash !== desired && window.history && typeof window.history.replaceState === "function") {
+      window.history.replaceState(null, "", desired);
+    }
+  } catch (_) { /* ignore non-browser test harness */ }
+}
+
+function applyUrlHash() {
+  try {
+    if (typeof window === "undefined" || !window.location || !window.location.hash) return false;
+    const raw = String(window.location.hash).replace(/^#\/?/, "").trim();
+    if (!raw) return false;
+    const parts = raw.split("/");
+    const v = parts[0];
+    if (!/^[a-z0-9-]+$/.test(v)) return false;
+    state.view = v;
+    if (v === "live-cluster" && parts[1] && /^[a-z0-9-]+$/.test(parts[1])) {
+      state.liveTab = parts[1];
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function navigate(viewId) {
   state.view = viewId;
   document.getElementById("app-shell").classList.remove("mobile-nav-open");
+  syncUrlHash();
   renderView();
 }
 
@@ -11881,6 +11952,8 @@ async function boot() {
     state.view = "docs";
     const sub = window.location.pathname.split("/console/docs/")[1] || "";
     if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
+  } else {
+    applyUrlHash();
   }
   const [sz, rg, im, me, docsMeta, sshMeta, brandMeta] = await Promise.all([
     apiGet("/sizes").catch(() => ({ sizes: {} })),
@@ -11938,7 +12011,10 @@ document.getElementById("cmd-trigger").addEventListener("click", openCommandPale
 document.getElementById("mode-pill").addEventListener("click", () => { openConsoleStatusModal(); });
 document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
 document.getElementById("help-toggle").addEventListener("click", () => openHelpDrawer(state.view));
-if (typeof window !== "undefined") { window.SwirlConsoleI18n = { registerLocale, t }; }
+if (typeof window !== "undefined") {
+  window.SwirlConsoleI18n = { registerLocale, t };
+  window.addEventListener("hashchange", () => { if (applyUrlHash()) renderView(); });
+}
 window.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();

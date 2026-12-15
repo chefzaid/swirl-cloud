@@ -453,6 +453,7 @@ def openapi_spec():
             "/v1/live/argocd/metrics": {"get": {"summary": "Live Argo CD GitOps controller performance telemetry from Prometheus: reconciliation rate, P95 reconcile latency, P95 Git fetch latency, 24h sync counts, and Git ls-remote failures"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
             "/v1/live/apps/environments": {"get": {"summary": "Live Multi-Environment Promotion & Rollout Drift Matrix comparing int/uat/prod/corp Git revisions, container image tags, replica readiness, and Argo CD sync parity"}},
+            "/v1/live/apps/sleep-env": {"post": {"summary": "Audited batch sleep (replicas=0) or wake (replicas=1) for all Deployments in a non-production environment (apps-int or apps-uat only; strictly refuses prod/infra)"}},
             "/v1/live/apps/{name}/timeline": {"get": {"summary": "Unified newest-first change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events"}},
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
@@ -4185,6 +4186,41 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, apps_res)
                     if parsed.path == "/v1/live/apps/environments" and method == "GET":
                         return self._send(200, k8s_client.list_app_environment_matrix())
+                    if parsed.path == "/v1/live/apps/sleep-env" and method == "POST":
+                        _require_live_dev_or_admin()
+                        body = self._read_json()
+                        target_ns = live_k8s_ops._valid_name(str(body.get("namespace") or ""), "namespace")
+                        action_str = str(body.get("action") or "").strip().lower()
+                        if target_ns not in live_k8s_ops.SLEEPABLE_NAMESPACES:
+                            raise live_k8s_ops.LiveK8sError(
+                                f"Batch sleep/wake is restricted to non-production namespaces ({sorted(live_k8s_ops.SLEEPABLE_NAMESPACES)}), refused {target_ns!r}",
+                                status_code=403,
+                            )
+                        if action_str not in ("sleep", "wake"):
+                            raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
+                        _check_any_active_freeze(target_ns)
+                        target_rep = 0 if action_str == "sleep" else max(1, min(3, int(body.get("replicas") or 1)))
+                        wl_ns = k8s_client.list_workloads(namespace=target_ns)
+                        deps_ns = wl_ns.get("deployments") or []
+                        scaled = []
+                        for d in deps_ns:
+                            dname = str(d.get("name") or "")
+                            if not dname or str(d.get("namespace") or "") != target_ns:
+                                continue
+                            sc_res = k8s_client.scale_deployment(target_ns, dname, target_rep)
+                            scaled.append({"deployment": dname, "replicas": sc_res.get("replicas", target_rep)})
+                        out_res = {
+                            "namespace": target_ns,
+                            "action": action_str,
+                            "targetReplicas": target_rep,
+                            "scaledCount": len(scaled),
+                            "deployments": scaled,
+                            "actor": actor,
+                            "executedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        }
+                        plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
+                        plane.conn.commit()
+                        return self._send(200, out_res)
                     if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
                         app_name = parts[3]
                         det = k8s_client.get_argocd_application_details(app_name)

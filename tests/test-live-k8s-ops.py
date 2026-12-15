@@ -188,7 +188,7 @@ def make_mock_k8s():
             return 200, json.dumps({"items": []})
         if method == "PATCH" and path.endswith("/deployments/demo-api"):
             return 200, json.dumps({"metadata": {"generation": 4}})
-        if method == "PATCH" and path.endswith("/deployments/demo-api/scale"):
+        if method == "PATCH" and "/deployments/" in path and path.endswith("/scale"):
             return 200, json.dumps({"spec": {"replicas": body["spec"]["replicas"]}})
         if method == "GET" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications":
             return 200, json.dumps({"items": [{
@@ -969,6 +969,16 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, rep)
         self.assertTrue(rep["available"])
         self.assertIn("# Swirl Cloud", rep["markdown"])
+
+        # Non-prod batch sleep/wake: refuses prod (403) and viewer (403), allows developer/admin on apps-int
+        code, sl_prod = self.req("POST", "/v1/live/apps/sleep-env", token="admin-tok", body={"namespace": "apps", "action": "sleep"})
+        self.assertEqual(403, code, sl_prod)
+        code, sl_view = self.req("POST", "/v1/live/apps/sleep-env", token="viewer-tok", body={"namespace": "apps-int", "action": "sleep"})
+        self.assertEqual(403, code, sl_view)
+        code, sl_ok = self.req("POST", "/v1/live/apps/sleep-env", token="admin-tok", body={"namespace": "apps-int", "action": "sleep"})
+        self.assertEqual(200, code, sl_ok)
+        self.assertEqual(sl_ok["targetReplicas"], 0)
+        self.assertGreaterEqual(sl_ok["scaledCount"], 1)
 
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
