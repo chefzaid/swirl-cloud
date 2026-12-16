@@ -519,6 +519,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_sso = get_json("/v1/live/network/service-selector-orphans", auth=True)
     live_te24 = get_json("/v1/live/observability/traefik-entrypoint-24h-codes", auth=True)
     live_hcss = get_json("/v1/live/host/cpu-softirq-steal-watch", auth=True)
+    live_sm550 = get_json("/v1/live/platform/seal-550-mcp", auth=True)
+    live_jtac = get_json("/v1/live/workloads/job-ttl-and-completions", auth=True)
+    live_phad = get_json("/v1/live/security/pod-host-aliases-and-dns", auth=True)
+    live_pouw = get_json("/v1/live/storage/pvc-orphan-unbound-watch", auth=True)
+    live_pcbj = get_json("/v1/live/observability/prom-cardinality-by-job", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1029,11 +1034,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_selector_orphans": int((live_sso.get("summary") or {}).get("zeroReadyOrphansCount") or 0),
         "live_traefik_24h_reqs": int((live_te24.get("summary") or {}).get("totalRequests24h") or 0),
         "live_host_softirq_pct": float((live_hcss.get("summary") or {}).get("softirqPct") or 0.0),
+        "live_seal_550mcp_sha": str(live_sm550.get("sha256") or "")[:12],
+        "live_job_ttl_cov_pct": float((live_jtac.get("summary") or {}).get("ttlConfiguredPct") or 0.0),
+        "live_app_dns_overrides": int((live_phad.get("summary") or {}).get("appDnsOverridesCount") or 0),
+        "live_orphan_pvcs_cnt": int((live_pouw.get("summary") or {}).get("unmountedOrphanPvcs") or 0),
+        "live_prom_samples_scrape": int((live_pcbj.get("summary") or {}).get("totalSamplesPerScrape") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 735
+    assert checks["openapi_paths"] >= 740
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

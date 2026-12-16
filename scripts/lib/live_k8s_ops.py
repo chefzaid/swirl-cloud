@@ -17087,3 +17087,162 @@ class LiveK8sClient:
             },
             "orphans": orphans[:40],
         }
+
+    def audit_job_ttl_and_completions(self) -> dict[str, Any]:
+        """Audit Batch Jobs for ttlSecondsAfterFinished, backoffLimit & stale completed/failed Job buildup."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/jobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        rows: list[dict[str, Any]] = []
+        with_ttl = active_c = succeeded_c = failed_c = 0
+        for jb in (raw.get("items") or []):
+            m = jb.get("metadata") or {}
+            sp = jb.get("spec") or {}
+            st = jb.get("status") or {}
+            ttl = sp.get("ttlSecondsAfterFinished")
+            if ttl is not None:
+                with_ttl += 1
+            act = int(st.get("active") or 0)
+            suc = int(st.get("succeeded") or 0)
+            fai = int(st.get("failed") or 0)
+            if act > 0:
+                active_c += 1
+                state_s = "Active"
+            elif suc > 0:
+                succeeded_c += 1
+                state_s = "Succeeded"
+            elif fai > 0:
+                failed_c += 1
+                state_s = "Failed"
+            else:
+                state_s = "Pending"
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "job": str(m.get("name") or ""),
+                "state": state_s,
+                "ttlSeconds": int(ttl) if ttl is not None else None,
+                "backoffLimit": int(sp.get("backoffLimit") if sp.get("backoffLimit") is not None else 6),
+                "completions": int(sp.get("completions") if sp.get("completions") is not None else 1),
+            })
+        rows.sort(key=lambda x: (x["state"] != "Failed", x["ttlSeconds"] is not None, x["namespace"], x["job"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "jobsTotal": tot,
+                "activeJobs": active_c,
+                "succeededJobs": succeeded_c,
+                "failedJobs": failed_c,
+                "ttlConfiguredPct": round((with_ttl / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "jobs": rows[:60],
+        }
+
+    def audit_pod_host_aliases_and_dns(self) -> dict[str, Any]:
+        """Audit Running pods for custom /etc/hosts hostAliases or non-ClusterFirst dnsPolicy overrides."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "overrides": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "overrides": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        scanned = host_alias_cnt = non_std_dns_cnt = app_bypass = 0
+        overrides: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            m = p.get("metadata") or {}
+            sp = p.get("spec") or {}
+            ns = str(m.get("namespace") or "")
+            pod = str(m.get("name") or "")
+            ha = sp.get("hostAliases") or []
+            dp = str(sp.get("dnsPolicy") or "ClusterFirst")
+            if ha:
+                host_alias_cnt += 1
+            if dp != "ClusterFirst":
+                non_std_dns_cnt += 1
+            if ha or dp != "ClusterFirst":
+                is_app = ns not in sys_ns
+                if is_app:
+                    app_bypass += 1
+                overrides.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "dnsPolicy": dp,
+                    "hostAliasesCount": len(ha),
+                    "scope": "app" if is_app else "system",
+                })
+        overrides.sort(key=lambda x: (x["scope"] != "app", -x["hostAliasesCount"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": scanned,
+                "customHostAliasesCount": host_alias_cnt,
+                "nonClusterFirstDnsCount": non_std_dns_cnt,
+                "appDnsOverridesCount": app_bypass,
+                "zeroAppDnsBypass": app_bypass == 0,
+            },
+            "overrides": overrides[:50],
+        }
+
+    def audit_pvc_orphan_unbound_watch(self) -> dict[str, Any]:
+        """Detect Bound PersistentVolumeClaims currently mounted by ZERO active Pods (storage cost leak)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "orphans": []}
+        try:
+            pvcs = self._request("GET", "/api/v1/persistentvolumeclaims")
+            pods = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "orphans": []}
+        mounted: set[tuple[str, str]] = set()
+        for p in (pods.get("items") or []):
+            phase = str((p.get("status") or {}).get("phase") or "")
+            if phase in ("Succeeded", "Failed"):
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                pvc_ref = (v.get("persistentVolumeClaim") or {}).get("claimName")
+                if pvc_ref:
+                    mounted.add((ns, str(pvc_ref)))
+        bound_total = 0
+        orphan_gib = 0.0
+        orphans: list[dict[str, Any]] = []
+        for c in (pvcs.get("items") or []):
+            m = c.get("metadata") or {}
+            st = c.get("status") or {}
+            sp = c.get("spec") or {}
+            if str(st.get("phase") or "") != "Bound":
+                continue
+            bound_total += 1
+            ns = str(m.get("namespace") or "")
+            nm = str(m.get("name") or "")
+            if (ns, nm) not in mounted:
+                cap_str = str((st.get("capacity") or {}).get("storage") or ((sp.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+                gib = round(self._parse_mem_gib(cap_str), 2)
+                orphan_gib += gib
+                orphans.append({
+                    "namespace": ns,
+                    "pvc": nm,
+                    "storageClass": str(sp.get("storageClassName") or "default"),
+                    "capacityGiB": gib,
+                    "accessModes": ",".join(sp.get("accessModes") or []),
+                })
+        orphans.sort(key=lambda x: (-x["capacityGiB"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "boundPvcsChecked": bound_total,
+                "unmountedOrphanPvcs": len(orphans),
+                "unmountedCapacityGiB": round(orphan_gib, 2),
+                "activeMountPct": round(((bound_total - len(orphans)) / bound_total) * 100.0, 1) if bound_total else 100.0,
+            },
+            "orphans": orphans[:50],
+        }

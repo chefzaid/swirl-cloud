@@ -2945,6 +2945,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m CPU contention watchdog (irq, softirq, steal, iowait & nice %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_550_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 550 live MCP tools & 740 OpenAPI 3.1 paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_job_ttl_and_completions",
+        "description": "Read-only Batch Job ttlSecondsAfterFinished, backoffLimit & stale finished/failed Job hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_aliases_and_dns",
+        "description": "Read-only Running pod custom /etc/hosts hostAliases & non-ClusterFirst dnsPolicy bypass audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_orphan_unbound_watch",
+        "description": "Read-only detector for Bound PVCs currently mounted by ZERO active pods & stranded GiB storage leak (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_cardinality_by_job",
+        "description": "Read-only Prometheus live scraped samples & target cardinality share % breakdown by scrape job (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3484,6 +3509,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_selector_orphans": "/v1/live/network/service-selector-orphans",
     "swirl_live_traefik_entrypoint_24h_codes": "/v1/live/observability/traefik-entrypoint-24h-codes",
     "swirl_live_host_cpu_softirq_steal_watch": "/v1/live/host/cpu-softirq-steal-watch",
+    "swirl_live_platform_seal_550_mcp": "/v1/live/platform/seal-550-mcp",
+    "swirl_live_job_ttl_and_completions": "/v1/live/workloads/job-ttl-and-completions",
+    "swirl_live_pod_host_aliases_and_dns": "/v1/live/security/pod-host-aliases-and-dns",
+    "swirl_live_pvc_orphan_unbound_watch": "/v1/live/storage/pvc-orphan-unbound-watch",
+    "swirl_live_prom_cardinality_by_job": "/v1/live/observability/prom-cardinality-by-job",
 }
 
 
