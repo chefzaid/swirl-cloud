@@ -24354,3 +24354,136 @@ class LiveK8sClient:
             },
             "externalNameServices": rows,
         }
+
+    def audit_pod_container_imagepull_always_list(self) -> dict[str, Any]:
+        """Exact inventory of Running containers with imagePullPolicy=Always (registry outage / rate-limit risk)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "alwaysPullContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "alwaysPullContainers": []}
+        tot_c = if_not = always = never = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                pol = str(c.get("imagePullPolicy") or "IfNotPresent")
+                if pol == "Always":
+                    always += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "image": str(c.get("image") or "")[:90],
+                    })
+                elif pol == "Never":
+                    never += 1
+                else:
+                    if_not += 1
+        rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "alwaysPullCount": always,
+                "ifNotPresentCount": if_not,
+                "neverPullCount": never,
+                "cacheFriendlyPct": round(((if_not + never) / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "alwaysPullContainers": rows[:60],
+        }
+
+    def audit_pod_empty_dir_memory_medium_watch(self) -> dict[str, Any]:
+        """Inventory of Running pods mounting RAM-backed emptyDir (medium=Memory) volumes & sizeLimit bounds."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "tmpfsVolumes": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "tmpfsVolumes": []}
+        tot_ed = mem_ed = unbounded_mem = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                ed = v.get("emptyDir")
+                if ed is None:
+                    continue
+                tot_ed += 1
+                if str(ed.get("medium") or "") != "Memory":
+                    continue
+                mem_ed += 1
+                slim = str(ed.get("sizeLimit") or "")
+                if not slim:
+                    unbounded_mem += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "volume": str(v.get("name") or ""),
+                    "sizeLimit": slim or "UNBOUNDED",
+                    "bounded": bool(slim),
+                })
+        rows.sort(key=lambda x: (x["bounded"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "emptyDirVolumesTotal": tot_ed,
+                "memoryTmpfsCount": mem_ed,
+                "unboundedTmpfsCount": unbounded_mem,
+                "allTmpfsBounded": unbounded_mem == 0,
+            },
+            "tmpfsVolumes": rows,
+        }
+
+    def audit_ingress_duplicate_hosts_watch(self) -> dict[str, Any]:
+        """Conflict detector scanning all Kubernetes Ingresses for overlapping host+path routing collisions."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "collisions": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "collisions": []}
+        route_map: dict[tuple[str, str], list[str]] = {}
+        tot_routes = 0
+        for ing in (raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ref = f"{meta.get('namespace', '')}/{meta.get('name', '')}"
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                host = str(rule.get("host") or "*")
+                for p in ((rule.get("http") or {}).get("paths") or []):
+                    path = str(p.get("path") or "/")
+                    tot_routes += 1
+                    route_map.setdefault((host, path), []).append(ref)
+        rows: list[dict[str, Any]] = []
+        for (host, path), refs in sorted(route_map.items()):
+            uniq = sorted(set(refs))
+            if len(uniq) > 1:
+                rows.append({
+                    "host": host,
+                    "path": path,
+                    "ingressesCount": len(uniq),
+                    "ingresses": ", ".join(uniq),
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "routesScanned": tot_routes,
+                "uniqueRoutes": len(route_map),
+                "collisionsCount": len(rows),
+                "zeroCollisions": len(rows) == 0,
+            },
+            "collisions": rows,
+        }

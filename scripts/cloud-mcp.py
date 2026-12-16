@@ -4345,6 +4345,31 @@ TOOLS = [
         "description": "Read-only bare-metal block devices 5m Read & Write IOPS top consumers (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_container_imagepull_always_list",
+        "description": "Read-only exact inventory of Running containers with imagePullPolicy=Always (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_empty_dir_memory_medium_watch",
+        "description": "Read-only inventory of Running pods mounting RAM-backed emptyDir (medium=Memory) & sizeLimit bounds (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_duplicate_hosts_watch",
+        "description": "Read-only Ingress conflict detector scanning for overlapping host+path routing collisions (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_blocks_loaded_summary",
+        "description": "Read-only Prometheus TSDB on-disk blocks loaded & effective retention span in days (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_load_vs_cores_watch",
+        "description": "Read-only bare-metal Linux 1m/5m/15m load averages normalized by logical CPU cores (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5164,6 +5189,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_external_name_audit": "/v1/live/network/service-external-name-audit",
     "swirl_live_prom_engine_query_log_status": "/v1/live/observability/prom-engine-query-log-status",
     "swirl_live_host_disk_reads_writes_completed_watch": "/v1/live/host/disk-reads-writes-completed-watch",
+    "swirl_live_pod_container_imagepull_always_list": "/v1/live/workloads/pod-container-imagepull-always-list",
+    "swirl_live_pod_empty_dir_memory_medium_watch": "/v1/live/security/pod-empty-dir-memory-medium-watch",
+    "swirl_live_ingress_duplicate_hosts_watch": "/v1/live/network/ingress-duplicate-hosts-watch",
+    "swirl_live_prom_tsdb_blocks_loaded_summary": "/v1/live/observability/prom-tsdb-blocks-loaded-summary",
+    "swirl_live_host_cpu_load_vs_cores_watch": "/v1/live/host/cpu-load-vs-cores-watch",
 }
 
 

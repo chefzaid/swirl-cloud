@@ -1445,6 +1445,11 @@ function openCommandPalette() {
     { label: "ExternalName Services SSRF Guardrail & Service Type Distribution", key: "service-external-name-audit", run: () => openServiceExternalNameAuditModal() },
     { label: "Prometheus PromQL Engine Execution Slices & Query-Log Status", key: "prom-engine-query-log-status", run: () => openPromEngineQueryLogStatusModal() },
     { label: "Bare-Metal Top Block Devices 5m Read & Write IOPS Watchdog", key: "host-disk-reads-writes-completed-watch", run: () => openHostDiskReadsWritesCompletedWatchModal() },
+    { label: "Exact Inventory of Containers With imagePullPolicy=Always", key: "pod-container-imagepull-always-list", run: () => openPodContainerImagepullAlwaysListModal() },
+    { label: "RAM-Backed emptyDir (medium=Memory) & Unbounded tmpfs Watchdog", key: "pod-empty-dir-memory-medium-watch", run: () => openPodEmptyDirMemoryMediumWatchModal() },
+    { label: "Ingress Overlapping Host + Path Duplicate Routing Conflict Detector", key: "ingress-duplicate-hosts-watch", run: () => openIngressDuplicateHostsWatchModal() },
+    { label: "Prometheus TSDB On-Disk Blocks Loaded & Retention Span (Days)", key: "prom-tsdb-blocks-loaded-summary", run: () => openPromTsdbBlocksLoadedSummaryModal() },
+    { label: "Bare-Metal Linux 1m/5m/15m Load Averages vs Logical CPU Cores", key: "host-cpu-load-vs-cores-watch", run: () => openHostCpuLoadVsCoresWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -23247,6 +23252,88 @@ function openHostDiskReadsWritesCompletedWatchModal() {
   });
 }
 
+function openPodContainerImagepullAlwaysListModal() {
+  openLiveAuditModal("Containers Using imagePullPolicy=Always", "Scanning Running containers for imagePullPolicy=Always registry dependency risk…", "/v1/live/workloads/pod-container-imagepull-always-list", "pod-container-imagepull-always-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.alwaysPullContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cache-Friendly Pull %", `${sm.cacheFriendlyPct ?? 0}%`, `${sm.ifNotPresentCount ?? 0} IfNotPresent / ${sm.neverPullCount ?? 0} Never`),
+      kpiCard("Always Pull Containers", String(sm.alwaysPullCount ?? 0), `out of ${sm.containersTotal ?? 0} running containers`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Image"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.image }),
+    ])) : el("div", { class: "callout ok", text: "Zero running containers use imagePullPolicy=Always (100% cache-resilient)." }));
+  });
+}
+
+function openPodEmptyDirMemoryMediumWatchModal() {
+  openLiveAuditModal("RAM-Backed emptyDir (tmpfs) Watchdog", "Scanning Running pod volumes for emptyDir medium=Memory & unbounded sizeLimit…", "/v1/live/security/pod-empty-dir-memory-medium-watch", "pod-empty-dir-memory-medium-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.tmpfsVolumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("RAM tmpfs Volumes", String(sm.memoryTmpfsCount ?? 0), `out of ${sm.emptyDirVolumesTotal ?? 0} emptyDir volumes`),
+      kpiCard("Unbounded tmpfs", String(sm.unboundedTmpfsCount ?? 0), sm.allTmpfsBounded ? "All tmpfs volumes size-bounded" : "Add sizeLimit to prevent RAM exhaustion"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Volume", "sizeLimit", "Bounded"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.volume }),
+      el("span", { class: r.bounded ? "pill pill-ok" : "pill pill-warn", text: r.sizeLimit }),
+      el("span", { class: r.bounded ? "pill pill-ok" : "pill pill-warn", text: r.bounded ? "YES" : "NO" }),
+    ])) : el("div", { class: "callout info", text: "No RAM-backed emptyDir (medium=Memory) volumes discovered." }));
+  });
+}
+
+function openIngressDuplicateHostsWatchModal() {
+  openLiveAuditModal("Ingress Host + Path Conflict Detector", "Cross-checking all Kubernetes Ingresses for duplicate host+path routing collisions…", "/v1/live/network/ingress-duplicate-hosts-watch", "ingress-duplicate-hosts-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.collisions || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Routes Scanned / Unique", `${sm.routesScanned ?? 0} / ${sm.uniqueRoutes ?? 0}`, sm.zeroCollisions ? "Zero routing collisions" : "Resolve conflicting Ingresses"),
+      kpiCard("Host+Path Collisions", String(sm.collisionsCount ?? 0), "Cross-namespace Ingress ambiguity guard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Host", "Path", "Count", "Conflicting Ingresses"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.host }),
+      el("span", { class: "mono", text: r.path }),
+      el("span", { class: "pill pill-warn", text: String(r.ingressesCount) }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.ingresses }),
+    ])) : el("div", { class: "callout ok", text: "Zero overlapping host+path Ingress collisions detected." }));
+  });
+}
+
+function openPromTsdbBlocksLoadedSummaryModal() {
+  openLiveAuditModal("Prometheus TSDB On-Disk Blocks & Span", "Querying TSDB loaded blocks count & effective historical retention span (days)…", "/v1/live/observability/prom-tsdb-blocks-loaded-summary", "prom-tsdb-blocks-loaded-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TSDB Blocks Loaded", String(sm.blocksLoaded ?? 0), sm.healthy ? "On-disk TSDB blocks healthy" : "Check TSDB storage"),
+      kpiCard("Effective Retention Span", `${sm.retentionSpanDays ?? 0} days`, "Oldest block to head max timestamp"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Storage Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB block metrics reported." }));
+  });
+}
+
+function openHostCpuLoadVsCoresWatchModal() {
+  openLiveAuditModal("Bare-Metal Load Averages vs CPU Cores", "Querying Linux 1m/5m/15m load averages normalized by logical CPU core count…", "/v1/live/host/cpu-load-vs-cores-watch", "host-cpu-load-vs-cores-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Load 1m / 5m / 15m", `${sm.load1m ?? 0} / ${sm.load5m ?? 0} / ${sm.load15m ?? 0}`, `${sm.logicalCores ?? 0} logical cores`),
+      kpiCard("5m Load / Core Ratio", `${sm.load5mPerCore ?? 0}x`, sm.healthy ? "Within capacity (<1.5x)" : "CPU run-queue saturated!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Load Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No host CPU load metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23905,6 +23992,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "ExternalName Services Guard", desc: "SSRF ExternalName DNS redirect guardrail & Service type distribution", run: () => openServiceExternalNameAuditModal() },
     { cat: "Observability", title: "PromQL Engine Slice Ledger", desc: "PromQL inner_eval/prepare/queue/sort counts & query-log status", run: () => openPromEngineQueryLogStatusModal() },
     { cat: "Host", title: "Bare-Metal Block Read/Write IOPS", desc: "Top block devices 5m Read & Write completed IOPS (md3/nvme0n1)", run: () => openHostDiskReadsWritesCompletedWatchModal() },
+    { cat: "Compute", title: "imagePullPolicy=Always List", desc: "Exact Running containers pulling on every restart (rate-limit risk)", run: () => openPodContainerImagepullAlwaysListModal() },
+    { cat: "Security", title: "RAM emptyDir (tmpfs) Watchdog", desc: "Running pods mounting RAM-backed emptyDir & missing sizeLimit guard", run: () => openPodEmptyDirMemoryMediumWatchModal() },
+    { cat: "Network", title: "Ingress Duplicate Host+Path Guard", desc: "Cross-namespace Ingress host+path routing collision detector", run: () => openIngressDuplicateHostsWatchModal() },
+    { cat: "Observability", title: "Prom TSDB Blocks & Retention", desc: "On-disk TSDB blocks loaded & effective historical retention span (days)", run: () => openPromTsdbBlocksLoadedSummaryModal() },
+    { cat: "Host", title: "Bare-Metal Load vs Logical Cores", desc: "Linux 1m/5m/15m load averages normalized by logical CPU core count", run: () => openHostCpuLoadVsCoresWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29836,7 +29928,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (668)",
+              text: "Diagnostics Hub (673)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
