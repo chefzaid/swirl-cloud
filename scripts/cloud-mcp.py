@@ -741,6 +741,21 @@ TOOLS = [
         "description": "Read-only PostgreSQL, Redis, and Elasticsearch saturation advisor with cache hit, connection pool, JVM heap, and disk watermark signals (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_rollouts_audit",
+        "description": "Read-only fleet-wide Deployment, StatefulSet, and DaemonSet rollout health detector flagging stalled rollouts and partial availability (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_security_posture",
+        "description": "Read-only unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) across NetworkPolicies, Image Policy, PSS, ServiceAccounts, Vault ESO, and TLS Routing (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_finops_waste",
+        "description": "Read-only FinOps idle capacity & waste report identifying over-requested CPU/RAM slack per namespace and detached Longhorn volumes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -843,6 +858,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_image_policy": "/v1/live/security/image-policy",
     "swirl_live_routing_audit": "/v1/live/routing/audit",
     "swirl_live_datastores_saturation": "/v1/live/datastores/saturation",
+    "swirl_live_rollouts_audit": "/v1/live/workloads/rollouts-audit",
+    "swirl_live_security_posture": "/v1/live/security/posture",
+    "swirl_live_finops_waste": "/v1/live/finops/waste",
 }
 
 

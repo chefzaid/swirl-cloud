@@ -82,6 +82,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_img_pol = get_json("/v1/live/security/image-policy", auth=True)
     live_rt_aud = get_json("/v1/live/routing/audit", auth=True)
     live_ds_sat = get_json("/v1/live/datastores/saturation", auth=True)
+    live_ro_aud = get_json("/v1/live/workloads/rollouts-audit", auth=True)
+    live_sec_p = get_json("/v1/live/security/posture", auth=True)
+    live_waste = get_json("/v1/live/finops/waste", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -155,11 +158,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_image_policy_score": float((live_img_pol.get("summary") or {}).get("policyScore") or 0.0),
         "live_routing_posture_score": float((live_rt_aud.get("summary") or {}).get("postureScore") or 0.0),
         "live_datastores_saturation": str(live_ds_sat.get("overallStatus") or ""),
+        "live_rollouts_ready_pct": float((live_ro_aud.get("summary") or {}).get("readyPct") or 0.0),
+        "live_security_posture_grade": str(live_sec_p.get("grade") or ""),
+        "live_finops_waste_eur": float((live_waste.get("summary") or {}).get("estMonthlyHyperscalerSavingsEur") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 295
+    assert checks["openapi_paths"] >= 300
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

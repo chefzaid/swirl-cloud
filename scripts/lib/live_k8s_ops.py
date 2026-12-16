@@ -5202,3 +5202,90 @@ class LiveK8sClient:
             },
             "routes": rows[:150],
         }
+
+    def audit_rollouts_health(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit Deployment, StatefulSet, and DaemonSet rollout health (stalled, partial availability, observedGeneration lag, scaled-to-zero)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        rows: list[dict[str, Any]] = []
+        healthy = degraded = progressing = scaled_zero = 0
+        for kind, path in (
+            ("Deployment", "/apis/apps/v1/deployments"),
+            ("StatefulSet", "/apis/apps/v1/statefulsets"),
+            ("DaemonSet", "/apis/apps/v1/daemonsets"),
+        ):
+            try:
+                raw = self._request("GET", path)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                if ns_filter and ns != ns_filter:
+                    continue
+                name = str(meta.get("name") or "")
+                gen = int(meta.get("generation") or 0)
+                spec = item.get("spec") or {}
+                st = item.get("status") or {}
+                obs_gen = int(st.get("observedGeneration") or 0)
+                if kind == "DaemonSet":
+                    desired = int(st.get("desiredNumberScheduled") or 0)
+                    ready = int(st.get("numberReady") or 0)
+                    updated = int(st.get("updatedNumberScheduled") or ready)
+                    unavail = int(st.get("numberUnavailable") or max(0, desired - ready))
+                else:
+                    desired = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+                    ready = int(st.get("readyReplicas") or 0)
+                    updated = int(st.get("updatedReplicas") or ready)
+                    unavail = int(st.get("unavailableReplicas") or max(0, desired - ready))
+                stalled_reason = ""
+                for cond in (st.get("conditions") or []):
+                    if cond.get("type") == "Progressing" and cond.get("status") == "False":
+                        stalled_reason = str(cond.get("reason") or "ProgressDeadlineExceeded")
+                if desired == 0:
+                    state = "scaled-to-zero"
+                    scaled_zero += 1
+                elif stalled_reason or (unavail > 0 and ready == 0):
+                    state = "stalled"
+                    degraded += 1
+                elif ready < desired or updated < desired or obs_gen < gen:
+                    state = "progressing"
+                    progressing += 1
+                else:
+                    state = "healthy"
+                    healthy += 1
+                rows.append({
+                    "namespace": ns,
+                    "kind": kind,
+                    "name": name,
+                    "desired": desired,
+                    "updated": updated,
+                    "ready": ready,
+                    "unavailable": unavail,
+                    "generation": gen,
+                    "observedGeneration": obs_gen,
+                    "state": state,
+                    "reason": stalled_reason,
+                })
+        st_ord = {"stalled": 0, "progressing": 1, "scaled-to-zero": 2, "healthy": 3}
+        rows.sort(key=lambda x: (st_ord.get(x["state"], 9), x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": len(rows),
+                "healthy": healthy,
+                "progressing": progressing,
+                "stalled": degraded,
+                "scaledToZero": scaled_zero,
+                "readyPct": round((healthy / max(1, len(rows) - scaled_zero)) * 100.0, 1) if rows else 100.0,
+            },
+            "workloads": rows[:150],
+        }

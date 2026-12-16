@@ -531,6 +531,11 @@ def build_parser():
     lip.add_argument("--namespace", default="", help="Optional namespace filter")
     live_sub.add_parser("routing-audit", help="Audit every Kubernetes Ingress route for TLS enablement, backing Service, and Ready Endpoints")
     live_sub.add_parser("datastores-saturation", help="Run live PostgreSQL, Redis, and Elasticsearch saturation and tuning advisor")
+    lra = live_sub.add_parser("rollouts-audit", help="Detect stalled Deployment/StatefulSet/DaemonSet rollouts and partial availability")
+    lra.add_argument("--namespace", default="", help="Optional namespace filter")
+    lsp_sc = live_sub.add_parser("security-posture", help="Generate unified 6-pillar CISO Security Posture Scorecard (JSON or Markdown)")
+    lsp_sc.add_argument("--markdown", action="store_true", help="Print Markdown security brief instead of JSON")
+    live_sub.add_parser("finops-waste", help="Generate live FinOps idle capacity, detached volume, and over-provisioned slack waste report")
     return parser
 
 
@@ -1187,6 +1192,17 @@ def _run_remote(args):
             return 0
         if args.action == "datastores-saturation":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/datastores/saturation"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "rollouts-audit":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/rollouts-audit{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "security-posture":
+            res = _remote_request(base, "GET", "/v1/live/security/posture")
+            print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "finops-waste":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/waste"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

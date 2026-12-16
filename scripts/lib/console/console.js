@@ -760,7 +760,7 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
-    { label: "Live OpenAPI Explorer — Search & Test 290+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Live OpenAPI Explorer — Search & Test 300+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status, 10-Component Subsystem Health Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
@@ -3343,6 +3343,51 @@ async function renderFinops(container) {
           el("div", { class: "card-sub", text: "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods." }),
         ),
         el("div", { class: "page-actions" },
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Waste & Reclaim Report",
+            onclick: async () => {
+              const wSlot = el("div", { class: "card-sub", text: "Scanning namespace CPU/RAM slack and detached Longhorn volumes…" });
+              openModal("Live FinOps Idle Capacity & Waste Report", wSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/finops/waste");
+                wSlot.textContent = "";
+                const smW = res.summary || {};
+                const opps = res.opportunities || [];
+                wSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
+                  kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
+                  kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
+                  kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
+                ));
+                if (opps.length) {
+                  wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action])),
+                    }),
+                  ));
+                  wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
+                    el("span", { class: "pill pill-warn", text: o.category }),
+                    el("strong", { class: "mono", style: "font-size:12px", text: o.target }),
+                    el("span", { class: "mono", style: "font-size:12px", text: o.reclaimable }),
+                    el("strong", { text: `€${o.estMonthlySavingsEur}/mo` }),
+                    el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
+                  ])));
+                } else {
+                  wSlot.appendChild(el("div", { class: "callout ok", text: "Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed." }));
+                }
+              } catch (e) {
+                wSlot.textContent = "";
+                wSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
           el("button", {
             class: "btn btn-sm btn-primary",
             type: "button",
@@ -10669,6 +10714,37 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Rollout Health",
+              onclick: async () => {
+                const rSlot = el("div", { class: "card-sub", text: "Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…" });
+                openModal("Live Fleet Rollout Health & Stall Detector", rSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/rollouts-audit");
+                  rSlot.textContent = "";
+                  const smR = res.summary || {};
+                  const rows = res.workloads || [];
+                  rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Fleet Ready", `${smR.readyPct ?? 100}%`, `${smR.healthy || 0} / ${smR.workloadsTotal || 0} healthy`),
+                    kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
+                  ));
+                  rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
+                    el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), el("div", { class: "card-sub", text: w.kind })),
+                    el("span", { class: "mono", text: `${w.desired} / ${w.updated} / ${w.ready}` }),
+                    el("span", { class: "mono", text: `obs ${w.observedGeneration} / gen ${w.generation}` }),
+                    el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
+                    w.reason || "—",
+                  ])));
+                } catch (e) {
+                  rSlot.textContent = "";
+                  rSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Probe & Zero-Downtime Audit",
               onclick: async () => {
                 const pSlot = el("div", { class: "card-sub", text: "Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…" });
@@ -12187,6 +12263,38 @@ async function renderLiveCluster(container) {
           ),
           el("div", { class: "page-actions" },
             vSearch,
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Security Posture",
+              onclick: async () => {
+                const spSlot = el("div", { class: "card-sub", text: "Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…" });
+                let cachedMd = "";
+                openModal("Swirl Cloud — 6-Pillar Live Security Posture Scorecard", spSlot, [
+                  el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-security-posture.md", cachedMd, "text/markdown"); } }),
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/security/posture");
+                  cachedMd = res.markdown || "";
+                  spSlot.textContent = "";
+                  const pillars = res.pillars || [];
+                  spSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Security Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
+                    kpiCard("Live Pillars", String(pillars.length), "Network · Supply-Chain · PSS · IAM · Vault · TLS"),
+                  ));
+                  spSlot.appendChild(buildTable(["Security Pillar", "Score", "Live Runtime Evidence"], pillars.map((p) => [
+                    el("strong", { text: p.name }),
+                    el("span", { class: `pill ${p.score >= 90 ? "pill-ok" : (p.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${p.score} / 100` }),
+                    el("span", { class: "mono", style: "font-size:12px", text: p.detail }),
+                  ])));
+                } catch (e) {
+                  spSlot.textContent = "";
+                  spSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

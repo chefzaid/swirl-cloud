@@ -439,6 +439,7 @@ def openapi_spec():
             "/v1/live/workloads/age-audit": {"get": {"summary": "Audit running Pod runtime ages across readable namespaces (<24h, 1-7d, 7-30d, >30d stale) to flag long-running runtimes needing refresh"}},
             "/v1/live/workloads/stuck-pods": {"get": {"summary": "Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods with safe cleanup hints"}},
             "/v1/live/workloads/probes-audit": {"get": {"summary": "Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica production resilience"}},
+            "/v1/live/workloads/rollouts-audit": {"get": {"summary": "Fleet-wide Deployment, StatefulSet, and DaemonSet rollout health detector flagging stalled rollouts, partial availability, and observedGeneration lag"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -527,6 +528,7 @@ def openapi_spec():
             "/v1/live/finops/office-hours/{namespace}/{name}": {"delete": {"summary": "Delete a live Console-managed non-prod office-hours CronJob"}},
             "/v1/live/finops/rightsizing": {"get": {"summary": "Live FinOps container right-sizing & OOM-risk advisor comparing Prometheus actual CPU/RAM usage against Kubernetes requests and limits"}},
             "/v1/live/finops/rightsizing/patches": {"get": {"summary": "Generate copy-paste-ready Kubernetes resources YAML right-sizing patches with 40% headroom buffer and reclaimable CPU/RAM summary from live Prometheus metrics"}},
+            "/v1/live/finops/waste": {"get": {"summary": "Live FinOps idle capacity & waste report identifying over-requested CPU/RAM slack per namespace and detached/unused Longhorn volumes with estimated EUR savings"}},
             "/v1/live/finops/chargeback": {"get": {"summary": "Live per-namespace FinOps showback and cost attribution allocating actual sovereign bare-metal EUR/month proportionally by live Prometheus CPU, memory, and PVC storage share"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
@@ -565,6 +567,7 @@ def openapi_spec():
             "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
             "/v1/live/security/serviceaccounts": {"get": {"summary": "Audit running Pods for Kubernetes ServiceAccount token exposure (CIS 5.1.5 / 5.1.6: default SA and automountServiceAccountToken)"}},
             "/v1/live/security/image-policy": {"get": {"summary": "Audit running container images for mutable tags (:latest/:main), @sha256 digest pinning, pullPolicy, and sovereign registry share"}},
+            "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
             "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/datastores/saturation": {"get": {"summary": "Live PostgreSQL, Redis, and Elasticsearch saturation advisor (cache hit %, connection pool %, memory %, JVM heap %, disk watermark %) with tuning recommendations"}},
@@ -1650,6 +1653,46 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/security/image-policy" and method == "GET":
                         ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/posture" and method == "GET":
+                        if not k8s_client.available:
+                            return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
+                        np_s = (k8s_client.audit_network_policy_coverage() or {}).get("summary") or {}
+                        ip_s = (k8s_client.audit_image_policy() or {}).get("summary") or {}
+                        hd_s = (k8s_client.audit_workload_hardening() or {}).get("summary") or {}
+                        sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
+                        es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
+                        rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
+                        hd_tot = int(hd_s.get("workloadsAudited") or 0)
+                        hd_ok = int(hd_s.get("fullyHardened") or 0)
+                        es_tot = int(es_s.get("total") or 0)
+                        es_ok = int(es_s.get("synced") or 0)
+                        pillars = [
+                            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": round(float(np_s.get("ingressCoveragePct") or 0.0), 1), "detail": f"{np_s.get('ingressCoveredPods', 0)}/{np_s.get('podsAudited', 0)} pods covered"},
+                            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": round(float(ip_s.get("policyScore") or 100.0), 1), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
+                            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0, "detail": f"{hd_ok}/{hd_tot} fully hardened"},
+                            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": round(float(sa_s.get("hygieneScore") or 100.0), 1), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
+                            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
+                            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": round(float(rt_s.get("postureScore") or 100.0), 1), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
+                        ]
+                        avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
+                        grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
+                        md_lines = [
+                            "# Swirl Cloud — Live Security Posture Brief",
+                            "",
+                            f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
+                            f"- **Evaluated At:** `{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}`",
+                            "",
+                            "| Security Pillar | Score | Live Telemetry |",
+                            "| --- | ---: | --- |",
+                        ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "overallScore": avg_sc,
+                            "grade": grade,
+                            "pillars": pillars,
+                            "markdown": "\n".join(md_lines) + "\n",
+                        })
                     if parsed.path == "/v1/live/images" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
@@ -5214,6 +5257,60 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 pass
                         return self._send(200, k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m))
+                    if parsed.path == "/v1/live/finops/waste" and method == "GET":
+                        lh_w = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "volumes": []}
+                        detached = [v for v in (lh_w.get("volumes") or []) if v.get("state") == "detached"]
+                        detached_gib = round(sum(float(v.get("nominalGiB") or 0.0) for v in detached), 2)
+                        opportunities = []
+                        for v in detached[:20]:
+                            opportunities.append({
+                                "category": "detached-volume",
+                                "target": v.get("pvcRef") or v.get("name"),
+                                "reclaimable": f"{v.get('nominalGiB', 0)} GiB nominal ({v.get('actualGiB', 0)} GiB actual)",
+                                "estMonthlySavingsEur": round(float(v.get("nominalGiB") or 0.0) * 0.10, 2),
+                                "action": "Verify PVC ownership; snapshot off-site and delete if orphaned",
+                            })
+                        slack_cpu_total = 0.0
+                        slack_ram_gib_total = 0.0
+                        if prom_base:
+                            try:
+                                req_cpu = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (namespace) (kube_pod_container_resource_requests{resource='cpu'})") or [])}
+                                use_cpu = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (namespace) (rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m]))") or [])}
+                                req_mem = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) / (1024**3) for r in (_query_prom_instant("sum by (namespace) (kube_pod_container_resource_requests{resource='memory'})") or [])}
+                                use_mem = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) / (1024**3) for r in (_query_prom_instant("sum by (namespace) (container_memory_working_set_bytes{container!='',container!='POD'})") or [])}
+                                for ns_w in sorted(set(req_cpu.keys()) | set(req_mem.keys())):
+                                    if not ns_w:
+                                        continue
+                                    sc = max(0.0, req_cpu.get(ns_w, 0.0) - use_cpu.get(ns_w, 0.0) * 1.35)
+                                    sm_g = max(0.0, req_mem.get(ns_w, 0.0) - use_mem.get(ns_w, 0.0) * 1.35)
+                                    slack_cpu_total += sc
+                                    slack_ram_gib_total += sm_g
+                                    if sc >= 0.5 or sm_g >= 1.0:
+                                        est_e = round(sc * 12.0 + sm_g * 3.5, 2)
+                                        opportunities.append({
+                                            "category": "over-provisioned-requests",
+                                            "target": f"namespace/{ns_w}",
+                                            "reclaimable": f"{round(sc, 2)} CPU cores · {round(sm_g, 2)} GiB RAM slack",
+                                            "estMonthlySavingsEur": est_e,
+                                            "action": "Apply FinOps Right-Sizing YAML patches or enable non-prod office-hours sleep",
+                                        })
+                            except Exception:
+                                pass
+                        opportunities.sort(key=lambda x: -x["estMonthlySavingsEur"])
+                        total_eur = round(sum(o["estMonthlySavingsEur"] for o in opportunities), 2)
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "opportunitiesCount": len(opportunities),
+                                "detachedVolumesCount": len(detached),
+                                "detachedVolumesGiB": detached_gib,
+                                "reclaimableCpuCores": round(slack_cpu_total, 2),
+                                "reclaimableRamGiB": round(slack_ram_gib_total, 2),
+                                "estMonthlyHyperscalerSavingsEur": total_eur,
+                            },
+                            "opportunities": opportunities[:50],
+                        })
                     if parsed.path == "/v1/live/finops/rightsizing/patches" and method == "GET":
                         cpu_m, mem_m = {}, {}
                         if prom_base:
@@ -5373,6 +5470,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/probes-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_workload_probes(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/rollouts-audit" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_rollouts_health(namespace=ns))
                     if parsed.path == "/v1/live/storage/backups/audit" and method == "GET":
                         return self._send(200, k8s_client.audit_backup_freshness())
                     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
