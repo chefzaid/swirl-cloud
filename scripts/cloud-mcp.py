@@ -2345,6 +2345,31 @@ TOOLS = [
         "description": "Read-only bare-metal hardware thermal sensors (node_hwmon_temp_celsius) and thermal headroom matrix (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_job_completions_audit",
+        "description": "Read-only Kubernetes Job active/succeeded/failed state, ttlSecondsAfterFinished, and activeDeadlineSeconds audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_nonroot",
+        "description": "Read-only CIS 5.2.6 per-namespace audit of runAsNonRoot=true enforcement across running containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_default_backends",
+        "description": "Read-only Ingress catch-all defaultBackend, hostless rule, and multi-Ingress shared FQDN detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_http_requests",
+        "description": "Read-only Prometheus HTTP API 24h request volume and 5xx error rate grouped by handler endpoint (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_time_ntp_drift",
+        "description": "Read-only bare-metal Linux Chrony/NTP clock sync status, offset ms, estimated error, and max error watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2764,6 +2789,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_versions": "/v1/live/network/ingress-tls-versions",
     "swirl_live_pod_network_io_top": "/v1/live/finops/pod-network-io-top",
     "swirl_live_host_cpu_temperatures_power": "/v1/live/host/cpu-temperatures-power",
+    "swirl_live_job_completions_audit": "/v1/live/workloads/job-completions-audit",
+    "swirl_live_pod_runas_nonroot": "/v1/live/security/pod-runas-nonroot",
+    "swirl_live_ingress_default_backends": "/v1/live/network/ingress-default-backends",
+    "swirl_live_prom_http_requests": "/v1/live/observability/prom-http-requests",
+    "swirl_live_host_time_ntp_drift": "/v1/live/host/time-ntp-drift",
 }
 
 

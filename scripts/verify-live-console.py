@@ -399,6 +399,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_itv = get_json("/v1/live/network/ingress-tls-versions", auth=True)
     live_pni = get_json("/v1/live/finops/pod-network-io-top", auth=True)
     live_hct = get_json("/v1/live/host/cpu-temperatures-power", auth=True)
+    live_jca = get_json("/v1/live/workloads/job-completions-audit", auth=True)
+    live_prn = get_json("/v1/live/security/pod-runas-nonroot", auth=True)
+    live_idb = get_json("/v1/live/network/ingress-default-backends", auth=True)
+    live_phr = get_json("/v1/live/observability/prom-http-requests", auth=True)
+    live_hnd = get_json("/v1/live/host/time-ntp-drift", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -789,11 +794,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ingress_sso_mw_cnt": int((live_itv.get("summary") or {}).get("ssoOrAuth") or 0),
         "live_pod_net_total_kibps": float((live_pni.get("summary") or {}).get("totalClusterKiBps") or 0.0),
         "live_host_peak_temp_c": float((live_hct.get("summary") or {}).get("peakTempCelsius") or 0.0),
+        "live_jobs_failed_cnt": int((live_jca.get("summary") or {}).get("failedCount") or 0),
+        "live_nonroot_true_pct": float((live_prn.get("summary") or {}).get("nonRootPct") or 0.0),
+        "live_shared_fqdns_cnt": int((live_idb.get("summary") or {}).get("sharedFqdnsCount") or 0),
+        "live_prom_http_reqs_24h": int((live_phr.get("summary") or {}).get("totalRequests24h") or 0),
+        "live_host_ntp_offset_ms": float((live_hnd.get("summary") or {}).get("offsetMs") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 615
+    assert checks["openapi_paths"] >= 620
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

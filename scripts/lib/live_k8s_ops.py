@@ -13866,3 +13866,149 @@ class LiveK8sClient:
             },
             "categories": rows,
         }
+
+    def audit_job_completions_audit(self) -> dict[str, Any]:
+        """Audit Kubernetes Jobs for active/succeeded/failed status, ttlSecondsAfterFinished, and activeDeadlineSeconds."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/jobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        tot = act_c = suc_c = fail_c = with_ttl = with_dl = 0
+        rows: list[dict[str, Any]] = []
+        for jb in (raw.get("items") or []):
+            meta = jb.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = jb.get("spec") or {}
+            st = jb.get("status") or {}
+            a = int(st.get("active") or 0)
+            s = int(st.get("succeeded") or 0)
+            f = int(st.get("failed") or 0)
+            ttl = spec.get("ttlSecondsAfterFinished")
+            dl = spec.get("activeDeadlineSeconds")
+            if a > 0:
+                act_c += 1
+            if s > 0:
+                suc_c += 1
+            if f > 0 and s == 0:
+                fail_c += 1
+            if ttl is not None:
+                with_ttl += 1
+            if dl is not None:
+                with_dl += 1
+            rows.append({
+                "namespace": ns,
+                "job": str(meta.get("name") or ""),
+                "active": a,
+                "succeeded": s,
+                "failed": f,
+                "ttlSec": ttl if ttl is not None else "none",
+                "deadlineSec": dl if dl is not None else "none",
+            })
+        rows.sort(key=lambda x: (-(x["failed"] if x["succeeded"] == 0 else 0), -x["active"], x["namespace"], x["job"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "jobsTotal": tot,
+                "activeCount": act_c,
+                "succeededCount": suc_c,
+                "failedCount": fail_c,
+                "withTtlCount": with_ttl,
+                "withDeadlineCount": with_dl,
+            },
+            "jobs": rows[:60],
+        }
+
+    def audit_pod_runas_nonroot(self) -> dict[str, Any]:
+        """CIS 5.2.6 per-namespace audit of runAsNonRoot=true enforcement across running containers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = nonroot = explicit_root_false = unset_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            psc = (p.get("spec") or {}).get("securityContext") or {}
+            b = ns_map.setdefault(ns, {"containers": 0, "nonRootTrue": 0, "explicitFalse": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                csc = c.get("securityContext") or {}
+                val = csc.get("runAsNonRoot")
+                if val is None:
+                    val = psc.get("runAsNonRoot")
+                if val is True:
+                    nonroot += 1
+                    b["nonRootTrue"] += 1
+                elif val is False:
+                    explicit_root_false += 1
+                    b["explicitFalse"] += 1
+                else:
+                    unset_c += 1
+                    b["unset"] += 1
+        rows = [
+            {"namespace": k, **v, "nonRootPct": round((v["nonRootTrue"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["nonRootTrue"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "nonRootTrueCount": nonroot,
+                "explicitFalseCount": explicit_root_false,
+                "unsetCount": unset_c,
+                "nonRootPct": round((nonroot / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_default_backends(self) -> dict[str, Any]:
+        """Detect catch-all Ingress defaultBackends, hostless rules, and multi-Ingress shared FQDNs."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sharedHosts": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "sharedHosts": []}
+        tot = def_bk = hostless = 0
+        host_ings: dict[str, list[str]] = {}
+        for ing in (raw.get("items") or []):
+            tot += 1
+            meta = ing.get("metadata") or {}
+            ref = f"{meta.get('namespace', '')}/{meta.get('name', '')}"
+            spec = ing.get("spec") or {}
+            if spec.get("defaultBackend"):
+                def_bk += 1
+            for rl in (spec.get("rules") or []):
+                h = str(rl.get("host") or "").strip()
+                if not h:
+                    hostless += 1
+                else:
+                    host_ings.setdefault(h, []).append(ref)
+        shared = [
+            {"host": h, "ingressCount": len(refs), "ingresses": ", ".join(sorted(refs))}
+            for h, refs in sorted(host_ings.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            if len(refs) > 1
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "defaultBackendCount": def_bk,
+                "hostlessRulesCount": hostless,
+                "sharedFqdnsCount": len(shared),
+            },
+            "sharedHosts": shared[:40],
+        }
