@@ -20857,3 +20857,133 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_image_registry_domains(self) -> dict[str, Any]:
+        """Inventory Running container images grouped by container registry host domain."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "registries": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "registries": []}
+        reg_map: dict[str, dict[str, Any]] = {}
+        tot = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "").strip()
+                if not img:
+                    continue
+                first = img.split("/", 1)[0]
+                reg = first if ("." in first or ":" in first or first == "localhost") else "docker.io"
+                b = reg_map.setdefault(reg, {"containers": 0, "uniqueImages": set()})
+                tot += 1
+                b["containers"] += 1
+                b["uniqueImages"].add(img)
+        rows = [
+            {
+                "registry": k,
+                "containers": v["containers"],
+                "uniqueImages": len(v["uniqueImages"]),
+                "sharePct": round((v["containers"] / tot) * 100.0, 1) if tot else 0.0,
+            }
+            for k, v in sorted(reg_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "distinctRegistries": len(rows),
+                "topRegistry": rows[0]["registry"] if rows else "none",
+            },
+            "registries": rows,
+        }
+
+    def audit_pod_readonly_secret_mounts(self) -> dict[str, Any]:
+        """Audit Running pod secret volumeMounts for readOnly: true hardening."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_m = ro_m = rw_m = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            sec_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("secret")}
+            if not sec_vols:
+                continue
+            b = ns_map.setdefault(ns, {"secretMounts": 0, "readOnly": 0, "writableFlag": 0})
+            for c in list(spec.get("containers") or []) + list(spec.get("initContainers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    if str(vm.get("name") or "") in sec_vols:
+                        tot_m += 1
+                        b["secretMounts"] += 1
+                        if vm.get("readOnly"):
+                            ro_m += 1
+                            b["readOnly"] += 1
+                        else:
+                            rw_m += 1
+                            b["writableFlag"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writableFlag"], -kv[1]["secretMounts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "secretMountsTotal": tot_m,
+                "readOnlyMounts": ro_m,
+                "writableFlagMounts": rw_m,
+                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_capacity_buckets_histogram(self) -> dict[str, Any]:
+        """Histogram of cluster PVCs grouped by requested capacity tier."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "buckets": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "buckets": []}
+        tiers = ["<=1Gi", "2-10Gi", "11-50Gi", "51-200Gi", ">200Gi"]
+        b_map = {t: {"bucket": t, "pvcs": 0, "totalGiB": 0.0} for t in tiers}
+        tot = 0
+        tot_gib = 0.0
+        for c in (raw.get("items") or []):
+            req_str = str((((c.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = self._parse_mem_gib(req_str)
+            tot += 1
+            tot_gib += gib
+            if gib <= 1.0:
+                tk = "<=1Gi"
+            elif gib <= 10.0:
+                tk = "2-10Gi"
+            elif gib <= 50.0:
+                tk = "11-50Gi"
+            elif gib <= 200.0:
+                tk = "51-200Gi"
+            else:
+                tk = ">200Gi"
+            b_map[tk]["pvcs"] += 1
+            b_map[tk]["totalGiB"] = round(b_map[tk]["totalGiB"] + gib, 2)
+        rows = [b_map[t] for t in tiers]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "totalRequestedGiB": round(tot_gib, 2),
+                "largePvcsOver50Gi": b_map["51-200Gi"]["pvcs"] + b_map[">200Gi"]["pvcs"],
+            },
+            "buckets": rows,
+        }

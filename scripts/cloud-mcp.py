@@ -3695,6 +3695,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel AnonPages, Shmem (/dev/shm), PageTables & KernelStack GiB (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_700_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 700 live read-only MCP tools & 890 OpenAPI 3.1 paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_registry_domains",
+        "description": "Read-only Running container image inventory grouped by container registry host domain (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_secret_mounts",
+        "description": "Read-only per-namespace Running pod secret volumeMounts readOnly: true hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_capacity_buckets_histogram",
+        "description": "Read-only cluster PVC distribution histogram across requested capacity tiers (<=1Gi to >200Gi) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_errors_rate",
+        "description": "Read-only per-job Prometheus down scrape targets (up == 0) & fleet scrape failure rate % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4384,6 +4409,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_headless_vs_clusterip_matrix": "/v1/live/network/service-headless-vs-clusterip-matrix",
     "swirl_live_prom_targets_scrape_timeout_pct": "/v1/live/observability/prom-targets-scrape-timeout-pct",
     "swirl_live_host_memory_anon_and_shmem_watch": "/v1/live/host/memory-anon-and-shmem-watch",
+    "swirl_live_platform_seal_700_mcp": "/v1/live/platform/seal-700-mcp",
+    "swirl_live_pod_image_registry_domains": "/v1/live/workloads/pod-image-registry-domains",
+    "swirl_live_pod_readonly_secret_mounts": "/v1/live/security/pod-readonly-secret-mounts",
+    "swirl_live_pvc_capacity_buckets_histogram": "/v1/live/storage/pvc-capacity-buckets-histogram",
+    "swirl_live_prom_targets_scrape_errors_rate": "/v1/live/observability/prom-targets-scrape-errors-rate",
 }
 
 

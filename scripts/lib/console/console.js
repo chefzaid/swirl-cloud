@@ -1315,6 +1315,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Service Headless (clusterIP=None) vs ClusterIP Matrix", key: "service-headless-vs-clusterip-matrix", run: () => openServiceHeadlessVsClusteripMatrixModal() },
     { label: "Per-Job Prometheus Peak Scrape Duration vs 15s Timeout Budget %", key: "prom-targets-scrape-timeout-pct", run: () => openPromTargetsScrapeTimeoutPctModal() },
     { label: "Bare-Metal Kernel AnonPages, Shmem, PageTables & KernelStack GiB", key: "host-memory-anon-and-shmem-watch", run: () => openHostMemoryAnonAndShmemWatchModal() },
+    { label: "Historic 700 Live MCP Tools SHA-256 Executive Seal (890 OpenAPI / 543-Hub)", key: "seal-700-mcp", run: () => openSeal700McpModal() },
+    { label: "Container Image Registry Host Domains Inventory (Sovereign vs External)", key: "pod-image-registry-domains", run: () => openPodImageRegistryDomainsModal() },
+    { label: "Per-Namespace Pod Secret volumeMounts ReadOnly Hardening Audit", key: "pod-readonly-secret-mounts", run: () => openPodReadonlySecretMountsModal() },
+    { label: "Cluster PVC Capacity Tier Histogram (<=1Gi to >200Gi)", key: "pvc-capacity-buckets-histogram", run: () => openPvcCapacityBucketsHistogramModal() },
+    { label: "Per-Job Prometheus Down Scrape Targets (up==0) & Failure Rate %", key: "prom-targets-scrape-errors-rate", run: () => openPromTargetsScrapeErrorsRateModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20873,6 +20878,88 @@ function openHostMemoryAnonAndShmemWatchModal() {
   });
 }
 
+function openSeal700McpModal() {
+  openLiveAuditModal("Historic 700 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 700 Live Read-Only MCP Tools…", "/v1/live/platform/seal-700-mcp", "seal-700-mcp", (slot, res) => {
+    const sm = res.summary || {};
+    const live = Object.entries(res.backendsLive || {});
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "700-MCP")),
+      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
+    ));
+    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
+      el("strong", { text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodImageRegistryDomainsModal() {
+  openLiveAuditModal("Container Image Registry Domains Inventory", "Grouping Running container images by registry host domain…", "/v1/live/workloads/pod-image-registry-domains", "pod-image-registry-domains", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.registries || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Distinct Registries / Containers", `${sm.distinctRegistries ?? 0} / ${sm.containersScanned ?? 0}`, "Supply-chain image origin map"),
+      kpiCard("Top Registry Host", String(sm.topRegistry ?? "—"), "Highest running container share"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Registry Domain", "Containers", "Unique Images", "Share %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.registry }),
+      el("span", { class: "pill pill-info", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.uniqueImages) }),
+      el("span", { class: "mono", text: `${r.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodReadonlySecretMountsModal() {
+  openLiveAuditModal("Pod Secret VolumeMounts ReadOnly Audit", "Auditing Running pod secret volumeMounts for readOnly: true hardening…", "/v1/live/security/pod-readonly-secret-mounts", "pod-readonly-secret-mounts", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ReadOnly Secret Mount Rate", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} / ${sm.secretMountsTotal ?? 0} mounts`),
+      kpiCard("Without explicit readOnly", String(sm.writableFlagMounts ?? 0), "Explicit readOnly:true best practice"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Secret Mounts", "ReadOnly", "Writable Flag"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.secretMounts) }),
+      el("span", { class: "pill pill-ok", text: String(r.readOnly) }),
+      el("span", { class: r.writableFlag ? "pill pill-warn" : "mono", text: String(r.writableFlag) }),
+    ])) : el("div", { class: "callout info", text: "No secret volume mounts found." }));
+  });
+}
+
+function openPvcCapacityBucketsHistogramModal() {
+  openLiveAuditModal("PVC Requested Capacity Tier Histogram", "Grouping cluster PersistentVolumeClaims across requested GiB size tiers…", "/v1/live/storage/pvc-capacity-buckets-histogram", "pvc-capacity-buckets-histogram", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.buckets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total PVCs / Requested GiB", `${sm.pvcsTotal ?? 0} PVCs / ${sm.totalRequestedGiB ?? 0} GiB`, "Cluster storage allocation tiers"),
+      kpiCard("Large PVCs (>50 GiB)", String(sm.largePvcsOver50Gi ?? 0), "High-capacity persistent claims"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Size Tier", "PVCs", "Total Requested GiB"], rows.map((b) => [
+      el("strong", { class: "mono", text: b.bucket }),
+      el("span", { class: "pill pill-info", text: String(b.pvcs) }),
+      el("span", { class: "mono", text: `${b.totalGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openPromTargetsScrapeErrorsRateModal() {
+  openLiveAuditModal("Prometheus Per-Job Scrape Errors Watch", "Querying down Prometheus targets (up == 0) across all scrape jobs…", "/v1/live/observability/prom-targets-scrape-errors-rate", "prom-targets-scrape-errors-rate", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Down Targets / Error Rate", `${sm.downTargetsTotal ?? 0} (${sm.fleetErrorPct ?? 0}%)`, sm.zeroScrapeErrors ? "Zero scrape failures" : "Investigate down targets"),
+      kpiCard("Targets / Jobs Monitored", `${sm.targetsTotal ?? 0} / ${sm.jobsMonitored ?? 0}`, "Fleet scrape telemetry health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Total Targets", "Down Targets", "Error %"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.totalTargets) }),
+      el("span", { class: j.downTargets ? "pill pill-warn" : "pill pill-ok", text: String(j.downTargets) }),
+      el("span", { class: "mono", text: `${j.errorPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No scrape job error metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21401,6 +21488,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service Headless vs ClusterIP", desc: "Per-namespace clusterIP=None vs standard ClusterIP distribution", run: () => openServiceHeadlessVsClusteripMatrixModal() },
     { cat: "Observability", title: "Prom 15s Scrape Timeout Budget", desc: "Per-job max scrape duration % of 15s scrape timeout budget", run: () => openPromTargetsScrapeTimeoutPctModal() },
     { cat: "Host", title: "Bare-Metal AnonPages & Shmem", desc: "Kernel AnonPages, /dev/shm Shmem, PageTables & KernelStack GiB", run: () => openHostMemoryAnonAndShmemWatchModal() },
+    { cat: "Governance", title: "700 Live MCP Tools Seal", desc: "SHA-256 executive attestation sealing 700 Live MCP / 890 OpenAPI / 543-Hub", run: () => openSeal700McpModal() },
+    { cat: "Workloads", title: "Container Registry Domains", desc: "Running container image inventory grouped by registry host domain", run: () => openPodImageRegistryDomainsModal() },
+    { cat: "Security", title: "Pod Secret Mounts ReadOnly", desc: "Per-namespace secret volumeMounts readOnly: true hardening audit", run: () => openPodReadonlySecretMountsModal() },
+    { cat: "Storage", title: "PVC Capacity Tier Histogram", desc: "Cluster PVC size distribution from <=1Gi up to >200Gi tiers", run: () => openPvcCapacityBucketsHistogramModal() },
+    { cat: "Observability", title: "Prom Per-Job Scrape Errors", desc: "Per-job down Prometheus targets (up == 0) & fleet error rate %", run: () => openPromTargetsScrapeErrorsRateModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27308,7 +27400,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (538)",
+              text: "Diagnostics Hub (543)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
