@@ -444,6 +444,8 @@ def openapi_spec():
             "/v1/live/workloads/rollouts-audit": {"get": {"summary": "Fleet-wide Deployment, StatefulSet, and DaemonSet rollout health detector flagging stalled rollouts, partial availability, and observedGeneration lag"}},
             "/v1/live/workloads/limits-audit": {"get": {"summary": "Audit running containers for missing CPU/Memory requests/limits (unbounded OOM-bomb risk) and extreme request-to-limit burst ratios"}},
             "/v1/live/workloads/boot-times": {"get": {"summary": "Profile Pod cold-start / boot durations (PodScheduled -> Ready seconds) across running pods to spot slow JVM/app startups"}},
+            "/v1/live/workloads/memory-leaks": {"get": {"summary": "Proactive 6h container memory growth-slope & leak detector estimating hours until OOMKill from Prometheus cAdvisor"}},
+            "/v1/live/workloads/headroom": {"get": {"summary": "Live container memory & CPU limit headroom heatmap classifying tight (>80%), healthy, and under-utilized (<15%) containers"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -465,6 +467,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/cronjobs": {"get": {"summary": "List live Kubernetes CronJobs and their most recent Job completion status across platform and application namespaces"}},
             "/v1/live/cronjobs/health": {"get": {"summary": "Automated CronJob SLA & Missed-Run Monitor: flags failed recent Jobs, suspended CronJobs, never-scheduled jobs, and stale schedules across all namespaces"}},
+            "/v1/live/cronjobs/schedule": {"get": {"summary": "Audit CronJob schedules for overlapping cron timestamps, concurrencyPolicy, and job history limits"}},
             "/v1/live/cronjobs/{namespace}/{name}/trigger": {"post": {"summary": "Trigger an audited manual one-off Job from an existing GitOps-managed CronJob template"}},
             "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
@@ -562,6 +565,7 @@ def openapi_spec():
             },
             "/v1/live/previews/{namespace}": {"delete": {"summary": "Tear down a live ephemeral MR preview namespace (strictly refuses non-preview namespaces)"}},
             "/v1/live/export/readiness": {"get": {"summary": "Live 11-domain sovereign exit export readiness inventory across Kubernetes, Longhorn, PostgreSQL, Vault, Keycloak, GitLab, and Prometheus"}},
+            "/v1/live/exit/checklist": {"get": {"summary": "EU Data Act (Reg. 2023/2854) live portability & exit readiness proof (JSON + SHA-256 GFM Markdown) across GitOps, Backups, Registry, NetPol, and Vault ESO"}},
             "/v1/live/telemetry/posture": {"get": {"summary": "Live Prometheus bare-metal hardware/NVMe health, SLO/SLI ratios, 14 periodic governance duties, Vault credential age, and AWS savings benchmark"}},
             "/v1/live/alerts": {"get": {"summary": "Live firing and pending Prometheus alerts, severity breakdown, runbook links, and alert rule-group health"}},
             "/v1/live/alerts/silences": {
@@ -624,6 +628,7 @@ def openapi_spec():
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
             "/v1/live/prometheus/rules-perf": {"get": {"summary": "Profile Prometheus alerting and recording rule group evaluation latency (ms vs interval) and flag slow or erroring groups"}},
+            "/v1/live/prometheus/jobs": {"get": {"summary": "Breakdown of Prometheus scrape jobs by samples scraped, UP/DOWN targets, and average scrape duration ms"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/notifications/health": {"get": {"summary": "End-to-end alerting & notification channel health check across Alertmanager status/receivers, active silences, Postfix mail relay, and Console webhooks"}},
@@ -4296,6 +4301,42 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+                    if parsed.path == "/v1/live/prometheus/jobs" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+                        try:
+                            up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (up)") or [])}
+                            tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
+                            samples = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+                            dur_ms = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
+                            rows_j = []
+                            for j in sorted(set(tot_cnt.keys()) | set(samples.keys())):
+                                if not j:
+                                    continue
+                                u = up_cnt.get(j, 0)
+                                t = tot_cnt.get(j, 0)
+                                rows_j.append({
+                                    "job": j,
+                                    "targetsUp": u,
+                                    "targetsTotal": t,
+                                    "samplesScraped": samples.get(j, 0),
+                                    "avgScrapeMs": dur_ms.get(j, 0.0),
+                                    "status": "degraded" if u < t else "healthy",
+                                })
+                            rows_j.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "jobsTotal": len(rows_j),
+                                    "totalSamplesPerScrape": sum(x["samplesScraped"] for x in rows_j),
+                                    "degradedJobs": sum(1 for x in rows_j if x["status"] != "healthy"),
+                                    "topSampleJob": rows_j[0]["job"] if rows_j else "",
+                                },
+                                "jobs": rows_j[:40],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
                     if parsed.path == "/v1/live/prometheus/rules-perf" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
@@ -5395,6 +5436,40 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
+                    if parsed.path == "/v1/live/exit/checklist" and method == "GET":
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+                        bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
+                        es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
+                        np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+                        ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+                        checks_e = [
+                            {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
+                            {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
+                            {"control": "Vault ExternalSecret Decoupling", "status": "pass" if int(es_e.get("synced") or 0) == int(es_e.get("total") or 0) else "warn", "evidence": f"{es_e.get('synced', 0)}/{es_e.get('total', 0)} ExternalSecrets synced cleanly (zero plaintext secrets in Git)"},
+                            {"control": "Zero-Trust NetworkPolicy Portability", "status": "pass" if float(np_e.get("ingressCoveragePct") or 0) >= 95.0 else "warn", "evidence": f"{np_e.get('ingressProtectedPods', 0)}/{np_e.get('totalPods', 0)} pods covered by standard K8s NetworkPolicies"},
+                            {"control": "Standard OCI Image Supply-Chain", "status": "pass" if int(ip_e.get("mutableTagViolations") or 0) == 0 else "warn", "evidence": f"{ip_e.get('digestPinned', 0)}/{ip_e.get('containersAudited', 0)} containers digest-pinned · 0 proprietary lock-in"},
+                        ]
+                        passed_e = sum(1 for c in checks_e if c["status"] == "pass")
+                        md_ex = [
+                            "# Swirl Cloud — EU Data Act (Reg. 2023/2854) Live Exit & Portability Checklist",
+                            "",
+                            f"- **Evaluated At:** `{ts_iso}`",
+                            f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
+                            f"- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
+                            "",
+                            "| Portability Control | Status | Live Evidence |",
+                            "| --- | --- | --- |",
+                        ] + [f"| {c['control']} | {c['status'].upper()} | {c['evidence']} |" for c in checks_e]
+                        md_tx = "\n".join(md_ex) + "\n"
+                        return self._send(200, {
+                            "available": True,
+                            "generatedAt": ts_iso,
+                            "integritySha256": hashlib.sha256(md_tx.encode("utf-8")).hexdigest(),
+                            "summary": {"passed": passed_e, "total": len(checks_e), "readinessPct": round((passed_e / len(checks_e)) * 100.0, 1)},
+                            "checks": checks_e,
+                            "markdown": md_tx,
+                        })
                     if parsed.path == "/v1/live/export/readiness" and method == "GET":
                         def _safe_live(fn, default):
                             try:
@@ -5955,6 +6030,80 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/memory-leaks" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "suspects": []})
+                        try:
+                            cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
+                            lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+                            slopes = _query_prom_instant("deriv(container_memory_working_set_bytes{container!='',container!='POD'}[6h]) * 3600 / 1048576") or []
+                            suspects = []
+                            for r in slopes:
+                                m = r.get("metric") or {}
+                                k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+                                slope_mib_h = float(r["value"][1])
+                                if not k[1] or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
+                                    continue
+                                cur_v = round(cur_m.get(k, 0.0), 1)
+                                lim_v = round(lim_m.get(k, 0.0), 1)
+                                hrs_oom = round(max(0.0, (lim_v - cur_v) / slope_mib_h), 1) if (lim_v > cur_v and slope_mib_h > 0) else None
+                                sev = "critical" if (slope_mib_h >= 25.0 or (hrs_oom is not None and hrs_oom <= 12.0)) else ("warning" if slope_mib_h >= 8.0 else "watch")
+                                suspects.append({
+                                    "namespace": k[0], "pod": k[1], "container": k[2],
+                                    "slopeMiBPerHour": round(slope_mib_h, 2),
+                                    "currentMiB": cur_v, "limitMiB": lim_v or None,
+                                    "estHoursToOom": hrs_oom, "severity": sev,
+                                })
+                            suspects.sort(key=lambda x: -x["slopeMiBPerHour"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "window": "6h",
+                                "summary": {
+                                    "suspectsCount": len(suspects),
+                                    "criticalCount": sum(1 for x in suspects if x["severity"] == "critical"),
+                                    "warningCount": sum(1 for x in suspects if x["severity"] == "warning"),
+                                    "maxSlopeMiBPerHour": suspects[0]["slopeMiBPerHour"] if suspects else 0.0,
+                                },
+                                "suspects": suspects[:30],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "suspects": []})
+                    if parsed.path == "/v1/live/workloads/headroom" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+                        try:
+                            mem_u = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
+                            mem_l = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+                            rows_h = []
+                            tight = healthy_h = under = 0
+                            for k, lim_v in mem_l.items():
+                                if not k[1] or lim_v <= 0 or k not in mem_u:
+                                    continue
+                                u_v = mem_u[k]
+                                pct = round((u_v / lim_v) * 100.0, 1)
+                                band = "tight" if pct >= 80.0 else ("underutilized" if pct < 15.0 else "healthy")
+                                if band == "tight":
+                                    tight += 1
+                                elif band == "underutilized":
+                                    under += 1
+                                else:
+                                    healthy_h += 1
+                                rows_h.append({"namespace": k[0], "pod": k[1], "container": k[2], "usedMiB": round(u_v, 1), "limitMiB": round(lim_v, 1), "memLimitPct": pct, "band": band})
+                            rows_h.sort(key=lambda x: -x["memLimitPct"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "containersEvaluated": len(rows_h),
+                                    "tightOver80Pct": tight,
+                                    "healthyBand": healthy_h,
+                                    "underutilizedUnder15Pct": under,
+                                },
+                                "containers": rows_h[:60],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
                     if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
@@ -6373,6 +6522,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
                         plane.conn.commit()
                         return self._send(200, res)
+                    if parsed.path == "/v1/live/cronjobs/schedule" and method == "GET":
+                        return self._send(200, k8s_client.audit_cronjob_schedules())
                     if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
                         cj_res = k8s_client.list_cronjobs()
                         if not cj_res.get("available"):

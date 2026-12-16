@@ -5757,3 +5757,58 @@ class LiveK8sClient:
             },
             "families": rows,
         }
+
+    def audit_cronjob_schedules(self) -> dict[str, Any]:
+        """Audit CronJobs for overlapping schedules, concurrencyPolicy, and missing history limits."""
+        if not self.available:
+            return {"available": False, "summary": {}, "overlaps": [], "cronJobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "overlaps": [], "cronJobs": []}
+        sched_map: dict[str, list[str]] = {}
+        rows: list[dict[str, Any]] = []
+        allow_conc = 0
+        for cj in (raw.get("items") or []):
+            meta = cj.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            name = str(meta.get("name") or "")
+            spec = cj.get("spec") or {}
+            sched = str(spec.get("schedule") or "").strip()
+            susp = bool(spec.get("suspend"))
+            conc = str(spec.get("concurrencyPolicy") or "Allow")
+            succ_lim = spec.get("successfulJobsHistoryLimit")
+            fail_lim = spec.get("failedJobsHistoryLimit")
+            if conc == "Allow" and not susp:
+                allow_conc += 1
+            if not susp and sched:
+                sched_map.setdefault(sched, []).append(f"{ns}/{name}")
+            rows.append({
+                "namespace": ns,
+                "name": name,
+                "schedule": sched,
+                "suspend": susp,
+                "concurrencyPolicy": conc,
+                "successfulJobsHistoryLimit": succ_lim if succ_lim is not None else 3,
+                "failedJobsHistoryLimit": fail_lim if fail_lim is not None else 1,
+            })
+        overlaps = [
+            {"schedule": sc, "cronJobs": jobs, "count": len(jobs)}
+            for sc, jobs in sorted(sched_map.items())
+            if len(jobs) > 1
+        ]
+        rows.sort(key=lambda x: (x["suspend"], x["schedule"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": len(rows),
+                "activeCount": sum(1 for r in rows if not r["suspend"]),
+                "overlappingSchedules": len(overlaps),
+                "allowConcurrencyActive": allow_conc,
+            },
+            "overlaps": overlaps,
+            "cronJobs": rows,
+        }

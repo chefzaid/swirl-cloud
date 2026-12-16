@@ -3411,6 +3411,37 @@ async function renderFinops(container) {
           el("button", {
             class: "btn btn-sm",
             type: "button",
+            text: "Limit Headroom",
+            onclick: async () => {
+              const hSlot = el("div", { class: "card-sub", text: "Classifying container memory limit headroom across all running pods…" });
+              openModal("Live Container Memory Limit Headroom Heatmap", hSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/workloads/headroom");
+                const sm = res.summary || {};
+                const rows = res.containers || [];
+                hSlot.textContent = "";
+                hSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Tight (>=80% limit)", String(sm.tightOver80Pct || 0), `${sm.containersEvaluated || 0} containers evaluated`),
+                  kpiCard("Healthy / Under (<15%)", `${sm.healthyBand || 0} / ${sm.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
+                ));
+                hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], rows.slice(0, 50).map((c) => [
+                  el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.pod}` }),
+                  el("span", { class: "mono", text: c.container }),
+                  `${c.usedMiB} / ${c.limitMiB}`,
+                  el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
+                  c.band,
+                ])));
+              } catch (e) {
+                hSlot.textContent = "";
+                hSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
             text: "Waste & Reclaim Report",
             onclick: async () => {
               const wSlot = el("div", { class: "card-sub", text: "Scanning namespace CPU/RAM slack and detached Longhorn volumes…" });
@@ -6772,7 +6803,40 @@ function renderVmwareMigration(container) {
 
 /* ---------- Organization Governance & EU Data Act Zero-Fee Exit Hub ---------- */
 async function renderOrgExit(container) {
-  container.appendChild(pageHeader(t("navOrgExit"), t("orgExitDesc"), "org-exit", []));
+  container.appendChild(pageHeader(t("navOrgExit"), t("orgExitDesc"), "org-exit", [
+    (state.me && state.me.live_k8s) ? el("button", {
+      class: "btn btn-sm btn-primary",
+      type: "button",
+      text: "EU Data Act Exit Proof (.md)",
+      onclick: async () => {
+        const eSlot = el("div", { class: "card-sub", text: "Generating SHA-256 EU Data Act live exit & portability proof…" });
+        let cachedMd = "";
+        openModal("Swirl Cloud — EU Data Act Live Exit & Portability Checklist", eSlot, [
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-eu-data-act-exit-proof.md", cachedMd, "text/markdown"); } }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        try {
+          const res = await apiGet("/v1/live/exit/checklist");
+          cachedMd = res.markdown || "";
+          const sm = res.summary || {};
+          eSlot.textContent = "";
+          eSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
+            kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
+          ));
+          eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
+            el("strong", { text: c.control }),
+            el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : "pill-warn"}`, text: c.status.toUpperCase() }),
+            el("span", { class: "mono", style: "font-size:12px", text: c.evidence }),
+          ])));
+        } catch (e) {
+          eSlot.textContent = "";
+          eSlot.appendChild(renderActionableError(e));
+        }
+      },
+    }) : null,
+  ].filter(Boolean)));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -10906,6 +10970,38 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Memory Leak Radar",
+              onclick: async () => {
+                const mSlot = el("div", { class: "card-sub", text: "Analyzing 6h container memory working-set growth slopes…" });
+                openModal("Live 6h Container Memory Leak & OOM Slope Radar", mSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/memory-leaks");
+                  const sm = res.summary || {};
+                  const rows = res.suspects || [];
+                  mSlot.textContent = "";
+                  mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Growing Containers (>2 MiB/h)", String(sm.suspectsCount || 0), `${sm.criticalCount || 0} critical · ${sm.warningCount || 0} warning`),
+                    kpiCard("Steepest Slope", `+${sm.maxSlopeMiBPerHour ?? 0} MiB/h`, "6h linear derivative"),
+                  ));
+                  mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                    el("span", { class: "mono", text: x.container }),
+                    el("strong", { class: "mono", text: `+${x.slopeMiBPerHour}` }),
+                    `${x.currentMiB} / ${x.limitMiB ?? "∞"} MiB`,
+                    x.estHoursToOom != null ? `${x.estHoursToOom}h` : "—",
+                    el("span", { class: `pill ${x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-info")}`, text: x.severity }),
+                  ])) : el("div", { class: "callout ok", text: "Zero containers exhibiting steady >2 MiB/h memory growth over the past 6 hours." }));
+                } catch (e) {
+                  mSlot.textContent = "";
+                  mSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Cold-Start Boot Times",
               onclick: async () => {
                 const bSlot = el("div", { class: "card-sub", text: "Profiling PodScheduled -> Ready boot durations across running pods…" });
@@ -11179,6 +11275,41 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template." }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Schedule & Overlap Audit",
+              onclick: async () => {
+                const sSlot = el("div", { class: "card-sub", text: "Auditing CronJob schedules for overlapping triggers and concurrency policies…" });
+                openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/cronjobs/schedule");
+                  const sm = res.summary || {};
+                  const ovs = res.overlaps || [];
+                  const rows = res.cronJobs || [];
+                  sSlot.textContent = "";
+                  sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
+                    kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
+                  ));
+                  if (ovs.length) {
+                    sSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}` }));
+                  }
+                  sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.name}` }),
+                    el("code", { class: "mono", text: c.schedule }),
+                    el("span", { class: `pill ${c.concurrencyPolicy === "Forbid" ? "pill-ok" : "pill-muted"}`, text: c.concurrencyPolicy }),
+                    `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`,
+                    el("span", { class: `pill ${c.suspend ? "pill-warn" : "pill-ok"}`, text: c.suspend ? "Suspended" : "Active" }),
+                  ])));
+                } catch (e) {
+                  sSlot.textContent = "";
+                  sSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             cjNsSel,
             cjSearch,
             el("button", {
@@ -12550,6 +12681,37 @@ async function renderLiveCluster(container) {
           el("div", { class: "page-actions" },
             fPills,
             jSel,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Scrape Job Samples",
+              onclick: async () => {
+                const jSlot = el("div", { class: "card-sub", text: "Profiling Prometheus scrape jobs by samples scraped and duration…" });
+                openModal("Live Prometheus Scrape Job Samples & Health Breakdown", jSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/prometheus/jobs");
+                  const sm = res.summary || {};
+                  const jobsJ = res.jobs || [];
+                  jSlot.textContent = "";
+                  jSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
+                    kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
+                  ));
+                  jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], jobsJ.map((j) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: j.job }),
+                    `${j.targetsUp} / ${j.targetsTotal}`,
+                    el("span", { class: "mono", text: Number(j.samplesScraped || 0).toLocaleString() }),
+                    `${j.avgScrapeMs} ms`,
+                    el("span", { class: `pill ${j.status === "healthy" ? "pill-ok" : "pill-err"}`, text: j.status }),
+                  ])));
+                } catch (e) {
+                  jSlot.textContent = "";
+                  jSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

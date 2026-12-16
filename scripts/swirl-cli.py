@@ -567,6 +567,12 @@ def build_parser():
     live_sub.add_parser("network-drops", help="Inspect 24h Pod/CNI network packet drops, errors, and host TCP retransmission rate")
     live_sub.add_parser("storage-iops", help="Inspect bare-metal NVMe/SSD block device IOPS, read/write latency ms, and I/O utilization")
     live_sub.add_parser("rotation-calendar", help="Display unified 90-day TLS certificate and Vault credential rotation calendar")
+    live_sub.add_parser("memory-leaks", help="Detect containers with steady 6h memory growth slopes and estimate hours to OOMKill")
+    live_sub.add_parser("workloads-headroom", help="Classify containers by memory limit headroom (tight >80 pct, healthy, underutilized <15 pct)")
+    live_sub.add_parser("prom-jobs", help="Break down Prometheus scrape jobs by samples scraped, UP/DOWN targets, and scrape ms")
+    live_sub.add_parser("cronjobs-schedule", help="Audit CronJobs for overlapping schedules, concurrencyPolicy, and history limits")
+    lex = live_sub.add_parser("exit-checklist", help="Generate SHA-256 EU Data Act live exit and portability checklist (JSON or Markdown)")
+    lex.add_argument("--markdown", action="store_true", help="Print Markdown checklist instead of JSON")
     return parser
 
 
@@ -1309,6 +1315,22 @@ def _run_remote(args):
             return 0
         if args.action == "rotation-calendar":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/security/rotation-calendar"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "memory-leaks":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/memory-leaks"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "workloads-headroom":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/headroom"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "prom-jobs":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/jobs"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "cronjobs-schedule":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cronjobs/schedule"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "exit-checklist":
+            res = _remote_request(base, "GET", "/v1/live/exit/checklist")
+            print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

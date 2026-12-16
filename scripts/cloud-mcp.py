@@ -871,6 +871,31 @@ TOOLS = [
         "description": "Read-only 90-day unified Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_memory_leaks",
+        "description": "Read-only 6h container memory growth-slope & leak detector estimating hours until OOMKill (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workloads_headroom",
+        "description": "Read-only container memory limit headroom heatmap classifying tight (>80%), healthy, and under-utilized (<15%) containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_jobs",
+        "description": "Read-only Prometheus scrape job breakdown by samples scraped, UP/DOWN targets, and average scrape duration ms (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cronjobs_schedule",
+        "description": "Read-only CronJob schedule collision, concurrencyPolicy, and history limit auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_exit_checklist",
+        "description": "Read-only SHA-256 EU Data Act (Reg. 2023/2854) live exit & portability readiness proof (JSON + Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -999,6 +1024,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_network_drops": "/v1/live/network/drops",
     "swirl_live_storage_iops": "/v1/live/storage/iops",
     "swirl_live_rotation_calendar": "/v1/live/security/rotation-calendar",
+    "swirl_live_memory_leaks": "/v1/live/workloads/memory-leaks",
+    "swirl_live_workloads_headroom": "/v1/live/workloads/headroom",
+    "swirl_live_prom_jobs": "/v1/live/prometheus/jobs",
+    "swirl_live_cronjobs_schedule": "/v1/live/cronjobs/schedule",
+    "swirl_live_exit_checklist": "/v1/live/exit/checklist",
 }
 
 
