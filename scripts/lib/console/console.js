@@ -6724,24 +6724,60 @@ async function renderConfigWebhooks(container) {
           function openCmModal(cm) {
             const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
             const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
+            const diffPre = el("pre", { class: "code-box", style: "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px" });
             const cmErr = el("div");
+            function paintDiff() {
+              const k = keySel.value.trim();
+              if (!k) { diffPre.textContent = "# Enter a key name to preview the change"; return; }
+              const existed = Boolean(cm.data && Object.prototype.hasOwnProperty.call(cm.data, k));
+              const oldVal = existed ? String(cm.data[k] || "") : "";
+              const newVal = valIn.value;
+              const secWarn = /(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)/i.test(k);
+              const lines = [
+                `# Diff preview for ${cm.namespace}/${cm.name} [${k}]`,
+                secWarn ? "! WARNING: Key name resembles a secret and will be blocked by the server (use Vault KV v2)." : "",
+                existed ? `- ${k} = ${oldVal.slice(0, 140)}` : `# (new key ${k})`,
+                `+ ${k} = ${newVal.slice(0, 140)}`,
+              ].filter(Boolean);
+              diffPre.textContent = lines.join("\n");
+            }
+            keySel.addEventListener("input", paintDiff);
+            valIn.addEventListener("input", paintDiff);
+            paintDiff();
             const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
               el("strong", { class: "mono", text: k }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
                 text: String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)",
-                onclick: () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; },
+                onclick: () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); },
               }),
             ]));
             openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
               cmErr,
               el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
-              el("div", { style: "max-height:220px;overflow:auto;margin-bottom:10px" }, previewTbl),
+              el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
               el("div", { class: "field" }, el("label", { text: "Key Name" }), keySel),
-              el("div", { class: "field" }, el("label", { text: "New Value (leave blank to keep, or click Delete Key)" }), valIn),
+              el("div", { class: "field" }, el("label", { text: "New Value" }), valIn),
+              diffPre,
             ), [
               el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              el("button", {
+                class: "btn btn-sm btn-danger",
+                type: "button",
+                text: "Delete Key",
+                onclick: async () => {
+                  cmErr.textContent = "";
+                  const k = keySel.value.trim();
+                  if (!k) return;
+                  try {
+                    const r = await apiRequest("PATCH", `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`, { data: { [k]: null } });
+                    closeModal();
+                    toast(`Deleted key ${k} from ${r.namespace}/${r.name}`, "warn");
+                    loadAll();
+                  } catch (e) { cmErr.appendChild(renderActionableError(e)); }
+                },
+              }),
               el("button", {
                 class: "btn btn-primary",
                 type: "button",
@@ -8797,6 +8833,45 @@ async function renderLiveIam(container) {
         ),
         usersTableSlot,
       ));
+
+      const sessCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+      slot.appendChild(sessCard);
+      apiGet("/v1/live/iam/sessions/summary").then((ss) => {
+        if (!ss || !ss.available) return;
+        const sm = ss.summary || {};
+        const list = ss.sessions || [];
+        sessCard.style.display = "";
+        sessCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)` }),
+            el("div", { class: "card-sub", text: `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.` }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])),
+          }),
+        ));
+        sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
+          el("div", null, el("strong", { text: s.username }), el("div", { class: "card-sub", text: s.email || "—" })),
+          el("span", { class: "mono", text: s.ipAddress || "—" }),
+          (s.clients || []).join(", ") || "—",
+          s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Revoke All",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {});
+                toast(`Revoked active SSO sessions for ${s.username}`, "warn");
+                loadIam();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }),
+        ])) : el("div", { class: "card-sub", text: "No active Keycloak SSO sessions open right now." }));
+      }).catch(() => {});
 
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },

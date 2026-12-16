@@ -438,6 +438,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_iam_sessions",
+        "description": "Read-only summary of all currently active Keycloak SSO sessions across enabled realm users (usernames, IPs, clients, timestamps) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -572,6 +577,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_chargeback": "/v1/live/finops/chargeback",
     "swirl_live_topology": "/v1/live/topology/graph",
     "swirl_live_preflight": "/v1/live/deploy/preflight",
+    "swirl_live_iam_sessions": "/v1/live/iam/sessions/summary",
 }
 
 

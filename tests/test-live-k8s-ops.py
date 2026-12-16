@@ -1005,6 +1005,10 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, chk_ext = self.req("GET", "/v1/live/routing/check?host=not-in-cluster.example.com", token="viewer-tok")
         self.assertEqual(403, code, chk_ext)
 
+        code, iam_ss = self.req("GET", "/v1/live/iam/sessions/summary", token="viewer-tok")
+        self.assertEqual(200, code, iam_ss)
+        self.assertIn("sessions", iam_ss)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

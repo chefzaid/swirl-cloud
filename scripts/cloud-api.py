@@ -488,6 +488,7 @@ def openapi_spec():
             },
             "/v1/live/iam/groups": {"get": {"summary": "List live Keycloak realm groups and member counts"}},
             "/v1/live/iam/oidc-status": {"get": {"summary": "Live Keycloak realm OIDC discovery metadata and active public JWKS signing/encryption keys"}},
+            "/v1/live/iam/sessions/summary": {"get": {"summary": "Aggregate active Keycloak SSO sessions across all enabled realm users (usernames, IPs, clients, last access) for live security oversight"}},
             "/v1/live/iam/users/{id}/sessions": {"get": {"summary": "List active SSO sessions (IP, clients, timestamps) for a live Keycloak user"}},
             "/v1/live/iam/users/{id}/logout": {"post": {"summary": "Immediately revoke all active SSO sessions for a live Keycloak user (blocks self-logout)"}},
             "/v1/live/iam/users/{id}/enabled": {"post": {"summary": "Enable or disable a live Keycloak user account (blocks self-disable)"}},
@@ -4994,6 +4995,44 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if len(parts) >= 4 and parts[2] == "iam":
                         if parsed.path == "/v1/live/iam/oidc-status" and method == "GET":
                             return self._send(200, kc_client.get_oidc_status())
+                        if parsed.path == "/v1/live/iam/sessions/summary" and method == "GET":
+                            if not kc_client.available:
+                                return self._send(200, {"available": False, "summary": {}, "sessions": []})
+                            u_res = kc_client.list_users(limit=100)
+                            all_sess = []
+                            users_online = 0
+                            for u_item in (u_res.get("users") or []):
+                                uid = str(u_item.get("id") or "")
+                                if not uid or not u_item.get("enabled"):
+                                    continue
+                                try:
+                                    s_res = kc_client.list_user_sessions(uid)
+                                    s_items = s_res.get("sessions") or []
+                                    if s_items:
+                                        users_online += 1
+                                    for s_it in s_items:
+                                        all_sess.append({
+                                            "userId": uid,
+                                            "username": str(u_item.get("username") or ""),
+                                            "email": str(u_item.get("email") or ""),
+                                            "ipAddress": str(s_it.get("ipAddress") or ""),
+                                            "clients": s_it.get("clients") or [],
+                                            "startTimestamp": s_it.get("startTimestamp"),
+                                            "lastAccessTimestamp": s_it.get("lastAccessTimestamp"),
+                                        })
+                                except Exception:
+                                    pass
+                            all_sess.sort(key=lambda x: -(int(x.get("lastAccessTimestamp") or 0)))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "activeSessionsTotal": len(all_sess),
+                                    "usersOnline": users_online,
+                                    "uniqueIps": len({s["ipAddress"] for s in all_sess if s["ipAddress"]}),
+                                },
+                                "sessions": all_sess[:100],
+                            })
                         _require_live_admin()
                         if parsed.path == "/v1/live/iam/groups" and method == "GET":
                             return self._send(200, kc_client.list_groups())
