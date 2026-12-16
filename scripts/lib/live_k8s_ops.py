@@ -15802,3 +15802,132 @@ class LiveK8sClient:
             },
             "ingresses": rows[:60],
         }
+
+    def audit_pod_startup_probes_audit(self) -> dict[str, Any]:
+        """Per-namespace audit of startupProbe, readinessProbe & livenessProbe coverage (liveness without startup guard)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = st_c = rd_c = lv_c = unguarded_lv = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "startup": 0, "readiness": 0, "liveness": 0, "livenessNoStartup": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                hs = bool(c.get("startupProbe"))
+                hr = bool(c.get("readinessProbe"))
+                hl = bool(c.get("livenessProbe"))
+                if hs:
+                    st_c += 1
+                    b["startup"] += 1
+                if hr:
+                    rd_c += 1
+                    b["readiness"] += 1
+                if hl:
+                    lv_c += 1
+                    b["liveness"] += 1
+                    if not hs:
+                        unguarded_lv += 1
+                        b["livenessNoStartup"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["livenessNoStartup"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "startupProbeCount": st_c,
+                "readinessProbeCount": rd_c,
+                "livenessProbeCount": lv_c,
+                "livenessWithoutStartupCount": unguarded_lv,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_writable_rootfs_gaps(self) -> dict[str, Any]:
+        """List exact running containers still missing readOnlyRootFilesystem=true for targeted CIS 5.2.4 hardening."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                if (c.get("securityContext") or {}).get("readOnlyRootFilesystem") is not True:
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                    })
+        gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "writableRootfsCount": len(gaps),
+                "immutablePct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_longhorn_snapshot_count_top(self) -> dict[str, Any]:
+        """Rank Longhorn volumes by live snapshot count & snapshot GiB footprint to catch deep snapshot chains."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        vol_map: dict[str, dict[str, Any]] = {}
+        tot_snaps = 0
+        tot_b = 0.0
+        for s in (raw.get("items") or []):
+            sp = s.get("spec") or {}
+            st = s.get("status") or {}
+            vol = str(sp.get("volume") or "unknown")
+            sz = float(st.get("size") or 0)
+            tot_snaps += 1
+            tot_b += sz
+            b = vol_map.setdefault(vol, {"volume": vol, "snapshots": 0, "userCreated": 0, "sizeBytes": 0.0})
+            b["snapshots"] += 1
+            if bool(st.get("userCreated")):
+                b["userCreated"] += 1
+            b["sizeBytes"] += sz
+        rows = [
+            {
+                "volume": v["volume"],
+                "snapshots": v["snapshots"],
+                "userCreated": v["userCreated"],
+                "snapshotGiB": round(v["sizeBytes"] / (1024.0 ** 3), 2),
+            }
+            for v in sorted(vol_map.values(), key=lambda x: (-x["snapshots"], -x["sizeBytes"], x["volume"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesWithSnapshots": len(rows),
+                "snapshotsTotal": tot_snaps,
+                "totalSnapshotGiB": round(tot_b / (1024.0 ** 3), 2),
+                "maxSnapshotsPerVolume": rows[0]["snapshots"] if rows else 0,
+            },
+            "volumes": rows[:40],
+        }

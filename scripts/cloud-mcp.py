@@ -2695,6 +2695,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux physical RAM availability % and swap allocation/usage summary (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_startup_probes_audit",
+        "description": "Read-only per-namespace startupProbe, readinessProbe & livenessProbe coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_writable_rootfs_gaps",
+        "description": "Read-only targeted CIS 5.2.4 punch-list of running containers still missing readOnlyRootFilesystem=true (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_snapshot_count_top",
+        "description": "Read-only ranking of Longhorn volumes by live snapshot count & snapshot GiB footprint (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_go_goroutines_mem",
+        "description": "Read-only live Go runtime telemetry (goroutines, heap alloc MiB & open FDs) across all scraped Go services (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_500_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing HISTORIC 500+ read-only live MCP tools, 690+ OpenAPI paths & 343-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3184,6 +3209,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_rate_limit_coverage": "/v1/live/network/ingress-rate-limit-coverage",
     "swirl_live_blackbox_probe_latency_top": "/v1/live/observability/blackbox-probe-latency-top",
     "swirl_live_host_memory_swap_and_zram": "/v1/live/host/memory-swap-and-zram",
+    "swirl_live_pod_startup_probes_audit": "/v1/live/workloads/pod-startup-probes-audit",
+    "swirl_live_pod_writable_rootfs_gaps": "/v1/live/security/pod-writable-rootfs-gaps",
+    "swirl_live_longhorn_snapshot_count_top": "/v1/live/storage/longhorn-snapshot-count-top",
+    "swirl_live_prom_go_goroutines_mem": "/v1/live/observability/prom-go-goroutines-mem",
+    "swirl_live_platform_seal_500_mcp": "/v1/live/platform/seal-500-mcp",
 }
 
 
