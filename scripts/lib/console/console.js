@@ -894,6 +894,11 @@ function openCommandPalette() {
     { label: "StatefulSet PVC Retention Policy & Readiness Audit", key: "statefulsets-audit", run: () => openStatefulSetsAuditModal() },
     { label: "Prometheus Server Go Runtime, Goroutines & RSS Health", key: "prom-runtime", run: () => openPromRuntimeModal() },
     { label: "Bare-Metal Read-Only Filesystem Remount & Device Error Guard", key: "host-ro-mounts", run: () => openHostRoMountsModal() },
+    { label: "Stuck Terminating & Pending Unschedulable Pods Detector", key: "terminating-pods", run: () => openTerminatingPodsModal() },
+    { label: "Ingress PathType & Named vs Numeric Port Hygiene Audit", key: "ingress-ports", run: () => openIngressPortsModal() },
+    { label: "Longhorn Off-Site Backup 26h RPO Freshness Watchdog", key: "backup-rpo", run: () => openBackupRpoModal() },
+    { label: "Prometheus Rule Group Evaluation Interval Budget Profiler", key: "prom-rule-groups", run: () => openPromRuleGroupsModal() },
+    { label: "Bare-Metal Linux 7-Day Kernel OOM-Killer & Slab Watchdog", key: "host-oom-watchdog", run: () => openHostOomWatchdogModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13054,6 +13059,81 @@ function openHostRoMountsModal() {
   });
 }
 
+function openTerminatingPodsModal() {
+  openLiveAuditModal("Stuck Terminating & Pending Pods Detector", "Scanning cluster Pods for deletionTimestamp finalizer hangs and Pending scheduling blocks…", "/v1/live/workloads/terminating-pods", "terminating-pods", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.stuckPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Terminating / Pending", `${sm.terminatingCount || 0} / ${sm.pendingCount || 0}`, sm.clean ? "Zero stuck pods" : "Action needed"),
+      kpiCard("Total Cluster Pods", String(sm.podsTotal || 0), "Live pod lifecycle audit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Issue", "Detail"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      el("span", { class: "pill pill-err", text: p.issue }),
+      el("span", { style: "font-size:11px", text: p.detail }),
+    ])) : el("div", { class: "callout ok", text: `Zero stuck Terminating or Pending pods across all ${sm.podsTotal || 0} cluster pods.` }));
+  });
+}
+
+function openIngressPortsModal() {
+  openLiveAuditModal("Ingress PathType & Port Hygiene Audit", "Auditing Ingress pathTypes and named vs numeric service port backends…", "/v1/live/routing/ingress-ports", "ingress-ports", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byPathType || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Ingresses / Path Rules", `${sm.ingressesScanned || 0} / ${sm.pathRulesTotal || 0}`, `ImplSpecific: ${sm.implementationSpecificCount || 0}`),
+      kpiCard("Named / Numeric Ports", `${sm.namedPortBackends || 0} / ${sm.numericPortBackends || 0}`, "Backend port bindings"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["PathType", "Rules Count"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.pathType }),
+      String(r.count),
+    ])) : el("div", { class: "callout info", text: "No Ingress path rules found." }));
+  });
+}
+
+function openBackupRpoModal() {
+  openLiveAuditModal("Longhorn 26-Hour Off-Site Backup RPO Watchdog", "Checking Longhorn BackupVolume lastBackupAt freshness against 26h RPO target…", "/v1/live/storage/backup-rpo", "backup-rpo", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.backupVolumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("26h RPO Compliance", `${sm.rpoCompliancePct ?? 100}%`, `${sm.within26hRpoCount || 0} fresh / ${sm.breaching26hRpoCount || 0} breaching`),
+      kpiCard("Oldest Backup Age", `${sm.maxBackupAgeHours ?? 0} h`, `${sm.backupVolumesTotal || 0} backup volumes`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume", "Age (h)", "Stored GiB", "RPO Status"], rows.slice(0, 40).map((b) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: b.volume }),
+      b.ageHours != null ? `${b.ageHours}h` : "never",
+      `${b.dataStoredGiB} GiB`,
+      el("span", { class: `pill ${b.rpoBreach26h ? "pill-warn" : "pill-ok"}`, text: b.rpoBreach26h ? "Stale (>26h)" : "Fresh" }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn BackupVolumes found." }));
+  });
+}
+
+function openPromRuleGroupsModal() {
+  openLiveAuditModal("Prometheus Rule Group Interval Budget Profiler", "Profiling rule group evaluationTime vs interval budget %…", "/v1/live/prometheus/rule-groups", "prom-rule-groups", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.groups || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Interval Budget", `${sm.maxBudgetPct ?? 0}%`, `${sm.groupsTotal || 0} groups loaded`),
+      kpiCard("Groups >= 50% Budget", String(sm.over50PctBudgetCount || 0), "Headroom before missed evals"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Rule Group", "Rules", "Eval / Interval", "Budget %"], rows.map((g) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: g.name }),
+      String(g.rulesCount),
+      `${g.evalMs}ms / ${g.intervalSeconds}s`,
+      el("span", { class: `pill ${g.intervalBudgetPct >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${g.intervalBudgetPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus rule groups reported." }));
+  });
+}
+
+function openHostOomWatchdogModal() {
+  openLiveAuditModal("Bare-Metal 7-Day Kernel OOM & Slab Watchdog", "Querying 7-day Linux kernel OOM kills, slab/reclaimable GiB, kernel stack & page tables…", "/v1/live/host/oom-watchdog", "host-oom-watchdog", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Kernel OOM Kills (7d)", String(sm.kernelOomKills7d || 0), sm.healthy ? "Zero bare-metal OOM kills" : "Investigate host memory pressure!"),
+      kpiCard("Slab / Reclaimable", `${sm.slabGiB ?? 0} / ${sm.slabReclaimableGiB ?? 0} GiB`, `KStack: ${sm.kernelStackMiB ?? 0} MiB · PageTbl: ${sm.pageTablesMiB ?? 0} MiB`),
+    ));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13075,6 +13155,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod Evictions & QoS Breakdown", desc: "Evicted/Failed pod forensics + BestEffort/Burstable/Guaranteed mix", run: () => openEvictionsModal() },
     { cat: "Compute", title: "DaemonSet Node Coverage Audit", desc: "Desired vs ready node agents & misscheduled pod detector", run: () => openDaemonSetsAuditModal() },
     { cat: "Compute", title: "StatefulSet PVC Retention Audit", desc: "Retain vs Delete PVC policies & replica readiness", run: () => openStatefulSetsAuditModal() },
+    { cat: "Compute", title: "Stuck Terminating & Pending Pods", desc: "Detect deletionTimestamp finalizer hangs & Unschedulable pods", run: () => openTerminatingPodsModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -13099,6 +13180,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn Thin-Provisioning Replicas", desc: "Actual vs provisioned GiB efficiency and replica health", run: () => openLonghornReplicasModal() },
     { cat: "Storage", title: "Longhorn RecurringJobs Policy", desc: "Backup/trim cron schedules & PVC coverage %", run: () => openLonghornRecurringJobsModal() },
     { cat: "Storage", title: "Off-Site Backup Footprint", desc: "Total S3/NFS backup storage footprint per volume", run: () => openBackupFootprintModal() },
+    { cat: "Storage", title: "Off-Site Backup 26h RPO Watchdog", desc: "Check Longhorn BackupVolume lastBackupAt age vs 26h RPO SLA", run: () => openBackupRpoModal() },
     { cat: "Storage", title: "StorageClasses & Reclaim Policy", desc: "Cluster StorageClasses, default class & expansion support", run: () => openStorageClassesModal() },
     { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
@@ -13108,6 +13190,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Traefik Edge P50/P95/P99 Latency", desc: "5m global edge percentiles & top 10 slowest backend services", run: () => openEdgeLatencyModal() },
     { cat: "Network", title: "Zero-Trust NetworkPolicy Matrix", desc: "Per-namespace Ingress & Egress NetworkPolicy enforcement counts", run: () => openNetpolMatrixModal() },
     { cat: "Network", title: "Traefik Entrypoint RPS & Conns", desc: "5m edge request throughput & live open connections per entrypoint", run: () => openTraefikEntrypointsModal() },
+    { cat: "Network", title: "Ingress PathType & Port Hygiene", desc: "Prefix/Exact/ImplementationSpecific & named vs numeric ports", run: () => openIngressPortsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
     { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
@@ -13146,6 +13229,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Targets Triage", desc: "Down/unhealthy scrape targets & error reasons", run: () => openPromTargetsHealthModal() },
     { cat: "Observability", title: "Prometheus Exporter Matrix (Up/Down)", desc: "Per-job exporter up/down target counts & availability %", run: () => openPromJobsUpModal() },
     { cat: "Observability", title: "Prometheus Go Runtime & RSS", desc: "Goroutines, RSS MiB, GC pause rate & concurrent query slots", run: () => openPromRuntimeModal() },
+    { cat: "Observability", title: "Prometheus Rule Interval Budgets", desc: "Rule group evaluationTime vs interval % headroom profiler", run: () => openPromRuleGroupsModal() },
     { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
     { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
     { cat: "Observability", title: "Alertmanager Routing Tree", desc: "Receivers, group_by, repeat_interval & inhibit rules", run: () => openAlertRoutingModal() },
@@ -13164,6 +13248,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Linux TCP Socket States", desc: "Established, TIME_WAIT, orphan sockets & 5m retransmit rate", run: () => openHostTcpStatesModal() },
     { cat: "Host", title: "Bare-Metal Softnet & ARP Stack", desc: "Softnet packet drops, squeeze rate, ARP entries & sockets used", run: () => openHostNetStackModal() },
     { cat: "Host", title: "Bare-Metal Read-Only Mount Guard", desc: "Detects ext4/xfs read-only remounts & filesystem device errors", run: () => openHostRoMountsModal() },
+    { cat: "Host", title: "Bare-Metal 7d OOM & Slab Watchdog", desc: "7-day kernel OOM kills, slab/reclaimable GiB & page tables", run: () => openHostOomWatchdogModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -13228,6 +13313,7 @@ function openDiagnosticsHubModal() {
   topRow.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run 6-Pillar Sweep", onclick: () => runSweep() }));
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px" });
   const listSlot = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;max-height:52vh;overflow:auto;padding-right:4px" });
+  let lastFiltered = [];
   const renderList = () => {
     const q = query.trim().toLowerCase();
     const filtered = catalog.filter((item) => {
@@ -13235,6 +13321,7 @@ function openDiagnosticsHubModal() {
       if (activeCat !== "All" && activeCat !== "Pinned" && item.cat !== activeCat) return false;
       return !q || `${item.cat} ${item.title} ${item.desc}`.toLowerCase().includes(q);
     });
+    lastFiltered = filtered;
     listSlot.textContent = "";
     if (!filtered.length) {
       listSlot.appendChild(el("div", { class: "callout info", text: activeCat === "Pinned" ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it." : "No diagnostics match that filter." }));
@@ -13286,6 +13373,13 @@ function openDiagnosticsHubModal() {
     });
   };
   searchInp.addEventListener("input", () => { query = searchInp.value; renderList(); });
+  searchInp.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && lastFiltered.length) {
+      ev.preventDefault();
+      closeModal();
+      lastFiltered[0].run();
+    }
+  });
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, listSlot);
   renderChips();
   renderList();
@@ -18825,7 +18919,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (118)",
+              text: "Diagnostics Hub (123)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

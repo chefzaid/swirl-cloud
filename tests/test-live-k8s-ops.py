@@ -1876,8 +1876,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 465)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 275)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 470)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 280)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2122,7 +2122,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 465)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 470)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2222,8 +2222,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 465)
-            self.assertEqual(275, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 470)
+            self.assertEqual(280, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2397,6 +2397,30 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, rom)
             self.assertTrue(rom["available"])
             self.assertIn("readonlyRemountsCount", rom["summary"])
+
+            code, tpd = req2("/v1/live/workloads/terminating-pods")
+            self.assertEqual(200, code, tpd)
+            self.assertTrue(tpd["available"])
+            self.assertIn("clean", tpd["summary"])
+
+            code, ipr = req2("/v1/live/routing/ingress-ports")
+            self.assertEqual(200, code, ipr)
+            self.assertTrue(ipr["available"])
+            self.assertIn("pathRulesTotal", ipr["summary"])
+
+            code, brp = req2("/v1/live/storage/backup-rpo")
+            self.assertEqual(200, code, brp)
+            self.assertTrue(brp["available"])
+            self.assertIn("rpoCompliancePct", brp["summary"])
+
+            code, prg = req2("/v1/live/prometheus/rule-groups")
+            self.assertEqual(200, code, prg)
+            self.assertIn("groups", prg)
+
+            code, oow = req2("/v1/live/host/oom-watchdog")
+            self.assertEqual(200, code, oow)
+            self.assertTrue(oow["available"])
+            self.assertIn("kernelOomKills7d", oow["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

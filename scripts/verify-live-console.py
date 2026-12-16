@@ -249,6 +249,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ssa = get_json("/v1/live/workloads/statefulsets-audit", auth=True)
     live_prt = get_json("/v1/live/prometheus/runtime-health", auth=True)
     live_rom = get_json("/v1/live/host/ro-mounts", auth=True)
+    live_tpd = get_json("/v1/live/workloads/terminating-pods", auth=True)
+    live_ipr = get_json("/v1/live/routing/ingress-ports", auth=True)
+    live_brp = get_json("/v1/live/storage/backup-rpo", auth=True)
+    live_prg = get_json("/v1/live/prometheus/rule-groups", auth=True)
+    live_oow = get_json("/v1/live/host/oom-watchdog", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -489,11 +494,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_statefulsets_unready": int((live_ssa.get("summary") or {}).get("unreadyCount") or 0),
         "live_prom_rss_mib": float((live_prt.get("summary") or {}).get("rssMiB") or 0.0),
         "live_host_ro_mounts_cnt": int((live_rom.get("summary") or {}).get("readonlyRemountsCount") or 0),
+        "live_terminating_pods_cnt": int((live_tpd.get("summary") or {}).get("terminatingCount") or 0),
+        "live_ingress_path_rules": int((live_ipr.get("summary") or {}).get("pathRulesTotal") or 0),
+        "live_backup_rpo_pct": float((live_brp.get("summary") or {}).get("rpoCompliancePct") or 0.0),
+        "live_prom_max_budget_pct": float((live_prg.get("summary") or {}).get("maxBudgetPct") or 0.0),
+        "live_host_oom_kills_7d": int((live_oow.get("summary") or {}).get("kernelOomKills7d") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 465
+    assert checks["openapi_paths"] >= 470
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

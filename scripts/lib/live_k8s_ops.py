@@ -9874,3 +9874,140 @@ class LiveK8sClient:
             },
             "statefulSets": rows[:60],
         }
+
+    def audit_terminating_pods(self) -> dict[str, Any]:
+        """Detect Pods stuck in Terminating (deletionTimestamp set) or Pending/Unschedulable state."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stuckPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "stuckPods": []}
+        items = list(raw.get("items") or [])
+        term_cnt = pend_cnt = 0
+        stuck: list[dict[str, Any]] = []
+        for p in items:
+            meta = p.get("metadata") or {}
+            st = p.get("status") or {}
+            del_ts = meta.get("deletionTimestamp")
+            phase = str(st.get("phase") or "")
+            if del_ts:
+                term_cnt += 1
+                stuck.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "issue": "Terminating",
+                    "detail": f"deletionTimestamp={del_ts}",
+                    "finalizers": list(meta.get("finalizers") or []),
+                })
+            elif phase == "Pending":
+                pend_cnt += 1
+                sched_c = next((c for c in (st.get("conditions") or []) if str(c.get("type") or "") == "PodScheduled"), {})
+                stuck.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "issue": "Pending",
+                    "detail": str(sched_c.get("message") or sched_c.get("reason") or "Scheduling pending")[:160],
+                    "finalizers": [],
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsTotal": len(items),
+                "terminatingCount": term_cnt,
+                "pendingCount": pend_cnt,
+                "clean": (term_cnt + pend_cnt) == 0,
+            },
+            "stuckPods": stuck[:50],
+        }
+
+    def audit_ingress_ports(self) -> dict[str, Any]:
+        """Audit Ingress pathTypes (Prefix/Exact/ImplementationSpecific) and named vs numeric backend ports."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byPathType": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byPathType": []}
+        items = list(raw.get("items") or [])
+        pt_counts: dict[str, int] = {}
+        named_p = num_p = rules_tot = 0
+        for ing in items:
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                for p in ((rule.get("http") or {}).get("paths") or []):
+                    rules_tot += 1
+                    pt = str(p.get("pathType") or "ImplementationSpecific")
+                    pt_counts[pt] = pt_counts.get(pt, 0) + 1
+                    port = (((p.get("backend") or {}).get("service") or {}).get("port") or {})
+                    if port.get("name"):
+                        named_p += 1
+                    else:
+                        num_p += 1
+        by_pt = [{"pathType": k, "count": v} for k, v in sorted(pt_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesScanned": len(items),
+                "pathRulesTotal": rules_tot,
+                "namedPortBackends": named_p,
+                "numericPortBackends": num_p,
+                "implementationSpecificCount": pt_counts.get("ImplementationSpecific", 0),
+            },
+            "byPathType": by_pt,
+        }
+
+    def audit_backup_rpo(self) -> dict[str, Any]:
+        """Audit Longhorn BackupVolume freshness and flag volumes breaching 26-hour off-site backup RPO."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        from datetime import datetime as _dt, timezone as _tz
+        now = _dt.now(_tz.utc)
+        rows: list[dict[str, Any]] = []
+        breaching = fresh = 0
+        max_age_h = 0.0
+        for bv in (raw.get("items") or []):
+            meta = bv.get("metadata") or {}
+            st = bv.get("status") or {}
+            last_at = str(st.get("lastBackupAt") or "")
+            age_h = None
+            if last_at:
+                try:
+                    dt = _dt.fromisoformat(last_at.replace("Z", "+00:00"))
+                    age_h = round(max(0.0, (now - dt).total_seconds() / 3600.0), 1)
+                except Exception:
+                    age_h = None
+            is_stale = (age_h is None or age_h > 26.0)
+            if is_stale:
+                breaching += 1
+            else:
+                fresh += 1
+            if age_h is not None and age_h > max_age_h:
+                max_age_h = age_h
+            rows.append({
+                "volume": str(meta.get("name") or ""),
+                "lastBackupName": str(st.get("lastBackupName") or ""),
+                "lastBackupAt": last_at or None,
+                "ageHours": age_h,
+                "dataStoredGiB": round(int(st.get("dataStored") or 0) / (1024 ** 3), 2),
+                "rpoBreach26h": is_stale,
+            })
+        rows.sort(key=lambda x: (not x["rpoBreach26h"], -(x["ageHours"] or 9999.0), x["volume"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backupVolumesTotal": tot,
+                "within26hRpoCount": fresh,
+                "breaching26hRpoCount": breaching,
+                "rpoCompliancePct": round((fresh / tot) * 100.0, 1) if tot else 100.0,
+                "maxBackupAgeHours": max_age_h,
+            },
+            "backupVolumes": rows[:60],
+        }

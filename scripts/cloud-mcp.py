@@ -1595,6 +1595,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux filesystem read-only remount and device error guard (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_terminating_pods",
+        "description": "Read-only detector for Pods stuck in Terminating (finalizer hangs) or Pending/Unschedulable state (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_ports",
+        "description": "Read-only audit of Ingress pathType distributions and named vs numeric service port backends (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_backup_rpo",
+        "description": "Read-only Longhorn BackupVolume freshness and 26-hour off-site backup RPO compliance watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_groups",
+        "description": "Read-only Prometheus rule group evaluation interval, duration ms, headroom %, and rule counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_oom_watchdog",
+        "description": "Read-only bare-metal Linux 7-day kernel OOM-killer watchdog, slab/reclaimable GiB, and kernel stack/page-tables MiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1864,6 +1889,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_statefulsets_audit": "/v1/live/workloads/statefulsets-audit",
     "swirl_live_prom_runtime": "/v1/live/prometheus/runtime-health",
     "swirl_live_host_ro_mounts": "/v1/live/host/ro-mounts",
+    "swirl_live_terminating_pods": "/v1/live/workloads/terminating-pods",
+    "swirl_live_ingress_ports": "/v1/live/routing/ingress-ports",
+    "swirl_live_backup_rpo": "/v1/live/storage/backup-rpo",
+    "swirl_live_prom_rule_groups": "/v1/live/prometheus/rule-groups",
+    "swirl_live_host_oom_watchdog": "/v1/live/host/oom-watchdog",
 }
 
 
