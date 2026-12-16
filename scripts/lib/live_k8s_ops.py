@@ -10239,3 +10239,40 @@ class LiveK8sClient:
             },
             "byVolume": rows[:60],
         }
+
+    def audit_ns_topology(self) -> dict[str, Any]:
+        """Build per-namespace connectivity summary fusing Running Pods, Services, Ingresses, and NetworkPolicies."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            pods_r = self._request("GET", "/api/v1/pods")
+            svcs_r = self._request("GET", "/api/v1/services")
+            ings_r = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+            nps_r = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        m: dict[str, dict[str, Any]] = {}
+        def _slot(ns: str) -> dict[str, Any]:
+            return m.setdefault(ns, {"namespace": ns, "runningPods": 0, "services": 0, "ingresses": 0, "networkPolicies": 0})
+        for p in (pods_r.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") == "Running":
+                _slot(str((p.get("metadata") or {}).get("namespace") or ""))["runningPods"] += 1
+        for s in (svcs_r.get("items") or []):
+            _slot(str((s.get("metadata") or {}).get("namespace") or ""))["services"] += 1
+        for i in (ings_r.get("items") or []):
+            _slot(str((i.get("metadata") or {}).get("namespace") or ""))["ingresses"] += 1
+        for np in (nps_r.get("items") or []):
+            _slot(str((np.get("metadata") or {}).get("namespace") or ""))["networkPolicies"] += 1
+        rows = sorted(m.values(), key=lambda x: (-x["runningPods"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": len(rows),
+                "runningPodsTotal": sum(r["runningPods"] for r in rows),
+                "servicesTotal": sum(r["services"] for r in rows),
+                "ingressesTotal": sum(r["ingresses"] for r in rows),
+                "networkPoliciesTotal": sum(r["networkPolicies"] for r in rows),
+            },
+            "namespaces": rows,
+        }

@@ -1670,6 +1670,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux active kernel clocksource (tsc vs hpet), kernel release, arch, and OS identity (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cpu_utilization",
+        "description": "Read-only top 20 CPU-consuming containers with live 5m cores vs CPU request utilization % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_net_errors",
+        "description": "Read-only 24-hour per-pod container network receive/transmit error and packet drop watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_k3s_overhead",
+        "description": "Read-only K3s API server RSS memory, Go goroutines, and total stored etcd/kine object count (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ns_topology",
+        "description": "Read-only per-namespace network topology density summary fusing Pods, Services, Ingresses, and NetworkPolicies (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_headroom",
+        "description": "Read-only bare-metal physical mountpoint free GiB, used %, and 30-day linear exhaustion forecast (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1954,6 +1979,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_backups_inventory": "/v1/live/storage/backups-inventory",
     "swirl_live_prom_query_errors": "/v1/live/prometheus/query-errors",
     "swirl_live_host_clocksource": "/v1/live/host/clocksource",
+    "swirl_live_cpu_utilization": "/v1/live/finops/cpu-utilization",
+    "swirl_live_pod_net_errors": "/v1/live/network/pod-errors",
+    "swirl_live_k3s_overhead": "/v1/live/cluster/k3s-overhead",
+    "swirl_live_ns_topology": "/v1/live/network/ns-topology",
+    "swirl_live_host_disk_headroom": "/v1/live/host/disk-headroom",
 }
 
 

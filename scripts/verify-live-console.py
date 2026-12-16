@@ -264,6 +264,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_bki = get_json("/v1/live/storage/backups-inventory", auth=True)
     live_pqe = get_json("/v1/live/prometheus/query-errors", auth=True)
     live_clk = get_json("/v1/live/host/clocksource", auth=True)
+    live_ccu = get_json("/v1/live/finops/cpu-utilization", auth=True)
+    live_pne = get_json("/v1/live/network/pod-errors", auth=True)
+    live_k3o = get_json("/v1/live/cluster/k3s-overhead", auth=True)
+    live_nst2 = get_json("/v1/live/network/ns-topology", auth=True)
+    live_hdh = get_json("/v1/live/host/disk-headroom", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -519,11 +524,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_backups_completed": int((live_bki.get("summary") or {}).get("completedCount") or 0),
         "live_prom_5xx_24h": int((live_pqe.get("summary") or {}).get("http5xx24h") or 0),
         "live_host_clocksource": str((live_clk.get("summary") or {}).get("clocksource") or ""),
+        "live_top20_cpu_cores": float((live_ccu.get("summary") or {}).get("top20TotalCores") or 0.0),
+        "live_pod_net_errors_24h": int((live_pne.get("summary") or {}).get("totalErrors24h") or 0),
+        "live_k3s_stored_objects": int((live_k3o.get("summary") or {}).get("storedObjectsTotal") or 0),
+        "live_ns_topo_count": int((live_nst2.get("summary") or {}).get("namespacesTotal") or 0),
+        "live_disk_peak_used_pct": float((live_hdh.get("summary") or {}).get("peakUsedPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 480
+    assert checks["openapi_paths"] >= 485
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

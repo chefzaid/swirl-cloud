@@ -1880,8 +1880,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 480)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 290)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 485)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 295)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2126,7 +2126,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 480)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 485)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2226,8 +2226,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 480)
-            self.assertEqual(290, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 485)
+            self.assertEqual(295, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2475,6 +2475,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, clk)
             self.assertTrue(clk["available"])
             self.assertIn("clocksource", clk["summary"])
+
+            code, ccu = req2("/v1/live/finops/cpu-utilization")
+            self.assertEqual(200, code, ccu)
+            self.assertTrue(ccu["available"])
+            self.assertIn("containers", ccu)
+
+            code, pne = req2("/v1/live/network/pod-errors")
+            self.assertEqual(200, code, pne)
+            self.assertTrue(pne["available"])
+            self.assertIn("clean", pne["summary"])
+
+            code, k3o = req2("/v1/live/cluster/k3s-overhead")
+            self.assertEqual(200, code, k3o)
+            self.assertTrue(k3o["available"])
+            self.assertIn("storedObjectsTotal", k3o["summary"])
+
+            code, nst2 = req2("/v1/live/network/ns-topology")
+            self.assertEqual(200, code, nst2)
+            self.assertTrue(nst2["available"])
+            self.assertIn("namespacesTotal", nst2["summary"])
+
+            code, hdh = req2("/v1/live/host/disk-headroom")
+            self.assertEqual(200, code, hdh)
+            self.assertTrue(hdh["available"])
+            self.assertIn("mounts", hdh)
         finally:
             srv2.shutdown()
             srv2.server_close()
