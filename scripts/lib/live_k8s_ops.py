@@ -19180,3 +19180,152 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_pod_pull_policy_matrix(self) -> dict[str, Any]:
+        """Per-namespace Running container imagePullPolicy (IfNotPresent / Always / Never) matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ifnp = alw = nev = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "ifNotPresent": 0, "always": 0, "never": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                pol = str(c.get("imagePullPolicy") or "IfNotPresent")
+                if pol == "Always":
+                    alw += 1
+                    b["always"] += 1
+                elif pol == "Never":
+                    nev += 1
+                    b["never"] += 1
+                else:
+                    ifnp += 1
+                    b["ifNotPresent"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "cacheFriendlyPct": round(((v["ifNotPresent"] + v["never"]) / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["always"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "ifNotPresentCount": ifnp,
+                "alwaysCount": alw,
+                "neverCount": nev,
+                "cacheFriendlyPct": round(((ifnp + nev) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_ports_matrix(self) -> dict[str, Any]:
+        """Per-namespace matrix of Running containers binding node hostPort (system vs app scope)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_hp = app_hp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            scope = "system" if ns in sys_ns else "app"
+            b = ns_map.setdefault(ns, {"scope": scope, "pods": 0, "hostPorts": 0, "ports": set()})
+            b["pods"] += 1
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for pt in (c.get("ports") or []):
+                    hp = int(pt.get("hostPort") or 0)
+                    if hp > 0:
+                        tot_hp += 1
+                        b["hostPorts"] += 1
+                        b["ports"].add(str(hp))
+                        if scope == "app":
+                            app_hp += 1
+        rows = [
+            {
+                "namespace": k,
+                "scope": v["scope"],
+                "pods": v["pods"],
+                "hostPortsCount": v["hostPorts"],
+                "portsList": ", ".join(sorted(v["ports"])) or "—",
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["hostPorts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesScanned": len(rows),
+                "totalHostPorts": tot_hp,
+                "appHostPorts": app_hp,
+                "zeroAppHostPorts": app_hp == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_clusterip_types_matrix(self) -> dict[str, Any]:
+        """Per-namespace Service type matrix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = cip = hdls = np_c = lb_c = ext_c = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            sp = s.get("spec") or {}
+            st = str(sp.get("type") or "ClusterIP")
+            is_h = st == "ClusterIP" and str(sp.get("clusterIP") or "") == "None"
+            b = ns_map.setdefault(ns, {"services": 0, "clusterIP": 0, "headless": 0, "nodePort": 0, "loadBalancer": 0, "externalName": 0})
+            tot += 1
+            b["services"] += 1
+            if is_h:
+                hdls += 1
+                b["headless"] += 1
+            elif st == "ClusterIP":
+                cip += 1
+                b["clusterIP"] += 1
+            elif st == "NodePort":
+                np_c += 1
+                b["nodePort"] += 1
+            elif st == "LoadBalancer":
+                lb_c += 1
+                b["loadBalancer"] += 1
+            elif st == "ExternalName":
+                ext_c += 1
+                b["externalName"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "clusterIpCount": cip,
+                "headlessCount": hdls,
+                "nodePortCount": np_c,
+                "loadBalancerCount": lb_c,
+                "externalNameCount": ext_c,
+            },
+            "byNamespace": rows,
+        }

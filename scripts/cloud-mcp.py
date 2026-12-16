@@ -3370,6 +3370,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m TCP OutSegs, RetransSegs ratio %, InErrs & ListenDrops watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_pull_policy_matrix",
+        "description": "Read-only per-namespace Running container imagePullPolicy (IfNotPresent / Always / Never) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_ports_matrix",
+        "description": "Read-only per-namespace Running container node hostPort exposure matrix with system vs app scope (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_clusterip_types_matrix",
+        "description": "Read-only per-namespace Service type distribution matrix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_samples_top",
+        "description": "Read-only top 25 individual Prometheus scrape target instances ranked by scraped sample volume (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_swap_and_committed_watch",
+        "description": "Read-only bare-metal Linux Committed_AS vs CommitLimit overcommit %, MemAvailable & Swap usage watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3994,6 +4019,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_volume_binding_modes": "/v1/live/storage/pvc-volume-binding-modes",
     "swirl_live_prom_targets_by_namespace": "/v1/live/observability/prom-targets-by-namespace",
     "swirl_live_host_network_tcp_retransmits_rate": "/v1/live/host/network-tcp-retransmits-rate",
+    "swirl_live_pod_pull_policy_matrix": "/v1/live/workloads/pod-pull-policy-matrix",
+    "swirl_live_pod_host_ports_matrix": "/v1/live/security/pod-host-ports-matrix",
+    "swirl_live_service_clusterip_types_matrix": "/v1/live/network/service-clusterip-types-matrix",
+    "swirl_live_prom_targets_scrape_samples_top": "/v1/live/observability/prom-targets-scrape-samples-top",
+    "swirl_live_host_memory_swap_and_committed_watch": "/v1/live/host/memory-swap-and-committed-watch",
 }
 
 

@@ -604,6 +604,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pvbm = get_json("/v1/live/storage/pvc-volume-binding-modes", auth=True)
     live_ptbn = get_json("/v1/live/observability/prom-targets-by-namespace", auth=True)
     live_hntr = get_json("/v1/live/host/network-tcp-retransmits-rate", auth=True)
+    live_pppm = get_json("/v1/live/workloads/pod-pull-policy-matrix", auth=True)
+    live_phpm = get_json("/v1/live/security/pod-host-ports-matrix", auth=True)
+    live_sctm = get_json("/v1/live/network/service-clusterip-types-matrix", auth=True)
+    live_ptst = get_json("/v1/live/observability/prom-targets-scrape-samples-top", auth=True)
+    live_hmsc = get_json("/v1/live/host/memory-swap-and-committed-watch", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1199,11 +1204,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_sc_expandable_pct": float((live_pvbm.get("summary") or {}).get("expandablePct") or 0.0),
         "live_prom_ns_avail_pct": float((live_ptbn.get("summary") or {}).get("availabilityPct") or 0.0),
         "live_host_tcp_retrans_pct": float((live_hntr.get("summary") or {}).get("retransRatioPct") or 0.0),
+        "live_pull_cache_matrix_pct": float((live_pppm.get("summary") or {}).get("cacheFriendlyPct") or 0.0),
+        "live_app_hostports_matrix": int((live_phpm.get("summary") or {}).get("appHostPorts") or 0),
+        "live_svcs_matrix_tot": int((live_sctm.get("summary") or {}).get("servicesTotal") or 0),
+        "live_prom_top_target_samp": int((live_ptst.get("summary") or {}).get("maxTargetSamples") or 0),
+        "live_host_commit_ratio_pct": float((live_hmsc.get("summary") or {}).get("commitRatioPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 820
+    assert checks["openapi_paths"] >= 825
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
