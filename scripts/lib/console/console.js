@@ -1400,6 +1400,11 @@ function openCommandPalette() {
     { label: "Cluster PVC Access Modes Breakdown (RWO / RWX / ROX / RWOP) & GiB", key: "pvc-access-modes-breakdown-audit", run: () => openPvcAccessModesBreakdownAuditModal() },
     { label: "Top 10 Prometheus HTTP API Handlers by Request Volume", key: "prom-http-requests-handler-summary", run: () => openPromHttpRequestsHandlerSummaryModal() },
     { label: "Bare-Metal Physical NIC 5m Rx/Tx Throughput (KB/s & Mbps)", key: "host-network-physical-nic-throughput", run: () => openHostNetworkPhysicalNicThroughputModal() },
+    { label: "Per-Namespace Running Container LivenessProbe Coverage Audit", key: "pod-liveness-probe-coverage-audit", run: () => openPodLivenessProbeCoverageAuditModal() },
+    { label: "Exact Inventory of Running Privileged Containers (System vs App)", key: "pod-privileged-containers-watch", run: () => openPodPrivilegedContainersWatchModal() },
+    { label: "Zero-Ready-Endpoints Selector Service Blackhole Detector", key: "service-endpoint-port-mismatch-watch", run: () => openServiceEndpointPortMismatchWatchModal() },
+    { label: "Prometheus TSDB Head Series, Chunks Ratio & GC Cardinality Watchdog", key: "prom-tsdb-head-series-growth-watch", run: () => openPromTsdbHeadSeriesGrowthWatchModal() },
+    { label: "Bare-Metal Linux 5m Context Switches, Interrupts & Fork Rate", key: "host-cpu-context-switch-rate-watch", run: () => openHostCpuContextSwitchRateWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22439,6 +22444,89 @@ function openHostNetworkPhysicalNicThroughputModal() {
   });
 }
 
+function openPodLivenessProbeCoverageAuditModal() {
+  openLiveAuditModal("Per-Namespace LivenessProbe Coverage", "Auditing Running containers for livenessProbe automated self-healing coverage…", "/v1/live/workloads/pod-liveness-probe-coverage-audit", "pod-liveness-probe-coverage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("LivenessProbe Coverage", `${sm.livenessCoveragePct ?? 0}%`, `${sm.withLivenessProbe ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Missing LivenessProbe", String(sm.missingLivenessProbe ?? 0), "Deadlock auto-recovery posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With Liveness", "Missing", "Coverage %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.withLiveness) }),
+      el("span", { class: r.missingLiveness > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingLiveness) }),
+      el("span", { class: r.livenessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.livenessPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openPodPrivilegedContainersWatchModal() {
+  openLiveAuditModal("Running Privileged Containers Inventory", "Scanning Running containers for securityContext.privileged=true (system vs app)…", "/v1/live/security/pod-privileged-containers-watch", "pod-privileged-containers-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.privilegedContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App Violations / System", `${sm.privilegedAppViolations ?? 0} / ${sm.privilegedSystem ?? 0}`, `${sm.privilegedTotal ?? 0} total of ${sm.containersTotal ?? 0}`),
+      kpiCard("Workload Boundary", sm.zeroAppPrivileged ? "CLEAN (0 app)" : "REVIEW VIOLATIONS", "PSS-Baseline / Restricted guard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Scope"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+    ])) : el("div", { class: "callout ok", text: "Zero privileged containers running in the cluster." }));
+  });
+}
+
+function openServiceEndpointPortMismatchWatchModal() {
+  openLiveAuditModal("Zero-Ready-Endpoints Service Blackholes", "Cross-checking selector-backed Services against Kubernetes Endpoints…", "/v1/live/network/service-endpoint-port-mismatch-watch", "service-endpoint-port-mismatch-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.blackholeServices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Healthy Services", `${sm.healthyPct ?? 0}%`, `${sm.healthyWithEndpoints ?? 0} / ${sm.selectorServicesTotal ?? 0} with ready pods`),
+      kpiCard("Zero-Ready Blackholes", String(sm.zeroReadyBlackholes ?? 0), "Services dropping traffic right now"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type", "Ready Addresses", "Ports"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.service }),
+      el("span", { class: "pill pill-info", text: r.type }),
+      el("span", { class: "pill pill-warn", text: String(r.readyAddresses) }),
+      el("span", { class: "mono", text: r.ports }),
+    ])) : el("div", { class: "callout ok", text: "All selector-backed Services have healthy ready endpoints." }));
+  });
+}
+
+function openPromTsdbHeadSeriesGrowthWatchModal() {
+  openLiveAuditModal("Prometheus TSDB Head Series & Chunks", "Querying live TSDB head series cardinality, chunks/series ratio & GC cycles…", "/v1/live/observability/prom-tsdb-head-series-growth-watch", "prom-tsdb-head-series-growth-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Head Series / Chunks", `${sm.headSeries ?? 0} / ${sm.headChunks ?? 0}`, `${sm.chunksPerSeries ?? 0} chunks/series`),
+      kpiCard("Head GC Cycles", String(sm.headGcCycles ?? 0), sm.healthy ? "Cardinality within budget" : "High cardinality (>500k)"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Head Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB head series metrics reported." }));
+  });
+}
+
+function openHostCpuContextSwitchRateWatchModal() {
+  openLiveAuditModal("Bare-Metal Context Switches & Interrupts", "Querying 5m Linux kernel context switches/s, hardware interrupts/s & forks/s…", "/v1/live/host/cpu-context-switch-rate-watch", "host-cpu-context-switch-rate-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Context Switches / IRQs/s", `${sm.contextSwitchesPerSec ?? 0} / ${sm.interruptsPerSec ?? 0}`, sm.healthy ? "Scheduler healthy" : "Extreme scheduler contention"),
+      kpiCard("Process Forks/s", String(sm.forksPerSec ?? 0), "5m Linux kernel scheduler activity"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel Scheduler Metric", "Rate (/s)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No kernel context-switch metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23052,6 +23140,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "PVC Access Modes Breakdown", desc: "Cluster PVC counts & requested GiB split by RWO / RWX / ROX / RWOP", run: () => openPvcAccessModesBreakdownAuditModal() },
     { cat: "Observability", title: "Prometheus Top 10 HTTP Handlers", desc: "Top 10 Prometheus HTTP API handlers ranked by cumulative request count", run: () => openPromHttpRequestsHandlerSummaryModal() },
     { cat: "Host", title: "Bare-Metal Physical NIC Throughput", desc: "5m Rx/Tx KB/s & combined Mbps across physical host NICs (eno1/eno2)", run: () => openHostNetworkPhysicalNicThroughputModal() },
+    { cat: "Compute", title: "LivenessProbe Coverage Matrix", desc: "Per-namespace Running container livenessProbe self-healing coverage audit", run: () => openPodLivenessProbeCoverageAuditModal() },
+    { cat: "Security", title: "Privileged Containers Inventory", desc: "Exact list of Running privileged=true containers (system vs app violations)", run: () => openPodPrivilegedContainersWatchModal() },
+    { cat: "Network", title: "Service Zero-Ready Blackholes", desc: "Selector-backed Services with 0 ready Endpoints dropping traffic", run: () => openServiceEndpointPortMismatchWatchModal() },
+    { cat: "Observability", title: "Prom TSDB Head Series & Chunks", desc: "Active head series, chunks/series ratio & head GC cardinality watchdog", run: () => openPromTsdbHeadSeriesGrowthWatchModal() },
+    { cat: "Host", title: "Bare-Metal Context Switches & IRQs", desc: "5m Linux kernel context switches/s, hardware interrupts/s & forks/s", run: () => openHostCpuContextSwitchRateWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28967,7 +29060,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (623)",
+              text: "Diagnostics Hub (628)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -4120,6 +4120,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC 5m Rx/Tx throughput in KB/s & Mbps (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_liveness_probe_coverage_audit",
+        "description": "Read-only per-namespace Running container livenessProbe self-healing coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_privileged_containers_watch",
+        "description": "Read-only exact inventory of Running privileged=true containers (system vs workload violations) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_endpoint_port_mismatch_watch",
+        "description": "Read-only cross-check of selector-backed Services vs Endpoints spotting zero-ready blackholes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_head_series_growth_watch",
+        "description": "Read-only Prometheus TSDB head series, head chunks, chunks/series ratio & GC count watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_context_switch_rate_watch",
+        "description": "Read-only bare-metal Linux 5m context switches/s, hardware interrupts/s & process fork rate/s (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4894,6 +4919,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_access_modes_breakdown_audit": "/v1/live/storage/pvc-access-modes-breakdown-audit",
     "swirl_live_prom_http_requests_handler_summary": "/v1/live/observability/prom-http-requests-handler-summary",
     "swirl_live_host_network_physical_nic_throughput": "/v1/live/host/network-physical-nic-throughput",
+    "swirl_live_pod_liveness_probe_coverage_audit": "/v1/live/workloads/pod-liveness-probe-coverage-audit",
+    "swirl_live_pod_privileged_containers_watch": "/v1/live/security/pod-privileged-containers-watch",
+    "swirl_live_service_endpoint_port_mismatch_watch": "/v1/live/network/service-endpoint-port-mismatch-watch",
+    "swirl_live_prom_tsdb_head_series_growth_watch": "/v1/live/observability/prom-tsdb-head-series-growth-watch",
+    "swirl_live_host_cpu_context_switch_rate_watch": "/v1/live/host/cpu-context-switch-rate-watch",
 }
 
 

@@ -23115,3 +23115,141 @@ class LiveK8sClient:
             },
             "modes": rows,
         }
+
+    def audit_pod_liveness_probe_coverage_audit(self) -> dict[str, Any]:
+        """Per-namespace Running container livenessProbe coverage audit for automated self-healing."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_lp = missing_lp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withLiveness": 0, "missingLiveness": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if c.get("livenessProbe"):
+                    with_lp += 1
+                    b["withLiveness"] += 1
+                else:
+                    missing_lp += 1
+                    b["missingLiveness"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "livenessPct": round((v["withLiveness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingLiveness"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "withLivenessProbe": with_lp,
+                "missingLivenessProbe": missing_lp,
+                "livenessCoveragePct": round((with_lp / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_privileged_containers_watch(self) -> dict[str, Any]:
+        """Exact inventory of Running containers with securityContext.privileged=true (system vs app)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "privilegedContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "privilegedContainers": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        tot_c = priv_sys = priv_app = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                if bool((c.get("securityContext") or {}).get("privileged")):
+                    is_sys = ns in sys_ns
+                    if is_sys:
+                        priv_sys += 1
+                    else:
+                        priv_app += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "scope": "system" if is_sys else "workload-violation",
+                    })
+        rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "privilegedTotal": len(rows),
+                "privilegedSystem": priv_sys,
+                "privilegedAppViolations": priv_app,
+                "zeroAppPrivileged": priv_app == 0,
+            },
+            "privilegedContainers": rows,
+        }
+
+    def audit_service_endpoint_port_mismatch_watch(self) -> dict[str, Any]:
+        """Cross-check selector-backed Services against Endpoints to spot zero-ready-address blackholes."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "blackholeServices": []}
+        try:
+            svc_raw = self._request("GET", "/api/v1/services")
+            ep_raw = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "blackholeServices": []}
+        ep_ready: dict[tuple[str, str], int] = {}
+        for ep in (ep_raw.get("items") or []):
+            meta = ep.get("metadata") or {}
+            key = (str(meta.get("namespace") or ""), str(meta.get("name") or ""))
+            rcnt = sum(len(sub.get("addresses") or []) for sub in (ep.get("subsets") or []))
+            ep_ready[key] = rcnt
+        tot_sel = healthy_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for s in (svc_raw.get("items") or []):
+            spec = s.get("spec") or {}
+            if not (spec.get("selector") or {}):
+                continue
+            tot_sel += 1
+            meta = s.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            rcnt = ep_ready.get((ns, name), 0)
+            if rcnt > 0:
+                healthy_cnt += 1
+            else:
+                rows.append({
+                    "namespace": ns,
+                    "service": name,
+                    "type": str(spec.get("type") or "ClusterIP"),
+                    "readyAddresses": 0,
+                    "ports": ",".join(str(p.get("port") or "") for p in (spec.get("ports") or [])),
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "selectorServicesTotal": tot_sel,
+                "healthyWithEndpoints": healthy_cnt,
+                "zeroReadyBlackholes": len(rows),
+                "healthyPct": round((healthy_cnt / tot_sel) * 100.0, 1) if tot_sel else 100.0,
+            },
+            "blackholeServices": rows,
+        }
