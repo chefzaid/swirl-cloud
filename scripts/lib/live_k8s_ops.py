@@ -17246,3 +17246,144 @@ class LiveK8sClient:
             },
             "orphans": orphans[:50],
         }
+
+    def audit_statefulset_update_strategy(self) -> dict[str, Any]:
+        """Audit StatefulSet updateStrategy (RollingUpdate vs OnDelete), podManagementPolicy & VCT count."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulsets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "statefulsets": []}
+        rows: list[dict[str, Any]] = []
+        rolling = ondelete = parallel_cnt = 0
+        for s in (raw.get("items") or []):
+            m = s.get("metadata") or {}
+            sp = s.get("spec") or {}
+            us = str(((sp.get("updateStrategy") or {}).get("type")) or "RollingUpdate")
+            pm = str(sp.get("podManagementPolicy") or "OrderedReady")
+            if us == "OnDelete":
+                ondelete += 1
+            else:
+                rolling += 1
+            if pm == "Parallel":
+                parallel_cnt += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "statefulset": str(m.get("name") or ""),
+                "updateStrategy": us,
+                "podManagement": pm,
+                "volumeClaimTemplates": len(sp.get("volumeClaimTemplates") or []),
+                "replicas": int(sp.get("replicas") if sp.get("replicas") is not None else 1),
+            })
+        rows.sort(key=lambda x: (x["updateStrategy"] != "OnDelete", x["namespace"], x["statefulset"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulsetsTotal": tot,
+                "rollingUpdateCount": rolling,
+                "onDeleteCount": ondelete,
+                "parallelPolicyCount": parallel_cnt,
+                "automatedRolloutPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "statefulsets": rows[:50],
+        }
+
+    def audit_pod_apparmor_annotations_audit(self) -> dict[str, Any]:
+        """Audit Running pods for AppArmor profiles (securityContext.appArmorProfile or legacy annotations)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = covered = unconfined = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns = str(m.get("namespace") or "")
+            anns = m.get("annotations") or {}
+            pod_aa = ((p.get("spec") or {}).get("securityContext") or {}).get("appArmorProfile") or {}
+            b = ns_map.setdefault(ns, {"containers": 0, "withProfile": 0, "unconfined": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                cn = str(c.get("name") or "")
+                c_aa = (c.get("securityContext") or {}).get("appArmorProfile") or {}
+                ann_val = str(anns.get(f"container.apparmor.security.beta.kubernetes.io/{cn}") or "")
+                eff_type = str(c_aa.get("type") or pod_aa.get("type") or "")
+                if eff_type == "Unconfined" or ann_val == "unconfined":
+                    unconfined += 1
+                    b["unconfined"] += 1
+                elif eff_type or ann_val:
+                    covered += 1
+                    b["withProfile"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "coveragePct": round((v["withProfile"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unconfined"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "explicitAppArmorCount": covered,
+                "explicitUnconfinedCount": unconfined,
+                "coveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_backend_services_verify(self) -> dict[str, Any]:
+        """Cross-reference every Ingress HTTP rule backend.service.name against live Services to catch 503 dangling routes."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "dangling": []}
+        try:
+            ings = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+            svcs = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "dangling": []}
+        svc_set: set[tuple[str, str]] = {
+            (str((s.get("metadata") or {}).get("namespace") or ""), str((s.get("metadata") or {}).get("name") or ""))
+            for s in (svcs.get("items") or [])
+        }
+        refs_checked = 0
+        dangling: list[dict[str, Any]] = []
+        for ing in (ings.get("items") or []):
+            m = ing.get("metadata") or {}
+            ns, inm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            sp = ing.get("spec") or {}
+            for rule in (sp.get("rules") or []):
+                host = str(rule.get("host") or "*")
+                for path_obj in ((rule.get("http") or {}).get("paths") or []):
+                    b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name")
+                    if not b_svc:
+                        continue
+                    refs_checked += 1
+                    if (ns, str(b_svc)) not in svc_set:
+                        dangling.append({
+                            "namespace": ns,
+                            "ingress": inm,
+                            "host": host,
+                            "path": str(path_obj.get("path") or "/"),
+                            "missingService": str(b_svc),
+                        })
+        dangling.sort(key=lambda x: (x["namespace"], x["ingress"], x["host"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backendRefsChecked": refs_checked,
+                "danglingRefsCount": len(dangling),
+                "integrityPct": round(((refs_checked - len(dangling)) / refs_checked) * 100.0, 1) if refs_checked else 100.0,
+            },
+            "dangling": dangling[:50],
+        }

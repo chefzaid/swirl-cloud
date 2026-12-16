@@ -2970,6 +2970,31 @@ TOOLS = [
         "description": "Read-only Prometheus live scraped samples & target cardinality share % breakdown by scrape job (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_statefulset_update_strategy",
+        "description": "Read-only StatefulSet updateStrategy (RollingUpdate vs OnDelete), podManagementPolicy & VCT matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_apparmor_annotations_audit",
+        "description": "Read-only per-namespace Running pod AppArmor profile coverage & unconfined posture audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_backend_services_verify",
+        "description": "Read-only cross-reference verifying every Ingress HTTP rule backend Service exists live (zero 503 routes) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_down_watch",
+        "description": "Read-only Prometheus zero-blindspot scrape target UP/DOWN availability watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_queue_in_flight_watch",
+        "description": "Read-only bare-metal NVMe/SATA/MD block device in-flight queue depth & 5m busy utilization % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3514,6 +3539,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_host_aliases_and_dns": "/v1/live/security/pod-host-aliases-and-dns",
     "swirl_live_pvc_orphan_unbound_watch": "/v1/live/storage/pvc-orphan-unbound-watch",
     "swirl_live_prom_cardinality_by_job": "/v1/live/observability/prom-cardinality-by-job",
+    "swirl_live_statefulset_update_strategy": "/v1/live/workloads/statefulset-update-strategy",
+    "swirl_live_pod_apparmor_annotations_audit": "/v1/live/security/pod-apparmor-annotations-audit",
+    "swirl_live_ingress_backend_services_verify": "/v1/live/network/ingress-backend-services-verify",
+    "swirl_live_prom_targets_down_watch": "/v1/live/observability/prom-targets-down-watch",
+    "swirl_live_host_disk_queue_in_flight_watch": "/v1/live/host/disk-queue-in-flight-watch",
 }
 
 
