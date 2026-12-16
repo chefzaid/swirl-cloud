@@ -24213,3 +24213,144 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_pod_env_valuefrom_fieldref_audit(self) -> dict[str, Any]:
+        """Zero-secret per-namespace breakdown of container env var sources (Downward API, CM, Secret, literal)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_e = fld = cm = sec = lit = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"envVars": 0, "downwardApi": 0, "configMapKeyRef": 0, "secretKeyRef": 0, "literal": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for ev in (c.get("env") or []):
+                    tot_e += 1
+                    b["envVars"] += 1
+                    vf = ev.get("valueFrom") or {}
+                    if vf.get("fieldRef") or vf.get("resourceFieldRef"):
+                        fld += 1
+                        b["downwardApi"] += 1
+                    elif vf.get("configMapKeyRef"):
+                        cm += 1
+                        b["configMapKeyRef"] += 1
+                    elif vf.get("secretKeyRef"):
+                        sec += 1
+                        b["secretKeyRef"] += 1
+                    else:
+                        lit += 1
+                        b["literal"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["envVars"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "envVarsTotal": tot_e,
+                "downwardApiCount": fld,
+                "configMapKeyRefCount": cm,
+                "secretKeyRefCount": sec,
+                "literalCount": lit,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_allow_priv_escalation_list(self) -> dict[str, Any]:
+        """Exact inventory of Running containers lacking explicit allowPrivilegeEscalation=false."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "missingContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "missingContainers": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        tot_c = hard_c = gap_app = gap_sys = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            is_sys = ns in sys_ns
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                ape = (c.get("securityContext") or {}).get("allowPrivilegeEscalation")
+                if ape is False:
+                    hard_c += 1
+                else:
+                    if is_sys:
+                        gap_sys += 1
+                    else:
+                        gap_app += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "value": "true" if ape is True else "unset",
+                        "scope": "system" if is_sys else "workload",
+                    })
+        rows.sort(key=lambda x: (x["scope"] == "system", x["value"] != "true", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "hardenedFalseCount": hard_c,
+                "workloadGaps": gap_app,
+                "systemGaps": gap_sys,
+                "hardenedPct": round((hard_c / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "missingContainers": rows[:60],
+        }
+
+    def audit_service_external_name_audit(self) -> dict[str, Any]:
+        """Audit cluster Services for type=ExternalName (SSRF / DNS redirect guardrail) & type distribution."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "externalNameServices": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "externalNameServices": []}
+        tot = cip = lb = np_c = ext_c = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            tot += 1
+            meta = s.get("metadata") or {}
+            spec = s.get("spec") or {}
+            st = str(spec.get("type") or "ClusterIP")
+            if st == "ExternalName":
+                ext_c += 1
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "service": str(meta.get("name") or ""),
+                    "externalName": str(spec.get("externalName") or ""),
+                })
+            elif st == "LoadBalancer":
+                lb += 1
+            elif st == "NodePort":
+                np_c += 1
+            else:
+                cip += 1
+        rows.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "clusterIpCount": cip,
+                "loadBalancerCount": lb,
+                "nodePortCount": np_c,
+                "externalNameCount": ext_c,
+                "zeroExternalName": ext_c == 0,
+            },
+            "externalNameServices": rows,
+        }

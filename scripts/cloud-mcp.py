@@ -4320,6 +4320,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux L2 ARP/neighbor cache entries per network interface (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_env_valuefrom_fieldref_audit",
+        "description": "Read-only zero-secret breakdown of Running container env sources (Downward API, CM, Secret, literal) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_allow_priv_escalation_list",
+        "description": "Read-only exact inventory of Running containers lacking allowPrivilegeEscalation=false (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_external_name_audit",
+        "description": "Read-only audit of Services for type=ExternalName SSRF guardrail & Service type distribution (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_engine_query_log_status",
+        "description": "Read-only Prometheus PromQL engine query slice evaluations & query-log status (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_reads_writes_completed_watch",
+        "description": "Read-only bare-metal block devices 5m Read & Write IOPS top consumers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5134,6 +5159,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_storageclass_default_audit": "/v1/live/storage/pvc-storageclass-default-audit",
     "swirl_live_prom_engine_queries_concurrency": "/v1/live/observability/prom-engine-queries-concurrency",
     "swirl_live_host_network_arp_and_neigh_watch": "/v1/live/host/network-arp-and-neigh-watch",
+    "swirl_live_pod_env_valuefrom_fieldref_audit": "/v1/live/workloads/pod-env-valuefrom-fieldref-audit",
+    "swirl_live_pod_allow_priv_escalation_list": "/v1/live/security/pod-allow-priv-escalation-list",
+    "swirl_live_service_external_name_audit": "/v1/live/network/service-external-name-audit",
+    "swirl_live_prom_engine_query_log_status": "/v1/live/observability/prom-engine-query-log-status",
+    "swirl_live_host_disk_reads_writes_completed_watch": "/v1/live/host/disk-reads-writes-completed-watch",
 }
 
 

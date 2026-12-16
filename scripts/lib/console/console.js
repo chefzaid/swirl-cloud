@@ -1440,6 +1440,11 @@ function openCommandPalette() {
     { label: "StorageClass Single-Default Hygiene, Provisioner & Expansion Audit", key: "pvc-storageclass-default-audit", run: () => openPvcStorageclassDefaultAuditModal() },
     { label: "Prometheus PromQL Engine Query Concurrency & Samples Processed Watch", key: "prom-engine-queries-concurrency", run: () => openPromEngineQueriesConcurrencyModal() },
     { label: "Bare-Metal Linux L2 ARP / Neighbor Cache Entries by Interface", key: "host-network-arp-and-neigh-watch", run: () => openHostNetworkArpAndNeighWatchModal() },
+    { label: "Zero-Secret Container Env Sources (Downward API / CM / Secret / Literal)", key: "pod-env-valuefrom-fieldref-audit", run: () => openPodEnvValuefromFieldrefAuditModal() },
+    { label: "Exact Inventory of Containers Missing allowPrivilegeEscalation=false", key: "pod-allow-priv-escalation-list", run: () => openPodAllowPrivEscalationListModal() },
+    { label: "ExternalName Services SSRF Guardrail & Service Type Distribution", key: "service-external-name-audit", run: () => openServiceExternalNameAuditModal() },
+    { label: "Prometheus PromQL Engine Execution Slices & Query-Log Status", key: "prom-engine-query-log-status", run: () => openPromEngineQueryLogStatusModal() },
+    { label: "Bare-Metal Top Block Devices 5m Read & Write IOPS Watchdog", key: "host-disk-reads-writes-completed-watch", run: () => openHostDiskReadsWritesCompletedWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -23157,6 +23162,91 @@ function openHostNetworkArpAndNeighWatchModal() {
   });
 }
 
+function openPodEnvValuefromFieldrefAuditModal() {
+  openLiveAuditModal("Zero-Secret Container Env Sources Breakdown", "Classifying Running container env vars across Downward API, ConfigMap, Secret & literal…", "/v1/live/workloads/pod-env-valuefrom-fieldref-audit", "pod-env-valuefrom-fieldref-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Env Vars / SecretRefs", `${sm.envVarsTotal ?? 0} / ${sm.secretKeyRefCount ?? 0}`, "Zero secret values accessed"),
+      kpiCard("Downward API / ConfigMap / Literal", `${sm.downwardApiCount ?? 0} / ${sm.configMapKeyRefCount ?? 0} / ${sm.literalCount ?? 0}`, "Container config provenance"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Env Total", "Downward API", "CM Ref", "Secret Ref", "Literal"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.envVars) }),
+      el("span", { class: "pill pill-info", text: String(r.downwardApi) }),
+      el("span", { class: "pill pill-info", text: String(r.configMapKeyRef) }),
+      el("span", { class: "pill pill-ok", text: String(r.secretKeyRef) }),
+      el("span", { class: "pill pill-info", text: String(r.literal) }),
+    ])) : el("div", { class: "callout info", text: "No running container env vars discovered." }));
+  });
+}
+
+function openPodAllowPrivEscalationListModal() {
+  openLiveAuditModal("Containers Missing allowPrivilegeEscalation=false", "Scanning Running containers lacking explicit allowPrivilegeEscalation=false…", "/v1/live/security/pod-allow-priv-escalation-list", "pod-allow-priv-escalation-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.missingContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Hardened False %", `${sm.hardenedPct ?? 0}%`, `${sm.hardenedFalseCount ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Workload / System Gaps", `${sm.workloadGaps ?? 0} / ${sm.systemGaps ?? 0}`, "PSS-Restricted privilege escalation guard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Value", "Scope"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: r.value === "true" ? "pill pill-warn" : "pill pill-info", text: r.value }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+    ])) : el("div", { class: "callout ok", text: "100% of running containers set allowPrivilegeEscalation=false." }));
+  });
+}
+
+function openServiceExternalNameAuditModal() {
+  openLiveAuditModal("ExternalName Services SSRF Guardrail", "Auditing cluster Services for type=ExternalName DNS redirects & type distribution…", "/v1/live/network/service-external-name-audit", "service-external-name-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.externalNameServices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ExternalName Services", String(sm.externalNameCount ?? 0), sm.zeroExternalName ? "Zero ExternalName SSRF exposure" : "Review external DNS redirects"),
+      kpiCard("ClusterIP / LB / NodePort", `${sm.clusterIpCount ?? 0} / ${sm.loadBalancerCount ?? 0} / ${sm.nodePortCount ?? 0}`, `${sm.servicesTotal ?? 0} total Services`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "ExternalName Target"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.service }),
+      el("span", { class: "pill pill-warn", text: r.externalName }),
+    ])) : el("div", { class: "callout ok", text: "Zero ExternalName Services present in the cluster." }));
+  });
+}
+
+function openPromEngineQueryLogStatusModal() {
+  openLiveAuditModal("Prometheus Engine Query Slices & Log", "Querying PromQL engine execution slice counts & query-log enabled status…", "/v1/live/observability/prom-engine-query-log-status", "prom-engine-query-log-status", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.slices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Inner Eval Queries", String(sm.innerEvalCount ?? 0), `${sm.slicesTracked ?? 0} execution slices`),
+      kpiCard("Query Log Enabled", sm.queryLogEnabled ? "ENABLED" : "DISABLED", "PromQL slow-query audit toggle"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Engine Slice", "Cumulative Evaluations"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.slice }),
+      el("span", { class: "pill pill-info", text: String(r.evaluations) }),
+    ])) : el("div", { class: "callout info", text: "No PromQL engine slice metrics reported." }));
+  });
+}
+
+function openHostDiskReadsWritesCompletedWatchModal() {
+  openLiveAuditModal("Bare-Metal Block Device Read/Write IOPS", "Querying top block devices 5m Read & Write completed IOPS…", "/v1/live/host/disk-reads-writes-completed-watch", "host-disk-reads-writes-completed-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Read / Write IOPS (Top)", `${sm.totalReadIops ?? 0} / ${sm.totalWriteIops ?? 0}`, `Busiest: ${sm.busiestDevice ?? "—"}`),
+      kpiCard("Block Devices Monitored", String(sm.devicesReturned ?? 0), "5m NVMe/SATA/RAID IOPS"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Block Device", "Read IOPS", "Write IOPS", "Total IOPS"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.device }),
+      el("span", { class: "pill pill-info", text: String(r.readIops) }),
+      el("span", { class: "pill pill-info", text: String(r.writeIops) }),
+      el("span", { class: "pill pill-ok", text: String(r.totalIops) }),
+    ])) : el("div", { class: "callout info", text: "No block device IOPS metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23810,6 +23900,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "StorageClass Single-Default Audit", desc: "Default StorageClass hygiene, provisioner, binding mode & expansion", run: () => openPvcStorageclassDefaultAuditModal() },
     { cat: "Observability", title: "PromQL Engine Concurrency", desc: "Active concurrent PromQL queries vs max budget & samples evaluated", run: () => openPromEngineQueriesConcurrencyModal() },
     { cat: "Host", title: "Bare-Metal L2 ARP Table Watch", desc: "Linux kernel L2 ARP/neighbor table entries per interface (cni0/eno1)", run: () => openHostNetworkArpAndNeighWatchModal() },
+    { cat: "Compute", title: "Container Env Sources Audit", desc: "Zero-secret Downward API, ConfigMap, Secret & literal env breakdown", run: () => openPodEnvValuefromFieldrefAuditModal() },
+    { cat: "Security", title: "Missing allowPrivEscalation List", desc: "Exact Running containers lacking allowPrivilegeEscalation=false", run: () => openPodAllowPrivEscalationListModal() },
+    { cat: "Network", title: "ExternalName Services Guard", desc: "SSRF ExternalName DNS redirect guardrail & Service type distribution", run: () => openServiceExternalNameAuditModal() },
+    { cat: "Observability", title: "PromQL Engine Slice Ledger", desc: "PromQL inner_eval/prepare/queue/sort counts & query-log status", run: () => openPromEngineQueryLogStatusModal() },
+    { cat: "Host", title: "Bare-Metal Block Read/Write IOPS", desc: "Top block devices 5m Read & Write completed IOPS (md3/nvme0n1)", run: () => openHostDiskReadsWritesCompletedWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29741,7 +29836,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (663)",
+              text: "Diagnostics Hub (668)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
