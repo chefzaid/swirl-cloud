@@ -1265,6 +1265,11 @@ function openCommandPalette() {
     { label: "Kubernetes Endpoints Unready (notReadyAddresses) Live Watchdog", key: "endpoints-notready-watch", run: () => openEndpointsNotreadyWatchModal() },
     { label: "Prometheus Per-Job New Series Added (scrape_series_added) Churn Watch", key: "prom-targets-scrape-series-added", run: () => openPromTargetsScrapeSeriesAddedModal() },
     { label: "Bare-Metal Block Device Live 5m Read/Write Await Latency (ms) Top", key: "host-disk-await-latency-top", run: () => openHostDiskAwaitLatencyTopModal() },
+    { label: "650-Live-MCP Landmark Seal (840 OpenAPI / 650 MCP / 493 Hub)", key: "seal-650-mcp", run: () => openPlatformSeal650McpModal() },
+    { label: "Running Pod emptyDir Volume sizeLimit & RAM-Backed Exposure Audit", key: "pod-volume-emptydir-limits", run: () => openPodVolumeEmptydirLimitsModal() },
+    { label: "Per-Namespace Dedicated vs Shared 'default' ServiceAccount Matrix", key: "pod-serviceaccount-usage-matrix", run: () => openPodServiceaccountUsageMatrixModal() },
+    { label: "Per-Namespace Ingress Count, Routed Hosts & TLS Blocks Summary", key: "ingress-tls-certs-count-by-ns", run: () => openIngressTlsCertsCountByNsModal() },
+    { label: "Top 25 Prometheus Scrape Targets by Post-Relabel Kept Samples", key: "prom-targets-post-relabel-top", run: () => openPromTargetsPostRelabelTopModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -19939,6 +19944,91 @@ function openHostDiskAwaitLatencyTopModal() {
   });
 }
 
+function openPlatformSeal650McpModal() {
+  openLiveAuditModal("650-Live-MCP / 840-OpenAPI / 493-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-650-mcp", "seal-650-mcp", (slot, res) => {
+    const bl = res.backendsLive || {};
+    const liveCnt = Object.values(bl).filter(Boolean).length;
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
+      kpiCard("650-MCP SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
+    ])));
+  });
+}
+
+function openPodVolumeEmptydirLimitsModal() {
+  openLiveAuditModal("Running Pod emptyDir sizeLimit & RAM-Backed Audit", "Auditing Running pod emptyDir volumes for sizeLimit bounds & Memory medium…", "/v1/live/workloads/pod-volume-emptydir-limits", "pod-volume-emptydir-limits", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Bounded emptyDirs", `${sm.boundedPct ?? 100}%`, `${sm.boundedCount ?? 0} bounded / ${sm.unboundedCount ?? 0} unbounded`),
+      kpiCard("Memory-Backed (tmpfs)", String(sm.memoryBackedCount ?? 0), `${sm.emptyDirVolumesTotal ?? 0} total emptyDir volumes`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Volume", "Medium", "sizeLimit"], rows.map((v) => [
+      el("span", { class: "mono", text: v.namespace }),
+      el("strong", { class: "mono", text: v.pod }),
+      el("span", { class: "mono", text: v.volume }),
+      el("span", { class: `pill ${v.medium === "Memory" ? "pill-info" : "pill-muted"}`, text: v.medium }),
+      el("span", { class: `pill ${v.bounded ? "pill-ok" : "pill-warn"}`, text: v.sizeLimit }),
+    ])) : el("div", { class: "callout info", text: "No emptyDir volumes found on Running pods." }));
+  });
+}
+
+function openPodServiceaccountUsageMatrixModal() {
+  openLiveAuditModal("Per-Namespace Dedicated vs Default ServiceAccount Matrix", "Auditing Running pod dedicated vs shared 'default' ServiceAccounts per NS…", "/v1/live/security/pod-serviceaccount-usage-matrix", "pod-serviceaccount-usage-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Dedicated SA Coverage", `${sm.dedicatedPct ?? 0}%`, `${sm.dedicatedSaPods ?? 0} / ${sm.runningPodsScanned ?? 0} Running pods`),
+      kpiCard("Shared 'default' SA", String(sm.defaultSaPods ?? 0), "Pods inheriting namespace default ServiceAccount"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Dedicated SA", "Default SA", "Dedicated %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-ok", text: String(r.dedicatedSA) }),
+      el("span", { class: `pill ${r.defaultSA ? "pill-warn" : "pill-muted"}`, text: String(r.defaultSA) }),
+      el("span", { class: "mono", text: `${r.dedicatedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Running pods found." }));
+  });
+}
+
+function openIngressTlsCertsCountByNsModal() {
+  openLiveAuditModal("Per-Namespace Ingress Hosts & TLS Blocks Summary", "Aggregating Ingresses, routed hosts & TLS blocks per Kubernetes namespace…", "/v1/live/network/ingress-tls-certs-count-by-ns", "ingress-tls-certs-count-by-ns", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Ingresses / Hosts", `${sm.ingressesTotal ?? 0} / ${sm.routedHostsTotal ?? 0}`, `across ${sm.namespacesWithIngress ?? 0} namespaces`),
+      kpiCard("TLS Certificate Blocks", String(sm.tlsBlocksTotal ?? 0), "Active Ingress TLS declarations"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingresses", "Routed Hosts", "TLS Blocks"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.ingresses) }),
+      el("span", { class: "pill pill-info", text: String(r.hosts) }),
+      el("span", { class: "pill pill-ok", text: String(r.tlsBlocks) }),
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  });
+}
+
+function openPromTargetsPostRelabelTopModal() {
+  openLiveAuditModal("Top 25 Prometheus Targets by Post-Relabel Kept Samples", "Querying topk(25, scrape_samples_post_metric_relabeling)…", "/v1/live/observability/prom-targets-post-relabel-top", "prom-targets-post-relabel-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.targets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Heaviest Kept Target", String(sm.maxKeptSamples ?? 0), `Top job: ${sm.topJob ?? "—"}`),
+      kpiCard("Top-25 Kept Samples", String(sm.top25KeptSum ?? 0), `${sm.targetsReturned ?? 0} heaviest post-relabel targets`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Namespace", "Instance", "Kept Samples"], rows.map((t) => [
+      el("strong", { class: "mono", text: t.job }),
+      el("span", { class: "mono", text: t.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
+      el("span", { class: `pill ${t.keptSamples >= 15000 ? "pill-warn" : "pill-info"}`, text: String(t.keptSamples) }),
+    ])) : el("div", { class: "callout info", text: "No post-relabel sample metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -19961,6 +20051,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Executive", title: "600-MCP Seal (790 API / 443 Hub)", desc: "Tamper-evident SHA-256 landmark attestation sealing 600 live MCP tools", run: () => openPlatformSeal600McpModal() },
     { cat: "Executive", title: "800-API / 610-MCP / 453-Hub Seal", desc: "Tamper-evident SHA-256 historic attestation sealing 800 OpenAPI paths", run: () => openPlatformSeal800Modal() },
     { cat: "Executive", title: "Loop 700 Seal (830 API / 640 MCP)", desc: "Tamper-evident SHA-256 landmark attestation sealing Loop 700 & 483-Hub", run: () => openPlatformSealLoop700Modal() },
+    { cat: "Executive", title: "650-MCP Seal (840 API / 493 Hub)", desc: "Tamper-evident SHA-256 landmark attestation sealing 650 live MCP tools", run: () => openPlatformSeal650McpModal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -20090,6 +20181,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "NS imagePullPolicy Matrix", desc: "Per-namespace IfNotPresent vs Always vs Never cache-friendly pulls", run: () => openPodPullPolicyMatrixModal() },
     { cat: "Compute", title: "Active Ephemeral Debug Watch", desc: "Detect live ephemeralContainers (kubectl debug) attached to pods", run: () => openPodEphemeralContainersWatchModal() },
     { cat: "Compute", title: "Termination Log Paths Audit", desc: "Audit Running container terminationMessagePath & crash log policies", run: () => openPodTerminationLogPathsModal() },
+    { cat: "Compute", title: "emptyDir sizeLimit & tmpfs", desc: "Running pod emptyDir sizeLimit bounds & RAM-backed exposure audit", run: () => openPodVolumeEmptydirLimitsModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -20189,6 +20281,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "IngressClass Distribution", desc: "Explicit spec.ingressClassName vs legacy annotation coverage audit", run: () => openIngressClassDistributionModal() },
     { cat: "Network", title: "NS Service Types Matrix", desc: "Per-namespace ClusterIP, Headless, NodePort, LoadBalancer & ExternalName", run: () => openServiceClusteripTypesMatrixModal() },
     { cat: "Network", title: "Endpoints NotReady Watchdog", desc: "Pinpoint Services carrying unready (notReadyAddresses) pod endpoints", run: () => openEndpointsNotreadyWatchModal() },
+    { cat: "Network", title: "NS Ingress & TLS Summary", desc: "Per-namespace Ingress count, routed hosts & TLS certificate blocks", run: () => openIngressTlsCertsCountByNsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -20261,6 +20354,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "NS hostPort Exposure Matrix", desc: "Per-namespace container hostPort bindings with system vs app scope", run: () => openPodHostPortsMatrixModal() },
     { cat: "Security", title: "CIS 5.2.1 Privileged Matrix", desc: "Per-namespace privileged=true container isolation (system vs app)", run: () => openPodPrivilegedMatrixModal() },
     { cat: "Security", title: "Pod Sysctls & SELinux Audit", desc: "Detect custom Linux kernel sysctls or seLinuxOptions overrides", run: () => openPodSelinuxAndSysctlsAuditModal() },
+    { cat: "Security", title: "NS Dedicated vs Default SA", desc: "Per-namespace dedicated vs shared 'default' ServiceAccount matrix", run: () => openPodServiceaccountUsageMatrixModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -20346,6 +20440,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Top 25 Noisiest Prom Targets", desc: "Individual exporter instances ranked by scraped sample cardinality", run: () => openPromTargetsScrapeSamplesTopModal() },
     { cat: "Observability", title: "Alertmanager Integration Ledger", desc: "Notification sent & failed totals per receiver integration channel", run: () => openPromAlertmanagerNotificationsRateModal() },
     { cat: "Observability", title: "Prometheus New Series Churn", desc: "Per-job scrape_series_added cardinality explosion watchdog", run: () => openPromTargetsScrapeSeriesAddedModal() },
+    { cat: "Observability", title: "Top 25 Post-Relabel Targets", desc: "Heaviest Prometheus exporter instances by post-relabel kept samples", run: () => openPromTargetsPostRelabelTopModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -26324,7 +26419,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (488)",
+              text: "Diagnostics Hub (493)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

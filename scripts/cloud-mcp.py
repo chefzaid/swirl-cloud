@@ -3445,6 +3445,31 @@ TOOLS = [
         "description": "Read-only bare-metal block device live 5m Read & Write average I/O await latency (ms) top profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_650_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 650 live MCP tools & 840 OpenAPI 3.1 paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_volume_emptydir_limits",
+        "description": "Read-only Running pod emptyDir volume sizeLimit & RAM-backed (medium=Memory) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_serviceaccount_usage_matrix",
+        "description": "Read-only per-namespace matrix of Running pods using dedicated vs shared 'default' ServiceAccount (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_certs_count_by_ns",
+        "description": "Read-only per-namespace summary of Ingress count, routed hosts & TLS certificate blocks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_post_relabel_top",
+        "description": "Read-only top 25 Prometheus scrape target instances ranked by post-relabeling kept sample volume (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4084,6 +4109,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_endpoints_notready_watch": "/v1/live/network/endpoints-notready-watch",
     "swirl_live_prom_targets_scrape_series_added": "/v1/live/observability/prom-targets-scrape-series-added",
     "swirl_live_host_disk_await_latency_top": "/v1/live/host/disk-await-latency-top",
+    "swirl_live_platform_seal_650_mcp": "/v1/live/platform/seal-650-mcp",
+    "swirl_live_pod_volume_emptydir_limits": "/v1/live/workloads/pod-volume-emptydir-limits",
+    "swirl_live_pod_serviceaccount_usage_matrix": "/v1/live/security/pod-serviceaccount-usage-matrix",
+    "swirl_live_ingress_tls_certs_count_by_ns": "/v1/live/network/ingress-tls-certs-count-by-ns",
+    "swirl_live_prom_targets_post_relabel_top": "/v1/live/observability/prom-targets-post-relabel-top",
 }
 
 

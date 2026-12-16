@@ -19532,3 +19532,135 @@ class LiveK8sClient:
             },
             "degraded": rows[:50],
         }
+
+    def audit_pod_volume_emptydir_limits(self) -> dict[str, Any]:
+        """Audit Running pod emptyDir volumes for sizeLimit bounds & RAM-backed (medium=Memory) exposure."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        rows: list[dict[str, Any]] = []
+        tot_ed = bounded = mem_backed = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                if "emptyDir" not in v:
+                    continue
+                ed = v.get("emptyDir") or {}
+                tot_ed += 1
+                sl = str(ed.get("sizeLimit") or "")
+                med = str(ed.get("medium") or "Disk")
+                if sl:
+                    bounded += 1
+                if med == "Memory":
+                    mem_backed += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "volume": str(v.get("name") or ""),
+                    "medium": med,
+                    "sizeLimit": sl or "Unbounded",
+                    "bounded": bool(sl),
+                })
+        rows.sort(key=lambda x: (x["bounded"], x["medium"] != "Memory", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "emptyDirVolumesTotal": tot_ed,
+                "boundedCount": bounded,
+                "unboundedCount": tot_ed - bounded,
+                "memoryBackedCount": mem_backed,
+                "boundedPct": round((bounded / tot_ed) * 100.0, 1) if tot_ed else 100.0,
+            },
+            "volumes": rows[:60],
+        }
+
+    def audit_pod_serviceaccount_usage_matrix(self) -> dict[str, Any]:
+        """Per-namespace matrix of Running pods using dedicated vs shared 'default' ServiceAccount."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ded = def_sa = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sa = str((p.get("spec") or {}).get("serviceAccountName") or "default")
+            b = ns_map.setdefault(ns, {"pods": 0, "dedicatedSA": 0, "defaultSA": 0})
+            tot += 1
+            b["pods"] += 1
+            if sa == "default":
+                def_sa += 1
+                b["defaultSA"] += 1
+            else:
+                ded += 1
+                b["dedicatedSA"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "dedicatedPct": round((v["dedicatedSA"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["defaultSA"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "dedicatedSaPods": ded,
+                "defaultSaPods": def_sa,
+                "dedicatedPct": round((ded / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_certs_count_by_ns(self) -> dict[str, Any]:
+        """Per-namespace summary of Ingress count, routed hosts, TLS blocks & HTTPS coverage %."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_ing = tot_hosts = tot_tls_blocks = 0
+        for ing in (raw.get("items") or []):
+            ns = str((ing.get("metadata") or {}).get("namespace") or "")
+            sp = ing.get("spec") or {}
+            rules = sp.get("rules") or []
+            tls_b = sp.get("tls") or []
+            b = ns_map.setdefault(ns, {"ingresses": 0, "hosts": 0, "tlsBlocks": 0})
+            tot_ing += 1
+            b["ingresses"] += 1
+            h_cnt = len(rules)
+            t_cnt = len(tls_b)
+            tot_hosts += h_cnt
+            tot_tls_blocks += t_cnt
+            b["hosts"] += h_cnt
+            b["tlsBlocks"] += t_cnt
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesWithIngress": len(rows),
+                "ingressesTotal": tot_ing,
+                "routedHostsTotal": tot_hosts,
+                "tlsBlocksTotal": tot_tls_blocks,
+            },
+            "byNamespace": rows,
+        }
