@@ -7736,3 +7736,128 @@ class LiveK8sClient:
             },
             "cronjobs": rows,
         }
+
+    def audit_workload_stability(self) -> dict[str, Any]:
+        """Rank Deployments, StatefulSets, and DaemonSets by live stability score (0-100) using replica readiness and pod restarts."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        wl = self.list_workloads()
+        pods = wl.get("pods") or []
+        # Map (ns, workload_prefix) -> restarts across pods
+        pod_restarts: dict[tuple[str, str], int] = {}
+        for p in pods:
+            pns = str(p.get("namespace") or "")
+            pnm = str(p.get("name") or "")
+            rst = int(p.get("restarts") or 0)
+            pod_restarts[(pns, pnm)] = rst
+
+        def _sum_restarts(ns: str, wname: str) -> int:
+            prefix = f"{wname}-"
+            return sum(v for (pns, pnm), v in pod_restarts.items() if pns == ns and (pnm == wname or pnm.startswith(prefix)))
+
+        rows = []
+        for d in (wl.get("deployments") or []):
+            ns, nm = str(d.get("namespace") or ""), str(d.get("name") or "")
+            des = int(d.get("replicas") or 0)
+            rdy = int(d.get("readyReplicas") or 0)
+            rst = _sum_restarts(ns, nm)
+            score = 100
+            if des > 0 and rdy < des:
+                score -= int(round(50.0 * (des - rdy) / des))
+            score -= min(50, rst * 10)
+            score = max(0, score)
+            rows.append({"namespace": ns, "kind": "Deployment", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
+        for s in (wl.get("statefulSets") or []):
+            ns, nm = str(s.get("namespace") or ""), str(s.get("name") or "")
+            des = int(s.get("replicas") or 0)
+            rdy = int(s.get("readyReplicas") or 0)
+            rst = _sum_restarts(ns, nm)
+            score = max(0, 100 - (int(round(50.0 * (des - rdy) / des)) if des > 0 and rdy < des else 0) - min(50, rst * 10))
+            rows.append({"namespace": ns, "kind": "StatefulSet", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
+        for ds in (wl.get("daemonSets") or []):
+            ns, nm = str(ds.get("namespace") or ""), str(ds.get("name") or "")
+            des = int(ds.get("desiredNumberScheduled") or 0)
+            rdy = int(ds.get("numberReady") or 0)
+            rst = _sum_restarts(ns, nm)
+            score = max(0, 100 - (int(round(50.0 * (des - rdy) / des)) if des > 0 and rdy < des else 0) - min(50, rst * 10))
+            rows.append({"namespace": ns, "kind": "DaemonSet", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
+
+        rows.sort(key=lambda x: (x["stabilityScore"], -x["restarts"], x["namespace"], x["name"]))
+        tot = len(rows)
+        avg_sc = round(sum(r["stabilityScore"] for r in rows) / tot, 1) if tot else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "perfect100Count": sum(1 for r in rows if r["stabilityScore"] == 100),
+                "volatileUnder80Count": sum(1 for r in rows if r["stabilityScore"] < 80),
+                "avgStabilityScore": avg_sc,
+            },
+            "workloads": rows[:120],
+        }
+
+    def audit_certificate_issuers(self) -> dict[str, Any]:
+        """Group cert-manager Certificates by ClusterIssuer/Issuer with readiness and earliest renewal/expiry runway."""
+        if not self.available:
+            return {"available": False, "summary": {}, "issuers": [], "certificates": []}
+        try:
+            raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "issuers": [], "certificates": []}
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        iss_map: dict[str, dict[str, Any]] = {}
+        certs = []
+        ready_cnt = 0
+        for item in (raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            spec = item.get("spec") or {}
+            st = item.get("status") or {}
+            iref = spec.get("issuerRef") or {}
+            issuer_label = f"{iref.get('kind', 'Issuer')}/{iref.get('name', 'unknown')}"
+            conds = st.get("conditions") or []
+            r_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            is_ready = str(r_cond.get("status") or "") == "True"
+            if is_ready:
+                ready_cnt += 1
+            not_after = str(st.get("notAfter") or "")
+            days_left = None
+            if not_after:
+                try:
+                    days_left = round((dt.datetime.fromisoformat(not_after.replace("Z", "+00:00")) - now_dt).total_seconds() / 86400.0, 1)
+                except ValueError:
+                    pass
+            b = iss_map.setdefault(issuer_label, {"issuer": issuer_label, "certificatesCount": 0, "readyCount": 0, "minDaysRemaining": None})
+            b["certificatesCount"] += 1
+            if is_ready:
+                b["readyCount"] += 1
+            if days_left is not None and (b["minDaysRemaining"] is None or days_left < b["minDaysRemaining"]):
+                b["minDaysRemaining"] = days_left
+            certs.append({
+                "namespace": ns,
+                "certificate": str(meta.get("name") or ""),
+                "issuer": issuer_label,
+                "ready": is_ready,
+                "dnsNamesCount": len(spec.get("dnsNames") or []),
+                "notAfter": not_after,
+                "daysRemaining": days_left,
+                "renewalTime": str(st.get("renewalTime") or ""),
+            })
+        issuers = sorted(iss_map.values(), key=lambda x: (-x["certificatesCount"], x["issuer"]))
+        certs.sort(key=lambda x: (x["ready"], x["daysRemaining"] if x["daysRemaining"] is not None else 9999.0, x["namespace"], x["certificate"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "issuersCount": len(issuers),
+                "certificatesTotal": len(certs),
+                "readyCount": ready_cnt,
+                "notReadyCount": len(certs) - ready_cnt,
+                "minDaysRemaining": min((c["daysRemaining"] for c in certs if c["daysRemaining"] is not None), default=None),
+            },
+            "issuers": issuers,
+            "certificates": certs[:80],
+        }

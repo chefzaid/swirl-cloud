@@ -813,6 +813,11 @@ function openCommandPalette() {
     { label: "Deployment Rollout Strategy & Zero-Downtime Audit", key: "deploy-strategies", run: () => openDeployStrategiesModal() },
     { label: "CronJob Execution Duration & Deadline Guard Profiler", key: "cj-durations", run: () => openCronJobDurationsModal() },
     { label: "Executive SLA & 99.9% Monthly Error-Budget Dashboard", key: "slo-summary", run: () => openSloSummaryModal() },
+    { label: "Workload Uptime Stability Leaderboard (0-100)", key: "wl-stability", run: () => openWorkloadStabilityModal() },
+    { label: "Bare-Metal Filesystems Space & Inode Exhaustion Audit", key: "host-fs", run: () => openHostFilesystemsModal() },
+    { label: "Cert-Manager Certificate Issuers & Renewal Runway", key: "cert-issuers", run: () => openCertIssuersModal() },
+    { label: "Prometheus Alerting Rule Coverage by Operational Domain", key: "alert-cov", run: () => openAlertCoverageModal() },
+    { label: "End-to-End Observability Pipeline Health Matrix", key: "obs-cov", run: () => openObsCoverageModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11186,6 +11191,138 @@ async function openSloSummaryModal() {
   }
 }
 
+async function openWorkloadStabilityModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing live stability scores (0-100) across Deployments, StatefulSets, and DaemonSets…" });
+  openModal("Workload Uptime Stability Leaderboard", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/stability");
+    const sm = res.summary || {};
+    const rows = res.workloads || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg Stability Score", `${sm.avgStabilityScore ?? 100}/100`, `${sm.perfect100Count || 0} / ${sm.workloadsTotal || 0} at 100/100`),
+      kpiCard("Volatile (<80)", String(sm.volatileUnder80Count || 0), sm.volatileUnder80Count ? "Inspect restarts" : "Zero volatile workloads"),
+    ));
+    slot.appendChild(buildTable(["Namespace / Workload", "Ready", "Restarts", "Stability"], rows.slice(0, 50).map((w) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      w.ready,
+      String(w.restarts),
+      el("span", { class: `pill ${w.stabilityScore === 100 ? "pill-ok" : (w.stabilityScore >= 80 ? "pill-warn" : "pill-err")} mono`, text: String(w.stabilityScore) }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostFilesystemsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing bare-metal Linux block filesystems for disk space % and inode exhaustion %…" });
+  openModal("Bare-Metal Filesystems Space & Inode Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/filesystems");
+    const sm = res.summary || {};
+    const rows = res.filesystems || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Disk Space", `${sm.maxSpaceUsedPct ?? 0}%`, `${sm.mountsCount || 0} mounted block filesystems`),
+      kpiCard("Peak Inode Usage", `${sm.maxInodeUsedPct ?? 0}%`, `${sm.criticalCount || 0} critical (>=85%)`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Mountpoint", "FS", "Used / Size GiB", "Space %", "Inodes %", "Status"], rows.map((f) => [
+      el("strong", { class: "mono", text: f.mountpoint }),
+      f.fstype,
+      `${f.usedGiB} / ${f.sizeGiB}`,
+      `${f.spaceUsedPct}%`,
+      `${f.inodeUsedPct}%`,
+      el("span", { class: `pill ${f.status === "healthy" ? "pill-ok" : (f.status === "watch" ? "pill-warn" : "pill-err")}`, text: f.status }),
+    ])) : el("div", { class: "callout info", text: "No block filesystem metrics reported." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openCertIssuersModal() {
+  const slot = el("div", { class: "card-sub", text: "Grouping cert-manager Certificates by ClusterIssuer/Issuer…" });
+  openModal("Cert-Manager Certificate Issuers & Renewal Runway", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/certificates/issuers");
+    const sm = res.summary || {};
+    const rows = res.issuers || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Certificates Ready", `${sm.readyCount || 0} / ${sm.certificatesTotal || 0}`, `${sm.issuersCount || 0} issuer(s)`),
+      kpiCard("Min Expiry Runway", sm.minDaysRemaining != null ? `${sm.minDaysRemaining}d` : "—", `${sm.notReadyCount || 0} not ready`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Issuer", "Certificates", "Ready", "Min Days Left"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.issuer }),
+      String(i.certificatesCount),
+      String(i.readyCount),
+      i.minDaysRemaining != null ? `${i.minDaysRemaining}d` : "—",
+    ])) : el("div", { class: "callout info", text: "No cert-manager Certificates found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openAlertCoverageModal() {
+  const slot = el("div", { class: "card-sub", text: "Categorizing Prometheus alerting rules by operational domain and severity…" });
+  openModal("Prometheus Alerting Rule Coverage by Domain", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/alerts/coverage");
+    const sm = res.summary || {};
+    const rows = res.domains || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Alert Rules", String(sm.alertRulesTotal || 0), `${sm.domainsCovered || 0} domains covered`),
+      kpiCard("Severity Split", `${sm.criticalRules || 0} crit / ${sm.warningRules || 0} warn`, `${sm.infoRules || 0} info`),
+    ));
+    slot.appendChild(buildTable(["Operational Domain", "Total Rules", "Critical", "Warning", "Info"], rows.map((d) => [
+      el("strong", { text: d.domain }),
+      String(d.rulesCount),
+      String(d.critical),
+      String(d.warning),
+      String(d.info),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openObsCoverageModal() {
+  const slot = el("div", { class: "card-sub", text: "Checking end-to-end Observability Pipeline health across Metrics, Logs, Alerts, and Probes…" });
+  openModal("End-to-End Observability Pipeline Health Matrix", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/observability/coverage");
+    const sm = res.summary || {};
+    const rows = res.pillars || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Observability Coverage", `${sm.coveragePct ?? 0}%`, `${sm.pillarsHealthy || 0} / ${sm.pillarsTotal || 0} pillars healthy`),
+      kpiCard("Pipeline Status", String(sm.status || "unknown").toUpperCase(), formatDate(res.checkedAt)),
+    ));
+    slot.appendChild(buildTable(["Observability Pillar", "State", "Live Telemetry"], rows.map((p) => [
+      el("strong", { text: p.pillar }),
+      el("span", { class: `pill ${p.healthy ? "pill-ok" : "pill-err"}`, text: p.healthy ? "Healthy" : "Degraded" }),
+      el("span", { class: "mono", style: "font-size:12px", text: p.detail }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -16682,6 +16819,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "SLA Budget",
               onclick: () => openSloSummaryModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Stability Rank",
+              onclick: () => openWorkloadStabilityModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Host Inodes",
+              onclick: () => openHostFilesystemsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Cert Issuers",
+              onclick: () => openCertIssuersModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Alert Domains",
+              onclick: () => openAlertCoverageModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Obs Pipeline",
+              onclick: () => openObsCoverageModal(),
             }),
             el("button", {
               class: "btn btn-sm",

@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 385)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 195)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 390)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 200)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1970,6 +1970,29 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sls)
             self.assertTrue(sls["available"])
             self.assertIn("remainingMonthlyBudgetMin", sls["summary"])
+
+            code, wls = req2("/v1/live/workloads/stability")
+            self.assertEqual(200, code, wls)
+            self.assertTrue(wls["available"])
+            self.assertIn("avgStabilityScore", wls["summary"])
+
+            code, hfs = req2("/v1/live/host/filesystems")
+            self.assertEqual(200, code, hfs)
+            self.assertTrue(hfs["available"])
+            self.assertIn("filesystems", hfs)
+
+            code, cis = req2("/v1/live/certificates/issuers")
+            self.assertEqual(200, code, cis)
+            self.assertIn("issuers", cis)
+
+            code, acv = req2("/v1/live/alerts/coverage")
+            self.assertEqual(200, code, acv)
+            self.assertIn("domains", acv)
+
+            code, ocv = req2("/v1/live/observability/coverage")
+            self.assertEqual(200, code, ocv)
+            self.assertTrue(ocv["available"])
+            self.assertIn("pillars", ocv)
         finally:
             srv2.shutdown()
             srv2.server_close()

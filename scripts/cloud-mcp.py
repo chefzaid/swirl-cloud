@@ -1195,6 +1195,31 @@ TOOLS = [
         "description": "Read-only executive SLA & 99.9% monthly error-budget dashboard fusing 24h Edge SLI, 6h probe uptime, and K3s API SLI (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_workloads_stability",
+        "description": "Read-only stability leaderboard (0-100) ranking Deployments, StatefulSets, and DaemonSets by replica readiness and restarts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_filesystems",
+        "description": "Read-only bare-metal Linux filesystem space % AND inode exhaustion % audit across mounted block volumes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cert_issuers",
+        "description": "Read-only cert-manager Certificate issuer breakdown with readiness counts and earliest renewal/expiry runway (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alerts_coverage",
+        "description": "Read-only categorization of live Prometheus alerting rules by operational domain and severity (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_observability_coverage",
+        "description": "Read-only end-to-end Observability Pipeline Health Matrix verifying Metrics, Logs, Alerts, Probes, and Control Plane (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1384,6 +1409,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_deployment_strategies": "/v1/live/workloads/strategies",
     "swirl_live_cronjob_durations": "/v1/live/cronjobs/durations",
     "swirl_live_slo_summary": "/v1/live/slo/summary",
+    "swirl_live_workloads_stability": "/v1/live/workloads/stability",
+    "swirl_live_host_filesystems": "/v1/live/host/filesystems",
+    "swirl_live_cert_issuers": "/v1/live/certificates/issuers",
+    "swirl_live_alerts_coverage": "/v1/live/alerts/coverage",
+    "swirl_live_observability_coverage": "/v1/live/observability/coverage",
 }
 
 

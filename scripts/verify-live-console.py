@@ -169,6 +169,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_stg = get_json("/v1/live/workloads/strategies", auth=True)
     live_cjd = get_json("/v1/live/cronjobs/durations", auth=True)
     live_sls = get_json("/v1/live/slo/summary", auth=True)
+    live_wls = get_json("/v1/live/workloads/stability", auth=True)
+    live_hfs = get_json("/v1/live/host/filesystems", auth=True)
+    live_cis = get_json("/v1/live/certificates/issuers", auth=True)
+    live_acv = get_json("/v1/live/alerts/coverage", auth=True)
+    live_ocv = get_json("/v1/live/observability/coverage", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -329,11 +334,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_deploy_recreate_cnt": int((live_stg.get("summary") or {}).get("recreateCount") or 0),
         "live_cronjob_max_dur_s": float((live_cjd.get("summary") or {}).get("maxDurationSeconds") or 0.0),
         "live_slo_budget_rem_min": float((live_sls.get("summary") or {}).get("remainingMonthlyBudgetMin") or 0.0),
+        "live_workload_stability_avg": float((live_wls.get("summary") or {}).get("avgStabilityScore") or 0.0),
+        "live_host_max_inode_pct": float((live_hfs.get("summary") or {}).get("maxInodeUsedPct") or 0.0),
+        "live_cert_issuers_cnt": int((live_cis.get("summary") or {}).get("issuersCount") or 0),
+        "live_alert_domains_cnt": int((live_acv.get("summary") or {}).get("domainsCovered") or 0),
+        "live_obs_coverage_pct": float((live_ocv.get("summary") or {}).get("coveragePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 385
+    assert checks["openapi_paths"] >= 390
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
