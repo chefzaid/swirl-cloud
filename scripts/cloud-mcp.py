@@ -691,6 +691,21 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "swirl_live_stuck_pods",
+        "description": "Read-only live audit of Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods with safe cleanup hints (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_prometheus_cardinality",
+        "description": "Read-only live Prometheus TSDB metric cardinality inspector (/api/v1/status/tsdb): head series, top high-cardinality metrics, and label memory bytes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_argocd_drift",
+        "description": "Read-only fleet-wide Argo CD GitOps resource drift inspector listing every OutOfSync or Unhealthy Kubernetes resource across all Applications (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -783,6 +798,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_runbooks": "/v1/live/incidents/runbooks",
     "swirl_live_iam_audit": "/v1/live/iam/security-audit",
     "swirl_live_health_matrix": "/v1/live/health/matrix",
+    "swirl_live_stuck_pods": "/v1/live/workloads/stuck-pods",
+    "swirl_live_prometheus_cardinality": "/v1/live/prometheus/cardinality",
+    "swirl_live_argocd_drift": "/v1/live/argocd/drift",
 }
 
 

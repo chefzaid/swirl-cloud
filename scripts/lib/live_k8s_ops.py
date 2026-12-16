@@ -4657,3 +4657,176 @@ class LiveK8sClient:
             "nodes": node_list,
             "edges": edges,
         }
+
+    def audit_stuck_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods."""
+        if not self.available:
+            return {"available": False, "summary": {}, "byCategory": {}, "pods": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byCategory": {}, "pods": []}
+        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
+        now_dt = _dt.now(_tz.utc)
+        issues: list[dict[str, Any]] = []
+        cats: dict[str, int] = {}
+        scanned = 0
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if ns_filter and ns != ns_filter:
+                continue
+            scanned += 1
+            name = str(meta.get("name") or "")
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "Unknown")
+            reason = str(st.get("reason") or "")
+            msg = str(st.get("message") or "")
+            del_ts = str(meta.get("deletionTimestamp") or "")
+            created = str(meta.get("creationTimestamp") or "")
+            age_min = 0.0
+            if created:
+                try:
+                    age_min = max(0.0, (now_dt - _dt.fromisoformat(created.replace("Z", "+00:00"))).total_seconds() / 60.0)
+                except ValueError:
+                    age_min = 0.0
+            owners = meta.get("ownerReferences") or []
+            owner_kind = str(owners[0].get("kind") or "") if owners else ""
+            wait_reasons = []
+            for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or []):
+                w = (cs.get("state") or {}).get("waiting") or {}
+                wr = str(w.get("reason") or "")
+                if wr:
+                    wait_reasons.append(wr)
+            category = ""
+            severity = "warning"
+            hint = ""
+            if del_ts:
+                category = "Terminating"
+                severity = "warning"
+                hint = "Check stuck finalizers or CSI volume detach on node"
+            elif reason == "Evicted":
+                category = "Evicted"
+                severity = "warning"
+                hint = "Free node ephemeral storage / disk pressure and clean evicted pod"
+            elif any(r in ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError") for r in wait_reasons):
+                category = next(r for r in wait_reasons if r in ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError"))
+                severity = "critical"
+                hint = "Verify OCI registry pull secret, image tag/digest, and referenced ConfigMap/Secret"
+            elif "CrashLoopBackOff" in wait_reasons:
+                category = "CrashLoopBackOff"
+                severity = "critical"
+                hint = "Inspect --previous logs and OOMKill exit codes"
+            elif phase == "Failed":
+                category = "Failed"
+                severity = "warning"
+                hint = "Inspect failed Job/Pod logs before cleanup"
+            elif phase == "Pending" and age_min >= 2.0:
+                category = "Pending"
+                severity = "critical"
+                hint = "Check ResourceQuota, PVC binding, or node CPU/RAM headroom"
+            elif phase == "Succeeded" and age_min >= 60.0:
+                category = "StaleCompleted"
+                severity = "info"
+                hint = "Review CronJob successfulJobsHistoryLimit / ttlSecondsAfterFinished"
+            if category:
+                cats[category] = cats.get(category, 0) + 1
+                can_recreate = (ns != "infra") and bool(owner_kind)
+                issues.append({
+                    "namespace": ns,
+                    "pod": name,
+                    "phase": phase,
+                    "category": category,
+                    "severity": severity,
+                    "reason": reason or (", ".join(wait_reasons) if wait_reasons else phase),
+                    "message": msg[:180],
+                    "ownerKind": owner_kind or "Standalone",
+                    "ageMinutes": round(age_min, 1),
+                    "canRecreate": can_recreate,
+                    "hint": hint,
+                })
+        sev_ord = {"critical": 0, "warning": 1, "info": 2}
+        issues.sort(key=lambda x: (sev_ord.get(x["severity"], 9), -x["ageMinutes"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsScanned": scanned,
+                "stuckTotal": len(issues),
+                "critical": sum(1 for x in issues if x["severity"] == "critical"),
+                "warning": sum(1 for x in issues if x["severity"] == "warning"),
+                "staleCompleted": cats.get("StaleCompleted", 0),
+                "recreatable": sum(1 for x in issues if x["canRecreate"]),
+            },
+            "byCategory": cats,
+            "pods": issues[:150],
+        }
+
+    def audit_argocd_drift(self) -> dict[str, Any]:
+        """Fleet-wide Argo CD resource drift audit returning every OutOfSync or Unhealthy K8s object across all Applications."""
+        if not self.available:
+            return {"available": False, "summary": {}, "driftedResources": []}
+        try:
+            raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "driftedResources": []}
+        items = raw.get("items") or []
+        apps_synced = 0
+        res_total = 0
+        res_synced = 0
+        res_oos = 0
+        res_unhealthy = 0
+        drifted: list[dict[str, Any]] = []
+        for a in items:
+            meta = a.get("metadata") or {}
+            app_name = str(meta.get("name") or "")
+            st = a.get("status") or {}
+            sync_st = str((st.get("sync") or {}).get("status") or "Unknown")
+            if sync_st == "Synced":
+                apps_synced += 1
+            for r in (st.get("resources") or []):
+                res_total += 1
+                rs = str(r.get("status") or "Unknown")
+                rh = str((r.get("health") or {}).get("status") or "")
+                rm = str((r.get("health") or {}).get("message") or "")
+                is_oos = rs != "Synced"
+                is_bad_h = rh not in ("", "Healthy")
+                if not is_oos:
+                    res_synced += 1
+                else:
+                    res_oos += 1
+                if is_bad_h:
+                    res_unhealthy += 1
+                if is_oos or is_bad_h:
+                    drifted.append({
+                        "application": app_name,
+                        "kind": str(r.get("kind") or ""),
+                        "namespace": str(r.get("namespace") or ""),
+                        "name": str(r.get("name") or ""),
+                        "syncStatus": rs,
+                        "healthStatus": rh or "None",
+                        "healthMessage": rm[:180],
+                    })
+        drifted.sort(key=lambda x: (0 if x["syncStatus"] != "Synced" else 1, 0 if x["healthStatus"] == "Degraded" else 1, x["application"], x["kind"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "applicationsTotal": len(items),
+                "applicationsSynced": apps_synced,
+                "resourcesTotal": res_total,
+                "resourcesSynced": res_synced,
+                "resourcesOutOfSync": res_oos,
+                "resourcesUnhealthy": res_unhealthy,
+                "fleetSyncPct": round((res_synced / res_total) * 100.0, 1) if res_total else 100.0,
+                "fleetHealthPct": round(((res_total - res_unhealthy) / res_total) * 100.0, 1) if res_total else 100.0,
+            },
+            "driftedResources": drifted[:200],
+        }

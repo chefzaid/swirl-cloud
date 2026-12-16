@@ -10348,20 +10348,62 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "workloads") {
-      const [rstRes, thrRes, schRes, ageRes] = await Promise.all([
+      const [rstRes, thrRes, schRes, ageRes, stRes] = await Promise.all([
         apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
         apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
         apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
         apiGet("/v1/live/workloads/age-audit").catch(() => ({ available: false, summary: {}, oldestPods: [] })),
+        apiGet("/v1/live/workloads/stuck-pods").catch(() => ({ available: false, summary: {}, pods: [] })),
       ]);
       if (schRes && schRes.available && schRes.summary) {
         const ss = schRes.summary;
         const ag = (ageRes && ageRes.summary) || {};
+        const stSm = (stRes && stRes.summary) || {};
         slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
           kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
           kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
           kpiCard("Pod Runtime Age", `Avg ${ag.avgAgeDays ?? 0}d · Max ${ag.maxAgeDays ?? 0}d`, `${ag.under24h || 0} <24h · ${ag.staleOver30d || 0} stale >30d`),
-          kpiCard("Priority Classes", String((ss.priorityDistribution || []).length), `${ss.hostNamespacePods || 0} hostNet/PID pods`),
+          kpiCard("Stuck / Evicted Pods", String(stSm.stuckTotal || 0), stSm.stuckTotal ? `${stSm.critical || 0} critical · ${stSm.staleCompleted || 0} stale completed` : "Zero stuck or evicted pods"),
+        ));
+      }
+      if (stRes && stRes.available && (stRes.pods || []).length) {
+        const stSm = stRes.summary || {};
+        const stPods = stRes.pods || [];
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})` }),
+              el("div", { class: "card-sub", text: `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods` }),
+            ),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])),
+            }),
+          ),
+          buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
+            el("span", { class: "pill pill-muted mono", text: p.namespace }),
+            el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
+            el("span", { class: `pill ${p.severity === "critical" ? "pill-err" : (p.severity === "warning" ? "pill-warn" : "pill-info")}`, text: p.category }),
+            `${p.ageMinutes}m`,
+            el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal({ namespace: p.namespace, name: p.pod, containers: [] }) }),
+              p.canRecreate ? el("button", {
+                class: "btn btn-sm btn-danger",
+                type: "button",
+                text: "Recreate",
+                onclick: async () => {
+                  try {
+                    await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`);
+                    toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok");
+                    renderView();
+                  } catch (e) { toast(e.message, "err"); }
+                },
+              }) : null,
+            ),
+          ])),
         ));
       }
       if (thrRes && thrRes.available && (thrRes.items || []).length) {
@@ -11898,6 +11940,56 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "TSDB Cardinality",
+              onclick: async () => {
+                const cSlot = el("div", { class: "card-sub", text: "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…" });
+                openModal("Live Prometheus TSDB Metric Cardinality Inspector", cSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/prometheus/cardinality");
+                  cSlot.textContent = "";
+                  if (!res || !res.available) {
+                    cSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Prometheus TSDB cardinality unavailable." }));
+                    return;
+                  }
+                  const hs = res.headStats || {};
+                  const topM = res.topMetricsBySeries || [];
+                  const topL = res.topLabelsByMemoryBytes || [];
+                  cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
+                    kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
+                    kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
+                  ));
+                  cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value])),
+                    }),
+                  ));
+                  cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
+                  cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: m.name }),
+                    el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
+                  ])));
+                  if (topL.length) {
+                    cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
+                    cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: l.name }),
+                      `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`,
+                    ])));
+                  }
+                } catch (e) {
+                  cSlot.textContent = "";
+                  cSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Export CSV",
               onclick: () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError])),
             }),
@@ -12712,6 +12804,55 @@ async function renderLiveCluster(container) {
                 ]);
               },
             }) : null,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Fleet Drift Audit",
+              onclick: async () => {
+                const dSlot = el("div", { class: "card-sub", text: "Auditing every Argo CD managed Kubernetes resource across the fleet…" });
+                openModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", dSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/argocd/drift");
+                  dSlot.textContent = "";
+                  if (!res || !res.available) {
+                    dSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Fleet drift audit unavailable." }));
+                    return;
+                  }
+                  const sm = res.summary || {};
+                  const rows = res.driftedResources || [];
+                  dSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Fleet Sync Ratio", `${sm.fleetSyncPct ?? 100}%`, `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} resources Synced`),
+                    kpiCard("Fleet Health Ratio", `${sm.fleetHealthPct ?? 100}%`, `${sm.resourcesUnhealthy || 0} unhealthy resource(s)`),
+                    kpiCard("OutOfSync Resources", String(sm.resourcesOutOfSync || 0), `${sm.applicationsSynced || 0}/${sm.applicationsTotal || 0} apps Synced`),
+                  ));
+                  if (rows.length) {
+                    dSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export Drift CSV",
+                        onclick: () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage])),
+                      }),
+                    ));
+                    dSlot.appendChild(buildTable(["Application", "Kind", "Namespace / Name", "Sync", "Health", "Tree"], rows.slice(0, 60).map((r) => [
+                      el("strong", { text: r.application }),
+                      el("span", { class: "mono", style: "font-size:12px", text: r.kind }),
+                      el("span", { class: "mono", style: "font-size:12px", text: `${r.namespace ? `${r.namespace}/` : ""}${r.name}` }),
+                      el("span", { class: `pill ${r.syncStatus === "Synced" ? "pill-ok" : "pill-warn"}`, text: r.syncStatus }),
+                      el("span", { class: `pill ${r.healthStatus === "Healthy" || r.healthStatus === "None" ? "pill-ok" : "pill-err"}`, text: r.healthStatus }),
+                      el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(r.application) }),
+                    ])));
+                  } else {
+                    dSlot.appendChild(el("div", { class: "callout ok", text: `100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.` }));
+                  }
+                } catch (e) {
+                  dSlot.textContent = "";
+                  dSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", { class: "btn btn-sm", type: "button", text: "Release Pre-Flight", onclick: openReleasePreflightModal }),
             el("button", {
               class: "btn btn-sm",

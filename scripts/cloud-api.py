@@ -437,6 +437,7 @@ def openapi_spec():
             "/v1/live/workloads/hygiene": {"get": {"summary": "SRE Production-Readiness Workload Hygiene Audit: checks livenessProbe, readinessProbe, CPU/Memory requests & limits, and mutable :latest tags across all live Deployments, StatefulSets, and DaemonSets"}},
             "/v1/live/workloads/scheduling": {"get": {"summary": "Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass distribution, host-namespace flags, and Pending pod root-cause conditions"}},
             "/v1/live/workloads/age-audit": {"get": {"summary": "Audit running Pod runtime ages across readable namespaces (<24h, 1-7d, 7-30d, >30d stale) to flag long-running runtimes needing refresh"}},
+            "/v1/live/workloads/stuck-pods": {"get": {"summary": "Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods with safe cleanup hints"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -467,6 +468,7 @@ def openapi_spec():
             "/v1/live/networkpolicies/audit": {"get": {"summary": "Pod-level Zero-Trust NetworkPolicy selector coverage audit identifying exact Ingress/Egress protected vs unprotected running pods across namespaces"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/argocd/metrics": {"get": {"summary": "Live Argo CD GitOps controller performance telemetry from Prometheus: reconciliation rate, P95 reconcile latency, P95 Git fetch latency, 24h sync counts, and Git ls-remote failures"}},
+            "/v1/live/argocd/drift": {"get": {"summary": "Fleet-wide Argo CD GitOps resource drift inspector listing every OutOfSync or Unhealthy Kubernetes resource across all Applications"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
             "/v1/live/apps/environments": {"get": {"summary": "Live Multi-Environment Promotion & Rollout Drift Matrix comparing int/uat/prod/corp Git revisions, container image tags, replica readiness, and Argo CD sync parity"}},
             "/v1/live/apps/sleep-env": {"post": {"summary": "Audited batch sleep (replicas=0) or wake (replicas=1) for all Deployments in a non-production environment (apps-int or apps-uat only; strictly refuses prod/infra)"}},
@@ -591,6 +593,7 @@ def openapi_spec():
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
+            "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
@@ -3758,6 +3761,34 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": [], "rules": []})
+                    if parsed.path == "/v1/live/prometheus/cardinality" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=8) as r_tsdb:
+                                tsdb_p = json.loads(r_tsdb.read().decode("utf-8"))
+                            td = tsdb_p.get("data") or {}
+                            hs = td.get("headStats") or {}
+                            num_series = int(hs.get("numSeries") or 0)
+                            health_lbl = "high" if num_series >= 500000 else ("watch" if num_series >= 150000 else "healthy")
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "health": health_lbl,
+                                "headStats": {
+                                    "numSeries": num_series,
+                                    "numLabelPairs": int(hs.get("numLabelPairs") or 0),
+                                    "chunkCount": int(hs.get("chunkCount") or 0),
+                                    "minTime": hs.get("minTime"),
+                                    "maxTime": hs.get("maxTime"),
+                                },
+                                "topMetricsBySeries": (td.get("seriesCountByMetricName") or [])[:15],
+                                "topLabelsByValues": (td.get("labelValueCountByLabelName") or [])[:10],
+                                "topLabelsByMemoryBytes": (td.get("memoryInBytesByLabelName") or [])[:10],
+                                "topLabelPairs": (td.get("seriesCountByLabelValuePair") or [])[:10],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
                     if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})
@@ -5196,6 +5227,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_pod_age(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/stuck-pods" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_stuck_pods(namespace=ns))
                     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
@@ -5864,6 +5898,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 transport=webhook_transport,
                             )
                         return self._send(200, out_res)
+                    if parsed.path == "/v1/live/argocd/drift" and method == "GET":
+                        return self._send(200, k8s_client.audit_argocd_drift())
                     if parsed.path == "/v1/live/argocd/metrics" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})

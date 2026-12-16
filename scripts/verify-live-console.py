@@ -72,6 +72,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_rb = get_json("/v1/live/incidents/runbooks", auth=True)
     live_caps = get_json("/v1/live/capabilities", auth=True)
     live_evs = get_json("/v1/live/events/summary", auth=True)
+    live_stuck = get_json("/v1/live/workloads/stuck-pods", auth=True)
+    live_card = get_json("/v1/live/prometheus/cardinality", auth=True)
+    live_drift = get_json("/v1/live/argocd/drift", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -135,11 +138,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_runbooks_count": len(live_rb.get("playbooks") or []),
         "live_capabilities_role": str(live_caps.get("role") or ""),
         "live_events_warnings": int((live_evs.get("summary") or {}).get("warningTotal") or 0),
+        "live_stuck_pods": int((live_stuck.get("summary") or {}).get("stuckTotal") or 0),
+        "live_prom_head_series": int((live_card.get("headStats") or {}).get("numSeries") or 0),
+        "live_argocd_fleet_sync_pct": float((live_drift.get("summary") or {}).get("fleetSyncPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 285
+    assert checks["openapi_paths"] >= 288
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

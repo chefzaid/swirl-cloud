@@ -517,6 +517,10 @@ def build_parser():
     live_sub.add_parser("runbooks", help="Match live active anomalies to contextual SRE remediation playbooks and CLI commands")
     live_sub.add_parser("iam-audit", help="Run live Keycloak realm IAM security posture audit (0-100 score and remediation findings)")
     live_sub.add_parser("health-matrix", help="Display status-page-ready live health matrix across all 10 core platform subsystems")
+    lsp = live_sub.add_parser("stuck-pods", help="Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods")
+    lsp.add_argument("--namespace", default="", help="Optional namespace filter")
+    live_sub.add_parser("prom-cardinality", help="Inspect live Prometheus TSDB metric cardinality, top metrics, and label memory bytes")
+    live_sub.add_parser("argocd-drift", help="Inspect fleet-wide Argo CD GitOps resource drift across all Applications")
     return parser
 
 
@@ -1139,6 +1143,16 @@ def _run_remote(args):
             return 0
         if args.action == "health-matrix":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/health/matrix"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "stuck-pods":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/stuck-pods{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "prom-cardinality":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/cardinality"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd-drift":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/drift"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
