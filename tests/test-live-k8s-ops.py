@@ -251,6 +251,10 @@ def make_mock_k8s():
             })
         if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
+        if method == "GET" and path == "/apis/storage.k8s.io/v1/storageclasses":
+            return 200, json.dumps({"items": [
+                {"metadata": {"name": "longhorn", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "driver.longhorn.io", "reclaimPolicy": "Delete", "volumeBindingMode": "Immediate", "allowVolumeExpansion": True},
+            ]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs":
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "daily-backup"}, "spec": {"task": "backup", "cron": "0 5 * * *", "retain": 14, "concurrency": 2, "groups": ["default"]}},
@@ -1803,7 +1807,9 @@ class LiveK8sOpsTests(unittest.TestCase):
 
             code, sc = req2("/v1/live/storage/classes")
             self.assertEqual(200, code, sc)
-            self.assertIn("storageClasses", sc)
+            self.assertTrue(sc["available"])
+            self.assertEqual(sc["summary"]["storageClassesTotal"], 1)
+            self.assertGreater(sc["summary"]["totalAllocatedGiB"], 0)
 
             code, gb = req2("/v1/live/gitlab/branches")
             self.assertEqual(200, code, gb)

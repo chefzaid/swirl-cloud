@@ -6724,7 +6724,7 @@ class LiveK8sClient:
                 st = p.get("status") or {}
                 sc_name = str(spec.get("storageClassName") or "(default)")
                 cap_str = str((st.get("capacity") or {}).get("storage") or (spec.get("resources") or {}).get("requests", {}).get("storage") or "0")
-                gib = _parse_bytes_to_gib(cap_str)
+                gib = self._parse_mem_gib(cap_str)
                 b = pvc_stats.setdefault(sc_name, {"count": 0, "gib": 0.0})
                 b["count"] += 1
                 b["gib"] += gib
