@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(355, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 545)
+            self.assertEqual(360, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 550)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 545)
-            self.assertEqual(355, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 550)
+            self.assertEqual(360, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2805,6 +2805,32 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hne)
             self.assertTrue(hne["available"])
             self.assertIn("interfaces", hne)
+
+            code, pdc = req2("/v1/live/workloads/pod-dns-config")
+            self.assertEqual(200, code, pdc)
+            self.assertTrue(pdc["available"])
+            self.assertIn("runningPodsScanned", pdc["summary"])
+
+            code, pug = req2("/v1/live/security/pod-user-groups")
+            self.assertEqual(200, code, pug)
+            self.assertTrue(pug["available"])
+            self.assertIn("explicitRootGid0Count", pug["summary"])
+
+            code, pam = req2("/v1/live/storage/pvc-access-modes")
+            self.assertEqual(200, code, pam)
+            self.assertTrue(pam["available"])
+            self.assertIn("totalClaimedGiB", pam["summary"])
+
+            code, pwc = req2("/v1/live/observability/prom-wal-compactions")
+            self.assertEqual(200, code, pwc)
+            self.assertTrue(pwc["available"])
+            self.assertIn("metrics", pwc)
+
+            code, s550 = req2("/v1/live/platform/seal-550")
+            self.assertEqual(200, code, s550)
+            self.assertTrue(s550["available"])
+            self.assertGreaterEqual(s550["openapiPaths"], 550)
+            self.assertEqual(360, s550["liveMcpTools"])
         finally:
             srv2.shutdown()
             srv2.server_close()

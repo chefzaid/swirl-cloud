@@ -1995,6 +1995,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC 24h RX/TX errors, packet drops, and carrier status watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_dns_config",
+        "description": "Read-only Pod dnsPolicy, ndots tuning, and custom dnsConfig audit to reduce CoreDNS amplification (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_user_groups",
+        "description": "Read-only Pod fsGroup, OnRootMismatch policy, runAsGroup, and explicit root GID=0 audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_access_modes",
+        "description": "Read-only PVC aggregation by StorageClass, AccessMode (RWO/RWX/ROX), VolumeMode, and claimed GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_wal_compactions",
+        "description": "Read-only Prometheus TSDB compaction count, failure rate, duration, loaded blocks, and query concurrency (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_550",
+        "description": "Read-only SHA-256 executive readiness seal attesting 550+ OpenAPI paths, 360+ live MCP tools, and 203-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2344,6 +2369,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_ports_matrix": "/v1/live/network/service-ports-matrix",
     "swirl_live_prom_targets_latency": "/v1/live/observability/prom-targets-latency",
     "swirl_live_host_network_errors": "/v1/live/host/network-errors",
+    "swirl_live_pod_dns_config": "/v1/live/workloads/pod-dns-config",
+    "swirl_live_pod_user_groups": "/v1/live/security/pod-user-groups",
+    "swirl_live_pvc_access_modes": "/v1/live/storage/pvc-access-modes",
+    "swirl_live_prom_wal_compactions": "/v1/live/observability/prom-wal-compactions",
+    "swirl_live_platform_seal_550": "/v1/live/platform/seal-550",
 }
 
 

@@ -11642,14 +11642,20 @@ class LiveK8sClient:
         }
 
     def audit_ingress_backends_audit(self) -> dict[str, Any]:
-        """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts."""
+        """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts (handling ExternalName services)."""
         if not self.available:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "routes": []}
         try:
             ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
             ep_raw = self._request("GET", "/api/v1/endpoints")
+            svc_raw = self._request("GET", "/api/v1/services")
         except Exception as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "routes": []}
+        ext_svcs: set[tuple[str, str]] = set()
+        for sv in (svc_raw.get("items") or []):
+            sm = sv.get("metadata") or {}
+            if str((sv.get("spec") or {}).get("type") or "") == "ExternalName":
+                ext_svcs.add((str(sm.get("namespace") or ""), str(sm.get("name") or "")))
         ep_ready: dict[tuple[str, str], int] = {}
         for ep in (ep_raw.get("items") or []):
             m = ep.get("metadata") or {}
@@ -11671,8 +11677,9 @@ class LiveK8sClient:
                 host = str(rl.get("host") or "*")
                 for pth in ((rl.get("http") or {}).get("paths") or []):
                     svc = str((((pth.get("backend") or {}).get("service") or {}).get("name")) or "")
+                    is_ext = (ns, svc) in ext_svcs
                     r_ips = ep_ready.get((ns, svc), 0)
-                    ok = r_ips > 0
+                    ok = r_ips > 0 or is_ext
                     if ok:
                         healthy_c += 1
                     else:
@@ -11683,6 +11690,7 @@ class LiveK8sClient:
                         "host": host,
                         "path": str(pth.get("path") or "/"),
                         "service": svc,
+                        "backendType": "ExternalName" if is_ext else "Endpoints",
                         "readyEndpoints": r_ips,
                         "healthy": ok,
                     })
@@ -11876,4 +11884,158 @@ class LiveK8sClient:
                 "loadBalancerCount": lb,
             },
             "services": rows[:60],
+        }
+
+    def audit_pod_dns_config(self) -> dict[str, Any]:
+        """Audit running Pods for dnsPolicy, ndots tuning, and custom dnsConfig options to reduce CoreDNS amplification."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = tuned_ndots = custom_dns = cluster_first = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            dp = str(spec.get("dnsPolicy") or "ClusterFirst")
+            dc = spec.get("dnsConfig") or {}
+            opts = list(dc.get("options") or [])
+            has_ndots = any(str(o.get("name") or "") == "ndots" and str(o.get("value") or "") not in ("", "5") for o in opts)
+            b = ns_map.setdefault(ns, {"pods": 0, "clusterFirst": 0, "tunedNdots": 0, "customDnsConfig": 0})
+            b["pods"] += 1
+            if dp.startswith("ClusterFirst"):
+                cluster_first += 1
+                b["clusterFirst"] += 1
+            if has_ndots:
+                tuned_ndots += 1
+                b["tunedNdots"] += 1
+            if dc:
+                custom_dns += 1
+                b["customDnsConfig"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "clusterFirstCount": cluster_first,
+                "tunedNdotsCount": tuned_ndots,
+                "customDnsConfigCount": custom_dns,
+                "defaultNdots5Count": max(0, tot - tuned_ndots),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_user_groups(self) -> dict[str, Any]:
+        """Audit running Pods for fsGroup, fsGroupChangePolicy (OnRootMismatch), runAsGroup, and root GID=0 exposure."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = with_fsg = on_root_mm = with_rag = root_gid0 = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            psc = (p.get("spec") or {}).get("securityContext") or {}
+            b = ns_map.setdefault(ns, {"pods": 0, "withFsGroup": 0, "onRootMismatch": 0, "withRunAsGroup": 0, "explicitRootGid0": 0})
+            b["pods"] += 1
+            if psc.get("fsGroup") is not None:
+                with_fsg += 1
+                b["withFsGroup"] += 1
+            if str(psc.get("fsGroupChangePolicy") or "") == "OnRootMismatch":
+                on_root_mm += 1
+                b["onRootMismatch"] += 1
+            rag = psc.get("runAsGroup")
+            c_rags = [((c.get("securityContext") or {}).get("runAsGroup")) for c in ((p.get("spec") or {}).get("containers") or [])]
+            if rag is not None or any(x is not None for x in c_rags):
+                with_rag += 1
+                b["withRunAsGroup"] += 1
+            if rag == 0 or any(x == 0 for x in c_rags):
+                root_gid0 += 1
+                b["explicitRootGid0"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["explicitRootGid0"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "withFsGroupCount": with_fsg,
+                "onRootMismatchCount": on_root_mm,
+                "withRunAsGroupCount": with_rag,
+                "explicitRootGid0Count": root_gid0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_access_modes(self) -> dict[str, Any]:
+        """Aggregate cluster PVCs by StorageClass, AccessMode (RWO/RWX/ROX), and VolumeMode (Filesystem/Block)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "groups": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "groups": []}
+        def _gib(q_str: str) -> float:
+            s = str(q_str or "").strip()
+            if not s:
+                return 0.0
+            try:
+                if s.endswith("Ti"):
+                    return float(s[:-2]) * 1024.0
+                if s.endswith("Gi"):
+                    return float(s[:-2])
+                if s.endswith("Mi"):
+                    return float(s[:-2]) / 1024.0
+                if s.endswith("G"):
+                    return float(s[:-1]) * 0.9313
+                return float(s) / (1024.0 ** 3)
+            except ValueError:
+                return 0.0
+        grp: dict[tuple[str, str, str], dict[str, Any]] = {}
+        tot = rwo = rwx = rox = block_c = 0
+        tot_gib = 0.0
+        for pvc in (raw.get("items") or []):
+            tot += 1
+            spec = pvc.get("spec") or {}
+            sc = str(spec.get("storageClassName") or "default")
+            ams = list(spec.get("accessModes") or ["ReadWriteOnce"])
+            am = ",".join(str(a) for a in ams)
+            vm = str(spec.get("volumeMode") or "Filesystem")
+            g = _gib(str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            tot_gib += g
+            if "ReadWriteMany" in ams:
+                rwx += 1
+            elif "ReadOnlyMany" in ams:
+                rox += 1
+            else:
+                rwo += 1
+            if vm == "Block":
+                block_c += 1
+            key = (sc, am, vm)
+            ent = grp.setdefault(key, {"storageClass": sc, "accessMode": am, "volumeMode": vm, "pvcCount": 0, "claimedGiB": 0.0})
+            ent["pvcCount"] += 1
+            ent["claimedGiB"] = round(ent["claimedGiB"] + g, 2)
+        rows = sorted(grp.values(), key=lambda x: (-x["claimedGiB"], -x["pvcCount"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "rwoCount": rwo,
+                "rwxCount": rwx,
+                "roxCount": rox,
+                "blockModeCount": block_c,
+                "totalClaimedGiB": round(tot_gib, 2),
+            },
+            "groups": rows,
         }
