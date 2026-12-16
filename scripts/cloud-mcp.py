@@ -3570,6 +3570,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel memory composition (Total, Free, Buffers, Cached, Active, Inactive GiB) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_image_tag_latest_matrix",
+        "description": "Read-only per-namespace Running container image tag audit (:latest / untagged vs pinned / digest) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_ipc_uts_userns_matrix",
+        "description": "Read-only per-namespace Running pod Kubernetes User Namespaces (hostUsers: false) isolation adoption matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_external_ips_watch",
+        "description": "Read-only per-namespace Service externalIPs (CVE-2020-8554), LoadBalancer, NodePort & ExternalName audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_pool_targets",
+        "description": "Read-only Prometheus per-config service-discovery discovered target counts vs active pools (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_utilization_busy_pct_top",
+        "description": "Read-only bare-metal block devices ranked by 5m I/O busy utilization % & weighted I/O queue time (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4234,6 +4259,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_phase_and_age_summary": "/v1/live/storage/pvc-phase-and-age-summary",
     "swirl_live_prom_targets_up_ratio_by_job": "/v1/live/observability/prom-targets-up-ratio-by-job",
     "swirl_live_host_memory_buffers_and_cached_ratio": "/v1/live/host/memory-buffers-and-cached-ratio",
+    "swirl_live_pod_image_tag_latest_matrix": "/v1/live/workloads/pod-image-tag-latest-matrix",
+    "swirl_live_pod_ipc_uts_userns_matrix": "/v1/live/security/pod-ipc-uts-userns-matrix",
+    "swirl_live_service_external_ips_watch": "/v1/live/network/service-external-ips-watch",
+    "swirl_live_prom_targets_scrape_pool_targets": "/v1/live/observability/prom-targets-scrape-pool-targets",
+    "swirl_live_host_disk_utilization_busy_pct_top": "/v1/live/host/disk-utilization-busy-pct-top",
 }
 
 

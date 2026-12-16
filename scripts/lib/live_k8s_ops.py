@@ -20243,3 +20243,139 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_image_tag_latest_matrix(self) -> dict[str, Any]:
+        """Audit Running container image tags (:latest / untagged vs pinned semver / digest)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = latest_cnt = digest_cnt = pinned_cnt = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "latestOrUntagged": 0, "digestPinned": 0, "tagPinned": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "").strip()
+                tot += 1
+                b["containers"] += 1
+                if "@sha256:" in img:
+                    digest_cnt += 1
+                    b["digestPinned"] += 1
+                else:
+                    last_seg = img.rsplit("/", 1)[-1]
+                    if ":" not in last_seg or last_seg.endswith(":latest"):
+                        latest_cnt += 1
+                        b["latestOrUntagged"] += 1
+                    else:
+                        pinned_cnt += 1
+                        b["tagPinned"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["latestOrUntagged"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "latestOrUntaggedCount": latest_cnt,
+                "digestPinnedCount": digest_cnt,
+                "tagPinnedCount": pinned_cnt,
+                "pinnedPct": round(((tot - latest_cnt) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_ipc_uts_userns_matrix(self) -> dict[str, Any]:
+        """Audit Running pods Kubernetes User Namespaces (spec.hostUsers=false) adoption per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = userns_cnt = host_users_cnt = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            hu = (p.get("spec") or {}).get("hostUsers")
+            b = ns_map.setdefault(ns, {"pods": 0, "userNsIsolated": 0, "hostUsersDefault": 0})
+            tot += 1
+            b["pods"] += 1
+            if hu is False:
+                userns_cnt += 1
+                b["userNsIsolated"] += 1
+            else:
+                host_users_cnt += 1
+                b["hostUsersDefault"] += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["userNsIsolated"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "userNsIsolatedPods": userns_cnt,
+                "hostUsersDefaultPods": host_users_cnt,
+                "userNsAdoptionPct": round((userns_cnt / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_external_ips_watch(self) -> dict[str, Any]:
+        """Audit Services for spec.externalIPs (CVE-2020-8554), LoadBalancer, NodePort & ExternalName."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ext_ips = lb_cnt = np_cnt = ext_nm = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            spec = s.get("spec") or {}
+            stype = str(spec.get("type") or "ClusterIP")
+            eips = spec.get("externalIPs") or []
+            b = ns_map.setdefault(ns, {"services": 0, "externalIPs": 0, "loadBalancer": 0, "nodePort": 0, "externalName": 0})
+            tot += 1
+            b["services"] += 1
+            if eips:
+                ext_ips += 1
+                b["externalIPs"] += 1
+            if stype == "LoadBalancer":
+                lb_cnt += 1
+                b["loadBalancer"] += 1
+            elif stype == "NodePort":
+                np_cnt += 1
+                b["nodePort"] += 1
+            elif stype == "ExternalName":
+                ext_nm += 1
+                b["externalName"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["externalIPs"], -kv[1]["loadBalancer"], -kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "externalIPsServices": ext_ips,
+                "loadBalancerServices": lb_cnt,
+                "nodePortServices": np_cnt,
+                "externalNameServices": ext_nm,
+                "zeroExternalIPs": ext_ips == 0,
+            },
+            "byNamespace": rows,
+        }

@@ -1290,6 +1290,11 @@ function openCommandPalette() {
     { label: "Per-Namespace PVC Phase (Bound/Pending/Lost) & Age Summary", key: "pvc-phase-and-age-summary", run: () => openPvcPhaseAndAgeSummaryModal() },
     { label: "Per-Job Prometheus Target Availability (Up Ratio %)", key: "prom-targets-up-ratio-by-job", run: () => openPromTargetsUpRatioByJobModal() },
     { label: "Bare-Metal Linux Kernel Memory Buffers, Cached & Active/Inactive GiB", key: "host-memory-buffers-and-cached-ratio", run: () => openHostMemoryBuffersAndCachedRatioModal() },
+    { label: "Per-Namespace Container Image :latest / Untagged vs Pinned Matrix", key: "pod-image-tag-latest-matrix", run: () => openPodImageTagLatestMatrixModal() },
+    { label: "Per-Namespace Pod User Namespaces (hostUsers: false) Isolation Matrix", key: "pod-ipc-uts-userns-matrix", run: () => openPodIpcUtsUsernsMatrixModal() },
+    { label: "Per-Namespace Service externalIPs (CVE-2020-8554) & LB/NodePort Watch", key: "service-external-ips-watch", run: () => openServiceExternalIpsWatchModal() },
+    { label: "Prometheus Service-Discovery Discovered Targets per Pool", key: "prom-targets-scrape-pool-targets", run: () => openPromTargetsScrapePoolTargetsModal() },
+    { label: "Bare-Metal Block Device 5m I/O Busy Utilization % & Queue Profiler", key: "host-disk-utilization-busy-pct-top", run: () => openHostDiskUtilizationBusyPctTopModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20412,6 +20417,93 @@ function openHostMemoryBuffersAndCachedRatioModal() {
   });
 }
 
+function openPodImageTagLatestMatrixModal() {
+  openLiveAuditModal("Container Image :latest vs Pinned Tag Matrix", "Auditing Running container image tags (:latest / untagged vs pinned / digest)…", "/v1/live/workloads/pod-image-tag-latest-matrix", "pod-image-tag-latest-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pinned Image Rate", `${sm.pinnedPct ?? 100}%`, `${sm.tagPinnedCount ?? 0} tag · ${sm.digestPinnedCount ?? 0} digest`),
+      kpiCard(":latest / Untagged", String(sm.latestOrUntaggedCount ?? 0), `${sm.containersScanned ?? 0} containers scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", ":latest/Untagged", "Tag-Pinned", "Digest"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: r.latestOrUntagged ? "pill pill-warn" : "pill pill-ok", text: String(r.latestOrUntagged) }),
+      el("span", { class: "mono", text: String(r.tagPinned) }),
+      el("span", { class: "pill pill-info", text: String(r.digestPinned) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodIpcUtsUsernsMatrixModal() {
+  openLiveAuditModal("Pod User Namespaces (hostUsers: false) Matrix", "Auditing Running pod Kubernetes User Namespace isolation across namespaces…", "/v1/live/security/pod-ipc-uts-userns-matrix", "pod-ipc-uts-userns-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("UserNS Isolated Pods", `${sm.userNsIsolatedPods ?? 0} (${sm.userNsAdoptionPct ?? 0}%)`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Default hostUsers Pods", String(sm.hostUsersDefaultPods ?? 0), "K3s hostUsers:false kernel isolation"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Pods", "hostUsers:false", "Default"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: r.userNsIsolated ? "pill pill-ok" : "mono", text: String(r.userNsIsolated) }),
+      el("span", { class: "mono", text: String(r.hostUsersDefault) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openServiceExternalIpsWatchModal() {
+  openLiveAuditModal("Service externalIPs & External Exposure Watch", "Auditing Services for CVE-2020-8554 externalIPs, LoadBalancer & NodePort…", "/v1/live/network/service-external-ips-watch", "service-external-ips-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("externalIPs Guardrail", String(sm.externalIPsServices ?? 0), sm.zeroExternalIPs ? "Zero externalIPs (CVE-2020-8554 clean)" : "Review externalIPs"),
+      kpiCard("LB / NodePort / ExtName", `${sm.loadBalancerServices ?? 0} / ${sm.nodePortServices ?? 0} / ${sm.externalNameServices ?? 0}`, `${sm.servicesTotal ?? 0} services total`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "externalIPs", "LoadBalancer", "NodePort", "ExtName"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: r.externalIPs ? "pill pill-warn" : "pill pill-ok", text: String(r.externalIPs) }),
+      el("span", { class: "pill pill-info", text: String(r.loadBalancer) }),
+      el("span", { class: "mono", text: String(r.nodePort) }),
+      el("span", { class: "mono", text: String(r.externalName) }),
+    ])) : el("div", { class: "callout info", text: "No services found." }));
+  });
+}
+
+function openPromTargetsScrapePoolTargetsModal() {
+  openLiveAuditModal("Prometheus Service-Discovery Targets per Pool", "Querying prometheus_sd_discovered_targets across scrape discovery pools…", "/v1/live/observability/prom-targets-scrape-pool-targets", "prom-targets-scrape-pool-targets", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pools || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Discovered Targets / Pools", `${sm.discoveredTargetsTotal ?? 0} / ${sm.sdPools ?? 0}`, "Total SD targets across pools"),
+      kpiCard("Largest SD Pool", String(sm.largestPool ?? "—"), "Highest discovery fan-out"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Config", "SD Type", "Discovered Targets"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.config }),
+      el("span", { class: "mono", text: p.name }),
+      el("span", { class: "pill pill-info", text: String(p.discoveredTargets) }),
+    ])) : el("div", { class: "callout info", text: "No service-discovery pool metrics reported." }));
+  });
+}
+
+function openHostDiskUtilizationBusyPctTopModal() {
+  openLiveAuditModal("Bare-Metal Block Device 5m I/O Busy % Profiler", "Querying 5m node_disk_io_time_seconds_total & weighted queue across disks…", "/v1/live/host/disk-utilization-busy-pct-top", "host-disk-utilization-busy-pct-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Disk Busy %", `${sm.peakBusyPct ?? 0}%`, `${sm.devicesMonitored ?? 0} block devices`),
+      kpiCard("Busiest Device", String(sm.busiestDevice ?? "—"), sm.healthy ? "Below 80% saturation ceiling" : "I/O saturation risk"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "Busy % (5m)", "Weighted Queue"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      el("span", { class: d.busyPct >= 80 ? "pill pill-warn" : "pill pill-ok", text: `${d.busyPct}%` }),
+      el("span", { class: "mono", text: String(d.weightedQueue) }),
+    ])) : el("div", { class: "callout info", text: "No block device I/O utilization metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -20915,6 +21007,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "PVC Phase & Age Health Summary", desc: "Per-namespace Bound/Pending/Lost PVC phase & oldest age (days)", run: () => openPvcPhaseAndAgeSummaryModal() },
     { cat: "Observability", title: "Prometheus Per-Job Up Ratio %", desc: "Per-job scrape target availability (up vs total targets)", run: () => openPromTargetsUpRatioByJobModal() },
     { cat: "Host", title: "Bare-Metal Buffers & Cached RAM", desc: "Kernel MemTotal, Free, Buffers, Cached, Active & Inactive GiB", run: () => openHostMemoryBuffersAndCachedRatioModal() },
+    { cat: "Workloads", title: "Container :latest Tag Matrix", desc: "Per-namespace :latest / untagged vs pinned semver & digest images", run: () => openPodImageTagLatestMatrixModal() },
+    { cat: "Security", title: "Pod UserNS (hostUsers:false)", desc: "Per-namespace Kubernetes User Namespaces isolation adoption", run: () => openPodIpcUtsUsernsMatrixModal() },
+    { cat: "Network", title: "Service externalIPs & LB Watch", desc: "CVE-2020-8554 externalIPs guardrail, LoadBalancer & NodePort", run: () => openServiceExternalIpsWatchModal() },
+    { cat: "Observability", title: "Prometheus SD Targets per Pool", desc: "Discovered targets count per Prometheus scrape SD config pool", run: () => openPromTargetsScrapePoolTargetsModal() },
+    { cat: "Host", title: "Bare-Metal Disk I/O Busy %", desc: "5m whole-device NVMe/SATA/MD I/O busy % & weighted queue", run: () => openHostDiskUtilizationBusyPctTopModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26822,7 +26919,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (513)",
+              text: "Diagnostics Hub (518)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
