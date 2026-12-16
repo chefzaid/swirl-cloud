@@ -9591,6 +9591,7 @@ async function renderLiveCluster(container) {
           const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
           const actions = el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Rollout", onclick: () => openLiveRolloutWatchModal(d.namespace, d.name) }),
             el("button", { class: "btn btn-sm", type: "button", text: "All Logs", onclick: () => openLiveDeploymentLogsModal(d.namespace, d.name) }),
           );
           if (d.canRestart) {
@@ -9602,7 +9603,7 @@ async function renderLiveCluster(container) {
                 try {
                   await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
                   toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
-                  renderView();
+                  openLiveRolloutWatchModal(d.namespace, d.name);
                 } catch (e) { toast(e.message, "err"); }
               },
             }));
@@ -11765,15 +11766,52 @@ async function renderLiveCluster(container) {
       ])),
     ));
     if (quotasRes && quotasRes.available && (quotasRes.quotas || []).length) {
+      const parseK8sQty = (val) => {
+        const s = String(val || "").trim();
+        const m = /^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)$/.exec(s);
+        if (!m) return null;
+        const n = Number(m[1]);
+        const u = m[2];
+        const mul = { "": 1, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+        return u in mul ? n * mul[u] : n;
+      };
+      const rqFlat = [];
       const rqRows = [];
       for (const rq of quotasRes.quotas) {
         for (const r of (rq.resources || [])) {
-          rqRows.push([rq.namespace, el("strong", { class: "mono", text: rq.name }), el("span", { class: "mono", text: r.resource }), `${r.used} / ${r.hard}`]);
+          const uNum = parseK8sQty(r.used);
+          const hNum = parseK8sQty(r.hard);
+          const pct = (uNum != null && hNum != null && hNum > 0) ? Math.min(100, Math.round((uNum / hNum) * 100)) : null;
+          const barColor = pct == null ? "#6a33a6" : (pct >= 85 ? "#ef4444" : (pct >= 70 ? "#e8650f" : "#16a34a"));
+          rqFlat.push([rq.namespace, rq.name, r.resource, r.used, r.hard, pct != null ? `${pct}%` : ""]);
+          rqRows.push([
+            el("span", { class: "pill pill-muted mono", text: rq.namespace }),
+            el("strong", { class: "mono", text: rq.name }),
+            el("span", { class: "mono", text: r.resource }),
+            el("span", { class: "mono", text: `${r.used} / ${r.hard}` }),
+            pct != null ? el("div", { style: "min-width:130px" },
+              el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${pct}%` }),
+              el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+                el("div", { style: `height:100%;width:${pct}%;background:${barColor}` }),
+              ),
+            ) : "—",
+          ]);
         }
       }
       slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Live Namespace ResourceQuotas (${quotasRes.quotas.length})` })),
-        buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit"], rqRows),
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Namespace ResourceQuotas (${quotasRes.quotas.length})` }),
+            el("div", { class: "card-sub", text: "Real-time CPU, memory, pod, and PVC quota utilization across namespaces (orange >=70%, red >=85%)." }),
+          ),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-namespace-quotas.csv", ["Namespace", "Quota", "Resource", "Used", "Hard", "UtilizationPct"], rqFlat),
+          }),
+        ),
+        buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit", "Utilization"], rqRows),
       ));
     }
     slot.appendChild(el("div", { class: "card" },
