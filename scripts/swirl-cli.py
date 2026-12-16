@@ -459,6 +459,8 @@ def build_parser():
     ltopo = live_sub.add_parser("topology", help="Export live Kubernetes service dependency graph (Ingresses -> Services -> Deployments)")
     ltopo.add_argument("--namespace", default="")
     live_sub.add_parser("preflight", help="Run the 8-gate live Release Pre-Flight check before deploying to production")
+    lchk = live_sub.add_parser("check-host", help="Run live SSRF-safe HTTPS TLS and security-headers grade check on a published cluster Ingress host")
+    lchk.add_argument("host")
     return parser
 
 
@@ -951,6 +953,9 @@ def _run_remote(args):
             return 0
         if args.action == "preflight":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/deploy/preflight"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "check-host":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/routing/check?host={quote(args.host, safe='')}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

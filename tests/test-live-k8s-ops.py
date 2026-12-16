@@ -999,6 +999,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(pf["available"])
         self.assertGreaterEqual(pf["totalChecks"], 5)
 
+        # SSRF guard on /v1/live/routing/check: non-Ingress hosts MUST return 403
+        code, chk_ssrf = self.req("GET", "/v1/live/routing/check?host=169.254.169.254", token="viewer-tok")
+        self.assertEqual(403, code, chk_ssrf)
+        code, chk_ext = self.req("GET", "/v1/live/routing/check?host=not-in-cluster.example.com", token="viewer-tok")
+        self.assertEqual(403, code, chk_ext)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

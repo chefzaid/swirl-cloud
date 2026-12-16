@@ -544,6 +544,7 @@ def openapi_spec():
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
+            "/v1/live/routing/check": {"get": {"summary": "Live SSRF-safe HTTPS TLS & HTTP security-headers grader (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy) strictly restricted to published cluster Ingress hosts"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
@@ -1921,6 +1922,81 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "1h", "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/routing/check" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+                        if not target_host or not re.match(r"^[a-z0-9.-]{1,253}$", target_host):
+                            raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
+                        rt_chk = k8s_client.list_ingresses_and_certs()
+                        allowed_hosts = {
+                            str(route.get("host") or "").strip().lower()
+                            for ing in (rt_chk.get("ingresses") or [])
+                            for route in (ing.get("routes") or [])
+                            if route.get("host")
+                        }
+                        if target_host not in allowed_hosts:
+                            raise live_k8s_ops.LiveK8sError(
+                                f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)",
+                                status_code=403,
+                            )
+                        import http.client as _hc  # noqa: PLC0415
+                        import ssl as _ssl  # noqa: PLC0415
+                        t0 = time.monotonic()
+                        ctx_tls = _ssl.create_default_context()
+                        conn = _hc.HTTPSConnection(target_host, 443, timeout=5, context=ctx_tls)
+                        try:
+                            conn.request("GET", "/", headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
+                            resp_h = conn.getresponse()
+                            resp_h.read(512)
+                            lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
+                            sock = conn.sock
+                            tls_ver = sock.version() if sock else ""
+                            tls_ciph = (sock.cipher() or ("",))[0] if sock else ""
+                            cert = sock.getpeercert() if sock else {}
+                            not_after = str((cert or {}).get("notAfter") or "")
+                            days_left = None
+                            if not_after:
+                                try:
+                                    exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                                    days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+                                except Exception:
+                                    days_left = None
+                            hdr_map = {k.lower(): v for k, v in resp_h.getheaders()}
+                            sec_checks = [
+                                ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
+                                ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
+                                ("X-Content-Type-Options", "x-content-type-options" in hdr_map, hdr_map.get("x-content-type-options", "")),
+                                ("X-Frame-Options", "x-frame-options" in hdr_map or "frame-ancestors" in hdr_map.get("content-security-policy", "").lower(), hdr_map.get("x-frame-options", "")),
+                                ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
+                            ]
+                            present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
+                            grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
+                            return self._send(200, {
+                                "available": True,
+                                "host": target_host,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "httpStatus": resp_h.status,
+                                "latencyMs": lat_ms,
+                                "tlsVersion": tls_ver,
+                                "tlsCipher": tls_ciph,
+                                "certDaysRemaining": days_left,
+                                "grade": grade,
+                                "headersPresent": present_cnt,
+                                "headersTotal": len(sec_checks),
+                                "headers": [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {
+                                "available": False,
+                                "host": target_host,
+                                "error": str(exc)[:200],
+                                "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+                            })
+                        finally:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
                     if parsed.path == "/v1/live/routing/trace" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns = (q.get("namespace") or [""])[0].strip()

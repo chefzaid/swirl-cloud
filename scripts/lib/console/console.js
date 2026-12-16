@@ -9162,6 +9162,39 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
         el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "TLS" : "HTTP" }),
       ]))));
     }
+    if (tr.host) {
+      const secSlot = el("div", { style: "margin-bottom:12px" });
+      secSlot.appendChild(el("button", {
+        class: "btn btn-sm btn-primary",
+        type: "button",
+        text: `Run Live HTTPS & Security-Headers Grade on ${tr.host}`,
+        onclick: async () => {
+          secSlot.textContent = `Probing live TLS & security headers on https://${tr.host}/…`;
+          try {
+            const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(tr.host)}`);
+            secSlot.textContent = "";
+            if (!chk.available) {
+              secSlot.appendChild(el("div", { class: "callout warn", text: `Live HTTPS probe failed: ${chk.error || "unreachable"}` }));
+              return;
+            }
+            const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
+            secSlot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" },
+              el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
+              el("span", { class: "pill pill-muted mono", text: `HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d` }),
+            ));
+            secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
+              el("strong", { class: "mono", text: h.header }),
+              el("span", { class: `pill ${h.present ? "pill-ok" : "pill-warn"}`, text: h.present ? "Present" : "Missing" }),
+              el("span", { class: "mono", style: "font-size:11.5px", text: h.value || "—" }),
+            ])));
+          } catch (e) {
+            secSlot.textContent = "";
+            secSlot.appendChild(renderActionableError(e));
+          }
+        },
+      }));
+      holder.appendChild(secSlot);
+    }
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
     holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
       el("strong", { class: "mono", text: p.name }),
