@@ -3120,6 +3120,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux TCP CurrEstab, TIME_WAIT, Orphan sockets, total sockets & UDP inuse watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_restart_policy_audit",
+        "description": "Read-only Running pod restartPolicy distribution & container terminationMessagePolicy diagnostic audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_fsgroup_and_supplemental_gids",
+        "description": "Read-only Running pod fsGroup, fsGroupChangePolicy (OnRootMismatch vs Always) & supplementalGroups audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_inode_utilization_top",
+        "description": "Read-only live PVC inode utilization % top consumers from kubelet_volume_stats_inodes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_http_requests_rate",
+        "description": "Read-only Prometheus live 5m HTTP API & query handler request rate breakdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_read_write_bytes_rate",
+        "description": "Read-only bare-metal block device live 5m read/write MiB/s throughput profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3694,6 +3719,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_path_types_audit": "/v1/live/network/ingress-path-types-audit",
     "swirl_live_blackbox_http_status_matrix": "/v1/live/observability/blackbox-http-status-matrix",
     "swirl_live_host_network_tcp_established_and_tw": "/v1/live/host/network-tcp-established-and-tw",
+    "swirl_live_pod_restart_policy_audit": "/v1/live/workloads/pod-restart-policy-audit",
+    "swirl_live_pod_fsgroup_and_supplemental_gids": "/v1/live/security/pod-fsgroup-and-supplemental-gids",
+    "swirl_live_pvc_inode_utilization_top": "/v1/live/storage/pvc-inode-utilization-top",
+    "swirl_live_prom_http_requests_rate": "/v1/live/observability/prom-http-requests-rate",
+    "swirl_live_host_disk_read_write_bytes_rate": "/v1/live/host/disk-read-write-bytes-rate",
 }
 
 

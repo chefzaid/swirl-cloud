@@ -17977,3 +17977,88 @@ class LiveK8sClient:
             },
             "pathTypes": rows,
         }
+
+    def audit_pod_restart_policy_audit(self) -> dict[str, Any]:
+        """Audit Running pod restartPolicy distribution & container terminationMessagePolicy diagnostic posture."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "policies": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "policies": []}
+        rp_counts: dict[str, int] = {}
+        tot_pods = tot_c = fallback_c = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_pods += 1
+            sp = p.get("spec") or {}
+            rp = str(sp.get("restartPolicy") or "Always")
+            rp_counts[rp] = rp_counts.get(rp, 0) + 1
+            for c in (sp.get("containers") or []):
+                tot_c += 1
+                if str(c.get("terminationMessagePolicy") or "File") == "FallbackToLogsOnError":
+                    fallback_c += 1
+        rows = [
+            {"restartPolicy": k, "pods": v, "sharePct": round((v / tot_pods) * 100.0, 1) if tot_pods else 0.0}
+            for k, v in sorted(rp_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_pods,
+                "alwaysRestartPods": rp_counts.get("Always", 0),
+                "containersScanned": tot_c,
+                "fallbackToLogsCount": fallback_c,
+                "fallbackToLogsPct": round((fallback_c / tot_c) * 100.0, 1) if tot_c else 0.0,
+            },
+            "policies": rows,
+        }
+
+    def audit_pod_fsgroup_and_supplemental_gids(self) -> dict[str, Any]:
+        """Audit Running pods with fsGroup, fsGroupChangePolicy (OnRootMismatch vs Always) & supplementalGroups."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        tot = with_fsg = on_mismatch = with_supp = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            m = p.get("metadata") or {}
+            psc = ((p.get("spec") or {}).get("securityContext") or {})
+            fsg = psc.get("fsGroup")
+            fsgp = str(psc.get("fsGroupChangePolicy") or "Always")
+            supp = psc.get("supplementalGroups") or []
+            if fsg is not None:
+                with_fsg += 1
+                if fsgp == "OnRootMismatch":
+                    on_mismatch += 1
+            if supp:
+                with_supp += 1
+            if fsg is not None or supp:
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "pod": str(m.get("name") or ""),
+                    "fsGroup": str(fsg) if fsg is not None else "—",
+                    "changePolicy": fsgp if fsg is not None else "—",
+                    "supplementalGroups": ",".join(str(x) for x in supp[:5]) or "—",
+                })
+        rows.sort(key=lambda x: (x["changePolicy"] == "OnRootMismatch", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "withFsGroupPods": with_fsg,
+                "onRootMismatchCount": on_mismatch,
+                "withSupplementalGroups": with_supp,
+                "fastMountOptPct": round((on_mismatch / with_fsg) * 100.0, 1) if with_fsg else 100.0,
+            },
+            "pods": rows[:60],
+        }
