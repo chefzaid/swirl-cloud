@@ -451,6 +451,9 @@ def build_parser():
     lep = live_sub.add_parser("env-power", help="Batch sleep (replicas=0) or wake (replicas=1) all Deployments in apps-int or apps-uat")
     lep.add_argument("namespace", choices=["apps-int", "apps-uat"])
     lep.add_argument("power_action", choices=["sleep", "wake"])
+    lro = live_sub.add_parser("rollout", help="Inspect live Deployment rollout status (generation, updated/ready/available replicas, conditions, backing pods)")
+    lro.add_argument("namespace")
+    lro.add_argument("deployment")
     return parser
 
 
@@ -930,6 +933,9 @@ def _run_remote(args):
             return 0
         if args.action == "env-power":
             print(json.dumps(_remote_request(base, "POST", "/v1/live/apps/sleep-env", payload={"namespace": args.namespace, "action": args.power_action}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "rollout":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollout"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

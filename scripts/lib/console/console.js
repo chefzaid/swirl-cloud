@@ -2307,6 +2307,7 @@ function renderResources(container) {
               el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
               el("div", { class: "page-actions" },
                 el("button", { class: "btn btn-sm", type: "button", text: "Spec", onclick: () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name) }),
+                r.kind === "Deployment" ? el("button", { class: "btn btn-sm", type: "button", text: "Rollout", onclick: () => openLiveRolloutWatchModal(r.namespace, r.name) }) : null,
                 r.kind === "Deployment" ? el("button", { class: "btn btn-sm", type: "button", text: "All Logs", onclick: () => openLiveDeploymentLogsModal(r.namespace, r.name) }) : null,
                 r.canRestart ? el("button", {
                   class: "btn btn-sm",
@@ -8761,6 +8762,70 @@ function openLivePodExecModal(pod) {
   ]);
 }
 
+function openLiveRolloutWatchModal(namespace, deployment) {
+  const bodySlot = el("div", { class: "card-sub", text: `Inspecting rollout status for ${namespace}/${deployment}…` });
+  let pollTimer = null;
+  function stopPoll() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+  async function refreshRollout() {
+    try {
+      const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollout`);
+      bodySlot.textContent = "";
+      const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
+      const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
+      bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px" },
+        el("span", { class: `pill ${stCls}`, text: `Rollout: ${(r.state || "unknown").toUpperCase()}` }),
+        el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
+      ));
+      bodySlot.appendChild(el("div", { style: "height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px" },
+        el("div", { style: `height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}` }),
+      ));
+      bodySlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"),
+        kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`),
+        kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
+      ));
+      if ((r.conditions || []).length) {
+        bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
+          buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
+            el("strong", { text: c.type }),
+            el("span", { class: `pill ${c.status === "True" ? "pill-ok" : "pill-warn"}`, text: c.status }),
+            el("span", { class: "mono", text: c.reason || "—" }),
+            c.message || "—",
+          ])),
+        ));
+      }
+      if ((r.pods || []).length) {
+        bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => {
+          const pRef = { namespace, name: p.name, containers: [] };
+          return [
+            el("span", { class: "mono", text: p.name }),
+            el("span", { class: `pill ${p.phase === "Running" ? "pill-ok" : "pill-warn"}`, text: p.phase }),
+            el("span", { class: `pill ${p.ready ? "pill-ok" : "pill-warn"}`, text: p.ready ? "Ready" : "NotReady" }),
+            String(p.restarts || 0),
+            el("div", { class: "page-actions" },
+              el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => { stopPoll(); openLivePodLogsModal(pRef); } }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Charts", onclick: () => { stopPoll(); openLivePodDetailModal(pRef); } }),
+            ),
+          ];
+        })));
+      }
+      if (r.state === "complete" || r.state === "scaled-to-zero") stopPoll();
+    } catch (e) {
+      stopPoll();
+      bodySlot.textContent = "";
+      bodySlot.appendChild(renderActionableError(e));
+    }
+  }
+  openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
+    el("button", { class: "btn btn-sm", type: "button", text: "Refresh Now", onclick: () => refreshRollout() }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopPoll(); closeModal(); } }),
+  ]);
+  refreshRollout();
+  pollTimer = setInterval(refreshRollout, 2500);
+}
+
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[50, 100, 200, 300].map((n) => {
@@ -9380,6 +9445,7 @@ async function renderLiveCluster(container) {
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Live Logs", onclick: () => openLivePodLogsModal(firstPod) }));
           }
           if (firstDep) {
+            cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Rollout", onclick: () => openLiveRolloutWatchModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "All Pods Logs", onclick: () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Inspect Spec", onclick: () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name) }));
           }

@@ -3694,3 +3694,79 @@ class LiveK8sClient:
             },
             "items": items[:100],
         }
+
+    def get_deployment_rollout_status(self, namespace: str, deployment: str) -> dict[str, Any]:
+        """Inspect live Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)."""
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        if not self.available:
+            return {"available": False, "namespace": ns, "deployment": dep}
+
+        raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}")
+        meta = raw.get("metadata") or {}
+        spec = raw.get("spec") or {}
+        st = raw.get("status") or {}
+        gen = int(meta.get("generation") or 0)
+        obs_gen = int(st.get("observedGeneration") or 0)
+        desired = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+        updated = int(st.get("updatedReplicas") or 0)
+        ready = int(st.get("readyReplicas") or 0)
+        avail = int(st.get("availableReplicas") or 0)
+        unavail = int(st.get("unavailableReplicas") or 0)
+
+        conds = [
+            {
+                "type": str(c.get("type") or ""),
+                "status": str(c.get("status") or ""),
+                "reason": str(c.get("reason") or ""),
+                "message": str(c.get("message") or "")[:180],
+            }
+            for c in (st.get("conditions") or [])
+        ]
+        if desired == 0:
+            rollout_state = "scaled-to-zero" if ready == 0 else "scaling-down"
+        elif any(c["type"] == "ReplicaFailure" and c["status"] == "True" for c in conds):
+            rollout_state = "degraded"
+        elif obs_gen >= gen and updated >= desired and ready >= desired and avail >= desired and unavail == 0:
+            rollout_state = "complete"
+        else:
+            rollout_state = "progressing"
+
+        pods_out = []
+        try:
+            pods_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
+            for p in pods_raw.get("items") or []:
+                pm = p.get("metadata") or {}
+                pnm = str(pm.get("name") or "")
+                if not (pnm == dep or pnm.startswith(f"{dep}-")):
+                    continue
+                pst = p.get("status") or {}
+                cs = pst.get("containerStatuses") or []
+                pods_out.append({
+                    "name": pnm,
+                    "phase": str(pst.get("phase") or "Unknown"),
+                    "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
+                    "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
+                    "startedAt": str(pst.get("startTime") or ""),
+                })
+        except LiveK8sError:
+            pass
+
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "namespace": ns,
+            "deployment": dep,
+            "state": rollout_state,
+            "generation": gen,
+            "observedGeneration": obs_gen,
+            "replicas": desired,
+            "updatedReplicas": updated,
+            "readyReplicas": ready,
+            "availableReplicas": avail,
+            "unavailableReplicas": unavail,
+            "conditions": conds,
+            "pods": pods_out,
+        }
