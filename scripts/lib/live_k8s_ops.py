@@ -14172,9 +14172,13 @@ class LiveK8sClient:
             except ValueError:
                 return None
         samples: list[dict[str, Any]] = []
+        restarted_excl = 0
         for p in (raw.get("items") or []):
             st = p.get("status") or {}
             if str(st.get("phase") or "") != "Running":
+                continue
+            if any(int(cs.get("restartCount") or 0) > 0 for cs in (st.get("containerStatuses") or [])):
+                restarted_excl += 1
                 continue
             start_dt = _parse_iso(str(st.get("startTime") or ""))
             ready_dt = None
@@ -14201,6 +14205,7 @@ class LiveK8sClient:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "podsMeasured": len(samples),
+                "restartedExcludedCount": restarted_excl,
                 "p50StartupSec": round(p50, 1),
                 "p95StartupSec": round(p95, 1),
                 "maxStartupSec": round(durs[-1], 1) if durs else 0.0,
@@ -14566,7 +14571,7 @@ class LiveK8sClient:
         tot_pods = 0
         bindings: list[dict[str, Any]] = []
         app_bypasses = 0
-        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik"}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         for p in (raw.get("items") or []):
             if str((p.get("status") or {}).get("phase") or "") != "Running":
                 continue
@@ -14693,7 +14698,7 @@ class LiveK8sClient:
             return {"available": False, "reason": str(exc), "summary": {}, "privileged": []}
         tot_c = app_priv = 0
         priv_rows: list[dict[str, Any]] = []
-        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik"}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         for p in (raw.get("items") or []):
             if str((p.get("status") or {}).get("phase") or "") != "Running":
                 continue
@@ -14909,4 +14914,128 @@ class LiveK8sClient:
                 "slaCompliancePct": round((fresh_26 / tot) * 100.0, 1) if tot else 100.0,
             },
             "backupVolumes": rows[:40],
+        }
+
+    def audit_pod_image_registries_breakdown(self) -> dict[str, Any]:
+        """Group running container images by upstream registry host & classify private/sovereign vs public registries."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "registries": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "registries": []}
+        pub_regs = {"docker.io", "ghcr.io", "quay.io", "registry.k8s.io", "gcr.io", "k8s.gcr.io", "mcr.microsoft.com", "public.ecr.aws", "registry.gitlab.com", "docker.elastic.co"}
+        reg_map: dict[str, dict[str, Any]] = {}
+        tot_c = priv_c = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "").strip()
+                if not img:
+                    continue
+                tot_c += 1
+                first = img.split("/", 1)[0] if "/" in img else ""
+                reg = first if ("." in first or ":" in first or first == "localhost") else "docker.io"
+                scope = "public" if reg in pub_regs else "private"
+                if scope == "private":
+                    priv_c += 1
+                b = reg_map.setdefault(reg, {"registry": reg, "scope": scope, "containers": 0, "images": set()})
+                b["containers"] += 1
+                b["images"].add(img)
+        rows = [
+            {"registry": v["registry"], "scope": v["scope"], "containers": v["containers"], "uniqueImages": len(v["images"])}
+            for v in sorted(reg_map.values(), key=lambda x: (-x["containers"], x["registry"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "registriesCount": len(rows),
+                "containersScanned": tot_c,
+                "privateRegistryContainers": priv_c,
+                "privateSharePct": round((priv_c / tot_c) * 100.0, 1) if tot_c else 0.0,
+            },
+            "registries": rows,
+        }
+
+    def audit_externalsecrets_refresh_intervals(self) -> dict[str, Any]:
+        """Audit ExternalSecret refreshInterval cadences and creationPolicy hygiene across cluster namespaces."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byInterval": []}
+        raw = None
+        for ver in ("v1", "v1beta1"):
+            try:
+                raw = self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets")
+                break
+            except Exception:
+                continue
+        if raw is None:
+            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "byInterval": []}
+        iv_map: dict[str, dict[str, int]] = {}
+        tot = owner_pol = manual_zero = 0
+        for es in (raw.get("items") or []):
+            tot += 1
+            sp = es.get("spec") or {}
+            iv = str(sp.get("refreshInterval") or "1h")
+            pol = str(((sp.get("target") or {}).get("creationPolicy")) or "Owner")
+            if pol == "Owner":
+                owner_pol += 1
+            if iv in ("0", "0s", "0m", "0h"):
+                manual_zero += 1
+            b = iv_map.setdefault(iv, {"count": 0, "ownerPolicy": 0})
+            b["count"] += 1
+            if pol == "Owner":
+                b["ownerPolicy"] += 1
+        rows = [
+            {"refreshInterval": k, "count": v["count"], "ownerPolicyCount": v["ownerPolicy"]}
+            for k, v in sorted(iv_map.items(), key=lambda kv: (-kv[1]["count"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalSecretsTotal": tot,
+                "uniqueIntervalsCount": len(rows),
+                "ownerCreationPolicyPct": round((owner_pol / tot) * 100.0, 1) if tot else 100.0,
+                "manualZeroRefreshCount": manual_zero,
+            },
+            "byInterval": rows,
+        }
+
+    def audit_service_type_distribution(self) -> dict[str, Any]:
+        """Audit Service types (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) & externalTrafficPolicy."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byType": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byType": []}
+        type_map: dict[str, int] = {}
+        tot = ext_local = lb_np = 0
+        for s in (raw.get("items") or []):
+            tot += 1
+            sp = s.get("spec") or {}
+            st = str(sp.get("type") or "ClusterIP")
+            if st == "ClusterIP" and str(sp.get("clusterIP") or "") == "None":
+                st = "Headless"
+            if st in ("LoadBalancer", "NodePort"):
+                lb_np += 1
+                if str(sp.get("externalTrafficPolicy") or "") == "Local":
+                    ext_local += 1
+            type_map[st] = type_map.get(st, 0) + 1
+        rows = [
+            {"serviceType": k, "count": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            for k, v in sorted(type_map.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "exposedLbOrNodePortCount": lb_np,
+                "externalTrafficLocalCount": ext_local,
+                "typesCount": len(rows),
+            },
+            "byType": rows,
         }

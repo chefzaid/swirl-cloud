@@ -963,6 +963,11 @@ def openapi_spec():
             "/v1/live/storage/longhorn-backup-freshness-sla": {"get": {"summary": "Longhorn BackupVolume off-site backup age SLA matrix (hours since lastBackupAt vs 26h RPO)"}},
             "/v1/live/observability/prom-scrape-sample-limits": {"get": {"summary": "Prometheus per-job max samples scraped per target vs post-relabeling kept samples cardinality audit"}},
             "/v1/live/platform/seal-650": {"get": {"summary": "Tamper-evident SHA-256 executive attestation sealing 650+ OpenAPI 3.1 paths, 460+ live MCP tools & 303-audit Hub"}},
+            "/v1/live/workloads/pod-image-registries-breakdown": {"get": {"summary": "Running container image registry host distribution & private/sovereign vs public registry share %"}},
+            "/v1/live/security/externalsecrets-refresh-intervals": {"get": {"summary": "ExternalSecret refreshInterval cadence distribution & Owner creationPolicy rotation hygiene"}},
+            "/v1/live/network/service-type-distribution": {"get": {"summary": "Kubernetes Service type mix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) & traffic policy"}},
+            "/v1/live/finops/namespace-cpu-throttling-share": {"get": {"summary": "FinOps per-namespace 5m CFS CPU throttled periods % to catch CPU-starved namespaces"}},
+            "/v1/live/host/disk-inode-pressure-summary": {"get": {"summary": "Bare-metal physical mountpoint combined space used % & inode saturation summary"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7243,6 +7248,74 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_runas_nonroot())
                     if parsed.path == "/v1/live/network/ingress-default-backends" and method == "GET":
                         return self._send(200, k8s_client.audit_ingress_default_backends())
+                    if parsed.path == "/v1/live/workloads/pod-image-registries-breakdown" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_image_registries_breakdown())
+                    if parsed.path == "/v1/live/security/externalsecrets-refresh-intervals" and method == "GET":
+                        return self._send(200, k8s_client.audit_externalsecrets_refresh_intervals())
+                    if parsed.path == "/v1/live/network/service-type-distribution" and method == "GET":
+                        return self._send(200, k8s_client.audit_service_type_distribution())
+                    if parsed.path == "/v1/live/finops/namespace-cpu-throttling-share" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+                        try:
+                            thr_m = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
+                            per_m = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
+                            rows_ct = []
+                            for ns in sorted(set(per_m) | set(thr_m)):
+                                tv, pv = thr_m.get(ns, 0.0), per_m.get(ns, 0.0)
+                                pct = round((tv / pv) * 100.0, 2) if pv > 0 else 0.0
+                                rows_ct.append({"namespace": ns, "throttledPerSec": round(tv, 2), "periodsPerSec": round(pv, 1), "throttledPct": pct})
+                            rows_ct.sort(key=lambda x: (-x["throttledPct"], -x["throttledPerSec"], x["namespace"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "namespacesCount": len(rows_ct),
+                                    "peakThrottledPct": max((x["throttledPct"] for x in rows_ct), default=0.0),
+                                    "namespacesOver5Pct": sum(1 for x in rows_ct if x["throttledPct"] > 5.0),
+                                },
+                                "namespaces": rows_ct,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+                    if parsed.path == "/v1/live/host/disk-inode-pressure-summary" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+                        try:
+                            filt = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"'
+                            sz = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"node_filesystem_size_bytes{{{filt}}}") or [])}
+                            av = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"node_filesystem_avail_bytes{{{filt}}}") or [])}
+                            ft = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"node_filesystem_files{{{filt}}}") or [])}
+                            ff = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"node_filesystem_files_free{{{filt}}}") or [])}
+                            rows_di = []
+                            for mp in sorted(sz):
+                                s_b, a_b = sz[mp], av.get(mp, 0.0)
+                                sp_pct = round(((s_b - a_b) / s_b) * 100.0, 1) if s_b > 0 else 0.0
+                                f_t, f_f = ft.get(mp, 0.0), ff.get(mp, 0.0)
+                                in_pct = round(((f_t - f_f) / f_t) * 100.0, 1) if f_t > 0 else 0.0
+                                rows_di.append({
+                                    "mountpoint": mp,
+                                    "sizeGiB": round(s_b / (1024.0 ** 3), 1),
+                                    "freeGiB": round(a_b / (1024.0 ** 3), 1),
+                                    "spaceUsedPct": sp_pct,
+                                    "inodeUsedPct": in_pct,
+                                })
+                            rows_di.sort(key=lambda x: (-x["spaceUsedPct"], -x["inodeUsedPct"]))
+                            pk_sp = max((x["spaceUsedPct"] for x in rows_di), default=0.0)
+                            pk_in = max((x["inodeUsedPct"] for x in rows_di), default=0.0)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "mountsChecked": len(rows_di),
+                                    "peakSpaceUsedPct": pk_sp,
+                                    "peakInodeUsedPct": pk_in,
+                                    "healthy": pk_sp < 85.0 and pk_in < 85.0,
+                                },
+                                "mounts": rows_di,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
                     if parsed.path == "/v1/live/workloads/pod-env-var-density" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_env_var_density())
                     if parsed.path == "/v1/live/security/pod-proc-mount-and-umask" and method == "GET":
@@ -7284,8 +7357,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "650-OpenAPI-460-MCP-303-Hub",
                             "sealedAt": now_s65,
                             "openapiPaths": api_n65,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7546,8 +7619,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
                             "sealedAt": now_s500,
                             "openapiPaths": api_n500,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7951,8 +8024,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "600-OpenAPI-410-MCP-253-Hub",
                             "sealedAt": now_s6,
                             "openapiPaths": api_n6,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8067,8 +8140,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "400-Live-MCP-590-OpenAPI-243-Hub",
                             "sealedAt": now_s4,
                             "openapiPaths": api_n4,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8648,8 +8721,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9448,8 +9521,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 460,
-                            "diagnosticsHubAudits": 303,
+                            "liveMcpTools": 465,
+                            "diagnosticsHubAudits": 308,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9584,7 +9657,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 460, "diagnosticsHubAudits": 303},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 465, "diagnosticsHubAudits": 308},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

@@ -2520,6 +2520,31 @@ TOOLS = [
         "description": "Read-only tamper-evident SHA-256 executive attestation sealing 650+ OpenAPI 3.1 paths, 460+ live MCP tools & 303-audit Hub (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_image_registries_breakdown",
+        "description": "Read-only running container image registry host distribution & private/sovereign vs public registry share % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_externalsecrets_refresh_intervals",
+        "description": "Read-only ExternalSecret refreshInterval cadence distribution & Owner creationPolicy hygiene (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_type_distribution",
+        "description": "Read-only Kubernetes Service type mix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) & traffic policy (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_cpu_throttling_share",
+        "description": "Read-only FinOps per-namespace 5m CFS CPU throttled periods % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_inode_pressure_summary",
+        "description": "Read-only bare-metal physical mountpoint combined space used % & inode saturation summary (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2974,6 +2999,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_backup_freshness_sla": "/v1/live/storage/longhorn-backup-freshness-sla",
     "swirl_live_prom_scrape_sample_limits": "/v1/live/observability/prom-scrape-sample-limits",
     "swirl_live_platform_seal_650": "/v1/live/platform/seal-650",
+    "swirl_live_pod_image_registries_breakdown": "/v1/live/workloads/pod-image-registries-breakdown",
+    "swirl_live_externalsecrets_refresh_intervals": "/v1/live/security/externalsecrets-refresh-intervals",
+    "swirl_live_service_type_distribution": "/v1/live/network/service-type-distribution",
+    "swirl_live_namespace_cpu_throttling_share": "/v1/live/finops/namespace-cpu-throttling-share",
+    "swirl_live_host_disk_inode_pressure_summary": "/v1/live/host/disk-inode-pressure-summary",
 }
 
 
