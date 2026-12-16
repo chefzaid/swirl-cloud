@@ -507,6 +507,10 @@ def openapi_spec():
             "/v1/live/network/ingress-annotations": {"get": {"summary": "Audit cluster Ingresses for Traefik security/auth middlewares, entrypoints, and cert-manager issuer annotations"}},
             "/v1/live/storage/pvc-resize-readiness": {"get": {"summary": "Cross-join PVCs with StorageClass.allowVolumeExpansion and detect pending/active filesystem resizes"}},
             "/v1/live/finops/mem-saturation-top": {"get": {"summary": "FinOps top 20 containers by memory limit saturation % with WorkingSet vs RSS vs PageCache MiB breakdown"}},
+            "/v1/live/workloads/env-sources": {"get": {"summary": "Zero-secret container env/envFrom provenance audit (secretRef, configMapRef, fieldRef vs inline literals)"}},
+            "/v1/live/network/endpoints-health": {"get": {"summary": "Kubernetes Endpoints address readiness & fan-out matrix (ready vs notReady IPs and SPOF vs HA services)"}},
+            "/v1/live/storage/pvc-utilization": {"get": {"summary": "Live PVC disk space utilization % and inode saturation across all mounted cluster PersistentVolumeClaims"}},
+            "/v1/live/observability/metrics-health": {"get": {"summary": "Observability stack memory footprint, active series per GiB RAM, and scrape pipeline health audit"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -833,6 +837,7 @@ def openapi_spec():
             "/v1/live/host/interrupts": {"get": {"summary": "Bare-metal Linux CPU IRQ/SoftIRQ overhead % and top SoftIRQ vector rates (NET_RX/TIMER/BLOCK/RCU/SCHED)"}},
             "/v1/live/host/disk-latency": {"get": {"summary": "Bare-metal physical block device read/write await latency (ms) and IOPS profiler from node_exporter"}},
             "/v1/live/host/tcp-errors": {"get": {"summary": "Bare-metal Linux 1h TCP retransmits, listen overflows/drops, timeouts, and UDP error watchdog from node_exporter"}},
+            "/v1/live/host/io-bandwidth": {"get": {"summary": "Bare-metal physical block device 5m Read/Write MiB/s throughput and merged I/O operations profiler"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -6983,6 +6988,137 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_ingress_annotations())
                     if parsed.path == "/v1/live/storage/pvc-resize-readiness" and method == "GET":
                         return self._send(200, k8s_client.audit_pvc_resize_readiness())
+                    if parsed.path == "/v1/live/workloads/env-sources" and method == "GET":
+                        return self._send(200, k8s_client.audit_env_sources())
+                    if parsed.path == "/v1/live/network/endpoints-health" and method == "GET":
+                        return self._send(200, k8s_client.audit_endpoints_health())
+                    if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
+                        try:
+                            def _pmap(expr: str) -> dict[tuple[str, str], float]:
+                                out_p: dict[tuple[str, str], float] = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
+                                    if k[0] and k[1]:
+                                        try:
+                                            out_p[k] = float(r["value"][1])
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out_p
+
+                            used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
+                            cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
+                            ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
+                            ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
+                            rows_pu = []
+                            over75 = over85 = 0
+                            for k in sorted(set(used_b) | set(cap_b)):
+                                u_gib = round(used_b.get(k, 0.0) / (1024.0 ** 3), 2)
+                                c_gib = round(cap_b.get(k, 0.0) / (1024.0 ** 3), 2)
+                                u_pct = round((used_b.get(k, 0.0) / cap_b[k]) * 100.0, 1) if cap_b.get(k, 0.0) > 0 else 0.0
+                                i_pct = round((ino_u.get(k, 0.0) / ino_t[k]) * 100.0, 2) if ino_t.get(k, 0.0) > 0 else 0.0
+                                if u_pct >= 75.0:
+                                    over75 += 1
+                                if u_pct >= 85.0:
+                                    over85 += 1
+                                rows_pu.append({
+                                    "namespace": k[0],
+                                    "pvc": k[1],
+                                    "usedGiB": u_gib,
+                                    "capacityGiB": c_gib,
+                                    "usedPct": u_pct,
+                                    "inodesUsedPct": i_pct,
+                                })
+                            rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "pvcsMonitored": len(rows_pu),
+                                    "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
+                                    "over75PctCount": over75,
+                                    "over85PctCount": over85,
+                                    "totalUsedGiB": round(sum(x["usedGiB"] for x in rows_pu), 2),
+                                    "totalCapacityGiB": round(sum(x["capacityGiB"] for x in rows_pu), 2),
+                                },
+                                "pvcs": rows_pu[:60],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pvcs": []})
+                    if parsed.path == "/v1/live/observability/metrics-health" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "components": []})
+                        try:
+                            def _q1(expr: str) -> float:
+                                r = _query_prom_instant(expr) or []
+                                return float(r[0]["value"][1]) if r else 0.0
+
+                            comp_r = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{pod=~".*(prometheus|grafana|alertmanager|loki|tempo|otel|jaeger|kube-state-metrics|node-exporter|blackbox).*",container!="",container!="POD"}) / 1048576)') or []
+                            comps = [
+                                {
+                                    "namespace": str((it.get("metric") or {}).get("namespace") or ""),
+                                    "pod": str((it.get("metric") or {}).get("pod") or ""),
+                                    "memoryMiB": round(float(it["value"][1]), 1),
+                                }
+                                for it in comp_r
+                            ]
+                            comps.sort(key=lambda x: -x["memoryMiB"])
+                            head_series = int(round(_q1("sum(prometheus_tsdb_head_series)")))
+                            prom_rss_gib = round(_q1('sum(process_resident_memory_bytes{job=~".*prometheus.*"}) / 1073741824'), 2)
+                            series_per_gib = int(round(head_series / prom_rss_gib)) if prom_rss_gib > 0 else 0
+                            targets_down = int(round(_q1("count(up == 0)")))
+                            total_obs_mib = round(sum(c["memoryMiB"] for c in comps), 1)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "obsPodsSampled": len(comps),
+                                    "totalObsMemoryMiB": total_obs_mib,
+                                    "promHeadSeries": head_series,
+                                    "promRssGiB": prom_rss_gib,
+                                    "seriesPerGiB": series_per_gib,
+                                    "targetsDown": targets_down,
+                                    "healthy": targets_down == 0,
+                                },
+                                "components": comps,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "components": []})
+                    if parsed.path == "/v1/live/host/io-bandwidth" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+                        try:
+                            dflt = 'device!~"loop.*|ram.*|dm-.*|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+"'
+                            r_mbs = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / 1048576.0, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_disk_read_bytes_total{{{dflt}}}[5m]))") or [])}
+                            w_mbs = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / 1048576.0, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_disk_written_bytes_total{{{dflt}}}[5m]))") or [])}
+                            m_ops = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]), 1) for r in (_query_prom_instant(f"sum by (device) (rate(node_disk_reads_merged_total{{{dflt}}}[5m]) + rate(node_disk_writes_merged_total{{{dflt}}}[5m]))") or [])}
+                            devs = sorted(set(r_mbs) | set(w_mbs))
+                            rows_bw = [
+                                {
+                                    "device": dv,
+                                    "readMiBps": r_mbs.get(dv, 0.0),
+                                    "writeMiBps": w_mbs.get(dv, 0.0),
+                                    "totalMiBps": round(r_mbs.get(dv, 0.0) + w_mbs.get(dv, 0.0), 2),
+                                    "mergedOpsPerSec": m_ops.get(dv, 0.0),
+                                }
+                                for dv in devs if dv
+                            ]
+                            rows_bw.sort(key=lambda x: -x["totalMiBps"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "devicesCount": len(rows_bw),
+                                    "totalReadMiBps": round(sum(x["readMiBps"] for x in rows_bw), 2),
+                                    "totalWriteMiBps": round(sum(x["writeMiBps"] for x in rows_bw), 2),
+                                    "peakDeviceMiBps": rows_bw[0]["totalMiBps"] if rows_bw else 0.0,
+                                },
+                                "devices": rows_bw[:25],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
                     if parsed.path == "/v1/live/finops/mem-saturation-top" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
@@ -7187,6 +7323,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 return float(r[0]["value"][1]) if r else 0.0
                             irq_p = round(_ir_v('avg(rate(node_cpu_seconds_total{mode="irq"}[5m])) * 100'), 3)
                             sirq_p = round(_ir_v('avg(rate(node_cpu_seconds_total{mode="softirq"}[5m])) * 100'), 3)
+                            hw_intr = round(_ir_v("sum(rate(node_intr_total[5m]))"), 1)
                             vec_r = _query_prom_instant("topk(10, sum by (vec) (rate(node_softirqs_total[5m])))") or []
                             vecs = [
                                 {"vector": str((it.get("metric") or {}).get("vec") or "other"), "ratePerSec": round(float(it["value"][1]), 1)}
@@ -7199,6 +7336,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "summary": {
                                     "irqCpuPct": irq_p,
                                     "softirqCpuPct": sirq_p,
+                                    "hardwareIntrPerSec": hw_intr,
                                     "totalSoftirqsPerSec": round(sum(v["ratePerSec"] for v in vecs), 1),
                                     "healthy": (irq_p + sirq_p) < 15.0,
                                 },
@@ -7349,8 +7487,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 330,
-                            "diagnosticsHubAudits": 173,
+                            "liveMcpTools": 335,
+                            "diagnosticsHubAudits": 178,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7485,7 +7623,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 330, "diagnosticsHubAudits": 173},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 335, "diagnosticsHubAudits": 178},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

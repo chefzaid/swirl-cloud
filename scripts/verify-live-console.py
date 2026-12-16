@@ -304,6 +304,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_prr = get_json("/v1/live/storage/pvc-resize-readiness", auth=True)
     live_mst = get_json("/v1/live/finops/mem-saturation-top", auth=True)
     live_hte = get_json("/v1/live/host/tcp-errors", auth=True)
+    live_evs = get_json("/v1/live/workloads/env-sources", auth=True)
+    live_eph = get_json("/v1/live/network/endpoints-health", auth=True)
+    live_pvu = get_json("/v1/live/storage/pvc-utilization", auth=True)
+    live_omh = get_json("/v1/live/observability/metrics-health", auth=True)
+    live_hiob = get_json("/v1/live/host/io-bandwidth", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -599,11 +604,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pvc_expandable_pct": float((live_prr.get("summary") or {}).get("expandablePct") or 0.0),
         "live_mem_sat_peak_pct": float((live_mst.get("summary") or {}).get("peakLimitSaturationPct") or 0.0),
         "live_tcp_retrans_pct": float((live_hte.get("summary") or {}).get("retransRatioPct") or 0.0),
+        "live_env_secret_refs": int((live_evs.get("summary") or {}).get("secretRefsTotal") or 0),
+        "live_endpoints_ready_ips": int((live_eph.get("summary") or {}).get("readyAddressesTotal") or 0),
+        "live_pvc_peak_used_pct": float((live_pvu.get("summary") or {}).get("peakUsedPct") or 0.0),
+        "live_obs_mem_mib": float((live_omh.get("summary") or {}).get("totalObsMemoryMiB") or 0.0),
+        "live_host_write_mibps": float((live_hiob.get("summary") or {}).get("totalWriteMiBps") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 520
+    assert checks["openapi_paths"] >= 525
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

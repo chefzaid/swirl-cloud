@@ -1870,6 +1870,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 1h TCP retransmits, listen overflows/drops, timeouts, and UDP error watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_env_sources",
+        "description": "Read-only zero-secret container env/envFrom provenance audit (secretRef, configMapRef, fieldRef vs inline literals) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_endpoints_health",
+        "description": "Read-only Kubernetes Endpoints address readiness & fan-out matrix (ready vs notReady IPs and SPOF vs HA services) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_utilization",
+        "description": "Read-only live PVC disk usage % and inode saturation across all mounted PersistentVolumeClaims (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_metrics_health",
+        "description": "Read-only observability stack memory footprint, active Prometheus series per GiB RAM, and scrape health (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_io_bandwidth",
+        "description": "Read-only bare-metal physical block device 5m Read/Write MiB/s throughput and merged I/O operations profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2194,6 +2219,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_resize_readiness": "/v1/live/storage/pvc-resize-readiness",
     "swirl_live_mem_saturation_top": "/v1/live/finops/mem-saturation-top",
     "swirl_live_host_tcp_errors": "/v1/live/host/tcp-errors",
+    "swirl_live_env_sources": "/v1/live/workloads/env-sources",
+    "swirl_live_endpoints_health": "/v1/live/network/endpoints-health",
+    "swirl_live_pvc_utilization": "/v1/live/storage/pvc-utilization",
+    "swirl_live_metrics_health": "/v1/live/observability/metrics-health",
+    "swirl_live_host_io_bandwidth": "/v1/live/host/io-bandwidth",
 }
 
 

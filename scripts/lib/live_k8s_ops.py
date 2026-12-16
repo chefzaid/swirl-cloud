@@ -11003,7 +11003,7 @@ class LiveK8sClient:
             mw = str(ann.get("traefik.ingress.kubernetes.io/router.middlewares") or "")
             ep = str(ann.get("traefik.ingress.kubernetes.io/router.entrypoints") or "")
             issuer = str(ann.get("cert-manager.io/cluster-issuer") or ann.get("cert-manager.io/issuer") or "")
-            has_auth = any(tok in mw.lower() for tok in ("auth", "oauth", "forwardauth", "basicauth"))
+            has_auth = any(tok in mw.lower() for tok in ("auth", "oauth", "forwardauth", "basicauth", "sso", "oidc", "keycloak"))
             if mw:
                 with_mw += 1
             if has_auth:
@@ -11095,4 +11095,129 @@ class LiveK8sClient:
                 "expandablePct": round((expandable / tot) * 100.0, 1) if tot else 100.0,
             },
             "pvcs": rows[:60],
+        }
+
+    def audit_env_sources(self) -> dict[str, Any]:
+        """Zero-secret audit of container env/envFrom provenance (secretRef, configMapRef, fieldRef vs inline literals)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ctrs = env_total = secret_refs = cm_refs = field_refs = inline_lits = envfrom_sec = envfrom_cm = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            bucket = ns_map.setdefault(ns, {"containers": 0, "secretRefs": 0, "configMapRefs": 0, "inlineLiterals": 0, "fieldRefs": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                ctrs += 1
+                bucket["containers"] += 1
+                for ef in (c.get("envFrom") or []):
+                    if ef.get("secretRef"):
+                        envfrom_sec += 1
+                        secret_refs += 1
+                        bucket["secretRefs"] += 1
+                    if ef.get("configMapRef"):
+                        envfrom_cm += 1
+                        cm_refs += 1
+                        bucket["configMapRefs"] += 1
+                for ev in (c.get("env") or []):
+                    env_total += 1
+                    vf = ev.get("valueFrom") or {}
+                    if vf.get("secretKeyRef"):
+                        secret_refs += 1
+                        bucket["secretRefs"] += 1
+                    elif vf.get("configMapKeyRef"):
+                        cm_refs += 1
+                        bucket["configMapRefs"] += 1
+                    elif vf.get("fieldRef") or vf.get("resourceFieldRef"):
+                        field_refs += 1
+                        bucket["fieldRefs"] += 1
+                    else:
+                        inline_lits += 1
+                        bucket["inlineLiterals"] += 1
+        by_ns = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["secretRefs"] + kv[1]["configMapRefs"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": ctrs,
+                "envVarsTotal": env_total,
+                "secretRefsTotal": secret_refs,
+                "configMapRefsTotal": cm_refs,
+                "fieldRefsTotal": field_refs,
+                "inlineLiteralsTotal": inline_lits,
+                "envFromSecretRefCount": envfrom_sec,
+                "envFromConfigMapRefCount": envfrom_cm,
+            },
+            "byNamespace": by_ns,
+        }
+
+    def audit_endpoints_health(self) -> dict[str, Any]:
+        """Audit Kubernetes Endpoints objects for ready vs notReady IP addresses and single-endpoint SPOF services."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "endpoints": []}
+        try:
+            raw = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "endpoints": []}
+        tot = ready_addrs_tot = not_ready_addrs_tot = with_not_ready = zero_ready = spof_cnt = ha_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for ep in (raw.get("items") or []):
+            meta = ep.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            r_ips: set[str] = set()
+            nr_ips: set[str] = set()
+            ports_cnt = 0
+            for sub in (ep.get("subsets") or []):
+                ports_cnt += len(sub.get("ports") or [])
+                for a in (sub.get("addresses") or []):
+                    if a.get("ip"):
+                        r_ips.add(str(a["ip"]))
+                for a in (sub.get("notReadyAddresses") or []):
+                    if a.get("ip"):
+                        nr_ips.add(str(a["ip"]))
+            rc, nrc = len(r_ips), len(nr_ips)
+            ready_addrs_tot += rc
+            not_ready_addrs_tot += nrc
+            if nrc > 0:
+                with_not_ready += 1
+            if rc == 0:
+                zero_ready += 1
+            elif rc == 1:
+                spof_cnt += 1
+            else:
+                ha_cnt += 1
+            rows.append({
+                "namespace": ns,
+                "name": name,
+                "readyAddresses": rc,
+                "notReadyAddresses": nrc,
+                "portsCount": ports_cnt,
+                "tier": "degraded" if (nrc > 0 or rc == 0) else ("ha" if rc >= 2 else "single"),
+            })
+        rows.sort(key=lambda x: (-x["notReadyAddresses"], x["readyAddresses"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "endpointsTotal": tot,
+                "readyAddressesTotal": ready_addrs_tot,
+                "notReadyAddressesTotal": not_ready_addrs_tot,
+                "withNotReadyCount": with_not_ready,
+                "zeroReadyCount": zero_ready,
+                "singleEndpointCount": spof_cnt,
+                "haMultiEndpointCount": ha_cnt,
+            },
+            "endpoints": rows[:60],
         }
