@@ -593,6 +593,7 @@ def openapi_spec():
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
+            "/v1/live/host/info": {"get": {"summary": "Live bare-metal host OS, kernel version, K3s kubelet, containerd runtime, exact uptime days, CPU core count, total RAM GiB, and 1m/5m/15m load averages"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -3834,6 +3835,49 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+                    if parsed.path == "/v1/live/host/info" and method == "GET":
+                        cs_hi = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": []}
+                        nodes_hi = cs_hi.get("nodes") or []
+                        uptime_days = load1 = load5 = load15 = cpu_cores = ram_gib = None
+                        uname_rel = ""
+                        if prom_base:
+                            try:
+                                def _hi(expr):
+                                    rows = _query_prom_instant(expr) or []
+                                    if not rows:
+                                        return None
+                                    v = float(rows[0]["value"][1])
+                                    return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                                bt = _hi("min(node_boot_time_seconds)")
+                                if bt is not None and bt > 0:
+                                    uptime_days = round((time.time() - bt) / 86400.0, 1)
+                                load1 = _hi("avg(node_load1)")
+                                load5 = _hi("avg(node_load5)")
+                                load15 = _hi("avg(node_load15)")
+                                cc = _hi('count(node_cpu_seconds_total{mode="idle"})')
+                                cpu_cores = int(round(cc)) if cc is not None else None
+                                mem_b = _hi("sum(node_memory_MemTotal_bytes)")
+                                ram_gib = round(mem_b / (1024 ** 3), 1) if mem_b is not None else None
+                                un_rows = _query_prom_instant("node_uname_info") or []
+                                if un_rows:
+                                    uname_rel = str((un_rows[0].get("metric") or {}).get("release") or "")
+                            except Exception:
+                                pass
+                        return self._send(200, {
+                            "available": bool(k8s_client.available or prom_base),
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "host": {
+                                "uptimeDays": uptime_days,
+                                "kernelRelease": uname_rel,
+                                "cpuCores": cpu_cores,
+                                "ramTotalGiB": ram_gib,
+                                "load1": round(load1, 2) if load1 is not None else None,
+                                "load5": round(load5, 2) if load5 is not None else None,
+                                "load15": round(load15, 2) if load15 is not None else None,
+                            },
+                            "nodes": nodes_hi,
+                        })
                     if parsed.path == "/v1/live/host/storage" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}})

@@ -1183,6 +1183,11 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, eff)
         self.assertIn("namespaces", eff)
 
+        code, hinfo = self.req("GET", "/v1/live/host/info", token="viewer-tok")
+        self.assertEqual(200, code, hinfo)
+        self.assertTrue(hinfo["available"])
+        self.assertIn("host", hinfo)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

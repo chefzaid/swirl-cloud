@@ -573,6 +573,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_host_info",
+        "description": "Read-only bare-metal host OS, kernel release, K3s kubelet, containerd, exact uptime days, CPU cores, total RAM GiB, and 1m/5m/15m load averages (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -747,6 +752,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_quotas_audit": "/v1/live/quotas/audit",
     "swirl_live_weekly_digest": "/v1/live/slo/weekly-digest",
     "swirl_live_efficiency": "/v1/live/workloads/efficiency",
+    "swirl_live_host_info": "/v1/live/host/info",
 }
 
 

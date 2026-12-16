@@ -507,6 +507,7 @@ def build_parser():
     lwd = live_sub.add_parser("weekly-digest", help="Generate a ready-to-share Weekly Operations and SLA Digest (JSON or Markdown)")
     lwd.add_argument("--markdown", action="store_true", help="Print Markdown digest instead of JSON")
     live_sub.add_parser("efficiency", help="Inspect per-namespace CPU and Memory allocation efficiency (actual vs requested slack)")
+    live_sub.add_parser("host-info", help="Inspect bare-metal host OS, kernel, K3s kubelet, containerd, uptime days, and load averages")
     return parser
 
 
@@ -1108,6 +1109,9 @@ def _run_remote(args):
             return 0
         if args.action == "efficiency":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/efficiency"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "host-info":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/host/info"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

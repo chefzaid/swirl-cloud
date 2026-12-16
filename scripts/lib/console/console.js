@@ -13060,14 +13060,25 @@ async function renderLiveCluster(container) {
     }
 
     // Tab 4: Nodes, Hardware/SLO Posture, Host Maintenance, Capacity Budget, Quotas, ExternalSecrets & Events Explorer
-    const [posture, maintRes, quotasRes, capRes, eventsRes, cpTel] = await Promise.all([
+    const [posture, maintRes, quotasRes, capRes, eventsRes, cpTel, hostInfo] = await Promise.all([
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
       apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, summary: {}, systemdUnits: [], integrity: {}, backups: {}, mailRelay: {} })),
       apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/events?limit=120").catch(() => ({ available: false, events: [] })),
       apiGet("/v1/live/cluster/controlplane").catch(() => ({ available: false, coredns: {}, apiserver: {} })),
+      apiGet("/v1/live/host/info").catch(() => ({ available: false, host: {}, nodes: [] })),
     ]);
+    if (hostInfo && hostInfo.available && hostInfo.host) {
+      const hi = hostInfo.host;
+      const n0 = (hostInfo.nodes || [])[0] || {};
+      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+        kpiCard("Host Uptime", hi.uptimeDays != null ? `${hi.uptimeDays} days` : "—", hi.kernelRelease || n0.kernelVersion || "Linux"),
+        kpiCard("Bare-Metal Hardware", `${hi.cpuCores || "?"} cores · ${hi.ramTotalGiB || "?"} GiB`, n0.osImage || "Bare-metal K3s"),
+        kpiCard("Load Average (1/5/15m)", hi.load1 != null ? `${hi.load1} / ${hi.load5} / ${hi.load15}` : "—", n0.name || "swirl-node-01"),
+        kpiCard("K3s / Container Runtime", n0.kubeletVersion || "—", n0.containerRuntime || "containerd"),
+      ));
+    }
     if (cpTel && cpTel.available) {
       const dns = cpTel.coredns || {};
       const api = cpTel.apiserver || {};
