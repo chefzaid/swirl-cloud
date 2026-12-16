@@ -1385,6 +1385,11 @@ function openCommandPalette() {
     { label: "Active Namespaces NetworkPolicy Coverage Gaps Audit", key: "networkpolicy-namespace-gaps-list", run: () => openNetworkpolicyNamespaceGapsListModal() },
     { label: "Alertmanager Silences State Breakdown (Active / Pending / Expired)", key: "prom-alertmanager-silences-summary", run: () => openPromAlertmanagerSilencesSummaryModal() },
     { label: "Bare-Metal Hardware hwmon Temperature Sensors Watchdog (°C)", key: "host-cpu-thermal-and-throttle-watch", run: () => openHostCpuThermalAndThrottleWatchModal() },
+    { label: "Paused & Stalled Deployment Rollouts Watchdog", key: "deployment-paused-rollouts-watch", run: () => openDeploymentPausedRolloutsWatchModal() },
+    { label: "Per-Namespace PSS capabilities.drop=['ALL'] Compliance Audit", key: "pod-capabilities-drop-all-audit", run: () => openPodCapabilitiesDropAllAuditModal() },
+    { label: "LoadBalancer & NodePort Services External Ingress Watch", key: "service-loadbalancer-ingress-watch", run: () => openServiceLoadbalancerIngressWatchModal() },
+    { label: "Prometheus TSDB Compactions & Failure Durability Ledger", key: "prom-tsdb-compactions-summary", run: () => openPromTsdbCompactionsSummaryModal() },
+    { label: "Bare-Metal Linux VM Major/Minor Page-Fault & Paging Rate Watchdog", key: "host-memory-page-faults-rate-watch", run: () => openHostMemoryPageFaultsRateWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22169,6 +22174,91 @@ function openHostCpuThermalAndThrottleWatchModal() {
   });
 }
 
+function openDeploymentPausedRolloutsWatchModal() {
+  openLiveAuditModal("Paused & Stalled Deployment Rollouts", "Scanning Deployments for spec.paused=true or stalled/unavailable rollouts…", "/v1/live/workloads/deployment-paused-rollouts-watch", "deployment-paused-rollouts-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.deployments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Healthy Deployments", `${sm.healthyPct ?? 0}%`, `${sm.healthyCount ?? 0} / ${sm.deploymentsTotal ?? 0} converged`),
+      kpiCard("Paused / Stalled", `${sm.pausedCount ?? 0} / ${sm.stalledCount ?? 0}`, "Detect forgotten paused deploys"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Deployment", "Paused", "Ready / Desired", "Gen Lag"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.deployment }),
+      el("span", { class: r.paused ? "pill pill-warn" : "pill pill-info", text: r.paused ? "PAUSED" : "active" }),
+      el("span", { class: r.ready < r.desired ? "pill pill-warn" : "pill pill-ok", text: `${r.ready}/${r.desired}` }),
+      el("span", { class: "pill pill-info", text: String(r.generationLag) }),
+    ])) : el("div", { class: "callout ok", text: "Zero paused or stalled Deployment rollouts across the cluster." }));
+  });
+}
+
+function openPodCapabilitiesDropAllAuditModal() {
+  openLiveAuditModal("PSS capabilities.drop=['ALL'] Compliance", "Auditing Running containers for PSS-Restricted Linux capabilities.drop=['ALL']…", "/v1/live/security/pod-capabilities-drop-all-audit", "pod-capabilities-drop-all-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Drop-ALL Coverage", `${sm.dropAllPct ?? 0}%`, `${sm.dropAllCount ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Missing Drop-ALL", String(sm.missingDropAllCount ?? 0), "PSS-Restricted baseline posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Drop ALL", "Missing", "Coverage %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.dropAll) }),
+      el("span", { class: r.missingDropAll > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingDropAll) }),
+      el("span", { class: r.dropAllPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.dropAllPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openServiceLoadbalancerIngressWatchModal() {
+  openLiveAuditModal("LoadBalancer & NodePort Services Watch", "Checking external ingress IP readiness across LoadBalancer & NodePort Services…", "/v1/live/network/service-loadbalancer-ingress-watch", "service-loadbalancer-ingress-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.services || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("LoadBalancer / NodePort", `${sm.loadBalancerCount ?? 0} / ${sm.nodePortCount ?? 0}`, `out of ${sm.servicesTotal ?? 0} total Services`),
+      kpiCard("Pending LoadBalancers", String(sm.pendingLoadBalancers ?? 0), sm.allLoadBalancersReady ? "All LBs assigned external IPs" : "Pending external IP assignment"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type", "External IPs", "Traffic Policy", "Ports"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.service }),
+      el("span", { class: "pill pill-info", text: r.type }),
+      el("span", { class: r.externalIps === "PENDING" ? "pill pill-warn" : "pill pill-ok", text: r.externalIps }),
+      el("span", { class: "mono", text: r.trafficPolicy }),
+      el("span", { class: "mono", text: r.ports }),
+    ])) : el("div", { class: "callout info", text: "No LoadBalancer or NodePort Services in the cluster." }));
+  });
+}
+
+function openPromTsdbCompactionsSummaryModal() {
+  openLiveAuditModal("Prometheus TSDB Compactions Ledger", "Querying TSDB compaction totals, failures & duration observations…", "/v1/live/observability/prom-tsdb-compactions-summary", "prom-tsdb-compactions-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Compactions / Failed", `${sm.compactionsTotal ?? 0} / ${sm.compactionsFailed ?? 0}`, sm.healthy ? "Zero compaction failures" : "Investigate TSDB disk/RAM"),
+      kpiCard("Duration Samples", String(sm.durationObservations ?? 0), "TSDB block maintenance ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Compaction Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB compaction metrics reported." }));
+  });
+}
+
+function openHostMemoryPageFaultsRateWatchModal() {
+  openLiveAuditModal("Bare-Metal Linux VM Page-Faults & Paging", "Querying 5m major/minor page-fault rates & disk page-in/page-out throughput…", "/v1/live/host/memory-page-faults-rate-watch", "host-memory-page-faults-rate-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Major / Total Faults/s", `${sm.majorFaultsPerSec ?? 0} / ${sm.totalFaultsPerSec ?? 0}`, sm.noThrashing ? "Zero memory thrashing" : "High major page fault rate!"),
+      kpiCard("Pages In / Out/s", `${sm.pagesInPerSec ?? 0} / ${sm.pagesOutPerSec ?? 0}`, "5m Linux vmstat paging"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["VM Stat Metric", "Rate (/s)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Linux vmstat paging metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22767,6 +22857,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "NetworkPolicy Namespace Gaps", desc: "Active Running pod namespaces lacking Kubernetes NetworkPolicies", run: () => openNetworkpolicyNamespaceGapsListModal() },
     { cat: "Observability", title: "Alertmanager Silences Summary", desc: "Live active, pending & expired Alertmanager silences via Prometheus", run: () => openPromAlertmanagerSilencesSummaryModal() },
     { cat: "Host", title: "Bare-Metal Hardware Thermals (°C)", desc: "All node_hwmon_temp_celsius sensors ranked by peak °C & >=70°C watch", run: () => openHostCpuThermalAndThrottleWatchModal() },
+    { cat: "Compute", title: "Paused & Stalled Rollouts Watch", desc: "Detect Deployments with spec.paused=true or stalled/unavailable replicas", run: () => openDeploymentPausedRolloutsWatchModal() },
+    { cat: "Security", title: "PSS capabilities.drop=['ALL'] Audit", desc: "Per-namespace Running containers Linux capabilities.drop=['ALL'] compliance", run: () => openPodCapabilitiesDropAllAuditModal() },
+    { cat: "Network", title: "LoadBalancer & NodePort Watch", desc: "External IP assignment readiness across LoadBalancer & NodePort Services", run: () => openServiceLoadbalancerIngressWatchModal() },
+    { cat: "Observability", title: "Prometheus TSDB Compactions", desc: "TSDB compaction totals, failures & block maintenance durability ledger", run: () => openPromTsdbCompactionsSummaryModal() },
+    { cat: "Host", title: "Bare-Metal Linux VM Page-Faults", desc: "5m major/minor page-fault rates & page-in/page-out thrashing watchdog", run: () => openHostMemoryPageFaultsRateWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28682,7 +28777,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (608)",
+              text: "Diagnostics Hub (613)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

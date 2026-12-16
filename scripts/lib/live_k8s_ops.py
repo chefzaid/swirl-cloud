@@ -22704,3 +22704,146 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_deployment_paused_rollouts_watch(self) -> dict[str, Any]:
+        """Watchdog detecting Deployments with spec.paused=true or stalled/unavailable rollouts."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        tot = paused = stalled = healthy = 0
+        rows: list[dict[str, Any]] = []
+        for d in (raw.get("items") or []):
+            tot += 1
+            meta = d.get("metadata") or {}
+            spec = d.get("spec") or {}
+            st = d.get("status") or {}
+            is_paused = bool(spec.get("paused"))
+            desired = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+            ready = int(st.get("readyReplicas") or 0)
+            gen = int(meta.get("generation") or 0)
+            obs = int(st.get("observedGeneration") or 0)
+            is_stalled = (desired > 0 and ready < desired) or (gen > 0 and obs < gen)
+            if is_paused:
+                paused += 1
+            if is_stalled:
+                stalled += 1
+            if not is_paused and not is_stalled:
+                healthy += 1
+            else:
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "deployment": str(meta.get("name") or ""),
+                    "paused": is_paused,
+                    "desired": desired,
+                    "ready": ready,
+                    "generationLag": max(gen - obs, 0),
+                })
+        rows.sort(key=lambda x: (not x["paused"], x["namespace"], x["deployment"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "pausedCount": paused,
+                "stalledCount": stalled,
+                "healthyCount": healthy,
+                "healthyPct": round((healthy / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "deployments": rows,
+        }
+
+    def audit_pod_capabilities_drop_all_audit(self) -> dict[str, Any]:
+        """Per-namespace PSS-Restricted Linux capabilities.drop=['ALL'] compliance across Running containers."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = drop_all = missing_drop = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "missingDropAll": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                drops = [str(x).upper() for x in ((((c.get("securityContext") or {}).get("capabilities") or {}).get("drop")) or [])]
+                tot += 1
+                b["containers"] += 1
+                if "ALL" in drops:
+                    drop_all += 1
+                    b["dropAll"] += 1
+                else:
+                    missing_drop += 1
+                    b["missingDropAll"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingDropAll"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "dropAllCount": drop_all,
+                "missingDropAllCount": missing_drop,
+                "dropAllPct": round((drop_all / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_loadbalancer_ingress_watch(self) -> dict[str, Any]:
+        """Inventory of LoadBalancer & NodePort Services verifying external ingress IP assignment."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "services": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        tot_svc = lb_cnt = np_cnt = pending_lb = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            tot_svc += 1
+            meta = s.get("metadata") or {}
+            spec = s.get("spec") or {}
+            stype = str(spec.get("type") or "ClusterIP")
+            if stype not in ("LoadBalancer", "NodePort"):
+                continue
+            ing_list = (((s.get("status") or {}).get("loadBalancer") or {}).get("ingress")) or []
+            ips = [str(x.get("ip") or x.get("hostname") or "") for x in ing_list if x.get("ip") or x.get("hostname")]
+            if stype == "LoadBalancer":
+                lb_cnt += 1
+                if not ips:
+                    pending_lb += 1
+            else:
+                np_cnt += 1
+            ports_str = ",".join(str(p.get("port") or "") for p in (spec.get("ports") or []))
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "service": str(meta.get("name") or ""),
+                "type": stype,
+                "externalIps": ",".join(ips) if ips else ("PENDING" if stype == "LoadBalancer" else "node-port"),
+                "trafficPolicy": str(spec.get("externalTrafficPolicy") or "Cluster"),
+                "ports": ports_str,
+            })
+        rows.sort(key=lambda x: (x["type"] != "LoadBalancer", x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot_svc,
+                "loadBalancerCount": lb_cnt,
+                "nodePortCount": np_cnt,
+                "pendingLoadBalancers": pending_lb,
+                "allLoadBalancersReady": pending_lb == 0,
+            },
+            "services": rows,
+        }

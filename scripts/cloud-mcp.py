@@ -4045,6 +4045,31 @@ TOOLS = [
         "description": "Read-only bare-metal hardware hwmon temperature sensor audit (peak C, avg C & hot sensor watch) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_paused_rollouts_watch",
+        "description": "Read-only watchdog detecting Deployments with spec.paused=true or stalled/unavailable rollouts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_drop_all_audit",
+        "description": "Read-only per-namespace PSS-Restricted capabilities.drop=['ALL'] compliance across Running containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_loadbalancer_ingress_watch",
+        "description": "Read-only inventory of LoadBalancer & NodePort Services verifying external IP assignment (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_compactions_summary",
+        "description": "Read-only Prometheus TSDB compaction counters, failures & duration observations (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_page_faults_rate_watch",
+        "description": "Read-only bare-metal Linux 5m major/minor page-fault & page-in/page-out rate watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4804,6 +4829,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_networkpolicy_namespace_gaps_list": "/v1/live/network/networkpolicy-namespace-gaps-list",
     "swirl_live_prom_alertmanager_silences_summary": "/v1/live/observability/prom-alertmanager-silences-summary",
     "swirl_live_host_cpu_thermal_and_throttle_watch": "/v1/live/host/cpu-thermal-and-throttle-watch",
+    "swirl_live_deployment_paused_rollouts_watch": "/v1/live/workloads/deployment-paused-rollouts-watch",
+    "swirl_live_pod_capabilities_drop_all_audit": "/v1/live/security/pod-capabilities-drop-all-audit",
+    "swirl_live_service_loadbalancer_ingress_watch": "/v1/live/network/service-loadbalancer-ingress-watch",
+    "swirl_live_prom_tsdb_compactions_summary": "/v1/live/observability/prom-tsdb-compactions-summary",
+    "swirl_live_host_memory_page_faults_rate_watch": "/v1/live/host/memory-page-faults-rate-watch",
 }
 
 
