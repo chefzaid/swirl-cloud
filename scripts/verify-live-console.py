@@ -474,6 +474,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_lsct = get_json("/v1/live/storage/longhorn-snapshot-count-top", auth=True)
     live_pggm = get_json("/v1/live/observability/prom-go-goroutines-mem", auth=True)
     live_sm500 = get_json("/v1/live/platform/seal-500-mcp", auth=True)
+    live_pnsa = get_json("/v1/live/workloads/pod-node-selector-audit", auth=True)
+    live_prug = get_json("/v1/live/security/pod-runas-user-gaps", auth=True)
+    live_itsr = get_json("/v1/live/network/ingress-tls-secret-refs", auth=True)
+    live_nnbs = get_json("/v1/live/finops/namespace-network-bandwidth-split", auth=True)
+    live_hdft = get_json("/v1/live/host/disk-filesystem-types", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -939,11 +944,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_max_snap_chain": int((live_lsct.get("summary") or {}).get("maxSnapshotsPerVolume") or 0),
         "live_go_services_cnt": int((live_pggm.get("summary") or {}).get("goServicesCount") or 0),
         "live_seal_500mcp_sha": str(live_sm500.get("sha256") or "")[:12],
+        "live_pod_hostname_pins": int((live_pnsa.get("summary") or {}).get("hostnamePinnedCount") or 0),
+        "live_nonroot_gap_cnt": int((live_prug.get("summary") or {}).get("missingNonRootCount") or 0),
+        "live_tls_blocks_tot": int((live_itsr.get("summary") or {}).get("tlsBlocksTotal") or 0),
+        "live_ns_net_bw_kibps": float((live_nnbs.get("summary") or {}).get("totalClusterKiBps") or 0.0),
+        "live_host_fstypes_cnt": int((live_hdft.get("summary") or {}).get("fstypesCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 690
+    assert checks["openapi_paths"] >= 695
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

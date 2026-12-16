@@ -15931,3 +15931,129 @@ class LiveK8sClient:
             },
             "volumes": rows[:40],
         }
+
+    def audit_pod_node_selector_audit(self) -> dict[str, Any]:
+        """Audit running pods for nodeSelector constraints, hostname pins & custom schedulers blocking multi-node scale-out."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "constrainedPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "constrainedPods": []}
+        tot = with_ns = host_pin = custom_sched = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            sp = p.get("spec") or {}
+            nsel = sp.get("nodeSelector") or {}
+            sched = str(sp.get("schedulerName") or "default-scheduler")
+            if sched != "default-scheduler":
+                custom_sched += 1
+            if nsel:
+                with_ns += 1
+                if "kubernetes.io/hostname" in nsel:
+                    host_pin += 1
+                m = p.get("metadata") or {}
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "pod": str(m.get("name") or ""),
+                    "nodeSelector": ", ".join(f"{k}={v}" for k, v in sorted(nsel.items())),
+                    "scheduler": sched,
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "withNodeSelectorCount": with_ns,
+                "hostnamePinnedCount": host_pin,
+                "customSchedulerCount": custom_sched,
+            },
+            "constrainedPods": rows[:50],
+        }
+
+    def audit_pod_runas_user_gaps(self) -> dict[str, Any]:
+        """Targeted CIS 5.2.6 punch-list of running containers still missing effective runAsNonRoot=true."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                csc = c.get("securityContext") or {}
+                c_nr = csc.get("runAsNonRoot")
+                eff = c_nr if c_nr is not None else pod_nr
+                if eff is not True:
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "effectiveRunAsNonRoot": "false" if eff is False else "unset",
+                    })
+        gaps.sort(key=lambda x: (x["effectiveRunAsNonRoot"] != "false", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "missingNonRootCount": len(gaps),
+                "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_ingress_tls_secret_refs(self) -> dict[str, Any]:
+        """Zero-secret audit of Ingress spec.tls[].secretName references (shared wildcard vs per-host vs default resolver)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "secrets": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "secrets": []}
+        sec_map: dict[tuple[str, str], dict[str, Any]] = {}
+        tot_blocks = default_resolver = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for tb in ((ing.get("spec") or {}).get("tls") or []):
+                tot_blocks += 1
+                sn = str(tb.get("secretName") or "").strip()
+                if not sn:
+                    default_resolver += 1
+                    sn = "(traefik-acme-default)"
+                b = sec_map.setdefault((ns, sn), {"namespace": ns, "secretName": sn, "ingresses": set(), "hosts": set()})
+                b["ingresses"].add(nm)
+                for h in (tb.get("hosts") or []):
+                    b["hosts"].add(str(h))
+        rows = [
+            {
+                "namespace": v["namespace"],
+                "secretName": v["secretName"],
+                "ingressCount": len(v["ingresses"]),
+                "hostCount": len(v["hosts"]),
+            }
+            for v in sorted(sec_map.values(), key=lambda x: (-len(x["hosts"]), x["namespace"], x["secretName"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "tlsBlocksTotal": tot_blocks,
+                "uniqueSecretRefsCount": len(rows),
+                "defaultAcmeResolverBlocks": default_resolver,
+            },
+            "secrets": rows[:50],
+        }

@@ -2720,6 +2720,31 @@ TOOLS = [
         "description": "Read-only tamper-evident SHA-256 executive attestation sealing HISTORIC 500+ read-only live MCP tools, 690+ OpenAPI paths & 343-audit Hub (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_node_selector_audit",
+        "description": "Read-only audit of running pods for nodeSelector constraints, hostname pins & custom schedulers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_user_gaps",
+        "description": "Read-only targeted CIS 5.2.6 punch-list of running containers still missing effective runAsNonRoot=true (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_secret_refs",
+        "description": "Read-only zero-secret audit of Ingress spec.tls[].secretName references & shared wildcard vs ACME default (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_network_bandwidth_split",
+        "description": "Read-only FinOps per-namespace 5m live network RX + TX KiB/s bandwidth chargeback & share % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_filesystem_types",
+        "description": "Read-only bare-metal Linux mounted filesystem inventory grouped by fstype (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3214,6 +3239,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_snapshot_count_top": "/v1/live/storage/longhorn-snapshot-count-top",
     "swirl_live_prom_go_goroutines_mem": "/v1/live/observability/prom-go-goroutines-mem",
     "swirl_live_platform_seal_500_mcp": "/v1/live/platform/seal-500-mcp",
+    "swirl_live_pod_node_selector_audit": "/v1/live/workloads/pod-node-selector-audit",
+    "swirl_live_pod_runas_user_gaps": "/v1/live/security/pod-runas-user-gaps",
+    "swirl_live_ingress_tls_secret_refs": "/v1/live/network/ingress-tls-secret-refs",
+    "swirl_live_namespace_network_bandwidth_split": "/v1/live/finops/namespace-network-bandwidth-split",
+    "swirl_live_host_disk_filesystem_types": "/v1/live/host/disk-filesystem-types",
 }
 
 

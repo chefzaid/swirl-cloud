@@ -1120,6 +1120,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume Snapshot Count & Snapshot GiB Top Ranking", key: "longhorn-snapshot-count-top", run: () => openLonghornSnapshotCountTopModal() },
     { label: "Go Platform Services Runtime Telemetry (Goroutines, Heap MiB, FDs)", key: "prom-go-goroutines-mem", run: () => openPromGoGoroutinesMemModal() },
     { label: "500-MCP / 690-OpenAPI / 343-Hub Executive Readiness Seal", key: "seal-500-mcp", run: () => openPlatformSeal500McpModal() },
+    { label: "Pod NodeSelector, Hostname Pins & Custom Scheduler Audit", key: "pod-node-selector-audit", run: () => openPodNodeSelectorAuditModal() },
+    { label: "CIS 5.2.6 Missing RunAsNonRoot Container Gap Punch-List", key: "pod-runas-user-gaps", run: () => openPodRunasUserGapsModal() },
+    { label: "Ingress TLS SecretName References & ACME Resolver Audit", key: "ingress-tls-secret-refs", run: () => openIngressTlsSecretRefsModal() },
+    { label: "FinOps Per-Namespace 5m Network RX + TX Bandwidth Split", key: "namespace-network-bandwidth-split", run: () => openNamespaceNetworkBandwidthSplitModal() },
+    { label: "Bare-Metal Mounted Filesystem Types & Capacity Breakdown", key: "host-disk-filesystem-types", run: () => openHostDiskFilesystemTypesModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -17288,6 +17293,91 @@ function openPlatformSeal500McpModal() {
   });
 }
 
+function openPodNodeSelectorAuditModal() {
+  openLiveAuditModal("Pod NodeSelector, Hostname Pins & Custom Schedulers", "Scanning running pods for nodeSelector constraints & hostname pins…", "/v1/live/workloads/pod-node-selector-audit", "pod-node-selector-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.constrainedPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("NodeSelector / Hostname Pins", `${sm.withNodeSelectorCount ?? 0} · ${sm.hostnamePinnedCount ?? 0} pins`, `${sm.runningPodsScanned ?? 0} running pods`),
+      kpiCard("Custom Schedulers", String(sm.customSchedulerCount ?? 0), "Non-default schedulerName"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "NodeSelector", "Scheduler"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.nodeSelector }),
+      el("span", { class: "mono", text: p.scheduler }),
+    ])) : el("div", { class: "callout ok", text: "Zero nodeSelector constraints — all running pods are freely schedulable." }));
+  });
+}
+
+function openPodRunasUserGapsModal() {
+  openLiveAuditModal("CIS 5.2.6 Missing RunAsNonRoot Container Gap Punch-List", "Identifying exact running containers missing effective runAsNonRoot=true…", "/v1/live/security/pod-runas-user-gaps", "pod-runas-user-gaps", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.gaps || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("RunAsNonRoot Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("Remaining Gaps", String(sm.missingNonRootCount ?? 0), rows.length ? "Targeted CIS 5.2.6 punch-list" : "100% runAsNonRoot enforced"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Effective Setting"], rows.map((g) => [
+      el("strong", { class: "mono", text: g.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      el("span", { class: "mono", text: g.container }),
+      el("span", { class: `pill ${g.effectiveRunAsNonRoot === "false" ? "pill-err" : "pill-warn"}`, text: g.effectiveRunAsNonRoot }),
+    ])) : el("div", { class: "callout ok", text: "Zero runAsNonRoot gaps detected!" }));
+  });
+}
+
+function openIngressTlsSecretRefsModal() {
+  openLiveAuditModal("Ingress TLS SecretName References & ACME Resolver", "Grouping Ingress spec.tls[].secretName references (zero secret data read)…", "/v1/live/network/ingress-tls-secret-refs", "ingress-tls-secret-refs", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.secrets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Blocks / Unique Refs", `${sm.tlsBlocksTotal ?? 0} · ${sm.uniqueSecretRefsCount ?? 0}`, "Zero secret data read"),
+      kpiCard("Default ACME Blocks", String(sm.defaultAcmeResolverBlocks ?? 0), "Traefik auto-ACME cert resolver"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "TLS Secret / Resolver", "Ingresses", "Hosts"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: s.secretName }),
+      el("span", { class: "mono", text: String(s.ingressCount) }),
+      el("span", { class: "pill pill-info", text: String(s.hostCount) }),
+    ])) : el("div", { class: "callout info", text: "No Ingress TLS blocks found." }));
+  });
+}
+
+function openNamespaceNetworkBandwidthSplitModal() {
+  openLiveAuditModal("FinOps Per-Namespace 5m Network Bandwidth Chargeback", "Querying 5m container_network_receive/transmit_bytes_total by namespace…", "/v1/live/finops/namespace-network-bandwidth-split", "namespace-network-bandwidth-split", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Bandwidth", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.namespacesCount ?? 0} namespaces`),
+      kpiCard("Top Traffic Namespace", sm.topNamespace || "—", "5m combined RX + TX"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s", "Share %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: "mono", text: String(n.rxKiBps) }),
+      el("span", { class: "mono", text: String(n.txKiBps) }),
+      el("strong", { class: "mono", text: String(n.totalKiBps) }),
+      el("span", { class: "pill pill-info", text: `${n.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No namespace network bandwidth telemetry reported." }));
+  });
+}
+
+function openHostDiskFilesystemTypesModal() {
+  openLiveAuditModal("Bare-Metal Mounted Filesystem Types & Capacity", "Grouping host filesystems by fstype (mount counts & GiB capacity)…", "/v1/live/host/disk-filesystem-types", "host-disk-filesystem-types", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.fstypes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Filesystem Types / Mounts", `${sm.fstypesCount ?? 0} · ${sm.totalMounts ?? 0} mounts`, "Excludes kubelet CSI paths"),
+      kpiCard("Total Capacity", `${sm.totalCapacityGiB ?? 0} GiB`, "Sum across host fstypes"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Filesystem Type", "Mounts", "Total Capacity (GiB)"], rows.map((f) => [
+      el("strong", { class: "mono", text: f.fstype }),
+      el("span", { class: "mono", text: String(f.mounts) }),
+      el("strong", { class: "mono", text: `${f.totalGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No host filesystem telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17396,6 +17486,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "StatefulSet Readiness & Drift", desc: "StatefulSet readyReplicas, updateStrategy & revision convergence", run: () => openStatefulsetPodReadinessModal() },
     { cat: "Compute", title: "DaemonSet Agent Readiness", desc: "Cluster DaemonSet desired vs ready agents & misscheduled guard", run: () => openDaemonsetPodReadinessModal() },
     { cat: "Compute", title: "Startup/Readiness/Liveness Mix", desc: "Per-namespace probe coverage & liveness-without-startup detector", run: () => openPodStartupProbesAuditModal() },
+    { cat: "Compute", title: "Pod NodeSelector & Pins Audit", desc: "Detect nodeSelector constraints, hostname pins & custom schedulers", run: () => openPodNodeSelectorAuditModal() },
+    { cat: "Compute", title: "FinOps NS Network Bandwidth", desc: "Per-namespace 5m live RX + TX KiB/s network chargeback & share %", run: () => openNamespaceNetworkBandwidthSplitModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -17468,6 +17560,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Ingress Host vs TLS Cross-Check", desc: "Verify 100% of Ingress spec.rules[].host exist in spec.tls[].hosts", run: () => openIngressTlsHostsMatrixModal() },
     { cat: "Network", title: "TLS Cert Expiry Countdown Map", desc: "Rank all cert-manager.io/v1 Certificates by soonest days remaining", run: () => openIngressTlsCertExpiryMapModal() },
     { cat: "Network", title: "Ingress Middleware Coverage", desc: "Audit Traefik rate-limit, buffering & security middlewares per route", run: () => openIngressRateLimitCoverageModal() },
+    { cat: "Network", title: "Ingress TLS Secret Refs", desc: "Zero-secret grouping of spec.tls[].secretName & ACME resolver blocks", run: () => openIngressTlsSecretRefsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -17511,6 +17604,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "ImagePullPolicy Anti-Patterns", desc: "Audit IfNotPresent/Always & catch Always@sha256 or IfNotPresent:latest", run: () => openPodImagePullPolicyAuditModal() },
     { cat: "Security", title: "Missing Seccomp Gap List", desc: "Exact running containers still lacking RuntimeDefault/Localhost seccomp", run: () => openPodSeccompAndApparmorGapModal() },
     { cat: "Security", title: "Writable RootFS Gap List", desc: "Exact running containers missing readOnlyRootFilesystem=true (CIS 5.2.4)", run: () => openPodWritableRootfsGapsModal() },
+    { cat: "Security", title: "Missing RunAsNonRoot Gaps", desc: "Exact running containers missing effective runAsNonRoot=true (CIS 5.2.6)", run: () => openPodRunasUserGapsModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17621,6 +17715,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Disk IOPS & Await", desc: "Physical block device 5m read/write IOPS & average I/O await ms", run: () => openHostDiskIoLatencySummaryModal() },
     { cat: "Host", title: "Bare-Metal Kernel & Boot Age", desc: "Linux kernel uname release, x86_64 arch, boot UTC & uptime days", run: () => openHostSystemdAndBootAgeModal() },
     { cat: "Host", title: "Bare-Metal RAM & Swap Free %", desc: "Physical RAM free headroom GiB/%, Swap total/used GiB & pressure", run: () => openHostMemorySwapAndZramModal() },
+    { cat: "Host", title: "Bare-Metal Filesystem Types", desc: "Mounted host filesystem inventory grouped by fstype & GiB capacity", run: () => openHostDiskFilesystemTypesModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23476,7 +23571,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (343)",
+              text: "Diagnostics Hub (348)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
