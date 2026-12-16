@@ -8132,16 +8132,87 @@ function renderDevStudio(container) {
         el("option", { value: "", text: `All (${entries.length})` }),
         ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => el("option", { value: mm, text: mm })),
       );
-      const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:300px" });
+      const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:260px" });
+      let domFilter = "all";
+      const domPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
       const tblSlot = el("div");
       const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
+
+      function openTryGetModal(pathTemplate) {
+        const paramNames = Array.from(pathTemplate.matchAll(/\{([^}]+)\}/g)).map((m) => m[1]);
+        const paramInputs = {};
+        const paramRow = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" });
+        for (const pn of paramNames) {
+          const defVal = pn === "namespace" ? "apps" : "";
+          const inp = el("input", { type: "text", class: "mono", placeholder: pn, value: defVal, style: "max-width:160px" });
+          paramInputs[pn] = inp;
+          paramRow.appendChild(el("label", { style: "display:flex;flex-direction:column;font-size:11px;gap:2px" }, pn, inp));
+        }
+        const metaBar = el("div", { class: "card-sub mono", style: "margin-bottom:6px", text: "Ready" });
+        const resSlot = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto", text: paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…" });
+        async function execGet() {
+          let resolved = pathTemplate;
+          for (const pn of paramNames) {
+            const v = (paramInputs[pn].value || "").trim();
+            if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
+            resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
+          }
+          metaBar.textContent = `GET ${resolved} …`;
+          resSlot.textContent = "Executing live GET…";
+          const t0 = performance.now();
+          try {
+            const out = await apiGet(resolved);
+            const txt = JSON.stringify(out, null, 2);
+            const ms = Math.round(performance.now() - t0);
+            metaBar.textContent = `HTTP 200 · ${ms} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
+            resSlot.textContent = txt;
+          } catch (err) {
+            const ms = Math.round(performance.now() - t0);
+            metaBar.textContent = `HTTP ${err.status || "error"} · ${ms} ms · ${resolved}`;
+            resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
+          }
+        }
+        const modalBody = el("div", null,
+          paramNames.length ? el("div", { style: "display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap" }, paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
+          metaBar,
+          resSlot,
+        );
+        openModal(`Live API Explorer — GET ${pathTemplate}`, modalBody, [
+          el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(resSlot.textContent, pathTemplate) }),
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        if (!paramNames.length) execGet();
+      }
+
       function paintApi() {
         const mf = mSel.value;
         const q = qIn.value.trim().toLowerCase();
-        const rows = entries.filter((e) => (!mf || e.method === mf) && (!q || `${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q)));
+        domPills.textContent = "";
+        for (const [did, dlbl] of [
+          ["all", `All (${entries.length})`],
+          ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`],
+          ["security", "Security / IAM / Vault"],
+          ["compliance", "Compliance / Audit"],
+          ["mutations", "Mutations (POST/PATCH/DEL)"],
+        ]) {
+          domPills.appendChild(el("button", {
+            class: `filter-pill${domFilter === did ? " active" : ""}`,
+            type: "button",
+            text: dlbl,
+            onclick: () => { domFilter = did; paintApi(); },
+          }));
+        }
+        const rows = entries.filter((e) => {
+          if (mf && e.method !== mf) return false;
+          if (domFilter === "live" && !e.path.startsWith("/v1/live/")) return false;
+          if (domFilter === "security" && !/(iam|vault|security|cert|networkpolic|routing\/check)/i.test(e.path)) return false;
+          if (domFilter === "compliance" && !/(compliance|audit|oscal|transparency|dr\/|postmortem)/i.test(e.path)) return false;
+          if (domFilter === "mutations" && e.method === "GET") return false;
+          if (q && !`${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
         tblSlot.textContent = "";
-        tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 120).map((e) => {
-          const canTryGet = e.method === "GET" && !e.path.includes("{");
+        tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
           const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
           return [
             el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
@@ -8149,23 +8220,11 @@ function renderDevStudio(container) {
             el("span", { style: "font-size:12.5px", text: e.summary }),
             el("div", { class: "page-actions" },
               el("button", { class: "btn btn-sm", type: "button", text: "Copy curl", onclick: () => copyText(curlCmd, e.path) }),
-              canTryGet ? el("button", {
+              e.method === "GET" ? el("button", {
                 class: "btn btn-sm btn-primary",
                 type: "button",
-                text: "Try GET",
-                onclick: async () => {
-                  const resSlot = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto", text: "Executing live GET…" });
-                  openModal(`Live API Response — GET ${e.path}`, resSlot, [
-                    el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(resSlot.textContent, e.path) }),
-                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-                  ]);
-                  try {
-                    const out = await apiGet(e.path);
-                    resSlot.textContent = JSON.stringify(out, null, 2);
-                  } catch (err) {
-                    resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
-                  }
-                },
+                text: e.path.includes("{") ? "Try Params" : "Try GET",
+                onclick: () => openTryGetModal(e.path),
               }) : null,
             ),
           ];
@@ -8177,14 +8236,21 @@ function renderDevStudio(container) {
       expCard.appendChild(el("div", { class: "card-header" },
         el("div", null,
           el("h3", { class: "card-title", text: `Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)` }),
-          el("div", { class: "card-sub", text: "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Click Try GET to execute any parameterless read endpoint." }),
+          el("div", { class: "card-sub", text: "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing." }),
         ),
         el("div", { class: "page-actions" },
           mSel,
           qIn,
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary])),
+          }),
           el("button", { class: "btn btn-sm", type: "button", text: "Download openapi.json", onclick: () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json") }),
         ),
       ));
+      expCard.appendChild(domPills);
       expCard.appendChild(tblSlot);
     }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
     return;
