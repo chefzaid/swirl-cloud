@@ -1345,6 +1345,11 @@ function openCommandPalette() {
     { label: "Per-Namespace NetworkPolicy Blanket vs Targeted Selectors & Egress", key: "networkpolicy-pod-selector-coverage", run: () => openNetworkpolicyPodSelectorCoverageModal() },
     { label: "Per-Job Prometheus Targets, Avg Samples/Target & Avg Latency (ms)", key: "prom-targets-by-scrape-job-health", run: () => openPromTargetsByScrapeJobHealthModal() },
     { label: "Bare-Metal Linux Kernel 5m UDP Datagrams, Errors & ICMP Rate", key: "host-network-udp-and-icmp-rate", run: () => openHostNetworkUdpAndIcmpRateModal() },
+    { label: "Per-Namespace CronJob Active vs Suspended & ConcurrencyPolicy Audit", key: "cronjob-schedule-and-suspend-audit", run: () => openCronjobScheduleAndSuspendAuditModal() },
+    { label: "Unified Pod Kernel Namespace Isolation Scorecard (HostNS + UserNS)", key: "pod-host-ipc-pid-net-summary", run: () => openPodHostIpcPidNetSummaryModal() },
+    { label: "PVC Unbound (Pending/Lost) & Stuck Terminating Finalizer Watchdog", key: "pvc-unbound-and-terminating-watch", run: () => openPvcUnboundAndTerminatingWatchModal() },
+    { label: "Per-Job Prometheus Series Added vs Scraped Samples Churn Ratio (%)", key: "prom-targets-scrape-body-and-meta", run: () => openPromTargetsScrapeBodyAndMetaModal() },
+    { label: "Bare-Metal Kernel Entropy Pool Bits & Continuous Boot Uptime Days", key: "host-cpu-entropy-and-boot-uptime", run: () => openHostCpuEntropyAndBootUptimeModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21425,6 +21430,94 @@ function openHostNetworkUdpAndIcmpRateModal() {
   });
 }
 
+function openCronjobScheduleAndSuspendAuditModal() {
+  openLiveAuditModal("CronJob Active/Suspended & Concurrency Audit", "Auditing CronJobs active vs suspended state & concurrencyPolicy…", "/v1/live/workloads/cronjob-schedule-and-suspend-audit", "cronjob-schedule-and-suspend-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Suspended CronJobs", `${sm.activeCount ?? 0} / ${sm.suspendedCount ?? 0}`, `${sm.cronJobsTotal ?? 0} CronJobs total`),
+      kpiCard("Forbid / Allow Concurrency", `${sm.forbidConcurrencyCount ?? 0} / ${sm.allowConcurrencyCount ?? 0}`, "Overlap-prevention policy"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CronJobs", "Active", "Suspended", "Forbid"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.cronJobs) }),
+      el("span", { class: "pill pill-ok", text: String(r.active) }),
+      el("span", { class: r.suspended ? "pill pill-warn" : "mono", text: String(r.suspended) }),
+      el("span", { class: "pill pill-info", text: String(r.forbidConcurrency) }),
+    ])) : el("div", { class: "callout info", text: "No CronJobs found." }));
+  });
+}
+
+function openPodHostIpcPidNetSummaryModal() {
+  openLiveAuditModal("Unified Pod Kernel Isolation Scorecard", "Auditing Running pods hostNet/PID/IPC & hostUsers=false UserNS isolation…", "/v1/live/security/pod-host-ipc-pid-net-summary", "pod-host-ipc-pid-net-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-System HostNS Pods", String(sm.nonSystemHostNsPods ?? 0), sm.zeroAppHostNs ? "Zero app host-namespace leaks" : "Review app host-namespace pods"),
+      kpiCard("UserNS Isolated / Any HostNS", `${sm.userNsIsolatedPods ?? 0} / ${sm.anyHostNsPods ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Pods", "Any HostNS", "UserNS", "Isolated"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: (r.anyHostNs && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.anyHostNs) }),
+      el("span", { class: "pill pill-ok", text: String(r.userNsIsolated) }),
+      el("span", { class: "mono", text: String(r.fullyIsolated) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPvcUnboundAndTerminatingWatchModal() {
+  openLiveAuditModal("PVC Unbound & Stuck Terminating Watchdog", "Scanning PVCs for Pending/Lost phase or stuck deletionTimestamp finalizers…", "/v1/live/storage/pvc-unbound-and-terminating-watch", "pvc-unbound-and-terminating-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Bound / Total PVCs", `${sm.boundCount ?? 0} / ${sm.pvcsTotal ?? 0}`, sm.allHealthy ? "All PVCs bound & healthy" : "Attention required"),
+      kpiCard("Unbound / Terminating", `${sm.unboundCount ?? 0} / ${sm.terminatingCount ?? 0}`, "Finalizer & binding watchdog"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Phase", "Issue"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", text: p.name }),
+      el("span", { class: "pill pill-warn", text: p.phase }),
+      el("span", { class: "mono", text: p.issue }),
+    ])) : el("div", { class: "callout ok", text: "Zero Pending, Lost, or stuck Terminating PVCs across the cluster." }));
+  });
+}
+
+function openPromTargetsScrapeBodyAndMetaModal() {
+  openLiveAuditModal("Prometheus Series Added vs Scraped Churn %", "Querying per-job scrape_series_added vs scrape_samples_scraped churn ratio…", "/v1/live/observability/prom-targets-scrape-body-and-meta", "prom-targets-scrape-body-and-meta", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet Series Churn %", `${sm.fleetChurnPct ?? 0}%`, `${sm.totalSeriesAdded ?? 0} added / ${sm.totalSamplesScraped ?? 0} scraped`),
+      kpiCard("Jobs Monitored", String(sm.jobsMonitored ?? 0), "TSDB cardinality churn ratio"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Series Added", "Samples Scraped", "Churn (%)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.seriesAdded) }),
+      el("span", { class: "mono", text: String(j.samplesScraped) }),
+      el("span", { class: j.churnPct > 5 ? "pill pill-warn" : "pill pill-info", text: `${j.churnPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No series churn metrics reported." }));
+  });
+}
+
+function openHostCpuEntropyAndBootUptimeModal() {
+  openLiveAuditModal("Bare-Metal Entropy Pool & Boot Uptime", "Querying Linux kernel entropy pool bits & continuous uptime days…", "/v1/live/host/cpu-entropy-and-boot-uptime", "host-cpu-entropy-and-boot-uptime", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Entropy Available / Pool", `${sm.entropyAvailableBits ?? 0} / ${sm.entropyPoolBits ?? 256} bits`, sm.entropyFull ? "CSPRNG pool 100% full" : "Check entropy"),
+      kpiCard("Continuous Boot Uptime", `${sm.uptimeDays ?? 0} days`, String(sm.node || "swirl-node-01")),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Signal", "Value", "Unit"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.signal }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+      el("span", { class: "mono", text: m.unit }),
+    ])) : el("div", { class: "callout info", text: "No entropy/uptime metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21983,6 +22076,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "NetworkPolicy Selector Coverage", desc: "Blanket podSelector={} vs targeted selectors & Egress rules", run: () => openNetworkpolicyPodSelectorCoverageModal() },
     { cat: "Observability", title: "Prom Job Density & Latency", desc: "Per-job target count, avg samples/target & avg scrape ms", run: () => openPromTargetsByScrapeJobHealthModal() },
     { cat: "Host", title: "Bare-Metal UDP & ICMP Rates", desc: "5m Linux kernel UDP datagrams, UDP errors & ICMP packet rates", run: () => openHostNetworkUdpAndIcmpRateModal() },
+    { cat: "Workloads", title: "CronJob Suspend & Concurrency", desc: "Per-namespace CronJob active vs suspended & Forbid policy", run: () => openCronjobScheduleAndSuspendAuditModal() },
+    { cat: "Security", title: "Unified Pod Kernel Isolation", desc: "Combined hostNet/PID/IPC + hostUsers=false isolation scorecard", run: () => openPodHostIpcPidNetSummaryModal() },
+    { cat: "Storage", title: "PVC Unbound & Terminating", desc: "Watchdog for Pending/Lost PVCs & stuck deletion finalizers", run: () => openPvcUnboundAndTerminatingWatchModal() },
+    { cat: "Observability", title: "Prom Series Churn Ratio %", desc: "Per-job scrape_series_added vs scraped samples churn ratio", run: () => openPromTargetsScrapeBodyAndMetaModal() },
+    { cat: "Host", title: "Bare-Metal Entropy & Uptime", desc: "Kernel CSPRNG entropy pool bits & continuous boot uptime days", run: () => openHostCpuEntropyAndBootUptimeModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27898,7 +27996,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (568)",
+              text: "Diagnostics Hub (573)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -3845,6 +3845,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel 5m UDP datagrams/errors & ICMP message rates (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cronjob_schedule_and_suspend_audit",
+        "description": "Read-only per-namespace CronJob active vs suspended status & concurrencyPolicy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_ipc_pid_net_summary",
+        "description": "Read-only unified per-namespace Running pod kernel isolation scorecard (hostNet/PID/IPC + hostUsers=false) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_unbound_and_terminating_watch",
+        "description": "Read-only watchdog for PVCs stuck in Pending/Lost phase or Terminating finalizer hang (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_body_and_meta",
+        "description": "Read-only per-job Prometheus newly added series vs scraped samples churn ratio (%) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_entropy_and_boot_uptime",
+        "description": "Read-only bare-metal Linux kernel entropy pool bits & continuous boot uptime days (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4564,6 +4589,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_networkpolicy_pod_selector_coverage": "/v1/live/network/networkpolicy-pod-selector-coverage",
     "swirl_live_prom_targets_by_scrape_job_health": "/v1/live/observability/prom-targets-by-scrape-job-health",
     "swirl_live_host_network_udp_and_icmp_rate": "/v1/live/host/network-udp-and-icmp-rate",
+    "swirl_live_cronjob_schedule_and_suspend_audit": "/v1/live/workloads/cronjob-schedule-and-suspend-audit",
+    "swirl_live_pod_host_ipc_pid_net_summary": "/v1/live/security/pod-host-ipc-pid-net-summary",
+    "swirl_live_pvc_unbound_and_terminating_watch": "/v1/live/storage/pvc-unbound-and-terminating-watch",
+    "swirl_live_prom_targets_scrape_body_and_meta": "/v1/live/observability/prom-targets-scrape-body-and-meta",
+    "swirl_live_host_cpu_entropy_and_boot_uptime": "/v1/live/host/cpu-entropy-and-boot-uptime",
 }
 
 

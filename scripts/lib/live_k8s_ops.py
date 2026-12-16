@@ -21665,3 +21665,136 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_cronjob_schedule_and_suspend_audit(self) -> dict[str, Any]:
+        """Audit CronJobs active vs suspended status & concurrencyPolicy per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = susp = forbid = allow_c = 0
+        for cj in (raw.get("items") or []):
+            ns = str((cj.get("metadata") or {}).get("namespace") or "")
+            spec = cj.get("spec") or {}
+            is_s = bool(spec.get("suspend"))
+            cp = str(spec.get("concurrencyPolicy") or "Allow")
+            b = ns_map.setdefault(ns, {"cronJobs": 0, "active": 0, "suspended": 0, "forbidConcurrency": 0})
+            tot += 1
+            b["cronJobs"] += 1
+            if is_s:
+                susp += 1
+                b["suspended"] += 1
+            else:
+                b["active"] += 1
+            if cp == "Forbid":
+                forbid += 1
+                b["forbidConcurrency"] += 1
+            elif cp == "Allow":
+                allow_c += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["cronJobs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": tot,
+                "activeCount": tot - susp,
+                "suspendedCount": susp,
+                "forbidConcurrencyCount": forbid,
+                "allowConcurrencyCount": allow_c,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_ipc_pid_net_summary(self) -> dict[str, Any]:
+        """Unified kernel namespace isolation scorecard (hostNetwork, hostPID, hostIPC, hostUsers=false)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = any_host = app_host = userns = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            hn = bool(spec.get("hostNetwork"))
+            hp = bool(spec.get("hostPID"))
+            hi = bool(spec.get("hostIPC"))
+            hu_f = spec.get("hostUsers") is False
+            b = ns_map.setdefault(ns, {"pods": 0, "anyHostNs": 0, "userNsIsolated": 0, "fullyIsolated": 0})
+            tot += 1
+            b["pods"] += 1
+            if hu_f:
+                userns += 1
+                b["userNsIsolated"] += 1
+            if hn or hp or hi:
+                any_host += 1
+                b["anyHostNs"] += 1
+                if ns not in sys_ns:
+                    app_host += 1
+            else:
+                b["fullyIsolated"] += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["anyHostNs"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "anyHostNsPods": any_host,
+                "nonSystemHostNsPods": app_host,
+                "userNsIsolatedPods": userns,
+                "zeroAppHostNs": app_host == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_unbound_and_terminating_watch(self) -> dict[str, Any]:
+        """Watch for PVCs stuck in Pending/Lost phase or Terminating with deletionTimestamp."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        tot = bound = unbound = term = 0
+        alerts: list[dict[str, Any]] = []
+        for c in (raw.get("items") or []):
+            meta = c.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            nm = str(meta.get("name") or "")
+            phase = str((c.get("status") or {}).get("phase") or "Unknown")
+            del_ts = str(meta.get("deletionTimestamp") or "")
+            tot += 1
+            if del_ts:
+                term += 1
+                alerts.append({"namespace": ns, "name": nm, "phase": phase, "issue": "Terminating"})
+            elif phase == "Bound":
+                bound += 1
+            else:
+                unbound += 1
+                alerts.append({"namespace": ns, "name": nm, "phase": phase, "issue": f"Phase={phase}"})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "boundCount": bound,
+                "unboundCount": unbound,
+                "terminatingCount": term,
+                "allHealthy": unbound == 0 and term == 0,
+            },
+            "pvcs": alerts,
+        }
