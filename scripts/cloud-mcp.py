@@ -3770,6 +3770,31 @@ TOOLS = [
         "description": "Read-only bare-metal 1m/5m/15m Linux load averages normalized per logical CPU core (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_max_surge_unavailable_audit",
+        "description": "Read-only per-namespace Deployment RollingUpdate maxUnavailable=0 zero-downtime vs Recreate strategy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_group_and_fsgroup_audit",
+        "description": "Read-only per-namespace Running container explicit runAsGroup (non-root GID vs GID 0 vs unspecified) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_endpoints_balance_ratio",
+        "description": "Read-only per-namespace Endpoints HA fan-out (>=2 ready IPs vs single vs zero ready) balance matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_series_per_job",
+        "description": "Read-only per-job Prometheus post-relabel kept time-series share (%) cardinality breakdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_tcp_estab_and_listen_watch",
+        "description": "Read-only bare-metal Linux kernel TCP CurrEstab, ActiveOpens/s, PassiveOpens/s & In/OutSegs/s (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4474,6 +4499,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_fsgroup_policy_matrix": "/v1/live/security/pod-fsgroup-policy-matrix",
     "swirl_live_pvc_labels_and_annotations_hygiene": "/v1/live/storage/pvc-labels-and-annotations-hygiene",
     "swirl_live_host_cpu_load_average_per_core": "/v1/live/host/cpu-load-average-per-core",
+    "swirl_live_deployment_max_surge_unavailable_audit": "/v1/live/workloads/deployment-max-surge-unavailable-audit",
+    "swirl_live_pod_runas_group_and_fsgroup_audit": "/v1/live/security/pod-runas-group-and-fsgroup-audit",
+    "swirl_live_service_endpoints_balance_ratio": "/v1/live/network/service-endpoints-balance-ratio",
+    "swirl_live_prom_targets_scrape_series_per_job": "/v1/live/observability/prom-targets-scrape-series-per-job",
+    "swirl_live_host_network_tcp_estab_and_listen_watch": "/v1/live/host/network-tcp-estab-and-listen-watch",
 }
 
 

@@ -21264,3 +21264,138 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_deployment_max_surge_unavailable_audit(self) -> dict[str, Any]:
+        """Audit Deployments RollingUpdate maxSurge & maxUnavailable zero-downtime settings."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = zero_unavail = rolling_std = recreate = 0
+        for d in (raw.get("items") or []):
+            ns = str((d.get("metadata") or {}).get("namespace") or "")
+            strat = (d.get("spec") or {}).get("strategy") or {}
+            stype = str(strat.get("type") or "RollingUpdate")
+            ru = strat.get("rollingUpdate") or {}
+            mu = ru.get("maxUnavailable")
+            b = ns_map.setdefault(ns, {"deployments": 0, "zeroMaxUnavailable": 0, "rollingDefault": 0, "recreate": 0})
+            tot += 1
+            b["deployments"] += 1
+            if stype == "Recreate":
+                recreate += 1
+                b["recreate"] += 1
+            elif str(mu) in ("0", "0%"):
+                zero_unavail += 1
+                b["zeroMaxUnavailable"] += 1
+            else:
+                rolling_std += 1
+                b["rollingDefault"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["deployments"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "zeroMaxUnavailableCount": zero_unavail,
+                "rollingStandardCount": rolling_std,
+                "recreateCount": recreate,
+                "rollingPct": round(((tot - recreate) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_runas_group_and_fsgroup_audit(self) -> dict[str, Any]:
+        """Audit Running containers explicit runAsGroup (non-root GID vs GID 0 vs unspecified)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = nonroot_gid = gid0 = unspec = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            pod_gid = (spec.get("securityContext") or {}).get("runAsGroup")
+            b = ns_map.setdefault(ns, {"containers": 0, "nonRootGid": 0, "gid0": 0, "unspecified": 0})
+            for c in (spec.get("containers") or []):
+                c_gid = (c.get("securityContext") or {}).get("runAsGroup")
+                eff = c_gid if c_gid is not None else pod_gid
+                tot += 1
+                b["containers"] += 1
+                if eff is None:
+                    unspec += 1
+                    b["unspecified"] += 1
+                elif int(eff) == 0:
+                    gid0 += 1
+                    b["gid0"] += 1
+                else:
+                    nonroot_gid += 1
+                    b["nonRootGid"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["nonRootGid"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "explicitNonRootGidCount": nonroot_gid,
+                "explicitGid0Count": gid0,
+                "unspecifiedGidCount": unspec,
+                "explicitNonRootGidPct": round((nonroot_gid / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_endpoints_balance_ratio(self) -> dict[str, Any]:
+        """Audit Kubernetes Endpoints HA fan-out (>=2 ready IPs vs single vs zero ready)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ha = single = zero = 0
+        for ep in (raw.get("items") or []):
+            ns = str((ep.get("metadata") or {}).get("namespace") or "")
+            ready = sum(len(sub.get("addresses") or []) for sub in (ep.get("subsets") or []))
+            b = ns_map.setdefault(ns, {"endpoints": 0, "haTwoPlus": 0, "singleReady": 0, "zeroReady": 0})
+            tot += 1
+            b["endpoints"] += 1
+            if ready >= 2:
+                ha += 1
+                b["haTwoPlus"] += 1
+            elif ready == 1:
+                single += 1
+                b["singleReady"] += 1
+            else:
+                zero += 1
+                b["zeroReady"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["haTwoPlus"], -kv[1]["endpoints"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "endpointsTotal": tot,
+                "haTwoPlusCount": ha,
+                "singleReadyCount": single,
+                "zeroReadyCount": zero,
+                "haBalancedPct": round((ha / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }

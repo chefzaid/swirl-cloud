@@ -1330,6 +1330,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Pod fsGroup & fsGroupChangePolicy (OnRootMismatch) Matrix", key: "pod-fsgroup-policy-matrix", run: () => openPodFsgroupPolicyMatrixModal() },
     { label: "Per-Namespace PVC App-Ownership Labeling & Annotations Hygiene Audit", key: "pvc-labels-and-annotations-hygiene", run: () => openPvcLabelsAndAnnotationsHygieneModal() },
     { label: "Bare-Metal 1m/5m/15m Linux Load Average Normalized Per Logical Core", key: "host-cpu-load-average-per-core", run: () => openHostCpuLoadAveragePerCoreModal() },
+    { label: "Per-Namespace Deployment RollingUpdate maxUnavailable=0 vs Recreate", key: "deployment-max-surge-unavailable-audit", run: () => openDeploymentMaxSurgeUnavailableAuditModal() },
+    { label: "Per-Namespace Container Explicit runAsGroup (Non-Root vs GID 0)", key: "pod-runas-group-and-fsgroup-audit", run: () => openPodRunasGroupAndFsgroupAuditModal() },
+    { label: "Per-Namespace Endpoints HA Fan-Out (>=2 Ready vs Single vs Zero)", key: "service-endpoints-balance-ratio", run: () => openServiceEndpointsBalanceRatioModal() },
+    { label: "Per-Job Prometheus Post-Relabel Kept Series Share (%) Cardinality", key: "prom-targets-scrape-series-per-job", run: () => openPromTargetsScrapeSeriesPerJobModal() },
+    { label: "Bare-Metal Linux Kernel TCP CurrEstab, Active/Passive Opens & Segs/s", key: "host-network-tcp-estab-and-listen-watch", run: () => openHostNetworkTcpEstabAndListenWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21152,6 +21157,93 @@ function openHostCpuLoadAveragePerCoreModal() {
   });
 }
 
+function openDeploymentMaxSurgeUnavailableAuditModal() {
+  openLiveAuditModal("Deployment RollingUpdate Zero-Downtime Audit", "Auditing Deployment RollingUpdate maxUnavailable=0 vs Recreate strategies…", "/v1/live/workloads/deployment-max-surge-unavailable-audit", "deployment-max-surge-unavailable-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Rolling Strategy Rate", `${sm.rollingPct ?? 100}%`, `${sm.zeroMaxUnavailableCount ?? 0} zero-unavail · ${sm.rollingStandardCount ?? 0} rolling`),
+      kpiCard("Recreate Deployments", String(sm.recreateCount ?? 0), `${sm.deploymentsTotal ?? 0} deployments total`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Deploys", "maxUnavail=0", "Rolling", "Recreate"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.deployments) }),
+      el("span", { class: "pill pill-ok", text: String(r.zeroMaxUnavailable) }),
+      el("span", { class: "mono", text: String(r.rollingDefault) }),
+      el("span", { class: r.recreate ? "pill pill-info" : "mono", text: String(r.recreate) }),
+    ])) : el("div", { class: "callout info", text: "No deployments found." }));
+  });
+}
+
+function openPodRunasGroupAndFsgroupAuditModal() {
+  openLiveAuditModal("Container Explicit runAsGroup Audit", "Auditing Running containers explicit runAsGroup (non-root GID vs GID 0)…", "/v1/live/security/pod-runas-group-and-fsgroup-audit", "pod-runas-group-and-fsgroup-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit Non-Root GID Rate", `${sm.explicitNonRootGidPct ?? 0}%`, `${sm.explicitNonRootGidCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("GID 0 / Unspecified", `${sm.explicitGid0Count ?? 0} / ${sm.unspecifiedGidCount ?? 0}`, "Linux group isolation posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Non-Root GID", "GID 0", "Unspecified"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.nonRootGid) }),
+      el("span", { class: r.gid0 ? "pill pill-warn" : "mono", text: String(r.gid0) }),
+      el("span", { class: "mono", text: String(r.unspecified) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openServiceEndpointsBalanceRatioModal() {
+  openLiveAuditModal("Endpoints HA Fan-Out Balance Ratio", "Auditing Kubernetes Endpoints >=2 ready IPs vs single vs zero ready…", "/v1/live/network/service-endpoints-balance-ratio", "service-endpoints-balance-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HA Balanced (>=2 Ready)", `${sm.haTwoPlusCount ?? 0} (${sm.haBalancedPct ?? 0}%)`, `${sm.endpointsTotal ?? 0} endpoints total`),
+      kpiCard("Single / Zero Ready", `${sm.singleReadyCount ?? 0} / ${sm.zeroReadyCount ?? 0}`, "Service redundancy footprint"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Endpoints", "HA (>=2)", "Single (1)", "Zero (0)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.endpoints) }),
+      el("span", { class: "pill pill-ok", text: String(r.haTwoPlus) }),
+      el("span", { class: "mono", text: String(r.singleReady) }),
+      el("span", { class: r.zeroReady ? "pill pill-warn" : "mono", text: String(r.zeroReady) }),
+    ])) : el("div", { class: "callout info", text: "No endpoints found." }));
+  });
+}
+
+function openPromTargetsScrapeSeriesPerJobModal() {
+  openLiveAuditModal("Prometheus Per-Job Kept Series Share (%)", "Querying sum by (job) (scrape_samples_post_metric_relabeling) cardinality…", "/v1/live/observability/prom-targets-scrape-series-per-job", "prom-targets-scrape-series-per-job", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Kept Samples / Jobs", `${sm.totalKeptSamples ?? 0} / ${sm.jobsMonitored ?? 0}`, "Post-relabel TSDB ingestion"),
+      kpiCard("Top Cardinality Job", `${sm.topJob ?? "—"} (${sm.topJobSharePct ?? 0}%)`, "Largest time-series contributor"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Kept Samples", "Share (%)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "pill pill-info", text: String(j.keptSamples) }),
+      el("span", { class: "mono", text: `${j.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No scrape series share metrics reported." }));
+  });
+}
+
+function openHostNetworkTcpEstabAndListenWatchModal() {
+  openLiveAuditModal("Bare-Metal Kernel TCP Established & Opens/s", "Querying Linux kernel TCP CurrEstab, Active/Passive Opens & In/Out Segs…", "/v1/live/host/network-tcp-estab-and-listen-watch", "host-network-tcp-estab-and-listen-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TCP CurrEstab", String(sm.currEstab ?? 0), String(sm.node || "swirl-node-01")),
+      kpiCard("Active / Passive Opens/s", `${sm.activeOpensPerSec ?? 0} / ${sm.passiveOpensPerSec ?? 0}`, `In ${sm.inSegsPerSec ?? 0} · Out ${sm.outSegsPerSec ?? 0} segs/s`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "TCP Signal", "Value", "Unit"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.signal }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+      el("span", { class: "mono", text: m.unit }),
+    ])) : el("div", { class: "callout info", text: "No kernel TCP metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21695,6 +21787,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Pod fsGroup Policy Matrix", desc: "Per-namespace fsGroup & OnRootMismatch fast-mount adoption", run: () => openPodFsgroupPolicyMatrixModal() },
     { cat: "Storage", title: "PVC Labels & Annotations Hygiene", desc: "Per-namespace PVC app-ownership labeling & metadata audit", run: () => openPvcLabelsAndAnnotationsHygieneModal() },
     { cat: "Host", title: "Bare-Metal Load Avg / Core", desc: "1m/5m/15m Linux load averages normalized per logical CPU core", run: () => openHostCpuLoadAveragePerCoreModal() },
+    { cat: "Workloads", title: "Deployment Rolling Strategy", desc: "Per-namespace maxUnavailable=0 zero-downtime vs Recreate audit", run: () => openDeploymentMaxSurgeUnavailableAuditModal() },
+    { cat: "Security", title: "Container Explicit runAsGroup", desc: "Per-namespace explicit non-root GID vs GID 0 vs unspecified", run: () => openPodRunasGroupAndFsgroupAuditModal() },
+    { cat: "Network", title: "Endpoints HA Fan-Out Ratio", desc: "Per-namespace >=2 HA balanced vs single vs zero ready endpoints", run: () => openServiceEndpointsBalanceRatioModal() },
+    { cat: "Observability", title: "Prom Kept Series Share by Job", desc: "Per-job post-relabel kept time-series % share cardinality", run: () => openPromTargetsScrapeSeriesPerJobModal() },
+    { cat: "Host", title: "Bare-Metal TCP Estab & Opens", desc: "Kernel TCP CurrEstab, Active/Passive Opens/s & In/Out Segs/s", run: () => openHostNetworkTcpEstabAndListenWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27610,7 +27707,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (553)",
+              text: "Diagnostics Hub (558)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
