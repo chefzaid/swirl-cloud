@@ -435,6 +435,7 @@ def openapi_spec():
             "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
             "/v1/live/workloads/hygiene": {"get": {"summary": "SRE Production-Readiness Workload Hygiene Audit: checks livenessProbe, readinessProbe, CPU/Memory requests & limits, and mutable :latest tags across all live Deployments, StatefulSets, and DaemonSets"}},
             "/v1/live/workloads/scheduling": {"get": {"summary": "Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass distribution, host-namespace flags, and Pending pod root-cause conditions"}},
+            "/v1/live/workloads/age-audit": {"get": {"summary": "Audit running Pod runtime ages across readable namespaces (<24h, 1-7d, 7-30d, >30d stale) to flag long-running runtimes needing refresh"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
@@ -548,6 +549,7 @@ def openapi_spec():
                 "post": {"summary": "Create a time-bounded, audited Alertmanager silence (admin/operator only, never alters notification receivers)"},
             },
             "/v1/live/alerts/silences/{id}": {"delete": {"summary": "Expire an active or pending Alertmanager silence (audited, admin/operator only)"}},
+            "/v1/live/alerts/silences/audit": {"get": {"summary": "Audit Alertmanager silences for long-lived >7d blind spots and currently suppressed firing alerts (read-only)"}},
             "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
@@ -4062,6 +4064,68 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "secrets": [], "summary": {}})
+                    if parsed.path == "/v1/live/alerts/silences/audit" and method == "GET":
+                        if not am_base:
+                            return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
+                        try:
+                            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_s:
+                                raw_sil = json.loads(r_s.read().decode("utf-8"))
+                            with urlopen(Request(f"{am_base}/api/v2/alerts?silenced=true&active=false&inhibited=false", headers={"Accept": "application/json"}), timeout=8) as r_a:
+                                raw_sup = json.loads(r_a.read().decode("utf-8"))
+                            now_dt = datetime.now(timezone.utc)
+                            active_s = pending_s = expired_s = 0
+                            long_lived = []
+                            for s in (raw_sil or []):
+                                st = str((s.get("status") or {}).get("state") or "")
+                                if st == "active":
+                                    active_s += 1
+                                elif st == "pending":
+                                    pending_s += 1
+                                else:
+                                    expired_s += 1
+                                    continue
+                                ends = str(s.get("endsAt") or "")
+                                rem_d = None
+                                if ends:
+                                    try:
+                                        rem_d = round((datetime.fromisoformat(ends.replace("Z", "+00:00")) - now_dt).total_seconds() / 86400.0, 1)
+                                    except ValueError:
+                                        rem_d = None
+                                if rem_d is not None and rem_d >= 7.0:
+                                    long_lived.append({
+                                        "id": s.get("id"),
+                                        "state": st,
+                                        "createdBy": s.get("createdBy"),
+                                        "comment": str(s.get("comment") or "")[:160],
+                                        "remainingDays": rem_d,
+                                        "endsAt": ends,
+                                        "matchers": [f"{m.get('name')}={m.get('value')}" for m in (s.get("matchers") or [])],
+                                    })
+                            sup_out = []
+                            for al in (raw_sup or []):
+                                lbls = al.get("labels") or {}
+                                sup_out.append({
+                                    "alertname": str(lbls.get("alertname") or "Alert"),
+                                    "severity": str(lbls.get("severity") or "info"),
+                                    "namespace": str(lbls.get("namespace") or ""),
+                                    "silencedBy": list((al.get("status") or {}).get("silencedBy") or []),
+                                    "startsAt": str(al.get("startsAt") or ""),
+                                })
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "activeSilences": active_s,
+                                    "pendingSilences": pending_s,
+                                    "expiredSilences": expired_s,
+                                    "longLivedOver7d": len(long_lived),
+                                    "suppressedAlertsCount": len(sup_out),
+                                },
+                                "longLivedSilences": long_lived,
+                                "suppressedAlerts": sup_out[:40],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
                     if parsed.path == "/v1/live/alerts/silences" and method == "GET":
                         if not am_base:
                             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
@@ -4826,6 +4890,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/scheduling" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_pod_scheduling(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_pod_age(namespace=ns))
                     if parsed.path == "/v1/live/sovereignty/scorecard" and method == "GET":
                         ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         np_cov = k8s_client.audit_network_policy_coverage() if k8s_client.available else {"available": False, "summary": {}}

@@ -765,6 +765,12 @@ function openCommandPalette() {
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
     { label: "Live 8-Pillar Sovereign Cloud Maturity Scorecard (0-100 Grade)", key: "sovereignty", run: () => openSovereigntyScorecardModal() },
+    { label: "Live Compliance & Sovereignty Audit Evidence Pack (SHA-256)", key: "auditpack", run: () => openLiveAuditPackModal() },
+    { label: "Live DORA Engineering Velocity & Stale MR Radar", key: "dora", run: () => { state.liveTab = "pipelines"; navigate("live-cluster"); } },
+    { label: "Live Prometheus Alerting Rules Catalog & PromQL Workbench", key: "rules", run: () => { state.liveTab = "alerts"; navigate("live-cluster"); } },
+    { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
+    { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
+    { label: "Live Container CPU Throttling, QoS & Pod Age Hygiene", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -10183,17 +10189,19 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "workloads") {
-      const [rstRes, thrRes, schRes] = await Promise.all([
+      const [rstRes, thrRes, schRes, ageRes] = await Promise.all([
         apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
         apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
         apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
+        apiGet("/v1/live/workloads/age-audit").catch(() => ({ available: false, summary: {}, oldestPods: [] })),
       ]);
       if (schRes && schRes.available && schRes.summary) {
         const ss = schRes.summary;
+        const ag = (ageRes && ageRes.summary) || {};
         slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-          kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods`),
-          kpiCard("QoS BestEffort (OOM-First)", String(ss.bestEffortPods || 0), ss.bestEffortPods === 0 ? "Zero unprotected BestEffort pods" : "Consider adding requests/limits"),
+          kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
           kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
+          kpiCard("Pod Runtime Age", `Avg ${ag.avgAgeDays ?? 0}d · Max ${ag.maxAgeDays ?? 0}d`, `${ag.under24h || 0} <24h · ${ag.staleOver30d || 0} stale >30d`),
           kpiCard("Priority Classes", String((ss.priorityDistribution || []).length), `${ss.hostNamespacePods || 0} hostNet/PID pods`),
         ));
       }
@@ -11283,10 +11291,15 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "alerts") {
-      const [al, silRes] = await Promise.all([
+      const [al, silRes, silAud] = await Promise.all([
         apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] })),
         apiGet("/v1/live/alerts/silences").catch(() => ({ available: false, silences: [] })),
+        apiGet("/v1/live/alerts/silences/audit").catch(() => ({ available: false, summary: {}, longLivedSilences: [], suppressedAlerts: [] })),
       ]);
+      if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
+        const sas = silAud.summary;
+        slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.` }));
+      }
       if (!al.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}` })));
         return;

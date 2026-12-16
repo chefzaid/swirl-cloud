@@ -543,6 +543,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_pod_age",
+        "description": "Read-only running Pod runtime age audit flagging stale >30d pods needing refresh across readable namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_silences_audit",
+        "description": "Read-only Alertmanager silences audit flagging long-lived >7d silences and currently suppressed firing alerts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -712,6 +722,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_sovereignty": "/v1/live/sovereignty/scorecard",
     "swirl_live_registry_hygiene": "/v1/live/gitlab/registry/hygiene",
     "swirl_live_rightsizing_patches": "/v1/live/finops/rightsizing/patches",
+    "swirl_live_pod_age": "/v1/live/workloads/age-audit",
+    "swirl_live_silences_audit": "/v1/live/alerts/silences/audit",
 }
 
 
@@ -857,7 +869,7 @@ class McpServer:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             query = None
-            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene", "swirl_live_externalsecrets_audit", "swirl_live_scheduling"):
+            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene", "swirl_live_externalsecrets_audit", "swirl_live_scheduling", "swirl_live_pod_age"):
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}

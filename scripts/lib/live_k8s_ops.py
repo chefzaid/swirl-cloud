@@ -622,6 +622,73 @@ class LiveK8sClient:
             "bestEffortPods": best_effort[:40],
         }
 
+    def audit_pod_age(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit running pod runtime age across readable namespaces to flag stale >30d runtimes."""
+        if not self.available:
+            return {"available": False, "summary": {}, "oldestPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "oldestPods": []}
+        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
+        now_dt = _dt.now(_tz.utc)
+        b_24h = b_7d = b_30d = b_stale = 0
+        pods_out = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if namespace and ns != namespace:
+                continue
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            if phase != "Running":
+                continue
+            start_s = str(st.get("startTime") or meta.get("creationTimestamp") or "")
+            age_d = 0.0
+            if start_s:
+                try:
+                    age_d = round((now_dt - _dt.fromisoformat(start_s.replace("Z", "+00:00"))).total_seconds() / 86400.0, 1)
+                except ValueError:
+                    age_d = 0.0
+            if age_d < 1.0:
+                b_24h += 1
+            elif age_d < 7.0:
+                b_7d += 1
+            elif age_d < 30.0:
+                b_30d += 1
+            else:
+                b_stale += 1
+            ctrs = (p.get("spec") or {}).get("containers") or []
+            img = str(ctrs[0].get("image") or "") if ctrs else ""
+            pods_out.append({
+                "namespace": ns,
+                "pod": str(meta.get("name") or ""),
+                "ageDays": age_d,
+                "startTime": start_s,
+                "image": img.split("@")[0].split("/")[-1][:80],
+                "stale": age_d >= 30.0,
+                "canRecreate": ns in MUTABLE_WORKLOAD_NAMESPACES and bool(meta.get("ownerReferences")),
+            })
+        pods_out.sort(key=lambda x: (-x["ageDays"], x["namespace"], x["pod"]))
+        max_age = pods_out[0]["ageDays"] if pods_out else 0.0
+        avg_age = round(sum(x["ageDays"] for x in pods_out) / len(pods_out), 1) if pods_out else 0.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": len(pods_out),
+                "under24h": b_24h,
+                "days1to7": b_7d,
+                "days7to30": b_30d,
+                "staleOver30d": b_stale,
+                "maxAgeDays": max_age,
+                "avgAgeDays": avg_age,
+            },
+            "oldestPods": pods_out[:35],
+        }
+
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}

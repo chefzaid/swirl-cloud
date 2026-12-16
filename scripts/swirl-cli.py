@@ -497,6 +497,9 @@ def build_parser():
     live_sub.add_parser("sovereignty", help="Compute live 8-pillar Sovereign Cloud and Operational Maturity Scorecard (0-100 + letter grade)")
     live_sub.add_parser("registry-hygiene", help="Cross-reference sovereign GitLab Container Registry repositories against running cluster pod images")
     live_sub.add_parser("rightsizing-patches", help="Generate copy-paste Kubernetes resources YAML right-sizing patches from live Prometheus telemetry")
+    lpa = live_sub.add_parser("pod-age", help="Audit running Pod ages across readable namespaces to flag stale >30d runtimes")
+    lpa.add_argument("--namespace", default="")
+    live_sub.add_parser("silences-audit", help="Audit Alertmanager silences for long-lived >7d blind spots and suppressed firing alerts")
     return parser
 
 
@@ -1075,6 +1078,13 @@ def _run_remote(args):
             return 0
         if args.action == "rightsizing-patches":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/rightsizing/patches"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "pod-age":
+            q_a = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/age-audit{q_a}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "silences-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts/silences/audit"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
