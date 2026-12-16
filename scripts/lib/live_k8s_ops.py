@@ -10661,3 +10661,123 @@ class LiveK8sClient:
             },
             "cronJobs": rows[:60],
         }
+
+    def audit_ephemeral_limits(self) -> dict[str, Any]:
+        """Audit running containers for explicit ephemeral-storage requests and limits."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = with_lim = with_req = 0
+        ns_m: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            rec = ns_m.setdefault(ns, {"namespace": ns, "containers": 0, "withLimit": 0, "withRequest": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                rec["containers"] += 1
+                res = c.get("resources") or {}
+                if (res.get("limits") or {}).get("ephemeral-storage"):
+                    with_lim += 1
+                    rec["withLimit"] += 1
+                if (res.get("requests") or {}).get("ephemeral-storage"):
+                    with_req += 1
+                    rec["withRequest"] += 1
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["containers"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "withEphemeralLimitCount": with_lim,
+                "withEphemeralRequestCount": with_req,
+                "ephemeralLimitPct": round((with_lim / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": by_ns,
+        }
+
+    def audit_automount_sa(self) -> dict[str, Any]:
+        """Audit running Pods for explicit automountServiceAccountToken=false hardening per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = disabled = enabled = 0
+        ns_m: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            tot += 1
+            am = (p.get("spec") or {}).get("automountServiceAccountToken")
+            rec = ns_m.setdefault(ns, {"namespace": ns, "pods": 0, "disabled": 0, "mounted": 0})
+            rec["pods"] += 1
+            if am is False:
+                disabled += 1
+                rec["disabled"] += 1
+            else:
+                enabled += 1
+                rec["mounted"] += 1
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["pods"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "automountDisabledCount": disabled,
+                "automountEnabledCount": enabled,
+                "disabledPct": round((disabled / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": by_ns,
+        }
+
+    def audit_rollout_params(self) -> dict[str, Any]:
+        """Audit Deployment RollingUpdate maxUnavailable and maxSurge settings for zero-downtime safety."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        rolling = recreate = zero_unavail = 0
+        rows: list[dict[str, Any]] = []
+        for d in (raw.get("items") or []):
+            meta = d.get("metadata") or {}
+            spec = d.get("spec") or {}
+            st = spec.get("strategy") or {}
+            stype = str(st.get("type") or "RollingUpdate")
+            ru = st.get("rollingUpdate") or {}
+            mu = ru.get("maxUnavailable", "25%")
+            ms = ru.get("maxSurge", "25%")
+            if stype == "Recreate":
+                recreate += 1
+            else:
+                rolling += 1
+                if str(mu) in ("0", "0%"):
+                    zero_unavail += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "deployment": str(meta.get("name") or ""),
+                "replicas": int(spec.get("replicas") if spec.get("replicas") is not None else 1),
+                "strategy": stype,
+                "maxUnavailable": str(mu) if stype != "Recreate" else "—",
+                "maxSurge": str(ms) if stype != "Recreate" else "—",
+            })
+        rows.sort(key=lambda x: (x["strategy"] != "Recreate", x["namespace"], x["deployment"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": len(rows),
+                "rollingUpdateCount": rolling,
+                "recreateCount": recreate,
+                "zeroMaxUnavailableCount": zero_unavail,
+            },
+            "deployments": rows[:80],
+        }

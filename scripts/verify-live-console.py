@@ -289,6 +289,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_cjf = get_json("/v1/live/cronjobs/freshness", auth=True)
     live_rsm = get_json("/v1/live/routing/status-mix", auth=True)
     live_swa = get_json("/v1/live/host/swap-activity", auth=True)
+    live_epl = get_json("/v1/live/storage/ephemeral-limits", auth=True)
+    live_asa = get_json("/v1/live/security/automount-sa", auth=True)
+    live_rlp = get_json("/v1/live/workloads/rollout-params", auth=True)
+    live_slf = get_json("/v1/live/alerts/silences-forecast", auth=True)
+    live_hir = get_json("/v1/live/host/interrupts", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -569,11 +574,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_cron_never_ok": int((live_cjf.get("summary") or {}).get("neverSucceededActiveCount") or 0),
         "live_edge_non5xx_24h_pct": float((live_rsm.get("summary") or {}).get("non5xxAvailabilityPct") or 0.0),
         "live_swap_used_pct": float((live_swa.get("summary") or {}).get("swapUsedPct") or 0.0),
+        "live_ephem_limit_pct": float((live_epl.get("summary") or {}).get("ephemeralLimitPct") or 0.0),
+        "live_sa_automount_disabled_pct": float((live_asa.get("summary") or {}).get("disabledPct") or 0.0),
+        "live_rollout_recreate_cnt": int((live_rlp.get("summary") or {}).get("recreateCount") or 0),
+        "live_silences_expiring_24h": int((live_slf.get("summary") or {}).get("expiringWithin24hCount") or 0),
+        "live_host_softirq_pct": float((live_hir.get("summary") or {}).get("softirqCpuPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 505
+    assert checks["openapi_paths"] >= 510
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

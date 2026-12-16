@@ -1880,8 +1880,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 505)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 315)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 510)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 320)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2126,7 +2126,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 505)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 510)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2226,8 +2226,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 505)
-            self.assertEqual(315, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 510)
+            self.assertEqual(320, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2524,8 +2524,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(315, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 505)
+            self.assertEqual(320, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 510)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2575,8 +2575,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 505)
-            self.assertEqual(315, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 510)
+            self.assertEqual(320, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2602,6 +2602,30 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, swa)
             self.assertTrue(swa["available"])
             self.assertIn("thrashFree", swa["summary"])
+
+            code, epl = req2("/v1/live/storage/ephemeral-limits")
+            self.assertEqual(200, code, epl)
+            self.assertTrue(epl["available"])
+            self.assertIn("ephemeralLimitPct", epl["summary"])
+
+            code, asa = req2("/v1/live/security/automount-sa")
+            self.assertEqual(200, code, asa)
+            self.assertTrue(asa["available"])
+            self.assertIn("disabledPct", asa["summary"])
+
+            code, rlp = req2("/v1/live/workloads/rollout-params")
+            self.assertEqual(200, code, rlp)
+            self.assertTrue(rlp["available"])
+            self.assertIn("deploymentsTotal", rlp["summary"])
+
+            code, slf = req2("/v1/live/alerts/silences-forecast")
+            self.assertEqual(200, code, slf)
+            self.assertIn("expiringSoon", slf)
+
+            code, hir = req2("/v1/live/host/interrupts")
+            self.assertEqual(200, code, hir)
+            self.assertTrue(hir["available"])
+            self.assertIn("vectors", hir)
         finally:
             srv2.shutdown()
             srv2.server_close()

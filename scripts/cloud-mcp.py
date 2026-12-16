@@ -1795,6 +1795,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux swap usage, 5m page-in/page-out rate, and page-fault activity watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_ephemeral_limits",
+        "description": "Read-only audit of running Pod containers for explicit ephemeral-storage requests and limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_automount_sa",
+        "description": "Read-only per-namespace Pod automountServiceAccountToken=false hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_rollout_params",
+        "description": "Read-only Deployment RollingUpdate maxUnavailable and maxSurge zero-downtime safety audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_silences_forecast",
+        "description": "Read-only Alertmanager active/pending/expired silence breakdown and 24-hour expiration forecast (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_interrupts",
+        "description": "Read-only bare-metal Linux CPU IRQ/SoftIRQ overhead % and top SoftIRQ vector rates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2104,6 +2129,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_cronjob_freshness": "/v1/live/cronjobs/freshness",
     "swirl_live_routing_status_mix": "/v1/live/routing/status-mix",
     "swirl_live_host_swap_activity": "/v1/live/host/swap-activity",
+    "swirl_live_ephemeral_limits": "/v1/live/storage/ephemeral-limits",
+    "swirl_live_automount_sa": "/v1/live/security/automount-sa",
+    "swirl_live_rollout_params": "/v1/live/workloads/rollout-params",
+    "swirl_live_silences_forecast": "/v1/live/alerts/silences-forecast",
+    "swirl_live_host_interrupts": "/v1/live/host/interrupts",
 }
 
 
