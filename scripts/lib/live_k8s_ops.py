@@ -9743,3 +9743,134 @@ class LiveK8sClient:
             },
             "evictedPods": evicted[:50],
         }
+
+    def audit_pull_secrets(self) -> dict[str, Any]:
+        """Zero-secret inventory of imagePullSecrets names referenced by running Pods (never reads Secret data)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pullSecrets": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pullSecrets": []}
+        scanned = with_ps = 0
+        counts: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            ps_list = list(((p.get("spec") or {}).get("imagePullSecrets")) or [])
+            if ps_list:
+                with_ps += 1
+                for item in ps_list:
+                    sname = str(item.get("name") or "")
+                    if not sname:
+                        continue
+                    key = f"{ns}/{sname}"
+                    rec = counts.setdefault(key, {"namespace": ns, "secretName": sname, "podCount": 0})
+                    rec["podCount"] += 1
+        rows = sorted(counts.values(), key=lambda x: (-x["podCount"], x["namespace"], x["secretName"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "valuesRedacted": True,
+            "summary": {
+                "runningPodsScanned": scanned,
+                "podsWithPullSecrets": with_ps,
+                "distinctPullSecrets": len(rows),
+            },
+            "pullSecrets": rows[:60],
+        }
+
+    def audit_daemonsets_health(self) -> dict[str, Any]:
+        """Audit cluster DaemonSets for 100% desired-vs-ready node coverage and misscheduled pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        items = list(raw.get("items") or [])
+        degraded = misscheduled = 0
+        rows: list[dict[str, Any]] = []
+        for ds in items:
+            meta = ds.get("metadata") or {}
+            spec = ds.get("spec") or {}
+            st = ds.get("status") or {}
+            des = int(st.get("desiredNumberScheduled") or 0)
+            rdy = int(st.get("numberReady") or 0)
+            mis = int(st.get("numberMisscheduled") or 0)
+            upd = int(st.get("updatedNumberScheduled") or 0)
+            ok = (rdy >= des and mis == 0)
+            if not ok:
+                degraded += 1
+            misscheduled += mis
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "desired": des,
+                "ready": rdy,
+                "updated": upd,
+                "misscheduled": mis,
+                "strategy": str((spec.get("updateStrategy") or {}).get("type") or "RollingUpdate"),
+                "healthy": ok,
+            })
+        rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonSetsTotal": len(rows),
+                "degradedCount": degraded,
+                "misscheduledTotal": misscheduled,
+                "allHealthy": degraded == 0,
+            },
+            "daemonSets": rows[:60],
+        }
+
+    def audit_statefulsets_retention(self) -> dict[str, Any]:
+        """Audit StatefulSets for PVC retention policies, update strategy, and replica readiness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        items = list(raw.get("items") or [])
+        unready = delete_on_scale = 0
+        rows: list[dict[str, Any]] = []
+        for sts in items:
+            meta = sts.get("metadata") or {}
+            spec = sts.get("spec") or {}
+            st = sts.get("status") or {}
+            des = int(spec.get("replicas") or 0)
+            rdy = int(st.get("readyReplicas") or 0)
+            ret = spec.get("persistentVolumeClaimRetentionPolicy") or {}
+            on_del = str(ret.get("whenDeleted") or "Retain")
+            on_scale = str(ret.get("whenScaled") or "Retain")
+            if rdy < des:
+                unready += 1
+            if on_del == "Delete" or on_scale == "Delete":
+                delete_on_scale += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "replicas": f"{rdy}/{des}",
+                "ready": rdy >= des,
+                "whenDeleted": on_del,
+                "whenScaled": on_scale,
+                "podManagement": str(spec.get("podManagementPolicy") or "OrderedReady"),
+                "volumeClaimTemplates": len(spec.get("volumeClaimTemplates") or []),
+            })
+        rows.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulSetsTotal": len(rows),
+                "unreadyCount": unready,
+                "autoDeletePvcPolicyCount": delete_on_scale,
+                "allReady": unready == 0,
+            },
+            "statefulSets": rows[:60],
+        }

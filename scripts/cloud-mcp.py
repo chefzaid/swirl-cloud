@@ -1570,6 +1570,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux softnet drops, squeeze rate, ARP neighbor count, and sockets used (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pull_secrets",
+        "description": "Read-only zero-secret inventory of imagePullSecrets names referenced by running Pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_daemonsets_audit",
+        "description": "Read-only cluster DaemonSet desired-vs-ready node coverage and misscheduled pod auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_statefulsets_audit",
+        "description": "Read-only StatefulSet PVC retention policy (Retain vs Delete) and replica readiness auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_runtime",
+        "description": "Read-only Prometheus server Go runtime telemetry: goroutines, RSS MiB, GC pause rate, and active queries (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_ro_mounts",
+        "description": "Read-only bare-metal Linux filesystem read-only remount and device error guard (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1834,6 +1859,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_traefik_entrypoints": "/v1/live/routing/entrypoints",
     "swirl_live_prom_jobs_up": "/v1/live/prometheus/jobs-up",
     "swirl_live_host_net_stack": "/v1/live/host/net-stack",
+    "swirl_live_pull_secrets": "/v1/live/security/pull-secrets",
+    "swirl_live_daemonsets_audit": "/v1/live/workloads/daemonsets-audit",
+    "swirl_live_statefulsets_audit": "/v1/live/workloads/statefulsets-audit",
+    "swirl_live_prom_runtime": "/v1/live/prometheus/runtime-health",
+    "swirl_live_host_ro_mounts": "/v1/live/host/ro-mounts",
 }
 
 

@@ -244,6 +244,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_tep = get_json("/v1/live/routing/entrypoints", auth=True)
     live_pju = get_json("/v1/live/prometheus/jobs-up", auth=True)
     live_nst = get_json("/v1/live/host/net-stack", auth=True)
+    live_pls = get_json("/v1/live/security/pull-secrets", auth=True)
+    live_dsa = get_json("/v1/live/workloads/daemonsets-audit", auth=True)
+    live_ssa = get_json("/v1/live/workloads/statefulsets-audit", auth=True)
+    live_prt = get_json("/v1/live/prometheus/runtime-health", auth=True)
+    live_rom = get_json("/v1/live/host/ro-mounts", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -479,11 +484,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_traefik_rps_5m": float((live_tep.get("summary") or {}).get("totalRps5m") or 0.0),
         "live_prom_degraded_jobs": int((live_pju.get("summary") or {}).get("degradedJobsCount") or 0),
         "live_softnet_drops_s": float((live_nst.get("summary") or {}).get("softnetDroppedPerSec") or 0.0),
+        "live_pull_secrets_cnt": int((live_pls.get("summary") or {}).get("distinctPullSecrets") or 0),
+        "live_daemonsets_degraded": int((live_dsa.get("summary") or {}).get("degradedCount") or 0),
+        "live_statefulsets_unready": int((live_ssa.get("summary") or {}).get("unreadyCount") or 0),
+        "live_prom_rss_mib": float((live_prt.get("summary") or {}).get("rssMiB") or 0.0),
+        "live_host_ro_mounts_cnt": int((live_rom.get("summary") or {}).get("readonlyRemountsCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 460
+    assert checks["openapi_paths"] >= 465
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
