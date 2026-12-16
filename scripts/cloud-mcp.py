@@ -3745,6 +3745,31 @@ TOOLS = [
         "description": "Read-only bare-metal block device live 5m Read & Write throughput (MB/s) top profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_900",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing HISTORIC 900 OpenAPI 3.1 paths, 710 live MCP tools & 553-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_container_count_histogram",
+        "description": "Read-only per-namespace Running pod container count histogram (1, 2 sidecar, 3+ multi) & initContainers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_fsgroup_policy_matrix",
+        "description": "Read-only per-namespace Running pod securityContext.fsGroup & fsGroupChangePolicy (OnRootMismatch vs Always) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_labels_and_annotations_hygiene",
+        "description": "Read-only per-namespace PersistentVolumeClaim app-ownership labeling & annotation hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_load_average_per_core",
+        "description": "Read-only bare-metal 1m/5m/15m Linux load averages normalized per logical CPU core (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4444,6 +4469,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_backend_port_types": "/v1/live/network/ingress-backend-port-types",
     "swirl_live_prom_targets_scrape_staleness_watch": "/v1/live/observability/prom-targets-scrape-staleness-watch",
     "swirl_live_host_disk_read_write_throughput_mbs": "/v1/live/host/disk-read-write-throughput-mbs",
+    "swirl_live_platform_seal_900": "/v1/live/platform/seal-900",
+    "swirl_live_pod_container_count_histogram": "/v1/live/workloads/pod-container-count-histogram",
+    "swirl_live_pod_fsgroup_policy_matrix": "/v1/live/security/pod-fsgroup-policy-matrix",
+    "swirl_live_pvc_labels_and_annotations_hygiene": "/v1/live/storage/pvc-labels-and-annotations-hygiene",
+    "swirl_live_host_cpu_load_average_per_core": "/v1/live/host/cpu-load-average-per-core",
 }
 
 

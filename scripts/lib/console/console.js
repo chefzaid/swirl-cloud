@@ -1325,6 +1325,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Ingress Named vs Numeric Backend Ports & TLS Secret Matrix", key: "ingress-backend-port-types", run: () => openIngressBackendPortTypesModal() },
     { label: "Per-Job Prometheus Scrape Freshness / Staleness Lag Watchdog (sec)", key: "prom-targets-scrape-staleness-watch", run: () => openPromTargetsScrapeStalenessWatchModal() },
     { label: "Bare-Metal Block Device Live 5m Read & Write Throughput (MB/s)", key: "host-disk-read-write-throughput-mbs", run: () => openHostDiskReadWriteThroughputMbsModal() },
+    { label: "HISTORIC 900 OpenAPI / 710 Live MCP / 553-Audit Hub SHA-256 Seal", key: "seal-900", run: () => openSeal900Modal() },
+    { label: "Per-Namespace Pod Container Count Histogram (1 / 2 Sidecar / 3+ Multi)", key: "pod-container-count-histogram", run: () => openPodContainerCountHistogramModal() },
+    { label: "Per-Namespace Pod fsGroup & fsGroupChangePolicy (OnRootMismatch) Matrix", key: "pod-fsgroup-policy-matrix", run: () => openPodFsgroupPolicyMatrixModal() },
+    { label: "Per-Namespace PVC App-Ownership Labeling & Annotations Hygiene Audit", key: "pvc-labels-and-annotations-hygiene", run: () => openPvcLabelsAndAnnotationsHygieneModal() },
+    { label: "Bare-Metal 1m/5m/15m Linux Load Average Normalized Per Logical Core", key: "host-cpu-load-average-per-core", run: () => openHostCpuLoadAveragePerCoreModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13310,6 +13315,14 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       exportCsvBtn.click();
       return true;
     };
+    window._swirlActiveAuditFocusFilter = () => {
+      if (!wrap.isConnected) return false;
+      const inp = slot.querySelector('input[type="search"]');
+      if (!inp) return false;
+      inp.focus();
+      inp.select();
+      return true;
+    };
   }
   openModal(title, wrap, [
     el("button", {
@@ -16393,6 +16406,7 @@ function openKeyboardShortcutsModal() {
     ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
     ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
     ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
+    ["/", "Focus inline table filter search inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
     ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
@@ -21051,6 +21065,93 @@ function openHostDiskReadWriteThroughputMbsModal() {
   });
 }
 
+function openSeal900Modal() {
+  openLiveAuditModal("HISTORIC 900 OpenAPI / 710 Live MCP / 553-Hub Seal", "Generating tamper-evident SHA-256 executive attestation for HISTORIC 900 OpenAPI paths…", "/v1/live/platform/seal-900", "seal-900", (slot, res) => {
+    const sm = res.summary || {};
+    const live = Object.entries(res.backendsLive || {});
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "900-OpenAPI")),
+      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
+    ));
+    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
+      el("strong", { text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodContainerCountHistogramModal() {
+  openLiveAuditModal("Pod Container Count & Sidecar Histogram", "Analyzing Running pod container count distribution & initContainers…", "/v1/live/workloads/pod-container-count-histogram", "pod-container-count-histogram", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("1 / 2 / 3+ Containers", `${sm.singleContainerPods ?? 0} / ${sm.twoContainerPods ?? 0} / ${sm.threePlusContainerPods ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Pods with initContainers", String(sm.podsWithInitContainers ?? 0), "Sidecar & init bootstrap topology"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "1 Ctr", "2 (Sidecar)", "3+ Multi", "With Init"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-ok", text: String(r.singleContainer) }),
+      el("span", { class: "pill pill-info", text: String(r.twoContainers) }),
+      el("span", { class: "mono", text: String(r.threePlus) }),
+      el("span", { class: "mono", text: String(r.withInit) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodFsgroupPolicyMatrixModal() {
+  openLiveAuditModal("Pod fsGroup & fsGroupChangePolicy Matrix", "Auditing Running pod securityContext.fsGroup & OnRootMismatch fast-mount adoption…", "/v1/live/security/pod-fsgroup-policy-matrix", "pod-fsgroup-policy-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OnRootMismatch Fast-Mount %", `${sm.fastMountPct ?? 100}%`, `${sm.onRootMismatchCount ?? 0} / ${sm.podsWithFsGroup ?? 0} fsGroup pods`),
+      kpiCard("Always Chown / Total Running", `${sm.alwaysPolicyCount ?? 0} / ${sm.runningPods ?? 0}`, "Volume startup latency hygiene"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "With fsGroup", "OnRootMismatch", "Always"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "mono", text: String(r.withFsGroup) }),
+      el("span", { class: "pill pill-ok", text: String(r.onRootMismatch) }),
+      el("span", { class: "mono", text: String(r.alwaysPolicy) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPvcLabelsAndAnnotationsHygieneModal() {
+  openLiveAuditModal("PVC Ownership Labels & Annotations Hygiene", "Auditing cluster PVCs for app ownership labels & annotations…", "/v1/live/storage/pvc-labels-and-annotations-hygiene", "pvc-labels-and-annotations-hygiene", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App-Labeled PVC Rate", `${sm.labeledPct ?? 100}%`, `${sm.appLabeledCount ?? 0} / ${sm.pvcsTotal ?? 0} PVCs`),
+      kpiCard("Unlabeled / Annotated", `${sm.unlabeledCount ?? 0} / ${sm.withAnnotationsCount ?? 0}`, "Storage FinOps ownership metadata"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVCs", "App-Labeled", "Unlabeled", "Annotated"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pvcs) }),
+      el("span", { class: "pill pill-ok", text: String(r.appLabeled) }),
+      el("span", { class: r.unlabeled ? "pill pill-warn" : "mono", text: String(r.unlabeled) }),
+      el("span", { class: "mono", text: String(r.withAnnotations) }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openHostCpuLoadAveragePerCoreModal() {
+  openLiveAuditModal("Bare-Metal Load Average Per Logical Core", "Querying 1m/5m/15m Linux load averages normalized by logical CPU cores…", "/v1/live/host/cpu-load-average-per-core", "host-cpu-load-average-per-core", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.windows || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Load 1m / 5m / 15m", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.logicalCores ?? 1} logical cores (${sm.node || "swirl-node-01"})`),
+      kpiCard("5m Load Per Core", String(sm.load5PerCore ?? 0), sm.saturated ? "Saturation (>=1.0/core)" : "Healthy headroom (<1.0/core)"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Window", "Load Average", "Load / Core"], rows.map((w) => [
+      el("strong", { class: "mono", text: w.node }),
+      el("span", { class: "mono", text: w.window }),
+      el("span", { class: "pill pill-info", text: String(w.load) }),
+      el("span", { class: w.perCore >= 1.0 ? "pill pill-warn" : "pill pill-ok", text: String(w.perCore) }),
+    ])) : el("div", { class: "callout info", text: "No host load average metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21589,6 +21690,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress Backend Port Types", desc: "Per-namespace named vs numeric backend ports & TLS secretName", run: () => openIngressBackendPortTypesModal() },
     { cat: "Observability", title: "Prom Scrape Staleness Watch", desc: "Per-job lag in seconds since last Prometheus sample ingestion", run: () => openPromTargetsScrapeStalenessWatchModal() },
     { cat: "Host", title: "Bare-Metal Disk Read/Write MB/s", desc: "5m whole-device NVMe/SATA/MD Read & Write throughput profiler", run: () => openHostDiskReadWriteThroughputMbsModal() },
+    { cat: "Governance", title: "HISTORIC 900 OpenAPI / 710 MCP Seal", desc: "SHA-256 executive attestation sealing 900 OpenAPI / 710 MCP / 553-Hub", run: () => openSeal900Modal() },
+    { cat: "Workloads", title: "Pod Container Count Histogram", desc: "Per-namespace 1, 2 (sidecar), 3+ containers & initContainers map", run: () => openPodContainerCountHistogramModal() },
+    { cat: "Security", title: "Pod fsGroup Policy Matrix", desc: "Per-namespace fsGroup & OnRootMismatch fast-mount adoption", run: () => openPodFsgroupPolicyMatrixModal() },
+    { cat: "Storage", title: "PVC Labels & Annotations Hygiene", desc: "Per-namespace PVC app-ownership labeling & metadata audit", run: () => openPvcLabelsAndAnnotationsHygieneModal() },
+    { cat: "Host", title: "Bare-Metal Load Avg / Core", desc: "1m/5m/15m Linux load averages normalized per logical CPU core", run: () => openHostCpuLoadAveragePerCoreModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -21932,6 +22038,14 @@ function openDiagnosticsHubModal(initialCat = "All") {
       searchInp.value = "";
       query = "";
       renderList();
+      return;
+    }
+    if (ev.key === "ArrowDown") {
+      const firstCard = listSlot.querySelector('[role="button"]');
+      if (firstCard) {
+        ev.preventDefault();
+        firstCard.focus();
+      }
       return;
     }
     if (ev.key === "Enter" && lastFiltered.length) {
@@ -27496,7 +27610,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (548)",
+              text: "Diagnostics Hub (553)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -28303,6 +28417,8 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditExportJson()) e.preventDefault();
     } else if (k === "v" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditExportCsv) {
       if (window._swirlActiveAuditExportCsv()) e.preventDefault();
+    } else if (e.key === "/" && !e.shiftKey && typeof window !== "undefined" && window._swirlActiveAuditFocusFilter) {
+      if (window._swirlActiveAuditFocusFilter()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

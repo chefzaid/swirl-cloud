@@ -21124,3 +21124,143 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_container_count_histogram(self) -> dict[str, Any]:
+        """Distribution of Running pods by container count (1, 2, 3+) & initContainers per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = single = dual = multi = with_init = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            cn = len(spec.get("containers") or [])
+            in_n = len(spec.get("initContainers") or [])
+            b = ns_map.setdefault(ns, {"pods": 0, "singleContainer": 0, "twoContainers": 0, "threePlus": 0, "withInit": 0})
+            tot += 1
+            b["pods"] += 1
+            if cn <= 1:
+                single += 1
+                b["singleContainer"] += 1
+            elif cn == 2:
+                dual += 1
+                b["twoContainers"] += 1
+            else:
+                multi += 1
+                b["threePlus"] += 1
+            if in_n > 0:
+                with_init += 1
+                b["withInit"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "singleContainerPods": single,
+                "twoContainerPods": dual,
+                "threePlusContainerPods": multi,
+                "podsWithInitContainers": with_init,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_fsgroup_policy_matrix(self) -> dict[str, Any]:
+        """Audit Running pods securityContext.fsGroup & fsGroupChangePolicy (OnRootMismatch vs Always)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_fsg = on_root = always_p = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sc = (p.get("spec") or {}).get("securityContext") or {}
+            fsg = sc.get("fsGroup")
+            pol = str(sc.get("fsGroupChangePolicy") or "Always")
+            b = ns_map.setdefault(ns, {"pods": 0, "withFsGroup": 0, "onRootMismatch": 0, "alwaysPolicy": 0})
+            tot += 1
+            b["pods"] += 1
+            if fsg is not None:
+                with_fsg += 1
+                b["withFsGroup"] += 1
+                if pol == "OnRootMismatch":
+                    on_root += 1
+                    b["onRootMismatch"] += 1
+                else:
+                    always_p += 1
+                    b["alwaysPolicy"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withFsGroup"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "podsWithFsGroup": with_fsg,
+                "onRootMismatchCount": on_root,
+                "alwaysPolicyCount": always_p,
+                "fastMountPct": round((on_root / with_fsg) * 100.0, 1) if with_fsg else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_labels_and_annotations_hygiene(self) -> dict[str, Any]:
+        """Audit PersistentVolumeClaim ownership labels & provisioner annotations per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = labeled = unlab = with_ann = 0
+        for c in (raw.get("items") or []):
+            meta = c.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            lbls = meta.get("labels") or {}
+            anns = meta.get("annotations") or {}
+            b = ns_map.setdefault(ns, {"pvcs": 0, "appLabeled": 0, "unlabeled": 0, "withAnnotations": 0})
+            tot += 1
+            b["pvcs"] += 1
+            has_app = any(k in lbls for k in ("app", "app.kubernetes.io/name", "app.kubernetes.io/instance", "app.kubernetes.io/part-of"))
+            if has_app:
+                labeled += 1
+                b["appLabeled"] += 1
+            else:
+                unlab += 1
+                b["unlabeled"] += 1
+            if anns:
+                with_ann += 1
+                b["withAnnotations"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unlabeled"], -kv[1]["pvcs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "appLabeledCount": labeled,
+                "unlabeledCount": unlab,
+                "withAnnotationsCount": with_ann,
+                "labeledPct": round((labeled / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
