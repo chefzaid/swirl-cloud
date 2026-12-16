@@ -939,6 +939,11 @@ function openCommandPalette() {
     { label: "Deployment RollingUpdate MaxSurge/MaxUnavailable Safety Audit", key: "rollout-params", run: () => openRolloutParamsModal() },
     { label: "Alertmanager Active Silences & 24h Un-Mute Forecast", key: "silences-forecast", run: () => openSilencesForecastModal() },
     { label: "Bare-Metal Linux CPU IRQ/SoftIRQ Vector Profiler", key: "host-interrupts", run: () => openHostInterruptsModal() },
+    { label: "Workload Lifecycle Hooks (preStop/postStart) & Grace Audit", key: "lifecycle-hooks", run: () => openLifecycleHooksModal() },
+    { label: "Pod Custom /etc/hosts HostAliases & DNSPolicy Audit", key: "host-aliases", run: () => openHostAliasesModal() },
+    { label: "Longhorn Volume Encryption-at-Rest & DataLocality Audit", key: "storage-security", run: () => openStorageSecurityModal() },
+    { label: "FinOps Top 20 CPU-Throttled Containers (5m CFS %)", key: "cpu-throttling-top", run: () => openCpuThrottlingTopModal() },
+    { label: "Bare-Metal Physical Disk Read/Write Await Latency (ms)", key: "host-disk-latency", run: () => openHostDiskLatencyModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13789,6 +13794,89 @@ function openHostInterruptsModal() {
   });
 }
 
+function openLifecycleHooksModal() {
+  openLiveAuditModal("Workload Lifecycle Hooks (preStop/postStart)", "Scanning Deployments & StatefulSets for preStop/postStart hooks and grace periods…", "/v1/live/workloads/lifecycle-hooks", "lifecycle-hooks", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hookedWorkloads || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PreStop / PostStart", `${sm.withPreStopCount || 0} / ${sm.withPostStartCount || 0}`, `of ${sm.containersScanned || 0} containers`),
+      kpiCard("Custom Grace Workloads", String(sm.customGraceWorkloads || 0), "Non-default terminationGracePeriodSeconds"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "Container", "Hooks", "Grace (s)"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+      el("span", { class: "mono", text: r.container }),
+      [r.preStop ? "preStop" : null, r.postStart ? "postStart" : null].filter(Boolean).join(", "),
+      `${r.graceSeconds}s`,
+    ])) : el("div", { class: "callout info", text: "No lifecycle hooks declared." }));
+  });
+}
+
+function openHostAliasesModal() {
+  openLiveAuditModal("Pod HostAliases & DNSPolicy Overrides Audit", "Scanning running Pods for /etc/hosts hostAliases and custom dnsConfig…", "/v1/live/network/host-aliases", "host-aliases", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.customPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HostAliases / Custom DNS", `${sm.withHostAliasesCount || 0} / ${sm.withCustomDnsConfigCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`),
+      kpiCard("DNS Policies", JSON.stringify(sm.byDnsPolicy || {}), "Cluster-wide pod dnsPolicy"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "DNSPolicy", "HostAliases", "Custom DNS"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      r.dnsPolicy,
+      String(r.hostAliasesCount),
+      r.hasCustomDnsConfig ? "Yes" : "No",
+    ])) : el("div", { class: "callout ok", text: "Zero custom /etc/hosts hostAliases or DNS overrides across running pods." }));
+  });
+}
+
+function openStorageSecurityModal() {
+  openLiveAuditModal("Longhorn Volume Encryption & DataLocality", "Auditing Longhorn volumes for encryption-at-rest, accessMode, and dataLocality…", "/v1/live/storage/volume-security", "storage-security", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Encrypted Volumes", `${sm.encryptedCount || 0} / ${sm.volumesTotal || 0}`, `${sm.encryptedPct ?? 0}% encrypted`),
+      kpiCard("RWX / Locality Enabled", `${sm.rwxCount || 0} / ${sm.localityEnabledCount || 0}`, "Storage access & locality"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["PVC", "Access", "Encrypted", "Locality"], rows.slice(0, 40).map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc || v.name }),
+      v.accessMode,
+      el("span", { class: `pill ${v.encrypted ? "pill-ok" : "pill-info"}`, text: v.encrypted ? "Encrypted" : "Plain" }),
+      v.dataLocality,
+    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+  });
+}
+
+function openCpuThrottlingTopModal() {
+  openLiveAuditModal("FinOps Top 20 CPU-Throttled Containers", "Profiling 5m CFS CPU throttled periods % across running containers…", "/v1/live/finops/cpu-throttling-top", "cpu-throttling-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak CFS Throttling", `${sm.peakThrottledPct ?? 0}%`, `${sm.containersSampled || 0} containers sampled`),
+      kpiCard("Severe (>=25% Throttled)", String(sm.severeOver25PctCount || 0), "Consider raising CPU limits"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "5m Throttled %"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      el("span", { class: `pill ${c.throttledPct >= 25 ? "pill-err" : c.throttledPct >= 10 ? "pill-warn" : "pill-ok"} mono`, text: `${c.throttledPct}%` }),
+    ])) : el("div", { class: "callout ok", text: "Zero significant container CPU throttling detected." }));
+  });
+}
+
+function openHostDiskLatencyModal() {
+  openLiveAuditModal("Bare-Metal Physical Disk Await Latency (ms)", "Querying read/write await latency ms and IOPS per physical block device…", "/v1/live/host/disk-latency", "host-disk-latency", (slot, res) => {
+    const sm = res.summary || {};
+    const devs = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Await Latency", `${sm.peakAwaitMs ?? 0} ms`, sm.healthy ? "Fast storage I/O" : "Elevated disk latency!"),
+      kpiCard("Total Physical IOPS", `${sm.totalIops ?? 0} IOPS`, `${sm.devicesCount || 0} block devices`),
+    ));
+    slot.appendChild(devs.length ? buildTable(["Device", "Read Await", "Write Await", "IOPS"], devs.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      `${d.readAwaitMs} ms`,
+      `${d.writeAwaitMs} ms`,
+      String(d.iops),
+    ])) : el("div", { class: "callout info", text: "No block device latency metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13834,6 +13922,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Graceful Shutdown & PreStop Audit", desc: "Check preStop hooks & terminationGracePeriodSeconds", run: () => openShutdownSafetyModal() },
     { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy audit across Deployments", run: () => openDeployStrategiesModal() },
     { cat: "Compute", title: "Rollout MaxSurge / MaxUnavail", desc: "RollingUpdate maxUnavailable & maxSurge zero-downtime parameters", run: () => openRolloutParamsModal() },
+    { cat: "Compute", title: "Lifecycle Hooks (preStop/postStart)", desc: "Graceful drain hooks & custom terminationGracePeriodSeconds audit", run: () => openLifecycleHooksModal() },
+    { cat: "Compute", title: "FinOps Top 20 CPU Throttling", desc: "5m CFS throttled periods % hotspots across containers", run: () => openCpuThrottlingTopModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -13855,6 +13945,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "StorageClasses & Reclaim Policy", desc: "Cluster StorageClasses, default class & expansion support", run: () => openStorageClassesModal() },
     { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
     { cat: "Storage", title: "Container Ephemeral Storage Limits", desc: "Audit explicit ephemeral-storage requests & limits per namespace", run: () => openEphemeralLimitsModal() },
+    { cat: "Storage", title: "Longhorn Encryption & Locality", desc: "Volume encryption-at-rest, RWO/RWX accessMode & dataLocality", run: () => openStorageSecurityModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -13867,6 +13958,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Service Affinity & Dual-Stack", desc: "sessionAffinity, internalTrafficPolicy & IPv4/IPv6 ipFamilies", run: () => openServiceAffinityModal() },
     { cat: "Network", title: "Per-Pod 24h Network Errors", desc: "Container veth receive/transmit errors & packet drop watchdog", run: () => openPodNetErrorsModal() },
     { cat: "Network", title: "Namespace Network Topology", desc: "Pods, Services, Ingresses & NetworkPolicies matrix per namespace", run: () => openNsTopologyModal() },
+    { cat: "Network", title: "Pod HostAliases & DNSPolicy", desc: "Custom /etc/hosts hostAliases & dnsConfig overrides across pods", run: () => openHostAliasesModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -13943,6 +14035,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Memory Commit Ratio", desc: "Kernel Committed_AS vs CommitLimit % & MemAvailable GiB", run: () => openHostCommitRatioModal() },
     { cat: "Host", title: "Bare-Metal Swap & Page-Faults", desc: "Swap usage %, 5m page-in/page-out rate & thrash watchdog", run: () => openHostSwapActivityModal() },
     { cat: "Host", title: "Bare-Metal IRQ & SoftIRQ Vectors", desc: "CPU IRQ/SoftIRQ overhead % & NET_RX/TIMER/BLOCK/RCU rates", run: () => openHostInterruptsModal() },
+    { cat: "Host", title: "Bare-Metal Disk Await Latency", desc: "Physical NVMe/SSD read & write await ms + IOPS breakdown", run: () => openHostDiskLatencyModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -19614,7 +19707,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (163)",
+              text: "Diagnostics Hub (168)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

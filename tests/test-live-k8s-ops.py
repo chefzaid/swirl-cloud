@@ -1880,8 +1880,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 510)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 320)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 515)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 325)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2126,7 +2126,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 510)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 515)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2226,8 +2226,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 510)
-            self.assertEqual(320, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 515)
+            self.assertEqual(325, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2524,8 +2524,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(320, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 510)
+            self.assertEqual(325, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 515)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2575,8 +2575,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 510)
-            self.assertEqual(320, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 515)
+            self.assertEqual(325, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2626,6 +2626,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hir)
             self.assertTrue(hir["available"])
             self.assertIn("vectors", hir)
+
+            code, lch = req2("/v1/live/workloads/lifecycle-hooks")
+            self.assertEqual(200, code, lch)
+            self.assertTrue(lch["available"])
+            self.assertIn("withPreStopCount", lch["summary"])
+
+            code, hal = req2("/v1/live/network/host-aliases")
+            self.assertEqual(200, code, hal)
+            self.assertTrue(hal["available"])
+            self.assertIn("byDnsPolicy", hal["summary"])
+
+            code, sts2 = req2("/v1/live/storage/volume-security")
+            self.assertEqual(200, code, sts2)
+            self.assertTrue(sts2["available"])
+            self.assertIn("encryptedPct", sts2["summary"])
+
+            code, ctt = req2("/v1/live/finops/cpu-throttling-top")
+            self.assertEqual(200, code, ctt)
+            self.assertTrue(ctt["available"])
+            self.assertIn("containers", ctt)
+
+            code, hdl = req2("/v1/live/host/disk-latency")
+            self.assertEqual(200, code, hdl)
+            self.assertTrue(hdl["available"])
+            self.assertIn("devices", hdl)
         finally:
             srv2.shutdown()
             srv2.server_close()

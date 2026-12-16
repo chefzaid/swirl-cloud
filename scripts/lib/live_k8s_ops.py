@@ -10781,3 +10781,140 @@ class LiveK8sClient:
             },
             "deployments": rows[:80],
         }
+
+    def audit_lifecycle_hooks(self) -> dict[str, Any]:
+        """Audit Deployments & StatefulSets for preStop/postStart hooks and terminationGracePeriodSeconds."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hookedWorkloads": []}
+        scanned = with_prestop = with_poststart = custom_grace = 0
+        hooked: list[dict[str, Any]] = []
+        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except Exception:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+                grace = pspec.get("terminationGracePeriodSeconds")
+                if grace is not None and int(grace) != 30:
+                    custom_grace += 1
+                for c in (pspec.get("containers") or []):
+                    scanned += 1
+                    lc = c.get("lifecycle") or {}
+                    hp = bool(lc.get("preStop"))
+                    hs = bool(lc.get("postStart"))
+                    if hp:
+                        with_prestop += 1
+                    if hs:
+                        with_poststart += 1
+                    if hp or hs:
+                        hooked.append({
+                            "namespace": str(meta.get("namespace") or ""),
+                            "workload": f"{kind}/{meta.get('name', '')}",
+                            "container": str(c.get("name") or ""),
+                            "preStop": hp,
+                            "postStart": hs,
+                            "graceSeconds": int(grace) if grace is not None else 30,
+                        })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": scanned,
+                "withPreStopCount": with_prestop,
+                "withPostStartCount": with_poststart,
+                "customGraceWorkloads": custom_grace,
+            },
+            "hookedWorkloads": hooked[:50],
+        }
+
+    def audit_host_aliases(self) -> dict[str, Any]:
+        """Audit running Pods for custom /etc/hosts hostAliases, dnsPolicy distribution, and custom dnsConfig."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "customPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "customPods": []}
+        scanned = with_ha = with_dc = 0
+        pols: dict[str, int] = {}
+        custom: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            meta = p.get("metadata") or {}
+            spec = p.get("spec") or {}
+            dp = str(spec.get("dnsPolicy") or "ClusterFirst")
+            pols[dp] = pols.get(dp, 0) + 1
+            ha = list(spec.get("hostAliases") or [])
+            dc = spec.get("dnsConfig") or {}
+            if ha:
+                with_ha += 1
+            if dc:
+                with_dc += 1
+            if ha or dc:
+                custom.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "dnsPolicy": dp,
+                    "hostAliasesCount": len(ha),
+                    "hasCustomDnsConfig": bool(dc),
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": scanned,
+                "withHostAliasesCount": with_ha,
+                "withCustomDnsConfigCount": with_dc,
+                "byDnsPolicy": pols,
+            },
+            "customPods": custom[:50],
+        }
+
+    def audit_storage_security(self) -> dict[str, Any]:
+        """Audit Longhorn volumes for encryption-at-rest, accessMode, and dataLocality posture."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        items = list(raw.get("items") or [])
+        enc_c = rwx_c = strict_loc = 0
+        rows: list[dict[str, Any]] = []
+        for v in items:
+            meta = v.get("metadata") or {}
+            spec = v.get("spec") or {}
+            ks = (v.get("status") or {}).get("kubernetesStatus") or {}
+            enc = bool(spec.get("encrypted"))
+            am = str(spec.get("accessMode") or "rwo")
+            loc = str(spec.get("dataLocality") or "disabled")
+            if enc:
+                enc_c += 1
+            if am.lower() == "rwx":
+                rwx_c += 1
+            if loc in ("best-effort", "strict-local"):
+                strict_loc += 1
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "pvc": f"{ks.get('namespace', '')}/{ks.get('pvcName', '')}",
+                "encrypted": enc,
+                "accessMode": am.upper(),
+                "dataLocality": loc,
+            })
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": tot,
+                "encryptedCount": enc_c,
+                "encryptedPct": round((enc_c / tot) * 100.0, 1) if tot else 100.0,
+                "rwxCount": rwx_c,
+                "localityEnabledCount": strict_loc,
+            },
+            "volumes": rows[:60],
+        }

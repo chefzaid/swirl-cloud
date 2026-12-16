@@ -1820,6 +1820,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux CPU IRQ/SoftIRQ overhead % and top SoftIRQ vector rates (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_lifecycle_hooks",
+        "description": "Read-only audit of Deployments & StatefulSets for preStop/postStart hooks and custom grace periods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_aliases",
+        "description": "Read-only audit of running Pods for custom /etc/hosts hostAliases, dnsPolicy, and dnsConfig overrides (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_security",
+        "description": "Read-only Longhorn volume encryption-at-rest, accessMode (RWO/RWX), and dataLocality posture audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cpu_throttling_top",
+        "description": "Read-only top 20 CPU-throttled containers (5m CFS throttled periods %) from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_latency",
+        "description": "Read-only bare-metal physical block device read/write await latency (ms) and IOPS profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2134,6 +2159,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_rollout_params": "/v1/live/workloads/rollout-params",
     "swirl_live_silences_forecast": "/v1/live/alerts/silences-forecast",
     "swirl_live_host_interrupts": "/v1/live/host/interrupts",
+    "swirl_live_lifecycle_hooks": "/v1/live/workloads/lifecycle-hooks",
+    "swirl_live_host_aliases": "/v1/live/network/host-aliases",
+    "swirl_live_storage_security": "/v1/live/storage/volume-security",
+    "swirl_live_cpu_throttling_top": "/v1/live/finops/cpu-throttling-top",
+    "swirl_live_host_disk_latency": "/v1/live/host/disk-latency",
 }
 
 
