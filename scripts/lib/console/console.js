@@ -1270,6 +1270,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Dedicated vs Shared 'default' ServiceAccount Matrix", key: "pod-serviceaccount-usage-matrix", run: () => openPodServiceaccountUsageMatrixModal() },
     { label: "Per-Namespace Ingress Count, Routed Hosts & TLS Blocks Summary", key: "ingress-tls-certs-count-by-ns", run: () => openIngressTlsCertsCountByNsModal() },
     { label: "Top 25 Prometheus Scrape Targets by Post-Relabel Kept Samples", key: "prom-targets-post-relabel-top", run: () => openPromTargetsPostRelabelTopModal() },
+    { label: "Per-Namespace Container startupProbe & Liveness Delay Matrix", key: "pod-startup-probe-matrix", run: () => openPodStartupProbeMatrixModal() },
+    { label: "Per-Namespace Pod hostPID & hostIPC Isolation Matrix (Sys vs App)", key: "pod-host-pid-ipc-matrix", run: () => openPodHostPidIpcMatrixModal() },
+    { label: "Per-Namespace PVC AccessModes (RWO / RWX / ROX) Distribution Matrix", key: "pvc-access-modes-matrix", run: () => openPvcAccessModesMatrixModal() },
+    { label: "Prometheus Per-Job Relabel Drop Cardinality Savings % Profiler", key: "prom-targets-scrape-relabel-drops", run: () => openPromTargetsScrapeRelabelDropsModal() },
+    { label: "Bare-Metal Physical NIC Live 5m RX & TX Throughput (Mbps) Profiler", key: "host-network-interface-rx-tx-mbps", run: () => openHostNetworkInterfaceRxTxMbpsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20029,6 +20034,95 @@ function openPromTargetsPostRelabelTopModal() {
   });
 }
 
+function openPodStartupProbeMatrixModal() {
+  openLiveAuditModal("Per-Namespace Container startupProbe & Delay Matrix", "Auditing Running container startupProbe adoption & liveness initialDelay…", "/v1/live/workloads/pod-startup-probe-matrix", "pod-startup-probe-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("startupProbe Adoption", `${sm.startupProbePct ?? 0}%`, `${sm.withStartupProbeCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`),
+      kpiCard("Liveness Delay ≥ 30s", String(sm.livenessDelayGe30sCount ?? 0), "Candidates for faster startupProbe boot"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "startupProbe", "Delay ≥30s", "Startup %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.withStartupProbe) }),
+      el("span", { class: "mono", text: String(r.livenessDelayGe30s) }),
+      el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Running containers found." }));
+  });
+}
+
+function openPodHostPidIpcMatrixModal() {
+  openLiveAuditModal("Per-Namespace Pod hostPID & hostIPC Isolation Matrix", "Auditing Running pod hostPID & hostIPC kernel namespace sharing by NS…", "/v1/live/security/pod-host-pid-ipc-matrix", "pod-host-pid-ipc-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App hostPID/IPC Violations", String(sm.appViolations ?? 0), sm.zeroAppHostPidIpc ? "Zero app hostPID/IPC escapes" : "App hostPID/IPC escape detected!"),
+      kpiCard("Fleet hostPID / hostIPC", `${sm.hostPidPods ?? 0} / ${sm.hostIpcPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Pods", "hostPID", "hostIPC"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: `pill ${r.hostPID && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostPID) }),
+      el("span", { class: `pill ${r.hostIPC && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostIPC) }),
+    ])) : el("div", { class: "callout info", text: "No Running pods found." }));
+  });
+}
+
+function openPvcAccessModesMatrixModal() {
+  openLiveAuditModal("Per-Namespace PVC AccessModes (RWO/RWX/ROX) Matrix", "Classifying PVCs into ReadWriteOnce, ReadWriteMany & ReadOnlyMany per NS…", "/v1/live/storage/pvc-access-modes-matrix", "pvc-access-modes-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total PVCs", String(sm.pvcsTotal ?? 0), `${sm.rwoCount ?? 0} RWO · ${sm.rwxCount ?? 0} RWX · ${sm.roxCount ?? 0} ROX`),
+      kpiCard("Shared RWX Claims", String(sm.rwxCount ?? 0), "Multi-pod shared filesystem PVCs"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVCs", "RWO", "RWX", "ROX"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pvcs) }),
+      el("span", { class: "pill pill-info", text: String(r.rwo) }),
+      el("span", { class: `pill ${r.rwx ? "pill-ok" : "pill-muted"}`, text: String(r.rwx) }),
+      el("span", { class: "mono", text: String(r.rox) }),
+    ])) : el("div", { class: "callout info", text: "No PersistentVolumeClaims found." }));
+  });
+}
+
+function openPromTargetsScrapeRelabelDropsModal() {
+  openLiveAuditModal("Prometheus Per-Job Relabel Drop Cardinality Savings", "Comparing raw scrape_samples_scraped vs post-relabel kept samples by job…", "/v1/live/observability/prom-targets-scrape-relabel-drops", "prom-targets-scrape-relabel-drops", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Relabel Drop Savings", `${sm.relabelDropSavingsPct ?? 0}%`, `${sm.keptSamplesTotal ?? 0} kept / ${sm.rawSamplesTotal ?? 0} raw samples`),
+      kpiCard("Scrape Jobs Profiled", String(sm.jobsMonitored ?? 0), "Live metric_relabel_configs cardinality filter efficiency"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Raw Samples", "Kept Samples", "Dropped", "Drop %"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.rawSamples) }),
+      el("span", { class: "mono", text: String(j.keptSamples) }),
+      el("span", { class: "mono", text: String(j.droppedSamples) }),
+      el("span", { class: `pill ${j.dropPct >= 50 ? "pill-ok" : "pill-info"}`, text: `${j.dropPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus relabel drop metrics reported." }));
+  });
+}
+
+function openHostNetworkInterfaceRxTxMbpsModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC Live 5m RX & TX Mbps", "Querying 5m node_network receive & transmit Mbps on physical Ethernet NICs…", "/v1/live/host/network-interface-rx-tx-mbps", "host-network-interface-rx-tx-mbps", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total RX / TX Bandwidth", `${sm.totalRxMbps ?? 0} / ${sm.totalTxMbps ?? 0} Mbps`, `${sm.physicalNics ?? 0} physical NICs`),
+      kpiCard("Busiest Physical NIC", String(sm.busiestNic ?? "—"), "5m live Ethernet wire throughput"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "RX (Mbps)", "TX (Mbps)", "Total (Mbps)"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.device }),
+      el("span", { class: "mono", text: `${i.rxMbps} Mbps` }),
+      el("span", { class: "mono", text: `${i.txMbps} Mbps` }),
+      el("span", { class: "pill pill-info", text: `${i.totalMbps} Mbps` }),
+    ])) : el("div", { class: "callout info", text: "No physical NIC throughput metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -20182,6 +20276,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "Active Ephemeral Debug Watch", desc: "Detect live ephemeralContainers (kubectl debug) attached to pods", run: () => openPodEphemeralContainersWatchModal() },
     { cat: "Compute", title: "Termination Log Paths Audit", desc: "Audit Running container terminationMessagePath & crash log policies", run: () => openPodTerminationLogPathsModal() },
     { cat: "Compute", title: "emptyDir sizeLimit & tmpfs", desc: "Running pod emptyDir sizeLimit bounds & RAM-backed exposure audit", run: () => openPodVolumeEmptydirLimitsModal() },
+    { cat: "Compute", title: "NS startupProbe Adoption", desc: "Per-namespace startupProbe coverage & liveness initialDelay audit", run: () => openPodStartupProbeMatrixModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -20234,6 +20329,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "Longhorn Thin-Provision Savings", desc: "Live allocated capacity GiB vs actual thin-provisioned disk footprint", run: () => openLonghornVolumeSizeAndActualModal() },
     { cat: "Storage", title: "StorageClass Binding Modes", desc: "WaitForFirstConsumer vs Immediate binding & online expansion readiness", run: () => openPvcVolumeBindingModesModal() },
     { cat: "Storage", title: "Longhorn Robustness Matrix", desc: "Live healthy/degraded/faulted volume robustness & attached state", run: () => openLonghornVolumeRobustnessMatrixModal() },
+    { cat: "Storage", title: "NS PVC AccessModes Matrix", desc: "Per-namespace ReadWriteOnce, ReadWriteMany & ReadOnlyMany claims", run: () => openPvcAccessModesMatrixModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -20355,6 +20451,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "CIS 5.2.1 Privileged Matrix", desc: "Per-namespace privileged=true container isolation (system vs app)", run: () => openPodPrivilegedMatrixModal() },
     { cat: "Security", title: "Pod Sysctls & SELinux Audit", desc: "Detect custom Linux kernel sysctls or seLinuxOptions overrides", run: () => openPodSelinuxAndSysctlsAuditModal() },
     { cat: "Security", title: "NS Dedicated vs Default SA", desc: "Per-namespace dedicated vs shared 'default' ServiceAccount matrix", run: () => openPodServiceaccountUsageMatrixModal() },
+    { cat: "Security", title: "NS hostPID & hostIPC Matrix", desc: "Per-namespace hostPID & hostIPC kernel isolation (system vs app)", run: () => openPodHostPidIpcMatrixModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -20441,6 +20538,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Alertmanager Integration Ledger", desc: "Notification sent & failed totals per receiver integration channel", run: () => openPromAlertmanagerNotificationsRateModal() },
     { cat: "Observability", title: "Prometheus New Series Churn", desc: "Per-job scrape_series_added cardinality explosion watchdog", run: () => openPromTargetsScrapeSeriesAddedModal() },
     { cat: "Observability", title: "Top 25 Post-Relabel Targets", desc: "Heaviest Prometheus exporter instances by post-relabel kept samples", run: () => openPromTargetsPostRelabelTopModal() },
+    { cat: "Observability", title: "Prometheus Relabel Drop Savings", desc: "Per-job raw vs post-relabel kept samples & cardinality reduction %", run: () => openPromTargetsScrapeRelabelDropsModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -20512,6 +20610,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal TCP Retransmits Rate", desc: "5m TCP OutSegs, RetransSegs ratio %, InErrs & ListenDrops watchdog", run: () => openHostNetworkTcpRetransmitsRateModal() },
     { cat: "Host", title: "Bare-Metal Commit & Swap Watch", desc: "Kernel Committed_AS overcommit %, Available RAM GiB & Swap usage", run: () => openHostMemorySwapAndCommittedWatchModal() },
     { cat: "Host", title: "Bare-Metal Disk Await Latency", desc: "5m whole-device NVMe/SATA/MD Read & Write average I/O await (ms)", run: () => openHostDiskAwaitLatencyTopModal() },
+    { cat: "Host", title: "Bare-Metal NIC RX/TX Mbps", desc: "5m live physical Ethernet NIC receive & transmit bandwidth profiler", run: () => openHostNetworkInterfaceRxTxMbpsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26419,7 +26518,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (493)",
+              text: "Diagnostics Hub (498)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

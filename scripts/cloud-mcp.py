@@ -3470,6 +3470,31 @@ TOOLS = [
         "description": "Read-only top 25 Prometheus scrape target instances ranked by post-relabeling kept sample volume (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_startup_probe_matrix",
+        "description": "Read-only per-namespace Running container startupProbe adoption & liveness initialDelaySeconds audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_pid_ipc_matrix",
+        "description": "Read-only per-namespace Running pod hostPID & hostIPC kernel namespace isolation audit (system vs app) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_access_modes_matrix",
+        "description": "Read-only per-namespace PVC accessModes (ReadWriteOnce / ReadWriteMany / ReadOnlyMany) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_relabel_drops",
+        "description": "Read-only Prometheus per-job raw scraped vs post-relabel kept samples & cardinality drop savings % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_interface_rx_tx_mbps",
+        "description": "Read-only bare-metal physical Ethernet NIC live 5m RX & TX bandwidth throughput (Mbps) profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4114,6 +4139,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_serviceaccount_usage_matrix": "/v1/live/security/pod-serviceaccount-usage-matrix",
     "swirl_live_ingress_tls_certs_count_by_ns": "/v1/live/network/ingress-tls-certs-count-by-ns",
     "swirl_live_prom_targets_post_relabel_top": "/v1/live/observability/prom-targets-post-relabel-top",
+    "swirl_live_pod_startup_probe_matrix": "/v1/live/workloads/pod-startup-probe-matrix",
+    "swirl_live_pod_host_pid_ipc_matrix": "/v1/live/security/pod-host-pid-ipc-matrix",
+    "swirl_live_pvc_access_modes_matrix": "/v1/live/storage/pvc-access-modes-matrix",
+    "swirl_live_prom_targets_scrape_relabel_drops": "/v1/live/observability/prom-targets-scrape-relabel-drops",
+    "swirl_live_host_network_interface_rx_tx_mbps": "/v1/live/host/network-interface-rx-tx-mbps",
 }
 
 

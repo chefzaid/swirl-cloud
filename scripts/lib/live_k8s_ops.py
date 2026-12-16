@@ -19664,3 +19664,136 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_startup_probe_matrix(self) -> dict[str, Any]:
+        """Per-namespace Running container startupProbe adoption & liveness initialDelaySeconds audit."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_sp = high_delay = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withStartupProbe": 0, "livenessDelayGe30s": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if c.get("startupProbe"):
+                    with_sp += 1
+                    b["withStartupProbe"] += 1
+                lp = c.get("livenessProbe") or {}
+                if int(lp.get("initialDelaySeconds") or 0) >= 30:
+                    high_delay += 1
+                    b["livenessDelayGe30s"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "startupPct": round((v["withStartupProbe"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withStartupProbe"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "withStartupProbeCount": with_sp,
+                "livenessDelayGe30sCount": high_delay,
+                "startupProbePct": round((with_sp / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_pid_ipc_matrix(self) -> dict[str, Any]:
+        """Per-namespace Running pod hostPID & hostIPC kernel namespace isolation audit (system vs app)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot = pid_c = ipc_c = app_v = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            scope = "system" if ns in sys_ns else "app"
+            sp = p.get("spec") or {}
+            hp = bool(sp.get("hostPID"))
+            hi = bool(sp.get("hostIPC"))
+            b = ns_map.setdefault(ns, {"scope": scope, "pods": 0, "hostPID": 0, "hostIPC": 0})
+            tot += 1
+            b["pods"] += 1
+            if hp:
+                pid_c += 1
+                b["hostPID"] += 1
+            if hi:
+                ipc_c += 1
+                b["hostIPC"] += 1
+            if (hp or hi) and scope == "app":
+                app_v += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["hostPID"] + kv[1]["hostIPC"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "hostPidPods": pid_c,
+                "hostIpcPods": ipc_c,
+                "appViolations": app_v,
+                "zeroAppHostPidIpc": app_v == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_access_modes_matrix(self) -> dict[str, Any]:
+        """Per-namespace PVC accessModes (ReadWriteOnce / ReadWriteMany / ReadOnlyMany) distribution matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = rwo = rwx = rox = 0
+        for c in (raw.get("items") or []):
+            ns = str((c.get("metadata") or {}).get("namespace") or "")
+            modes = set((c.get("spec") or {}).get("accessModes") or [])
+            b = ns_map.setdefault(ns, {"pvcs": 0, "rwo": 0, "rwx": 0, "rox": 0})
+            tot += 1
+            b["pvcs"] += 1
+            if "ReadWriteMany" in modes:
+                rwx += 1
+                b["rwx"] += 1
+            elif "ReadOnlyMany" in modes:
+                rox += 1
+                b["rox"] += 1
+            else:
+                rwo += 1
+                b["rwo"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pvcs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "rwoCount": rwo,
+                "rwxCount": rwx,
+                "roxCount": rox,
+            },
+            "byNamespace": rows,
+        }

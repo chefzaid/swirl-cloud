@@ -1153,6 +1153,11 @@ def openapi_spec():
             "/v1/live/security/pod-serviceaccount-usage-matrix": {"get": {"summary": "Per-namespace matrix of Running pods using dedicated vs shared 'default' ServiceAccount"}},
             "/v1/live/network/ingress-tls-certs-count-by-ns": {"get": {"summary": "Per-namespace summary of Ingress count, routed hosts & TLS certificate blocks"}},
             "/v1/live/observability/prom-targets-post-relabel-top": {"get": {"summary": "Top 25 Prometheus scrape target instances ranked by post-relabeling kept sample volume"}},
+            "/v1/live/workloads/pod-startup-probe-matrix": {"get": {"summary": "Per-namespace Running container startupProbe adoption & liveness initialDelaySeconds audit"}},
+            "/v1/live/security/pod-host-pid-ipc-matrix": {"get": {"summary": "Per-namespace Running pod hostPID & hostIPC kernel namespace isolation audit (system vs app)"}},
+            "/v1/live/storage/pvc-access-modes-matrix": {"get": {"summary": "Per-namespace PVC accessModes (ReadWriteOnce / ReadWriteMany / ReadOnlyMany) distribution matrix"}},
+            "/v1/live/observability/prom-targets-scrape-relabel-drops": {"get": {"summary": "Prometheus per-job raw scraped vs post-relabel kept samples & cardinality drop savings %"}},
+            "/v1/live/host/network-interface-rx-tx-mbps": {"get": {"summary": "Bare-metal physical Ethernet NIC live 5m RX & TX bandwidth throughput (Mbps) profiler"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7433,6 +7438,86 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_runas_nonroot())
                     if parsed.path == "/v1/live/network/ingress-default-backends" and method == "GET":
                         return self._send(200, k8s_client.audit_ingress_default_backends())
+                    if parsed.path == "/v1/live/workloads/pod-startup-probe-matrix" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_startup_probe_matrix())
+                    if parsed.path == "/v1/live/security/pod-host-pid-ipc-matrix" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_host_pid_ipc_matrix())
+                    if parsed.path == "/v1/live/storage/pvc-access-modes-matrix" and method == "GET":
+                        return self._send(200, k8s_client.audit_pvc_access_modes_matrix())
+                    if parsed.path == "/v1/live/observability/prom-targets-scrape-relabel-drops" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+                        try:
+                            raw_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
+                            kept_r = _query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
+                            kept_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in kept_r}
+                            rows_rd = []
+                            tot_raw = tot_kept = 0
+                            for r in raw_r:
+                                jb = str((r.get("metric") or {}).get("job") or "")
+                                if not jb:
+                                    continue
+                                rv = int(round(float(r["value"][1])))
+                                kv = kept_m.get(jb, rv)
+                                dr = max(0, rv - kv)
+                                tot_raw += rv
+                                tot_kept += kv
+                                rows_rd.append({
+                                    "job": jb,
+                                    "rawSamples": rv,
+                                    "keptSamples": kv,
+                                    "droppedSamples": dr,
+                                    "dropPct": round((dr / rv) * 100.0, 1) if rv else 0.0,
+                                })
+                            rows_rd.sort(key=lambda x: (-x["droppedSamples"], -x["rawSamples"], x["job"]))
+                            tot_dr = max(0, tot_raw - tot_kept)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "jobsMonitored": len(rows_rd),
+                                    "rawSamplesTotal": tot_raw,
+                                    "keptSamplesTotal": tot_kept,
+                                    "relabelDropSavingsPct": round((tot_dr / tot_raw) * 100.0, 1) if tot_raw else 0.0,
+                                },
+                                "jobs": rows_rd[:30],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+                    if parsed.path == "/v1/live/host/network-interface-rx-tx-mbps" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+                        try:
+                            nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
+                            rx_r = _query_prom_instant(f"rate(node_network_receive_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or []
+                            tx_r = _query_prom_instant(f"rate(node_network_transmit_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or []
+                            rx_m = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]), 3) for r in rx_r}
+                            tx_m = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]), 3) for r in tx_r}
+                            devs = sorted(set(rx_m) | set(tx_m))
+                            rows_bw = []
+                            tot_rx = tot_tx = 0.0
+                            for d in devs:
+                                if not d:
+                                    continue
+                                r_v = rx_m.get(d, 0.0)
+                                t_v = tx_m.get(d, 0.0)
+                                tot_rx += r_v
+                                tot_tx += t_v
+                                rows_bw.append({"device": d, "rxMbps": r_v, "txMbps": t_v, "totalMbps": round(r_v + t_v, 3)})
+                            rows_bw.sort(key=lambda x: (-x["totalMbps"], x["device"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "physicalNics": len(rows_bw),
+                                    "totalRxMbps": round(tot_rx, 2),
+                                    "totalTxMbps": round(tot_tx, 2),
+                                    "busiestNic": rows_bw[0]["device"] if rows_bw else "none",
+                                },
+                                "interfaces": rows_bw,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
                     if parsed.path == "/v1/live/platform/seal-650-mcp" and method == "GET":
                         now_m65 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         api_nm65 = len(openapi_spec()["paths"])
@@ -7440,8 +7525,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "650-Live-MCP-840-OpenAPI-493-Hub",
                             "sealedAt": now_m65,
                             "openapiPaths": api_nm65,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7562,8 +7647,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-700-Landmark-830-OpenAPI-640-MCP-483-Hub",
                             "sealedAt": now_s700,
                             "openapiPaths": api_n700,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8062,8 +8147,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "800-OpenAPI-610-MCP-453-Hub",
                             "sealedAt": now_s80,
                             "openapiPaths": api_n80,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8217,8 +8302,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "600-Live-MCP-790-OpenAPI-443-Hub",
                             "sealedAt": now_m60,
                             "openapiPaths": api_nm60,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8346,8 +8431,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-650-Landmark-780-OpenAPI-590-MCP-433-Hub",
                             "sealedAt": now_s650,
                             "openapiPaths": api_n650,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8854,8 +8939,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "750-OpenAPI-560-MCP-403-Hub",
                             "sealedAt": now_s75,
                             "openapiPaths": api_n75,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9018,8 +9103,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-Live-MCP-740-OpenAPI-393-Hub",
                             "sealedAt": now_m55,
                             "openapiPaths": api_nm55,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9149,8 +9234,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-600-Landmark-730-OpenAPI-540-MCP-383-Hub",
                             "sealedAt": now_s60,
                             "openapiPaths": api_n60,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9568,8 +9653,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "700-OpenAPI-510-MCP-353-Hub",
                             "sealedAt": now_s7,
                             "openapiPaths": api_n7,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9673,8 +9758,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-Live-MCP-690-OpenAPI-343-Hub",
                             "sealedAt": now_m5,
                             "openapiPaths": api_nm5,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9766,8 +9851,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-550-680-OpenAPI-490-MCP-333-Hub",
                             "sealedAt": now_s55,
                             "openapiPaths": api_n55,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -10262,8 +10347,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "650-OpenAPI-460-MCP-303-Hub",
                             "sealedAt": now_s65,
                             "openapiPaths": api_n65,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -10524,8 +10609,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
                             "sealedAt": now_s500,
                             "openapiPaths": api_n500,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -10929,8 +11014,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "600-OpenAPI-410-MCP-253-Hub",
                             "sealedAt": now_s6,
                             "openapiPaths": api_n6,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -11045,8 +11130,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "400-Live-MCP-590-OpenAPI-243-Hub",
                             "sealedAt": now_s4,
                             "openapiPaths": api_n4,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -11626,8 +11711,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -12426,8 +12511,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 650,
-                            "diagnosticsHubAudits": 493,
+                            "liveMcpTools": 655,
+                            "diagnosticsHubAudits": 498,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -12562,7 +12647,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 650, "diagnosticsHubAudits": 493},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 655, "diagnosticsHubAudits": 498},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),
