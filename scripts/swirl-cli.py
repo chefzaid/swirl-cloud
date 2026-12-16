@@ -465,6 +465,11 @@ def build_parser():
     laso = live_sub.add_parser("argocd-sync-outofsync", help="Batch hard-refresh and sync all OutOfSync live Argo CD Applications")
     laso.add_argument("--dry-run", action="store_true", help="Preview OutOfSync applications without triggering sync")
     laso.add_argument("--include-unknown", action="store_true", help="Also include applications with Unknown sync status")
+    lde = live_sub.add_parser("dep-errors", help="Scan multi-pod Deployment logs and deduplicate FATAL, ERROR, and WARN signatures")
+    lde.add_argument("namespace")
+    lde.add_argument("deployment")
+    lde.add_argument("--tail", type=int, default=250)
+    lde.add_argument("--previous", action="store_true")
     return parser
 
 
@@ -966,6 +971,10 @@ def _run_remote(args):
             return 0
         if args.action == "argocd-sync-outofsync":
             print(json.dumps(_remote_request(base, "POST", "/v1/live/argocd/sync-outofsync", payload={"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "dep-errors":
+            q_err = f"?tail={args.tail}&previous={'true' if args.previous else 'false'}"
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/errors{q_err}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

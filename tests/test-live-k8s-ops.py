@@ -173,7 +173,11 @@ def make_mock_k8s():
                 ]},
             }]})
         if method == "GET" and "/log?" in path:
-            return 200, "2026-12-14T15:00:00Z INFO server started on :8080\n"
+            return 200, (
+                "2026-12-14T15:00:00Z INFO server started on :8080\n"
+                "2026-12-14T15:01:00Z ERROR failed db query req=11111111-2222-3333-4444-555555555555 from 10.42.0.15\n"
+                "2026-12-14T15:02:00Z ERROR failed db query req=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee from 10.42.0.19\n"
+            )
         if method == "GET" and path == "/apis/external-secrets.io/v1/externalsecrets":
             return 200, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "vault-es"}, "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "SecretSynced"}]}}]})
         if method == "PATCH" and path == "/apis/external-secrets.io/v1/namespaces/apps-int/externalsecrets/demo-es":
@@ -1020,6 +1024,17 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, sync_run)
         self.assertFalse(sync_run["dryRun"])
         self.assertIn("syncedCount", sync_run)
+
+        # Live Deployment Log Error Pattern Analyzer: deduplicates UUID/IP variance into 1 signature with count=2
+        code, derr = self.req("GET", "/v1/live/workloads/apps-int/demo-api/errors?tail=100", token="viewer-tok")
+        self.assertEqual(200, code, derr)
+        self.assertTrue(derr["available"])
+        self.assertEqual(derr["summary"]["errorCount"], 2)
+        self.assertEqual(derr["summary"]["uniqueSignatures"], 1)
+        self.assertEqual(derr["signatures"][0]["count"], 2)
+        self.assertIn("<UUID>", derr["signatures"][0]["signature"])
+        code, derr_forb = self.req("GET", "/v1/live/workloads/kube-system/coredns/errors", token="viewer-tok")
+        self.assertEqual(403, code, derr_forb)
 
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415

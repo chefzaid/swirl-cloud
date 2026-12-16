@@ -834,6 +834,104 @@ class LiveK8sClient:
             "fetchedAt": _utc_now_iso(),
         }
 
+    def analyze_deployment_log_errors(
+        self,
+        namespace: str,
+        deployment: str,
+        *,
+        tail_lines: int = 250,
+        previous: bool = False,
+    ) -> dict[str, Any]:
+        """Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures (Sentry-lite)."""
+        agg = self.get_deployment_logs(namespace, deployment, tail_lines=tail_lines, previous=previous)
+        raw_lines = (agg.get("logs") or "").splitlines()
+        re_fatal = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
+        re_error = re.compile(r"\b(error|exception|traceback|failed|failure|unhandled|econnrefused|connection refused|status[=:\s]+5\d\d)\b", re.I)
+        re_zero_err = re.compile(r"\b(0\s+errors?|errors?\s*[=:]\s*0|err\s*[=:]\s*nil)\b", re.I)
+        re_warn = re.compile(r"\b(warn|warning|timeout|timed out|retrying|throttl)\b", re.I)
+        re_ts = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
+        re_uuid = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+        re_ip = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
+        re_hex = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
+        re_num = re.compile(r"\b\d{3,}\b")
+
+        groups: dict[tuple[str, str], dict[str, Any]] = {}
+        fatal_cnt = error_cnt = warn_cnt = 0
+        for raw in raw_lines:
+            pod_name = ""
+            rest = raw
+            if raw.startswith("[") and "] " in raw:
+                pod_name, rest = raw[1:].split("] ", 1)
+            ts_str = ""
+            msg = rest
+            sp = rest.split(" ", 1)
+            if len(sp) == 2 and "T" in sp[0] and sp[0][:4].isdigit():
+                ts_str, msg = sp[0], sp[1]
+            if re_zero_err.search(msg) and not re_fatal.search(msg):
+                continue
+            if re_fatal.search(msg):
+                sev = "fatal"
+                fatal_cnt += 1
+            elif re_error.search(msg):
+                sev = "error"
+                error_cnt += 1
+            elif re_warn.search(msg):
+                sev = "warn"
+                warn_cnt += 1
+            else:
+                continue
+            norm = re_ts.sub("<TS>", msg)
+            norm = re_uuid.sub("<UUID>", norm)
+            norm = re_ip.sub("<IP>", norm)
+            norm = re_hex.sub("<HEX>", norm)
+            norm = re_num.sub("<NUM>", norm)
+            norm = " ".join(norm.split())[:160]
+            key = (sev, norm)
+            if key not in groups:
+                groups[key] = {
+                    "signature": norm,
+                    "severity": sev,
+                    "count": 0,
+                    "affectedPods": set(),
+                    "sampleLine": msg[:260],
+                    "lastSeen": ts_str,
+                }
+            g = groups[key]
+            g["count"] += 1
+            if pod_name:
+                g["affectedPods"].add(pod_name)
+            if ts_str and ts_str > g["lastSeen"]:
+                g["lastSeen"] = ts_str
+
+        sev_rank = {"fatal": 0, "error": 1, "warn": 2}
+        sigs = []
+        for g in sorted(groups.values(), key=lambda x: (sev_rank.get(x["severity"], 9), -x["count"])):
+            sigs.append({
+                "signature": g["signature"],
+                "severity": g["severity"],
+                "count": g["count"],
+                "affectedPods": sorted(g["affectedPods"]),
+                "sampleLine": g["sampleLine"],
+                "lastSeen": g["lastSeen"],
+            })
+        return {
+            "available": True,
+            "namespace": agg["namespace"],
+            "deployment": agg["deployment"],
+            "podsScanned": agg["podsScanned"],
+            "previous": bool(previous),
+            "analyzedAt": _utc_now_iso(),
+            "summary": {
+                "totalLinesScanned": len(raw_lines),
+                "podsScannedCount": len(agg["podsScanned"]),
+                "fatalCount": fatal_cnt,
+                "errorCount": error_cnt,
+                "warnCount": warn_cnt,
+                "uniqueSignatures": len(sigs),
+            },
+            "signatures": sigs[:25],
+        }
+
     def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
         """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
         ns = _valid_name(namespace, "namespace")

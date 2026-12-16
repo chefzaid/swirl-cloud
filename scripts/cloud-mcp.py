@@ -443,6 +443,20 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_deployment_errors",
+        "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["namespace", "deployment"],
+            "properties": {
+                "namespace": {"type": "string"},
+                "deployment": {"type": "string"},
+                "tail": {"type": "integer"},
+                "previous": {"type": "boolean"},
+            },
+        },
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -707,6 +721,18 @@ class McpServer:
             if not ns_q or not pod_q:
                 raise ValueError("namespace and pod are required")
             return _live_api_get(self.api_url, f"/v1/live/pods/{ns_q}/{pod_q}/detail", token=self.api_token)
+        if name == "swirl_live_deployment_errors":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote  # noqa: PLC0415
+            ns_q = _quote(str(args.get("namespace") or ""), safe="")
+            dep_q = _quote(str(args.get("deployment") or ""), safe="")
+            if not ns_q or not dep_q:
+                raise ValueError("namespace and deployment are required")
+            q_map = {"tail": int(args.get("tail") or 250)}
+            if args.get("previous"):
+                q_map["previous"] = "true"
+            return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/errors", token=self.api_token, query=q_map)
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

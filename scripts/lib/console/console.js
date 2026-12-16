@@ -9032,6 +9032,80 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   pollTimer = setInterval(refreshRollout, 2500);
 }
 
+function openLiveDeploymentErrorsModal(namespace, deployment) {
+  const tailSel = el("select", { style: "max-width:140px" },
+    ...[100, 250, 500].map((n) => {
+      const o = el("option", { value: String(n), text: `${n} lines / pod` });
+      if (n === 250) o.selected = true;
+      return o;
+    }),
+  );
+  const prevCb = el("input", { type: "checkbox", checked: false });
+  const holder = el("div", { class: "card-sub", text: `Scanning multi-pod logs for ${namespace}/${deployment}…` });
+  let cachedRes = null;
+
+  async function loadErrors() {
+    holder.textContent = "Scanning and deduplicating error signatures…";
+    try {
+      const url = `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/errors?tail=${encodeURIComponent(tailSel.value)}&previous=${prevCb.checked ? "true" : "false"}`;
+      const res = await apiGet(url);
+      cachedRes = res;
+      const sm = res.summary || {};
+      const sigs = res.signatures || [];
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
+        kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
+        kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
+        kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
+      ));
+      if (!sigs.length) {
+        holder.appendChild(el("div", { class: "callout ok", text: `Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).` }));
+        return;
+      }
+      holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
+        const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
+        return [
+          el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
+          el("strong", { class: "mono", text: `${s.count}×` }),
+          el("span", { class: "mono", style: "font-size:11px", text: String((s.affectedPods || []).length) }),
+          el("div", null,
+            el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
+            el("details", { style: "margin-top:4px" },
+              el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
+              el("pre", { class: "code-box", style: "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word", text: s.sampleLine || "" }),
+            ),
+          ),
+        ];
+      })));
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to analyze logs" }));
+    }
+  }
+
+  const controls = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px" },
+    tailSel,
+    el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Rescan", onclick: loadErrors }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Raw All-Pod Logs", onclick: () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); } }),
+  );
+  const body = el("div", null, controls, holder);
+  openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, body, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Export CSV",
+      onclick: () => {
+        if (!cachedRes) return;
+        downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
+      },
+    }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  loadErrors();
+}
+
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[50, 100, 200, 300].map((n) => {
@@ -9686,6 +9760,7 @@ async function renderLiveCluster(container) {
           if (firstDep) {
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Rollout", onclick: () => openLiveRolloutWatchModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "All Pods Logs", onclick: () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name) }));
+            cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Error Patterns", onclick: () => openLiveDeploymentErrorsModal(firstDep.namespace, firstDep.name) }));
             cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Inspect Spec", onclick: () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name) }));
           }
           cardActions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Timeline", onclick: () => openLiveAppTimelineModal(a.name) }));
@@ -9832,6 +9907,7 @@ async function renderLiveCluster(container) {
             el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name) }),
             el("button", { class: "btn btn-sm", type: "button", text: "Rollout", onclick: () => openLiveRolloutWatchModal(d.namespace, d.name) }),
             el("button", { class: "btn btn-sm", type: "button", text: "All Logs", onclick: () => openLiveDeploymentLogsModal(d.namespace, d.name) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Errors", onclick: () => openLiveDeploymentErrorsModal(d.namespace, d.name) }),
           );
           if (d.canRestart) {
             actions.appendChild(el("button", {
