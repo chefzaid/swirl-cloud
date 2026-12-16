@@ -188,6 +188,12 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_imt = get_json("/v1/live/security/image-tags", auth=True)
     live_adl = get_json("/v1/live/alerts/delivery", auth=True)
     live_hap = get_json("/v1/live/workloads/ha-posture", auth=True)
+    live_eda = get_json("/v1/live/storage/emptydir-audit", auth=True)
+    live_rlr = get_json("/v1/live/routing/rate-limits", auth=True)
+    live_ehg = get_json("/v1/live/workloads/env-complexity", auth=True)
+    live_pch = get_json("/v1/live/prometheus/churn", auth=True)
+    live_hts = get_json("/v1/live/host/time-sync", auth=True)
+    live_exp = get_json("/v1/live/executive/pulse", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -367,11 +373,17 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_images_immutable_pct": float((live_imt.get("summary") or {}).get("immutablePct") or 0.0),
         "live_alerts_delivery_pct": float((live_adl.get("summary") or {}).get("deliverySuccessPct") or 0.0),
         "live_ha_posture_avg": float((live_hap.get("summary") or {}).get("avgHaScore") or 0.0),
+        "live_emptydir_bounded_pct": float((live_eda.get("summary") or {}).get("boundedPct") or 0.0),
+        "live_traefik_429_24h": int((live_rlr.get("summary") or {}).get("total429_24h") or 0),
+        "live_env_secret_leaks": int((live_ehg.get("summary") or {}).get("suspiciousLiteralCount") or 0),
+        "live_prom_churn_1h": int((live_pch.get("churn") or {}).get("seriesCreated1h") or 0),
+        "live_ntp_sync_status": str(live_hts.get("status") or ""),
+        "live_exec_pulse_status": str(live_exp.get("status") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 404
+    assert checks["openapi_paths"] >= 410
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

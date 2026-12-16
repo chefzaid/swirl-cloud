@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 404)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 214)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 410)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 220)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2063,6 +2063,36 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hap)
             self.assertTrue(hap["available"])
             self.assertIn("avgHaScore", hap["summary"])
+
+            code, eda = req2("/v1/live/storage/emptydir-audit")
+            self.assertEqual(200, code, eda)
+            self.assertTrue(eda["available"])
+            self.assertIn("volumes", eda)
+
+            code, rlr = req2("/v1/live/routing/rate-limits")
+            self.assertEqual(200, code, rlr)
+            self.assertTrue(rlr["available"])
+            self.assertIn("services", rlr)
+
+            code, ehg = req2("/v1/live/workloads/env-complexity")
+            self.assertEqual(200, code, ehg)
+            self.assertTrue(ehg["available"])
+            self.assertTrue(ehg["valuesRedacted"])
+
+            code, pch = req2("/v1/live/prometheus/churn")
+            self.assertEqual(200, code, pch)
+            self.assertTrue(pch["available"])
+            self.assertIn("churn", pch)
+
+            code, hts = req2("/v1/live/host/time-sync")
+            self.assertEqual(200, code, hts)
+            self.assertTrue(hts["available"])
+            self.assertIn("clock", hts)
+
+            code, exp = req2("/v1/live/executive/pulse")
+            self.assertEqual(200, code, exp)
+            self.assertTrue(exp["available"])
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 410)
         finally:
             srv2.shutdown()
             srv2.server_close()

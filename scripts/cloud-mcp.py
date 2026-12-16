@@ -1290,6 +1290,36 @@ TOOLS = [
         "description": "Read-only Deployment/StatefulSet HA readiness audit: replicas>=2, antiAffinity/topologySpread, and readinessProbe (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_emptydir_audit",
+        "description": "Read-only audit of running Pod emptyDir volumes for missing sizeLimit and Memory tmpfs risk (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_routing_rate_limits",
+        "description": "Read-only 24h Traefik HTTP 401/403 auth-denial and 429 rate-limit hotspots per backend service (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_env_secret_hygiene",
+        "description": "Read-only zero-secret scan of Deployment/StatefulSet env counts and secret-like literal env key hygiene (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_churn",
+        "description": "Read-only Prometheus TSDB 1h series creation/removal churn rate, head GC count, and symbol table MiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_time_sync",
+        "description": "Read-only bare-metal NTP/Chrony clock sync verification (sync status, offset ms, and uptime days) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_executive_pulse",
+        "description": "Read-only ultra-fast Executive Platform Pulse across node pressure, pod readiness, env secret hygiene, and routing integrity (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1498,6 +1528,12 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_image_tags": "/v1/live/security/image-tags",
     "swirl_live_alerts_delivery": "/v1/live/alerts/delivery",
     "swirl_live_ha_posture": "/v1/live/workloads/ha-posture",
+    "swirl_live_emptydir_audit": "/v1/live/storage/emptydir-audit",
+    "swirl_live_routing_rate_limits": "/v1/live/routing/rate-limits",
+    "swirl_live_env_secret_hygiene": "/v1/live/workloads/env-complexity",
+    "swirl_live_prom_churn": "/v1/live/prometheus/churn",
+    "swirl_live_host_time_sync": "/v1/live/host/time-sync",
+    "swirl_live_executive_pulse": "/v1/live/executive/pulse",
 }
 
 

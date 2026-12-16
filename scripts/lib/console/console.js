@@ -832,6 +832,12 @@ function openCommandPalette() {
     { label: "Container Image Tag Immutability & Floating Tag Audit", key: "image-tags", run: () => openImageTagsModal() },
     { label: "Alertmanager 24h Notification Delivery Reliability Profiler", key: "alerts-delivery", run: () => openAlertsDeliveryModal() },
     { label: "Workload High-Availability (HA) & Anti-Affinity Posture Audit", key: "ha-posture", run: () => openHaPostureModal() },
+    { label: "Pod EmptyDir SizeLimit & RAM-Tmpfs Risk Audit", key: "emptydir-audit", run: () => openEmptyDirAuditModal() },
+    { label: "24h Traefik 401/403 Auth Denial & 429 Rate-Limit Radar", key: "rate-limits", run: () => openRateLimitsRadarModal() },
+    { label: "Zero-Secret Env Hygiene & Secret-in-Literal Leak Scanner", key: "env-hygiene", run: () => openEnvHygieneModal() },
+    { label: "Prometheus TSDB 1h Series Churn & Symbol Table Profiler", key: "prom-churn", run: () => openPromChurnModal() },
+    { label: "Bare-Metal NTP Clock Sync & Uptime Verification", key: "time-sync", run: () => openHostTimeSyncModal() },
+    { label: "Executive Platform Pulse (Live Green/Attention Check)", key: "exec-pulse", run: () => openExecPulseModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11696,6 +11702,143 @@ async function openHaPostureModal() {
   }
 }
 
+async function openEmptyDirAuditModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Pod emptyDir volumes for missing sizeLimit and RAM tmpfs usage…" });
+  openModal("Pod EmptyDir SizeLimit & Tmpfs Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/emptydir-audit");
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("EmptyDir Bounded %", `${sm.boundedPct ?? 100}%`, `${sm.boundedCount || 0} bounded · ${sm.unboundedCount || 0} unbounded`),
+      kpiCard("Memory Tmpfs Volumes", String(sm.memoryTmpfsCount || 0), `${sm.emptyDirTotal || 0} total emptyDir`),
+    ));
+    slot.appendChild(buildTable(["Namespace / Pod", "Volume", "Medium", "SizeLimit"], rows.slice(0, 60).map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${v.namespace}/${v.pod}` }),
+      el("span", { class: "mono", text: v.volume }),
+      v.medium,
+      el("span", { class: `pill ${v.bounded ? "pill-ok" : "pill-warn"} mono`, text: v.sizeLimit }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openRateLimitsRadarModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying 24h Traefik 401/403 auth-denial and 429 rate-limit hotspots…" });
+  openModal("24h Traefik 401/403 & 429 Rate-Limit Radar", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/rate-limits");
+    const sm = res.summary || {};
+    const rows = res.services || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h 429 Rate-Limits", String(sm.total429_24h || 0), `${sm.servicesAffected || 0} service(s)`),
+      kpiCard("24h 401 / 403 Denials", `${sm.total401_24h || 0} / ${sm.total403_24h || 0}`, "Edge auth & WAF"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Traefik Service", "401", "403", "429", "Total"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: r.service }),
+      String(r.code401), String(r.code403),
+      el("span", { class: `pill ${r.code429 > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.code429) }),
+      String(r.total),
+    ])) : el("div", { class: "callout ok", text: "Zero 401/403/429 responses recorded in the last 24h." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openEnvHygieneModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning Deployment/StatefulSet env specs for secret-like literal keys (zero values read)…" });
+  openModal("Zero-Secret Env Hygiene & Secret-in-Literal Scanner", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/env-complexity");
+    const sm = res.summary || {};
+    const sus = res.suspiciousLiterals || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Env Keys Scanned", String(sm.totalEnvKeys || 0), `${sm.workloadsScanned || 0} workloads · ${sm.secretKeyRefs || 0} secretKeyRef`),
+      kpiCard("Secret-Like Literals", String(sm.suspiciousLiteralCount || 0), sm.cleanBill ? "100% Clean Bill" : "Migrate to Vault/ESO!"),
+    ));
+    slot.appendChild(sus.length ? buildTable(["Namespace / Workload", "Container", "Key Name", "Finding"], sus.map((s) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.workload}` }),
+      el("span", { class: "mono", text: s.container }),
+      el("span", { class: "pill pill-err mono", text: s.keyName }),
+      el("span", { style: "font-size:11px", text: s.issue }),
+    ])) : el("div", { class: "callout ok", text: `Zero hardcoded secret-like env keys found across all ${sm.totalEnvKeys || 0} environment keys!` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromChurnModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling Prometheus TSDB 1h series creation/removal churn and symbol table…" });
+  openModal("Prometheus TSDB 1h Series Churn Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/churn");
+    const c = res.churn || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("1h Created / Removed", `${c.seriesCreated1h || 0} / ${c.seriesRemoved1h || 0}`, `Net delta: ${c.netDelta1h >= 0 ? "+" : ""}${c.netDelta1h || 0}`),
+      kpiCard("Symbol Table / 24h GC", c.symbolTableMiB != null ? `${c.symbolTableMiB} MiB` : "—", `${c.headGcRuns24h || 0} head GC run(s)`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostTimeSyncModal() {
+  const slot = el("div", { class: "card-sub", text: "Verifying bare-metal NTP/Chrony clock sync offset and host uptime…" });
+  openModal("Bare-Metal NTP Clock Sync & Uptime Verification", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/time-sync");
+    const c = res.clock || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("NTP Sync Status", c.ntpSynced ? "Synchronized" : "Check NTP", `Status: ${res.status || "unknown"}`),
+      kpiCard("Clock Offset / Uptime", c.offsetMs != null ? `${c.offsetMs} ms` : "—", c.uptimeDays != null ? `Host uptime: ${c.uptimeDays}d` : "—"),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openExecPulseModal() {
+  const slot = el("div", { class: "card-sub", text: "Reading live Executive Platform Pulse…" });
+  openModal("Swirl Cloud Executive Platform Pulse", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/executive/pulse");
+    const p = res.pulse || {};
+    const sf = res.surface || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Overall Pulse", String(res.status || "green").toUpperCase(), `${sf.openapiPaths || 410} OpenAPI · ${sf.liveMcpTools || 220} MCP`),
+      kpiCard("Nodes & Pods", `${p.nodesReady || "—"} nodes`, `${p.podReadinessPct ?? 100}% ready (${p.unreadyPods || 0} unready)`),
+      kpiCard("Security & Routing", `${p.secretInEnvLeaks || 0} env leaks`, `${p.brokenIngressRoutes || 0} broken routes`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -17306,6 +17449,42 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "HA Posture",
               onclick: () => openHaPostureModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "EmptyDir",
+              onclick: () => openEmptyDirAuditModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Env Hygiene",
+              onclick: () => openEnvHygieneModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "401/429 Radar",
+              onclick: () => openRateLimitsRadarModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "TSDB Churn",
+              onclick: () => openPromChurnModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "NTP Clock",
+              onclick: () => openHostTimeSyncModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Exec Pulse",
+              onclick: () => openExecPulseModal(),
             }),
             el("button", {
               class: "btn btn-sm",

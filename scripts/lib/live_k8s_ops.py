@@ -8336,3 +8336,121 @@ class LiveK8sClient:
             },
             "workloads": rows[:120],
         }
+
+    def audit_emptydir_volumes(self) -> dict[str, Any]:
+        """Audit every running Pod's emptyDir volumes for missing sizeLimit and RAM-backed (Memory) tmpfs risk."""
+        if not self.available:
+            return {"available": False, "summary": {}, "volumes": []}
+        raw = self._request("GET", "/api/v1/pods")
+        rows = []
+        unbounded = mem_backed = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            for v in ((pod.get("spec") or {}).get("volumes") or []):
+                if "emptyDir" not in v:
+                    continue
+                ed = v.get("emptyDir") or {}
+                med = str(ed.get("medium") or "Disk")
+                slim = str(ed.get("sizeLimit") or "")
+                is_unb = not bool(slim)
+                if is_unb:
+                    unbounded += 1
+                if med == "Memory":
+                    mem_backed += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "volume": str(v.get("name") or ""),
+                    "medium": med,
+                    "sizeLimit": slim or "unbounded",
+                    "bounded": not is_unb,
+                })
+        rows.sort(key=lambda x: (x["bounded"], x["medium"] != "Memory", x["namespace"], x["pod"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "emptyDirTotal": tot,
+                "unboundedCount": unbounded,
+                "boundedCount": tot - unbounded,
+                "memoryTmpfsCount": mem_backed,
+                "boundedPct": round(100.0 * (tot - unbounded) / tot, 1) if tot else 100.0,
+            },
+            "volumes": rows[:100],
+        }
+
+    def audit_env_secret_hygiene(self) -> dict[str, Any]:
+        """Scan Deployments & StatefulSets for secret-like literal env key names (NEVER reads or returns values)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": [], "suspiciousLiterals": []}
+        secret_pat = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
+        suspicious = []
+        workloads = []
+        tot_keys = tot_secret_refs = tot_cm_refs = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                wname = str(meta.get("name") or "")
+                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+                w_keys = w_sref = w_cmref = w_lit = 0
+                for c in (pspec.get("containers") or []):
+                    cname = str(c.get("name") or "")
+                    for e in (c.get("env") or []):
+                        ename = str(e.get("name") or "")
+                        vf = e.get("valueFrom") or {}
+                        w_keys += 1
+                        if "secretKeyRef" in vf:
+                            w_sref += 1
+                        elif "configMapKeyRef" in vf:
+                            w_cmref += 1
+                        elif not vf:
+                            w_lit += 1
+                            if secret_pat.search(ename) and str(e.get("value") or "").strip():
+                                suspicious.append({
+                                    "namespace": ns,
+                                    "workload": f"{kind_lbl}/{wname}",
+                                    "container": cname,
+                                    "keyName": ename,
+                                    "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
+                                })
+                tot_keys += w_keys
+                tot_secret_refs += w_sref
+                tot_cm_refs += w_cmref
+                workloads.append({
+                    "namespace": ns,
+                    "workload": f"{kind_lbl}/{wname}",
+                    "totalKeys": w_keys,
+                    "secretRefs": w_sref,
+                    "configMapRefs": w_cmref,
+                    "literalKeys": w_lit,
+                })
+        workloads.sort(key=lambda x: (-x["totalKeys"], x["namespace"], x["workload"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "valuesRedacted": True,
+            "summary": {
+                "workloadsScanned": len(workloads),
+                "totalEnvKeys": tot_keys,
+                "secretKeyRefs": tot_secret_refs,
+                "configMapKeyRefs": tot_cm_refs,
+                "suspiciousLiteralCount": len(suspicious),
+                "cleanBill": len(suspicious) == 0,
+            },
+            "suspiciousLiterals": suspicious[:60],
+            "workloads": workloads[:60],
+        }

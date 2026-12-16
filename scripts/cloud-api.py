@@ -434,6 +434,7 @@ def openapi_spec():
             "/v1/live/reports/weekly-ops": {"get": {"summary": "Single-call SHA-256 Weekly SRE & CTO Operations Brief fusing live deployment velocity, Edge SLI, CI pass rate, storage efficiency, security posture, and unready pods (JSON + Markdown)"}},
             "/v1/live/catalog/capabilities": {"get": {"summary": "Auto-grouped Platform Capabilities Directory indexing all 380 OpenAPI 3.1 endpoints by operational domain with GET vs mutating breakdown"}},
             "/v1/live/platform/certificate": {"get": {"summary": "Single-call SHA-256 tamper-evident Swirl Sovereign Cloud Readiness Certificate fusing live security, GitOps, SLA, DR, overcommit, and full 400 OpenAPI / 210 MCP surface (JSON + Markdown)"}},
+            "/v1/live/executive/pulse": {"get": {"summary": "Ultra-fast single-call Executive Platform Pulse fusing NTP sync, node readiness, pod readiness, env secret hygiene, and 410 OpenAPI / 220 Live MCP surface"}},
             "/v1/live/api/metrics": {"get": {"summary": "Live Console API runtime HTTP telemetry: uptime, total requests, 2xx/4xx/5xx buckets, gzip bandwidth saved, 304 cache hits, and per-route P50/P95/max latency leaderboard"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
@@ -469,6 +470,7 @@ def openapi_spec():
             "/v1/live/workloads/sidecars": {"get": {"summary": "Analyze multi-container Pods to quantify sidecar CPU/RAM request overhead across readable namespaces"}},
             "/v1/live/workloads/shutdown-safety": {"get": {"summary": "Audit Deployments and StatefulSets for terminationGracePeriodSeconds and lifecycle.preStop graceful shutdown hooks"}},
             "/v1/live/workloads/ha-posture": {"get": {"summary": "Audit Deployments and StatefulSets for HA readiness: replicas>=2, antiAffinity/topologySpreadConstraints, and readinessProbe"}},
+            "/v1/live/workloads/env-complexity": {"get": {"summary": "Zero-secret scan of Deployment/StatefulSet env counts and secret-like literal env key hygiene (never reads values)"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -646,6 +648,7 @@ def openapi_spec():
             "/v1/live/routing/orphans": {"get": {"summary": "Cross-check live Ingress backends against Services and Endpoints to detect broken routes (503) and zero-endpoint Services"}},
             "/v1/live/routing/errors": {"get": {"summary": "6-hour Traefik HTTP 4xx/5xx error code distribution per backend service from Prometheus"}},
             "/v1/live/routing/service-ports": {"get": {"summary": "Audit Kubernetes Services for unintended NodePort, LoadBalancer, or externalIPs exposure outside the ingress edge"}},
+            "/v1/live/routing/rate-limits": {"get": {"summary": "24-hour Traefik HTTP 401/403 auth-denial and 429 rate-limit hotspots per backend service from Prometheus"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/slo/summary": {"get": {"summary": "Single-call executive SLA & Error-Budget dashboard fusing 24h Traefik Edge SLI, 6h synthetic probe uptime, crash-free rate, and remaining monthly 99.9% budget minutes"}},
@@ -661,6 +664,7 @@ def openapi_spec():
             "/v1/live/storage/forecast": {"get": {"summary": "Per-PVC 7d linear storage growth rate (GiB/day) and estimated days until 85% full from Prometheus kubelet volume stats"}},
             "/v1/live/storage/recurring-jobs": {"get": {"summary": "Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage across the cluster"}},
             "/v1/live/storage/mounts": {"get": {"summary": "Audit every running Pod's mounted volumes (PVC, ConfigMap, Secret, EmptyDir, HostPath) and flag writable hostPath or unbounded emptyDir mounts"}},
+            "/v1/live/storage/emptydir-audit": {"get": {"summary": "Audit running Pod emptyDir volumes for missing sizeLimit and RAM-backed (Memory) tmpfs risk"}},
             "/v1/live/storage/classes": {"get": {"summary": "Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, volumeBindingMode, allowVolumeExpansion) joined with live PVC counts and allocated GiB"}},
             "/v1/live/storage/replicas": {"get": {"summary": "Longhorn Volume thin-provisioning ratio (actual vs provisioned GiB), replica count, robustness, and encryption coverage"}},
             "/v1/live/storage/backups/footprint": {"get": {"summary": "Rank off-site Longhorn BackupVolumes by stored GiB, completed backup count, and retention span days"}},
@@ -692,6 +696,7 @@ def openapi_spec():
             "/v1/live/prometheus/tsdb": {"get": {"summary": "Prometheus TSDB storage & health inspector: head series, chunks, storage blocks GiB, WAL corruptions, failed compactions, and top metric cardinality"}},
             "/v1/live/prometheus/ingestion": {"get": {"summary": "Prometheus live sample ingestion rate (samples/s), query rate, concurrent queries, out-of-order samples, and sample-limit drops"}},
             "/v1/live/prometheus/scrape-annotations": {"get": {"summary": "Scan running Pods and Services for prometheus.io/scrape, port, and path auto-discovery annotations"}},
+            "/v1/live/prometheus/churn": {"get": {"summary": "Prometheus TSDB 1h series creation/removal churn rate, head GC duration, and symbol table MiB profiler"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/alerts/routing": {"get": {"summary": "Inspect live Alertmanager notification routing tree, receivers, group_by, repeat_interval, and inhibit rules (credentials/URLs redacted)"}},
@@ -717,6 +722,7 @@ def openapi_spec():
             "/v1/live/host/memory-breakdown": {"get": {"summary": "Bare-metal Linux RAM breakdown from node_exporter: Active workload RAM vs page cache, buffers, slab reclaimable, swap, and dirty writeback GiB"}},
             "/v1/live/host/filesystems": {"get": {"summary": "Bare-metal Linux block filesystem space % AND inode exhaustion % audit across mounted ext4/xfs/btrfs/zfs volumes"}},
             "/v1/live/host/nics": {"get": {"summary": "Bare-metal physical/bond/wireguard host NIC link speed, 5m RX/TX Mbps throughput, and packet drop/error matrix from node_exporter"}},
+            "/v1/live/host/time-sync": {"get": {"summary": "Bare-metal NTP/Chrony clock sync verification (sync status, offset ms, and uptime days) from node_exporter"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1447,7 +1453,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 214,
+                                "liveMcpTools": 220,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -6777,6 +6783,115 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_image_tags())
                     if parsed.path == "/v1/live/workloads/ha-posture" and method == "GET":
                         return self._send(200, k8s_client.audit_ha_posture())
+                    if parsed.path == "/v1/live/storage/emptydir-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_emptydir_volumes())
+                    if parsed.path == "/v1/live/workloads/env-complexity" and method == "GET":
+                        return self._send(200, k8s_client.audit_env_secret_hygiene())
+                    if parsed.path == "/v1/live/routing/rate-limits" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+                        try:
+                            raw_rl = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"401|403|429"}[24h]))') or []
+                            svc_b: dict[str, dict[str, Any]] = {}
+                            for r in raw_rl:
+                                m = r.get("metric") or {}
+                                svc = str(m.get("service") or "")
+                                cd = str(m.get("code") or "")
+                                cnt = int(round(float(r["value"][1])))
+                                if not svc or cnt <= 0:
+                                    continue
+                                b = svc_b.setdefault(svc, {"service": svc, "code401": 0, "code403": 0, "code429": 0, "total": 0})
+                                b[f"code{cd}"] = b.get(f"code{cd}", 0) + cnt
+                                b["total"] += cnt
+                            rows_rl = sorted(svc_b.values(), key=lambda x: (-x["code429"], -x["total"], x["service"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "servicesAffected": len(rows_rl),
+                                    "total401_24h": sum(x["code401"] for x in rows_rl),
+                                    "total403_24h": sum(x["code403"] for x in rows_rl),
+                                    "total429_24h": sum(x["code429"] for x in rows_rl),
+                                },
+                                "services": rows_rl[:50],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/prometheus/churn" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "churn": {}})
+                        try:
+                            def _pc_q(expr):
+                                rq = _query_prom_instant(expr) or []
+                                return float(rq[0]["value"][1]) if rq else None
+                            created_h = _pc_q("increase(prometheus_tsdb_head_series_created_total[1h])")
+                            removed_h = _pc_q("increase(prometheus_tsdb_head_series_removed_total[1h])")
+                            sym_mib = _pc_q("prometheus_tsdb_symbol_table_size_bytes / 1048576")
+                            gc_cnt = _pc_q("increase(prometheus_tsdb_head_gc_duration_seconds_count[24h])")
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "churn": {
+                                    "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
+                                    "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
+                                    "netDelta1h": int(round((created_h or 0) - (removed_h or 0))),
+                                    "symbolTableMiB": round(sym_mib, 2) if sym_mib is not None else None,
+                                    "headGcRuns24h": int(round(gc_cnt)) if gc_cnt is not None else 0,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "churn": {}})
+                    if parsed.path == "/v1/live/host/time-sync" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "clock": {}})
+                        try:
+                            def _ts_v(expr):
+                                rq = _query_prom_instant(expr) or []
+                                return float(rq[0]["value"][1]) if rq else None
+                            synced = _ts_v("min(node_timex_sync_status)")
+                            off_s = _ts_v("max(abs(node_timex_offset_seconds))")
+                            boot = _ts_v("min(node_boot_time_seconds)")
+                            now_t = _ts_v("max(node_time_seconds)") or time.time()
+                            up_days = round(max(0.0, (now_t - boot) / 86400.0), 2) if boot else None
+                            off_ms = round(off_s * 1000.0, 3) if off_s is not None else None
+                            is_ok = (synced is None or synced >= 1.0) and (off_ms is None or off_ms < 50.0)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "status": "synchronized" if is_ok else "drift-warning",
+                                "clock": {
+                                    "ntpSynced": bool(synced >= 1.0) if synced is not None else None,
+                                    "offsetMs": off_ms,
+                                    "uptimeDays": up_days,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "clock": {}})
+                    if parsed.path == "/v1/live/executive/pulse" and method == "GET":
+                        nd = (k8s_client.get_nodes_detail() if k8s_client.available else {}).get("summary") or {}
+                        unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
+                        eh = (k8s_client.audit_env_secret_hygiene() if k8s_client.available else {}).get("summary") or {}
+                        orp = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
+                        ok_all = (
+                            nd.get("nodesWithPressure", 0) == 0
+                            and unr.get("unreadyPodsCount", 0) == 0
+                            and eh.get("suspiciousLiteralCount", 0) == 0
+                            and orp.get("brokenIngressBackends", 0) == 0
+                        )
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "status": "green" if ok_all else "attention",
+                            "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": 220},
+                            "pulse": {
+                                "nodesReady": f"{nd.get('nodesReady', 0)}/{nd.get('nodesTotal', 0)}",
+                                "nodesWithPressure": nd.get("nodesWithPressure", 0),
+                                "podReadinessPct": unr.get("readyPct", 100.0),
+                                "unreadyPods": unr.get("unreadyPodsCount", 0),
+                                "secretInEnvLeaks": eh.get("suspiciousLiteralCount", 0),
+                                "brokenIngressRoutes": orp.get("brokenIngressBackends", 0),
+                            },
+                        })
                     if parsed.path == "/v1/live/alerts/delivery" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "integrations": []})
@@ -6831,7 +6946,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "available": True,
                             "checkedAt": now_c,
                             "integritySha256": sha,
-                            "surface": {"openapiPaths": api_cnt, "liveMcpTools": 214},
+                            "surface": {"openapiPaths": api_cnt, "liveMcpTools": 220},
                             "pillars": {
                                 "podReadinessPct": unr_c.get("readyPct", 100.0),
                                 "netpolIngressPct": np_c.get("ingressCoveragePct", 100.0),
@@ -7029,7 +7144,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 am_ok = False
                         checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})
-                        checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 214 Live MCP Tools"})
+                        checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 220 Live MCP Tools"})
                         ok_n = sum(1 for c in checks_oc if c["healthy"])
                         return self._send(200, {
                             "available": True,
@@ -7233,7 +7348,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "summary": {
                                 "openapiPathsTotal": len(paths_map),
-                                "liveMcpToolsTotal": 214,
+                                "liveMcpToolsTotal": 220,
                                 "readOnlyOperations": ro_total,
                                 "mutatingOperations": mut_total,
                                 "domainsCount": len(dom_rows),
@@ -7401,7 +7516,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "imagePolicyScore": ip_s.get("policyScore", 100.0),
                             "routingIntegrityPct": orp_s.get("routingIntegrityPct", 100.0),
                             "openapiPaths": len(openapi_spec()["paths"]),
-                            "liveMcpTools": 214,
+                            "liveMcpTools": 220,
                         }
                         md_lines = [
                             "# Swirl Sovereign Cloud — Weekly SRE & CTO Operations Brief",
@@ -7657,7 +7772,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "auditEventsRows": audit_rows,
                                 "activeApiKeys": api_keys_active,
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 214,
+                                "liveMcpTools": 220,
                                 "k8sInCluster": bool(k8s_client.available),
                                 "prometheusConfigured": bool(prom_base),
                                 "alertmanagerConfigured": bool(am_base),
