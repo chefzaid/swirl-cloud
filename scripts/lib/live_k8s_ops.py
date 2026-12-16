@@ -15039,3 +15039,140 @@ class LiveK8sClient:
             },
             "byType": rows,
         }
+
+    def audit_cronjob_schedule_catalog(self) -> dict[str, Any]:
+        """Complete live CronJob schedule catalog with concurrencyPolicy, suspend, active & lastSuccessfulTime."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronJobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        rows: list[dict[str, Any]] = []
+        susp = act_tot = 0
+        for cj in (raw.get("items") or []):
+            m = cj.get("metadata") or {}
+            sp = cj.get("spec") or {}
+            st = cj.get("status") or {}
+            is_s = bool(sp.get("suspend") is True)
+            act = len(st.get("active") or [])
+            if is_s:
+                susp += 1
+            act_tot += act
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "cronJob": str(m.get("name") or ""),
+                "schedule": str(sp.get("schedule") or ""),
+                "concurrency": str(sp.get("concurrencyPolicy") or "Allow"),
+                "suspended": is_s,
+                "active": act,
+                "lastSuccessful": str(st.get("lastSuccessfulTime") or "—"),
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["cronJob"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": len(rows),
+                "enabledCount": len(rows) - susp,
+                "suspendedCount": susp,
+                "activeRunningJobs": act_tot,
+            },
+            "cronJobs": rows,
+        }
+
+    def audit_pod_volumes_projected_audit(self) -> dict[str, Any]:
+        """Audit Pod projected volumes (serviceAccountToken/downwardAPI/configMap) vs raw Secret volume mounts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot_proj = tot_sec = tot_cm = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"pods": 0, "projectedVols": 0, "rawSecretVols": 0, "configMapVols": 0})
+            b["pods"] += 1
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                if v.get("projected") is not None:
+                    tot_proj += 1
+                    b["projectedVols"] += 1
+                if v.get("secret") is not None:
+                    tot_sec += 1
+                    b["rawSecretVols"] += 1
+                if v.get("configMap") is not None:
+                    tot_cm += 1
+                    b["configMapVols"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVols"], -kv[1]["rawSecretVols"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesCount": len(rows),
+                "projectedVolumesTotal": tot_proj,
+                "rawSecretVolumesTotal": tot_sec,
+                "configMapVolumesTotal": tot_cm,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_namespace_density(self) -> dict[str, Any]:
+        """Cross-join PVCs and Running Pods for per-namespace stateful storage density (avg GiB per stateful pod)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            pvcs = self._request("GET", "/api/v1/persistentvolumeclaims")
+            pods = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        def _g(qs: str) -> float:
+            s = str(qs or "").strip()
+            try:
+                if s.endswith("Ti"):
+                    return float(s[:-2]) * 1024.0
+                if s.endswith("Gi"):
+                    return float(s[:-2])
+                if s.endswith("Mi"):
+                    return float(s[:-2]) / 1024.0
+                return float(s) / (1024.0 ** 3) if s else 0.0
+            except ValueError:
+                return 0.0
+        ns_map: dict[str, dict[str, Any]] = {}
+        for pvc in (pvcs.get("items") or []):
+            ns = str((pvc.get("metadata") or {}).get("namespace") or "")
+            g = _g(str((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
+            b["pvcs"] += 1
+            b["claimedGiB"] = round(b["claimedGiB"] + g, 2)
+        tot_st_pods = 0
+        for p in (pods.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            if any(v.get("persistentVolumeClaim") for v in ((p.get("spec") or {}).get("volumes") or [])):
+                tot_st_pods += 1
+                b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
+                b["statefulPods"] += 1
+        rows = []
+        for v in sorted(ns_map.values(), key=lambda x: (-x["claimedGiB"], x["namespace"])):
+            avg_g = round(v["claimedGiB"] / v["statefulPods"], 1) if v["statefulPods"] else 0.0
+            rows.append({**v, "avgGiBPerStatefulPod": avg_g})
+        tot_g = round(sum(x["claimedGiB"] for x in rows), 2)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulNamespaces": len(rows),
+                "statefulPodsTotal": tot_st_pods,
+                "totalClaimedGiB": tot_g,
+                "fleetAvgGiBPerStatefulPod": round(tot_g / tot_st_pods, 1) if tot_st_pods else 0.0,
+            },
+            "byNamespace": rows,
+        }

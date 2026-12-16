@@ -2545,6 +2545,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint combined space used % & inode saturation summary (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cronjob_schedule_catalog",
+        "description": "Read-only complete live CronJob schedule catalog with concurrencyPolicy, suspend, active count & lastSuccessfulTime (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_volumes_projected_audit",
+        "description": "Read-only audit of Pod projected volumes vs raw Secret and ConfigMap volume mounts per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_namespace_density",
+        "description": "Read-only cross-joined PVC and Running Pod stateful storage density (claimed GiB & avg GiB per stateful pod) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_relabel_efficiency",
+        "description": "Read-only Prometheus per-job metric_relabel_configs cardinality reduction % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_context_switch_rate",
+        "description": "Read-only bare-metal Linux 5m scheduler context switches/s, process forks/s, running & blocked processes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3004,6 +3029,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_type_distribution": "/v1/live/network/service-type-distribution",
     "swirl_live_namespace_cpu_throttling_share": "/v1/live/finops/namespace-cpu-throttling-share",
     "swirl_live_host_disk_inode_pressure_summary": "/v1/live/host/disk-inode-pressure-summary",
+    "swirl_live_cronjob_schedule_catalog": "/v1/live/workloads/cronjob-schedule-catalog",
+    "swirl_live_pod_volumes_projected_audit": "/v1/live/security/pod-volumes-projected-audit",
+    "swirl_live_pvc_namespace_density": "/v1/live/storage/pvc-namespace-density",
+    "swirl_live_prom_targets_relabel_efficiency": "/v1/live/observability/prom-targets-relabel-efficiency",
+    "swirl_live_host_cpu_context_switch_rate": "/v1/live/host/cpu-context-switch-rate",
 }
 
 
