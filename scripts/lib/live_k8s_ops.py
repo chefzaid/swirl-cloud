@@ -20379,3 +20379,135 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_env_vars_count_top(self) -> dict[str, Any]:
+        """Rank top 25 Running containers by env var + envFrom count to spot config sprawl."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        rows: list[dict[str, Any]] = []
+        tot_c = tot_env = over50 = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                env_n = len(c.get("env") or [])
+                ef_n = len(c.get("envFrom") or [])
+                tot_c += 1
+                tot_env += env_n
+                if env_n >= 50:
+                    over50 += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "container": str(c.get("name") or ""),
+                    "envCount": env_n,
+                    "envFromCount": ef_n,
+                })
+        rows.sort(key=lambda r: (-r["envCount"], -r["envFromCount"], r["namespace"], r["pod"]))
+        max_env = rows[0]["envCount"] if rows else 0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "totalEnvEntries": tot_env,
+                "maxEnvCount": max_env,
+                "over50EnvContainers": over50,
+            },
+            "containers": rows[:25],
+        }
+
+    def audit_pod_capabilities_add_watch(self) -> dict[str, Any]:
+        """Audit Running containers adding Linux capabilities (capabilities.add) across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        risky_caps = {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "DAC_OVERRIDE", "NET_RAW"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_c = with_add = risky_cnt = app_risky = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withCapsAdd": 0, "riskyCaps": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                caps = [str(x).upper() for x in (((c.get("securityContext") or {}).get("capabilities") or {}).get("add") or [])]
+                tot_c += 1
+                b["containers"] += 1
+                if caps:
+                    with_add += 1
+                    b["withCapsAdd"] += 1
+                    if any(cap in risky_caps for cap in caps):
+                        risky_cnt += 1
+                        b["riskyCaps"] += 1
+                        if ns not in sys_ns:
+                            app_risky += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["riskyCaps"], -kv[1]["withCapsAdd"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "containersWithCapsAdd": with_add,
+                "riskyCapsContainers": risky_cnt,
+                "nonSystemRiskyCaps": app_risky,
+                "zeroAppRiskyCaps": app_risky == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_storageclass_reclaim_watch(self) -> dict[str, Any]:
+        """Group PVCs by StorageClass with PVC count, Bound count & total requested GiB."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "storageClasses": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        sc_map: dict[str, dict[str, Any]] = {}
+        tot = bound = 0
+        tot_gib = 0.0
+        for c in (raw.get("items") or []):
+            spec = c.get("spec") or {}
+            sc = str(spec.get("storageClassName") or "(default)")
+            phase = str((c.get("status") or {}).get("phase") or "")
+            req_str = str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = self._parse_mem_gib(req_str)
+            b = sc_map.setdefault(sc, {"pvcs": 0, "bound": 0, "requestedGiB": 0.0})
+            tot += 1
+            b["pvcs"] += 1
+            tot_gib += gib
+            b["requestedGiB"] = round(b["requestedGiB"] + gib, 2)
+            if phase == "Bound":
+                bound += 1
+                b["bound"] += 1
+        rows = [
+            {"storageClass": k, **v}
+            for k, v in sorted(sc_map.items(), key=lambda kv: (-kv[1]["requestedGiB"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesUsed": len(rows),
+                "pvcsTotal": tot,
+                "boundTotal": bound,
+                "totalRequestedGiB": round(tot_gib, 2),
+                "primaryStorageClass": rows[0]["storageClass"] if rows else "none",
+            },
+            "storageClasses": rows,
+        }

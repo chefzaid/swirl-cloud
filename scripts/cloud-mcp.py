@@ -3595,6 +3595,31 @@ TOOLS = [
         "description": "Read-only bare-metal block devices ranked by 5m I/O busy utilization % & weighted I/O queue time (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_env_vars_count_top",
+        "description": "Read-only top 25 Running containers ranked by environment variable count (env + envFrom sprawl detector) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_add_watch",
+        "description": "Read-only per-namespace Running container securityContext.capabilities.add & risky Linux capability audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_storageclass_reclaim_watch",
+        "description": "Read-only cluster PVCs grouped by StorageClass with Bound counts & total requested GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_interval_audit",
+        "description": "Read-only per-job Prometheus average scrape duration (ms) & total scraped samples profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_softirq_and_steal_watch",
+        "description": "Read-only bare-metal Linux 5m CPU mode breakdown (user, system, iowait, irq, softirq, steal, idle %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4264,6 +4289,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_external_ips_watch": "/v1/live/network/service-external-ips-watch",
     "swirl_live_prom_targets_scrape_pool_targets": "/v1/live/observability/prom-targets-scrape-pool-targets",
     "swirl_live_host_disk_utilization_busy_pct_top": "/v1/live/host/disk-utilization-busy-pct-top",
+    "swirl_live_pod_env_vars_count_top": "/v1/live/workloads/pod-env-vars-count-top",
+    "swirl_live_pod_capabilities_add_watch": "/v1/live/security/pod-capabilities-add-watch",
+    "swirl_live_pvc_storageclass_reclaim_watch": "/v1/live/storage/pvc-storageclass-reclaim-watch",
+    "swirl_live_prom_targets_scrape_interval_audit": "/v1/live/observability/prom-targets-scrape-interval-audit",
+    "swirl_live_host_cpu_softirq_and_steal_watch": "/v1/live/host/cpu-softirq-and-steal-watch",
 }
 
 

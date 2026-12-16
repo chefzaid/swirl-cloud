@@ -1295,6 +1295,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Service externalIPs (CVE-2020-8554) & LB/NodePort Watch", key: "service-external-ips-watch", run: () => openServiceExternalIpsWatchModal() },
     { label: "Prometheus Service-Discovery Discovered Targets per Pool", key: "prom-targets-scrape-pool-targets", run: () => openPromTargetsScrapePoolTargetsModal() },
     { label: "Bare-Metal Block Device 5m I/O Busy Utilization % & Queue Profiler", key: "host-disk-utilization-busy-pct-top", run: () => openHostDiskUtilizationBusyPctTopModal() },
+    { label: "Top 25 Containers by Environment Variable Count (Config Sprawl)", key: "pod-env-vars-count-top", run: () => openPodEnvVarsCountTopModal() },
+    { label: "Per-Namespace Container Linux capabilities.add & Risky Caps Watch", key: "pod-capabilities-add-watch", run: () => openPodCapabilitiesAddWatchModal() },
+    { label: "Cluster PVCs by StorageClass, Bound Counts & Requested GiB", key: "pvc-storageclass-reclaim-watch", run: () => openPvcStorageclassReclaimWatchModal() },
+    { label: "Per-Job Prometheus Avg Scrape Duration (ms) & Scraped Samples", key: "prom-targets-scrape-interval-audit", run: () => openPromTargetsScrapeIntervalAuditModal() },
+    { label: "Bare-Metal Linux 5m CPU Mode Breakdown (User/Sys/IOWait/SoftIRQ)", key: "host-cpu-softirq-and-steal-watch", run: () => openHostCpuSoftirqAndStealWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20504,6 +20509,90 @@ function openHostDiskUtilizationBusyPctTopModal() {
   });
 }
 
+function openPodEnvVarsCountTopModal() {
+  openLiveAuditModal("Top 25 Containers by Env Var Count", "Scanning Running containers for env & envFrom config sprawl…", "/v1/live/workloads/pod-env-vars-count-top", "pod-env-vars-count-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Env Entries / Max", `${sm.totalEnvEntries ?? 0} / ${sm.maxEnvCount ?? 0}`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("Containers >= 50 Env Vars", String(sm.over50EnvContainers ?? 0), "Candidate ConfigMap refactors"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Env Vars", "envFrom"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.namespace }),
+      el("span", { class: "mono", text: c.pod }),
+      el("span", { class: "mono", text: c.container }),
+      el("span", { class: c.envCount >= 50 ? "pill pill-warn" : "pill pill-info", text: String(c.envCount) }),
+      el("span", { class: "mono", text: String(c.envFromCount) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodCapabilitiesAddWatchModal() {
+  openLiveAuditModal("Container Linux capabilities.add Watch", "Auditing Running container securityContext.capabilities.add & risky caps…", "/v1/live/security/pod-capabilities-add-watch", "pod-capabilities-add-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-System Risky Caps", String(sm.nonSystemRiskyCaps ?? 0), sm.zeroAppRiskyCaps ? "Zero app risky capabilities" : "Review app capability adds"),
+      kpiCard("Containers with Caps Add", `${sm.containersWithCapsAdd ?? 0} (${sm.riskyCapsContainers ?? 0} risky)`, `${sm.containersScanned ?? 0} containers scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Containers", "With Add", "Risky Caps"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.withCapsAdd) }),
+      el("span", { class: (r.riskyCaps && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.riskyCaps) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPvcStorageclassReclaimWatchModal() {
+  openLiveAuditModal("PVCs by StorageClass & Capacity Watch", "Aggregating cluster PVCs by StorageClass, Bound status & requested GiB…", "/v1/live/storage/pvc-storageclass-reclaim-watch", "pvc-storageclass-reclaim-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.storageClasses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StorageClasses / PVCs", `${sm.storageClassesUsed ?? 0} classes / ${sm.pvcsTotal ?? 0} PVCs`, `${sm.boundTotal ?? 0} Bound`),
+      kpiCard("Total Requested / Primary", `${sm.totalRequestedGiB ?? 0} GiB`, String(sm.primaryStorageClass ?? "—")),
+    ));
+    slot.appendChild(rows.length ? buildTable(["StorageClass", "PVCs", "Bound", "Requested GiB"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.storageClass }),
+      el("span", { class: "mono", text: String(s.pvcs) }),
+      el("span", { class: "pill pill-ok", text: String(s.bound) }),
+      el("span", { class: "pill pill-info", text: `${s.requestedGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openPromTargetsScrapeIntervalAuditModal() {
+  openLiveAuditModal("Prometheus Per-Job Scrape Duration & Volume", "Querying avg scrape_duration_seconds & sum scrape_samples_scraped per job…", "/v1/live/observability/prom-targets-scrape-interval-audit", "prom-targets-scrape-interval-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Jobs / Scraped Samples", `${sm.jobsMonitored ?? 0} jobs / ${sm.totalSamplesScraped ?? 0}`, "Total live scrape volume"),
+      kpiCard("Slowest Avg Scrape", `${sm.slowestAvgMs ?? 0} ms`, String(sm.slowestJob ?? "—")),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Samples Scraped", "Avg Duration (ms)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.samplesScraped) }),
+      el("span", { class: j.avgDurationMs > 500 ? "pill pill-warn" : "pill pill-info", text: `${j.avgDurationMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No scrape job metrics reported." }));
+  });
+}
+
+function openHostCpuSoftirqAndStealWatchModal() {
+  openLiveAuditModal("Bare-Metal 5m CPU Mode Breakdown", "Querying 5m Linux kernel CPU modes (user, system, iowait, softirq, steal, idle)…", "/v1/live/host/cpu-softirq-and-steal-watch", "host-cpu-softirq-and-steal-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.modes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("User / System / Idle", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m bare-metal CPU split"),
+      kpiCard("IOWait / SoftIRQ / Steal", `${sm.iowaitPct ?? 0}% / ${sm.softirqPct ?? 0}% / ${sm.stealPct ?? 0}%`, "Kernel & I/O overhead"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Mode", "5m Share (%)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.mode }),
+      el("span", { class: "pill pill-info", text: `${m.pct}%` }),
+    ])) : el("div", { class: "callout info", text: "No CPU mode metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21012,6 +21101,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service externalIPs & LB Watch", desc: "CVE-2020-8554 externalIPs guardrail, LoadBalancer & NodePort", run: () => openServiceExternalIpsWatchModal() },
     { cat: "Observability", title: "Prometheus SD Targets per Pool", desc: "Discovered targets count per Prometheus scrape SD config pool", run: () => openPromTargetsScrapePoolTargetsModal() },
     { cat: "Host", title: "Bare-Metal Disk I/O Busy %", desc: "5m whole-device NVMe/SATA/MD I/O busy % & weighted queue", run: () => openHostDiskUtilizationBusyPctTopModal() },
+    { cat: "Workloads", title: "Top 25 Containers by Env Count", desc: "Rank Running containers by env & envFrom config sprawl", run: () => openPodEnvVarsCountTopModal() },
+    { cat: "Security", title: "Container capabilities.add Watch", desc: "Per-namespace risky Linux capabilities added (system vs app)", run: () => openPodCapabilitiesAddWatchModal() },
+    { cat: "Storage", title: "PVCs by StorageClass & GiB", desc: "Cluster PVCs aggregated by StorageClass, Bound status & GiB", run: () => openPvcStorageclassReclaimWatchModal() },
+    { cat: "Observability", title: "Prom Job Scrape Duration & Volume", desc: "Per-job avg scrape duration (ms) & total scraped samples", run: () => openPromTargetsScrapeIntervalAuditModal() },
+    { cat: "Host", title: "Bare-Metal CPU Mode Breakdown", desc: "5m Linux user, system, iowait, irq, softirq, steal & idle %", run: () => openHostCpuSoftirqAndStealWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26919,7 +27013,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (518)",
+              text: "Diagnostics Hub (523)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
