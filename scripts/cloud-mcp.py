@@ -2270,6 +2270,31 @@ TOOLS = [
         "description": "Read-only tamper-evident SHA-256 executive readiness seal attesting 600+ OpenAPI 3.1 paths & 410+ live MCP tools (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_node_distribution",
+        "description": "Read-only active Pod count per Node vs kubelet allocatable.pods ceiling and free pod slot headroom (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_privileged_escalation",
+        "description": "Read-only CIS 5.2.5 per-namespace audit of explicit allowPrivilegeEscalation=false container hardening (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_selectors",
+        "description": "Read-only Zero-Trust NetworkPolicy ipBlock rules, wide 0.0.0.0/0 CIDR detector, and namespaceSelector counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_pod_density",
+        "description": "Read-only FinOps average live mCPU and MiB working-set footprint per running Pod grouped by namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_vmstat_paging",
+        "description": "Read-only bare-metal Linux virtual memory paging profiler (5m page faults, major faults, pgpgin/pgpgout, active RAM %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2674,6 +2699,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_snapshot_sizes": "/v1/live/storage/longhorn-snapshot-sizes",
     "swirl_live_prom_wal_size": "/v1/live/observability/prom-wal-size",
     "swirl_live_platform_seal_600": "/v1/live/platform/seal-600",
+    "swirl_live_pod_node_distribution": "/v1/live/workloads/pod-node-distribution",
+    "swirl_live_pod_privileged_escalation": "/v1/live/security/pod-privileged-escalation",
+    "swirl_live_networkpolicy_selectors": "/v1/live/network/networkpolicy-selectors",
+    "swirl_live_namespace_pod_density": "/v1/live/finops/namespace-pod-density",
+    "swirl_live_host_vmstat_paging": "/v1/live/host/vmstat-paging",
 }
 
 

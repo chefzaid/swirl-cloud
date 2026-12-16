@@ -12665,12 +12665,13 @@ class LiveK8sClient:
             elif ph == "Failed":
                 fail_p += 1
                 b["failed"] += 1
-            for cs in (st.get("containerStatuses") or []):
-                tot_c += 1
-                b["totalContainers"] += 1
-                if cs.get("ready"):
-                    rdy_c += 1
-                    b["readyContainers"] += 1
+            if ph != "Succeeded":
+                for cs in (st.get("containerStatuses") or []):
+                    tot_c += 1
+                    b["totalContainers"] += 1
+                    if cs.get("ready"):
+                        rdy_c += 1
+                        b["readyContainers"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["failed"] + kv[1]["pending"]), -kv[1]["pods"], kv[0]))]
         return {
             "available": True,
@@ -13477,4 +13478,143 @@ class LiveK8sClient:
                 "totalSnapshotGiB": round(tot_bytes / (1024.0 ** 3), 2),
             },
             "byVolume": rows[:50],
+        }
+
+    def audit_pod_node_distribution(self) -> dict[str, Any]:
+        """Compare running/pending pod count per Node against status.allocatable.pods (kubelet maxPods ceiling)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "nodes": []}
+        try:
+            n_raw = self._request("GET", "/api/v1/nodes")
+            p_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "nodes": []}
+        pod_cnt: dict[str, int] = {}
+        unsched = 0
+        for p in (p_raw.get("items") or []):
+            ph = str((p.get("status") or {}).get("phase") or "")
+            if ph in ("Succeeded", "Failed"):
+                continue
+            nn = str((p.get("spec") or {}).get("nodeName") or "")
+            if nn:
+                pod_cnt[nn] = pod_cnt.get(nn, 0) + 1
+            else:
+                unsched += 1
+        rows: list[dict[str, Any]] = []
+        tot_alloc = tot_used = 0
+        for n in (n_raw.get("items") or []):
+            nm = str((n.get("metadata") or {}).get("name") or "")
+            alloc_p = int(str(((n.get("status") or {}).get("allocatable") or {}).get("pods") or "110"))
+            used_p = pod_cnt.get(nm, 0)
+            tot_alloc += alloc_p
+            tot_used += used_p
+            pct = round((used_p / alloc_p) * 100.0, 1) if alloc_p > 0 else 0.0
+            rows.append({
+                "node": nm,
+                "activePods": used_p,
+                "allocatablePods": alloc_p,
+                "freeSlots": max(0, alloc_p - used_p),
+                "densityPct": pct,
+            })
+        rows.sort(key=lambda x: -x["densityPct"])
+        peak_d = rows[0]["densityPct"] if rows else 0.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "nodesTotal": len(rows),
+                "activePodsScheduled": tot_used,
+                "allocatablePodSlots": tot_alloc,
+                "freePodSlots": max(0, tot_alloc - tot_used),
+                "peakNodeDensityPct": peak_d,
+                "unscheduledPods": unsched,
+            },
+            "nodes": rows,
+        }
+
+    def audit_pod_privileged_escalation(self) -> dict[str, Any]:
+        """CIS 5.2.5 audit of explicit allowPrivilegeEscalation=false across running containers per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = hardened = explicit_true = unset_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "blockedFalse": 0, "allowedTrue": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                ape = (c.get("securityContext") or {}).get("allowPrivilegeEscalation")
+                if ape is False:
+                    hardened += 1
+                    b["blockedFalse"] += 1
+                elif ape is True:
+                    explicit_true += 1
+                    b["allowedTrue"] += 1
+                else:
+                    unset_c += 1
+                    b["unset"] += 1
+        rows = [
+            {"namespace": k, **v, "hardenedPct": round((v["blockedFalse"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["blockedFalse"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "blockedFalseCount": hardened,
+                "allowedTrueCount": explicit_true,
+                "unsetCount": unset_c,
+                "hardenedPct": round((hardened / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_networkpolicy_selectors(self) -> dict[str, Any]:
+        """Audit NetworkPolicy ipBlock rules, wide 0.0.0.0/0 allowances, and cross-namespace selectors."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_np = ipblocks = wide_cidr = ns_sels = 0
+        for np in (raw.get("items") or []):
+            ns = str((np.get("metadata") or {}).get("namespace") or "")
+            tot_np += 1
+            b = ns_map.setdefault(ns, {"policies": 0, "ipBlocks": 0, "wideZeroCidr": 0, "namespaceSelectors": 0})
+            b["policies"] += 1
+            spec = np.get("spec") or {}
+            for grp_key, peer_key in (("ingress", "from"), ("egress", "to")):
+                for rule in (spec.get(grp_key) or []):
+                    for peer in (rule.get(peer_key) or []):
+                        ib = peer.get("ipBlock") or {}
+                        if ib.get("cidr"):
+                            ipblocks += 1
+                            b["ipBlocks"] += 1
+                            if str(ib.get("cidr")) in ("0.0.0.0/0", "::/0"):
+                                wide_cidr += 1
+                                b["wideZeroCidr"] += 1
+                        if peer.get("namespaceSelector") is not None:
+                            ns_sels += 1
+                            b["namespaceSelectors"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["policies"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "policiesTotal": tot_np,
+                "ipBlockRulesTotal": ipblocks,
+                "wideZeroCidrCount": wide_cidr,
+                "namespaceSelectorsTotal": ns_sels,
+            },
+            "byNamespace": rows,
         }

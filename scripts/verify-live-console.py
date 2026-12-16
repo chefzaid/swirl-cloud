@@ -384,6 +384,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_lss = get_json("/v1/live/storage/longhorn-snapshot-sizes", auth=True)
     live_pws = get_json("/v1/live/observability/prom-wal-size", auth=True)
     live_s600 = get_json("/v1/live/platform/seal-600", auth=True)
+    live_pnd = get_json("/v1/live/workloads/pod-node-distribution", auth=True)
+    live_ppe = get_json("/v1/live/security/pod-privileged-escalation", auth=True)
+    live_nps = get_json("/v1/live/network/networkpolicy-selectors", auth=True)
+    live_npd2 = get_json("/v1/live/finops/namespace-pod-density", auth=True)
+    live_hvp = get_json("/v1/live/host/vmstat-paging", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -759,11 +764,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_snap_gib": float((live_lss.get("summary") or {}).get("totalSnapshotGiB") or 0.0),
         "live_prom_blocks_gib": float((live_pws.get("summary") or {}).get("blocksGiB") or 0.0),
         "live_seal_600_sha": str(live_s600.get("sha256") or "")[:12],
+        "live_node_pod_density_pct": float((live_pnd.get("summary") or {}).get("peakNodeDensityPct") or 0.0),
+        "live_no_privesc_pct": float((live_ppe.get("summary") or {}).get("hardenedPct") or 0.0),
+        "live_netpol_wide_cidr": int((live_nps.get("summary") or {}).get("wideZeroCidrCount") or 0),
+        "live_fleet_avg_mib_pod": float((live_npd2.get("summary") or {}).get("fleetAvgMiBPerPod") or 0.0),
+        "live_host_majfault_s": float((live_hvp.get("summary") or {}).get("pgmajfaultPerSec") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 600
+    assert checks["openapi_paths"] >= 605
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
