@@ -10342,13 +10342,124 @@ async function renderLiveCluster(container) {
         const httpsCerts = certInv.httpsEndpoints || [];
         const k3sCerts = certInv.k3sCerts || [];
         const certPill = (st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err");
+        const allCerts = [
+          ...trCerts.map((c) => ({ cat: "Traefik", target: `${c.cn || "origin"}${c.sans ? ` (${c.sans})` : ""}`, type: "Origin", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+          ...httpsCerts.map((c) => ({ cat: "HTTPS", target: c.url, type: c.tlsVersion || "TLS", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+          ...k3sCerts.map((c) => ({ cat: "K3s PKI", target: `${c.scope}/${c.file}`, type: c.isCa ? "CA" : "Leaf", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+        ].filter((c) => Number.isFinite(c.days)).sort((a, b) => a.days - b.days);
+
+        function exportCertsIcs() {
+          const fmtIcsDate = (iso) => {
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return null;
+            return d.toISOString().slice(0, 10).replace(/-/g, "");
+          };
+          const nowStamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+          const byDate = new Map();
+          for (const c of allCerts) {
+            const ds = fmtIcsDate(c.expiresAt);
+            if (!ds) continue;
+            const key = `${ds}|${c.cat}`;
+            if (!byDate.has(key)) byDate.set(key, { ds, cat: c.cat, items: [] });
+            byDate.get(key).items.push(c);
+          }
+          const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Swirl Cloud Console//TLS PKI Renewal Calendar//EN", "CALSCALE:GREGORIAN"];
+          let idx = 0;
+          for (const grp of byDate.values()) {
+            idx += 1;
+            const sample = grp.items.slice(0, 6).map((x) => `${x.target} (${x.type})`).join("; ");
+            const more = grp.items.length > 6 ? ` +${grp.items.length - 6} more` : "";
+            lines.push(
+              "BEGIN:VEVENT",
+              `UID:swirl-cert-${grp.ds}-${idx}@swirl-cloud`,
+              `DTSTAMP:${nowStamp}`,
+              `DTSTART;VALUE=DATE:${grp.ds}`,
+              `SUMMARY:[Swirl Cloud] ${grp.items.length} ${grp.cat} cert(s) expire`,
+              `DESCRIPTION:${(sample + more).replace(/[\r\n]+/g, " ")}`,
+              "BEGIN:VALARM",
+              "TRIGGER:-P14D",
+              "ACTION:DISPLAY",
+              `DESCRIPTION:Renew ${grp.cat} TLS/PKI certificate(s) within 14 days`,
+              "END:VALARM",
+              "END:VEVENT",
+            );
+          }
+          lines.push("END:VCALENDAR");
+          const blob = new Blob([lines.join("\r\n") + "\r\n"], { type: "text/calendar;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = el("a", { href: url, download: "swirl-cert-renewals.ics" });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          toast(`Exported ${byDate.size} certificate renewal calendar event(s) (.ics)`);
+        }
+
+        const tlWrap = el("div", { style: "margin-bottom:12px" });
+        let tlFilter = "all";
+        function paintCertTimeline() {
+          tlWrap.textContent = "";
+          const shown = allCerts.filter((c) => {
+            if (tlFilter === "soon") return c.days <= 90;
+            if (tlFilter === "all") return true;
+            return c.cat === tlFilter;
+          });
+          tlWrap.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px" },
+            el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
+            el("div", { class: "filter-pills" },
+              ...[
+                ["all", `All (${allCerts.length})`],
+                ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
+                ["HTTPS", `HTTPS (${httpsCerts.length})`],
+                ["Traefik", `Traefik (${trCerts.length})`],
+                ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
+              ].map(([fid, flabel]) => el("button", {
+                class: `filter-pill${tlFilter === fid ? " active" : ""}`,
+                type: "button",
+                text: flabel,
+                onclick: () => { tlFilter = fid; paintCertTimeline(); },
+              })),
+            ),
+          ));
+          if (!shown.length) {
+            tlWrap.appendChild(el("div", { class: "card-sub", text: "No certificates match this expiry filter." }));
+            return;
+          }
+          tlWrap.appendChild(buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => {
+            const pct = Math.max(4, Math.min(100, Math.round((c.days / 365) * 100)));
+            const barColor = c.days < 14 ? "var(--danger,#ef4444)" : (c.days < 30 ? "var(--warn,#e8650f)" : "var(--ok,#22c55e)");
+            return [
+              el("span", { class: "pill pill-muted", text: c.cat }),
+              el("span", { class: "mono", style: "font-size:12px", text: c.target }),
+              el("span", { class: `pill ${c.type === "TLS 1.3" ? "pill-ok" : "pill-muted"}`, text: c.type }),
+              formatDate(c.expiresAt),
+              el("div", { style: "min-width:130px" },
+                el("div", { style: "display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px" },
+                  el("strong", { class: "mono", text: `${c.days}d` }),
+                  el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+                ),
+                el("div", { style: "height:5px;border-radius:3px;background:var(--border);overflow:hidden" },
+                  el("div", { style: `height:100%;width:${pct}%;background:${barColor}` }),
+                ),
+              ),
+            ];
+          })));
+        }
+        paintCertTimeline();
+
         slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
           el("div", { class: "card-header" },
             el("div", null,
-              el("h3", { class: "card-title", text: "Live TLS & K3s PKI Certificate Inventory (Prometheus)" }),
+              el("h3", { class: "card-title", text: "Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)" }),
               el("div", { class: "card-sub", text: `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).` }),
             ),
             el("div", { class: "page-actions" },
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export .ics Calendar",
+                onclick: exportCertsIcs,
+              }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
@@ -10356,11 +10467,7 @@ async function renderLiveCluster(container) {
                 onclick: () => downloadCsv(
                   "swirl-live-certificates.csv",
                   ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
-                  [
-                    ...trCerts.map((c) => ["Traefik", `${c.cn} (${c.sans})`, "Origin", c.expiresAt, c.daysRemaining, c.status]),
-                    ...httpsCerts.map((c) => ["HTTPS", c.url, c.tlsVersion, c.expiresAt, c.daysRemaining, c.status]),
-                    ...k3sCerts.map((c) => ["K3s PKI", `${c.scope}/${c.file}`, c.isCa ? "CA" : "Leaf", c.expiresAt, c.daysRemaining, c.status]),
-                  ],
+                  allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
                 ),
               }),
               el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
@@ -10372,6 +10479,7 @@ async function renderLiveCluster(container) {
             kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
             kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
           ),
+          tlWrap,
           trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
             el("strong", { text: c.cn || "—" }),
             el("span", { class: "mono", text: c.sans || "—" }),
