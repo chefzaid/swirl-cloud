@@ -1767,7 +1767,32 @@ TOOLS = [
     },
     {
         "name": "swirl_live_platform_seal",
-        "description": "Read-only SHA-256 Swirl Cloud 500-OpenAPI / 310-MCP Enterprise Readiness Seal across all live platform subsystems (--api-url).",
+        "description": "Read-only SHA-256 Swirl Cloud 505-OpenAPI / 315-MCP Enterprise Readiness Seal across all live platform subsystems (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workqueues",
+        "description": "Read-only top 15 Kubernetes controller workqueue depth, 5m retry rate, and reconciliation add rate (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_seccomp_audit",
+        "description": "Read-only per-namespace container seccompProfile compliance matrix (RuntimeDefault / Localhost / Unconfined / Unset) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cronjob_freshness",
+        "description": "Read-only active CronJob lastScheduleTime, lastSuccessfulTime age (hours), and never-succeeded detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_routing_status_mix",
+        "description": "Read-only 24-hour Traefik edge HTTP status class distribution (2xx / 3xx / 4xx / 5xx) and availability % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_swap_activity",
+        "description": "Read-only bare-metal Linux swap usage, 5m page-in/page-out rate, and page-fault activity watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -2074,6 +2099,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_scrape_pools": "/v1/live/prometheus/scrape-pools",
     "swirl_live_host_commit_ratio": "/v1/live/host/commit-ratio",
     "swirl_live_platform_seal": "/v1/live/platform/seal-500",
+    "swirl_live_workqueues": "/v1/live/cluster/workqueues",
+    "swirl_live_seccomp_audit": "/v1/live/security/seccomp-audit",
+    "swirl_live_cronjob_freshness": "/v1/live/cronjobs/freshness",
+    "swirl_live_routing_status_mix": "/v1/live/routing/status-mix",
+    "swirl_live_host_swap_activity": "/v1/live/host/swap-activity",
 }
 
 

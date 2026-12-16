@@ -10560,3 +10560,104 @@ class LiveK8sClient:
             },
             "wildcards": wilds[:40],
         }
+
+    def audit_seccomp_matrix(self) -> dict[str, Any]:
+        """Audit running Pod/container seccompProfile types (RuntimeDefault / Localhost / Unconfined / Unset)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = rdef = loc = unconf = unset = 0
+        ns_m: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            p_sec = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
+            rec = ns_m.setdefault(ns, {"namespace": ns, "containers": 0, "runtimeDefault": 0, "unset": 0, "unconfined": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                rec["containers"] += 1
+                c_sec = str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or p_sec or "")
+                if c_sec == "RuntimeDefault":
+                    rdef += 1
+                    rec["runtimeDefault"] += 1
+                elif c_sec == "Localhost":
+                    loc += 1
+                    rec["runtimeDefault"] += 1
+                elif c_sec == "Unconfined":
+                    unconf += 1
+                    rec["unconfined"] += 1
+                else:
+                    unset += 1
+                    rec["unset"] += 1
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["containers"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "runtimeDefaultCount": rdef,
+                "localhostCount": loc,
+                "unconfinedCount": unconf,
+                "unsetCount": unset,
+                "enforcedPct": round(((rdef + loc) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": by_ns,
+        }
+
+    def audit_cronjob_freshness(self) -> dict[str, Any]:
+        """Audit active CronJobs for lastScheduleTime, lastSuccessfulTime, and never-succeeded jobs."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronJobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        from datetime import datetime as _dt, timezone as _tz
+        now = _dt.now(_tz.utc)
+        rows: list[dict[str, Any]] = []
+        active_cnt = never_ok = running_now = 0
+        for cj in (raw.get("items") or []):
+            meta = cj.get("metadata") or {}
+            spec = cj.get("spec") or {}
+            st = cj.get("status") or {}
+            susp = bool(spec.get("suspend"))
+            last_ok = str(st.get("lastSuccessfulTime") or "")
+            last_sc = str(st.get("lastScheduleTime") or "")
+            act = len(st.get("active") or [])
+            if not susp:
+                active_cnt += 1
+                if not last_ok:
+                    never_ok += 1
+            running_now += act
+            age_h = None
+            if last_ok:
+                try:
+                    age_h = round(max(0.0, (now - _dt.fromisoformat(last_ok.replace("Z", "+00:00"))).total_seconds() / 3600.0), 1)
+                except Exception:
+                    age_h = None
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "schedule": str(spec.get("schedule") or ""),
+                "suspended": susp,
+                "activeRuns": act,
+                "lastScheduleTime": last_sc or None,
+                "lastSuccessfulTime": last_ok or None,
+                "hoursSinceSuccess": age_h,
+            })
+        rows.sort(key=lambda x: (x["suspended"], x["lastSuccessfulTime"] is not None, -(x["hoursSinceSuccess"] or 0.0)))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": len(rows),
+                "activeCronJobs": active_cnt,
+                "neverSucceededActiveCount": never_ok,
+                "currentlyRunningJobs": running_now,
+            },
+            "cronJobs": rows[:60],
+        }

@@ -929,6 +929,11 @@ function openCommandPalette() {
     { label: "Prometheus Scrape Pool Sizes & Discovery Matrix", key: "prom-scrape-pools", run: () => openPromScrapePoolsModal() },
     { label: "Bare-Metal Virtual Memory Commit Ratio & MemAvailable", key: "host-commit-ratio", run: () => openHostCommitRatioModal() },
     { label: "Swirl Cloud 500-OpenAPI / 310-MCP Enterprise Readiness Seal", key: "platform-seal-500", run: () => openPlatformSeal500Modal() },
+    { label: "Kubernetes Controller Workqueue Depth & Retry-Storm Profiler", key: "workqueues", run: () => openWorkqueuesModal() },
+    { label: "Container Seccomp Profile Compliance Matrix (RuntimeDefault)", key: "seccomp-audit", run: () => openSeccompAuditModal() },
+    { label: "CronJob Last-Success Freshness & Stale-Cron Watchdog", key: "cronjob-freshness", run: () => openCronJobFreshnessModal() },
+    { label: "Traefik 24h HTTP Status Mix (2xx/3xx/4xx/5xx) & Availability", key: "routing-status-mix", run: () => openRoutingStatusMixModal() },
+    { label: "Bare-Metal Linux Swap Thrashing & Page-In/Page-Out Watchdog", key: "host-swap-activity", run: () => openHostSwapActivityModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13362,11 +13367,11 @@ function openPodNetErrorsModal() {
 }
 
 function openK3sOverheadModal() {
-  openLiveAuditModal("K3s API Server Control-Plane Overhead", "Querying K3s API server RSS memory, Go goroutines, and stored Kubernetes objects…", "/v1/live/cluster/k3s-overhead", "k3s-overhead", (slot, res) => {
+  openLiveAuditModal("K3s API Server Control-Plane Overhead", "Querying K3s API server RPS, controller workqueues, and memory footprint…", "/v1/live/cluster/k3s-overhead", "k3s-overhead", (slot, res) => {
     const sm = res.summary || {};
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("API Server RSS / Goroutines", `${sm.apiserverRssMiB ?? 0} MiB`, `${sm.apiserverGoroutines || 0} goroutines`),
-      kpiCard("Stored Etcd/Kine Objects", String(sm.storedObjectsTotal || 0), sm.healthy ? "Control-plane footprint healthy" : "Check API server memory"),
+      kpiCard("API 5m RPS / Workqueue Depth", `${sm.apiRps5m ?? 0} req/s`, `Queue depth: ${sm.workqueueDepth || 0} · Adds: ${sm.workqueueAddsPerSec ?? 0}/s`),
+      kpiCard("Retries / RSS", `${sm.workqueueRetriesPerSec ?? 0}/s`, sm.apiserverRssMiB ? `RSS: ${sm.apiserverRssMiB} MiB` : (sm.healthy ? "Control-plane healthy" : "Inspect queue depth")),
     ));
   });
 }
@@ -13618,6 +13623,78 @@ function openPlatformSeal500Modal() {
   });
 }
 
+function openWorkqueuesModal() {
+  openLiveAuditModal("Kubernetes Controller Workqueues & Retry Profiler", "Profiling Kubernetes/Argo CD/Longhorn/ESO controller workqueue depth and retries…", "/v1/live/cluster/workqueues", "workqueues", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.queues || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Queue Depth", String(sm.totalDepth || 0), `${sm.queuesTracked || 0} controller queues tracked`),
+      kpiCard("Adds / Retries (5m)", `${sm.totalAddsPerSec ?? 0}/s`, `Retries: ${sm.totalRetriesPerSec ?? 0}/s`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Controller Queue", "Depth", "Adds/s", "Retries/s"], rows.map((q) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: q.queue }),
+      el("span", { class: `pill ${q.depth >= 10 ? "pill-warn" : "pill-ok"} mono`, text: String(q.depth) }),
+      String(q.addsPerSec),
+      String(q.retriesPerSec),
+    ])) : el("div", { class: "callout info", text: "No controller workqueue metrics reported." }));
+  });
+}
+
+function openSeccompAuditModal() {
+  openLiveAuditModal("Container Seccomp Profile Compliance Matrix", "Auditing running containers for RuntimeDefault / Localhost seccomp profiles…", "/v1/live/security/seccomp-audit", "seccomp-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Seccomp Enforced", `${sm.enforcedPct ?? 100}%`, `${sm.runtimeDefaultCount || 0} RuntimeDefault · ${sm.localhostCount || 0} Localhost`),
+      kpiCard("Unset / Unconfined", `${sm.unsetCount || 0} / ${sm.unconfinedCount || 0}`, `of ${sm.containersScanned || 0} containers`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Enforced", "Unset", "Unconfined"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.containers),
+      String(n.runtimeDefault),
+      String(n.unset),
+      String(n.unconfined),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openCronJobFreshnessModal() {
+  openLiveAuditModal("CronJob Last-Success Freshness Watchdog", "Checking active CronJob lastSuccessfulTime age and never-succeeded jobs…", "/v1/live/cronjobs/freshness", "cronjob-freshness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cronJobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Total CronJobs", `${sm.activeCronJobs || 0} / ${sm.cronJobsTotal || 0}`, `Running now: ${sm.currentlyRunningJobs || 0}`),
+      kpiCard("Never-Succeeded Active", String(sm.neverSucceededActiveCount || 0), "Verify schedule & job logs"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / CronJob", "Schedule", "Hours Since OK", "State"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.name}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: c.schedule }),
+      c.hoursSinceSuccess != null ? `${c.hoursSinceSuccess}h` : "never",
+      el("span", { class: `pill ${c.suspended ? "pill-muted" : (c.lastSuccessfulTime ? "pill-ok" : "pill-warn")}`, text: c.suspended ? "Suspended" : (c.lastSuccessfulTime ? "Active OK" : "No Success") }),
+    ])) : el("div", { class: "callout info", text: "No CronJobs found." }));
+  });
+}
+
+function openRoutingStatusMixModal() {
+  openLiveAuditModal("Traefik 24h HTTP Status Mix & Availability", "Computing 24-hour 2xx/3xx/4xx/5xx edge request distribution…", "/v1/live/routing/status-mix", "routing-status-mix", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h Non-5xx Availability", `${sm.non5xxAvailabilityPct ?? 100}%`, `${sm.totalRequests24h || 0} total edge requests`),
+      kpiCard("2xx / 3xx / 4xx / 5xx", `${sm.status2xx || 0} / ${sm.status3xx || 0}`, `4xx: ${sm.status4xx || 0} · 5xx: ${sm.status5xx || 0}`),
+    ));
+  });
+}
+
+function openHostSwapActivityModal() {
+  openLiveAuditModal("Bare-Metal Swap & Page-Fault Watchdog", "Querying Linux swap usage, 5m page-in/page-out rate, and page faults/s…", "/v1/live/host/swap-activity", "host-swap-activity", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Swap Used", `${sm.swapUsedPct ?? 0}%`, `${sm.swapUsedMiB ?? 0} / ${sm.swapTotalMiB ?? 0} MiB`),
+      kpiCard("Swap In / Out (5m)", `${sm.pagesInPerSec ?? 0} / ${sm.pagesOutPerSec ?? 0} pg/s`, sm.thrashFree ? `Thrash-free · Faults: ${sm.pageFaultsPerSec ?? 0}/s` : "Swap thrashing detected!"),
+    ));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13640,6 +13717,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "FinOps Top 20 CPU Utilization", desc: "Live 5m container CPU cores vs CPU requests utilization %", run: () => openCpuUtilizationModal() },
     { cat: "Compute", title: "FinOps Top 20 Memory Working-Set", desc: "Live working-set MiB vs memory requests utilization %", run: () => openMemUtilizationModal() },
     { cat: "Compute", title: "K3s Control-Plane Overhead", desc: "API server RSS memory, Go goroutines & etcd/kine object count", run: () => openK3sOverheadModal() },
+    { cat: "Compute", title: "Controller Workqueues & Retries", desc: "Top 15 Kubernetes/Argo CD/Longhorn controller queue depths & retries", run: () => openWorkqueuesModal() },
+    { cat: "Compute", title: "CronJob Last-Success Freshness", desc: "Active CronJob hours since lastSuccessfulTime & stale detector", run: () => openCronJobFreshnessModal() },
     { cat: "Compute", title: "Pod Hostname Pins & Tolerations", desc: "Detect hostname nodeSelectors & custom tolerations blocking scale-out", run: () => openSchedulingPinsModal() },
     { cat: "Compute", title: "Pod Evictions & QoS Breakdown", desc: "Evicted/Failed pod forensics + BestEffort/Burstable/Guaranteed mix", run: () => openEvictionsModal() },
     { cat: "Compute", title: "DaemonSet Node Coverage Audit", desc: "Desired vs ready node agents & misscheduled pod detector", run: () => openDaemonSetsAuditModal() },
@@ -13685,6 +13764,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
     { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: () => openTlsPostureModal() },
     { cat: "Network", title: "Traefik Edge P50/P95/P99 Latency", desc: "5m global edge percentiles & top 10 slowest backend services", run: () => openEdgeLatencyModal() },
+    { cat: "Network", title: "Traefik 24h HTTP Status Mix", desc: "2xx/3xx/4xx/5xx request breakdown & non-5xx availability %", run: () => openRoutingStatusMixModal() },
     { cat: "Network", title: "Zero-Trust NetworkPolicy Matrix", desc: "Per-namespace Ingress & Egress NetworkPolicy enforcement counts", run: () => openNetpolMatrixModal() },
     { cat: "Network", title: "Traefik Entrypoint RPS & Conns", desc: "5m edge request throughput & live open connections per entrypoint", run: () => openTraefikEntrypointsModal() },
     { cat: "Network", title: "Ingress PathType & Port Hygiene", desc: "Prefix/Exact/ImplementationSpecific & named vs numeric ports", run: () => openIngressPortsModal() },
@@ -13705,6 +13785,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2 HostNamespaces & Privileged", desc: "hostNetwork, hostPID, hostIPC & privileged container scanner", run: () => openHostNamespacesModal() },
     { cat: "Security", title: "ImagePullSecrets Inventory", desc: "Zero-secret inventory of imagePullSecrets names across running Pods", run: () => openPullSecretsModal() },
     { cat: "Security", title: "Container Root UID=0 Audit", desc: "Detect containers explicitly running as runAsUser=0 vs non-root", run: () => openUidAuditModal() },
+    { cat: "Security", title: "Container Seccomp Profile Matrix", desc: "RuntimeDefault / Localhost vs Unset/Unconfined seccomp coverage", run: () => openSeccompAuditModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -13762,6 +13843,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Disk Headroom (30d)", desc: "Physical mountpoint free GiB, used % & 30-day fill forecast", run: () => openHostDiskHeadroomModal() },
     { cat: "Host", title: "Bare-Metal Conntrack & IPv4 PPS", desc: "Conntrack table %, IPv4 in/out packet rates & UDP sockets", run: () => openHostEphemeralPortsModal() },
     { cat: "Host", title: "Bare-Metal Memory Commit Ratio", desc: "Kernel Committed_AS vs CommitLimit % & MemAvailable GiB", run: () => openHostCommitRatioModal() },
+    { cat: "Host", title: "Bare-Metal Swap & Page-Faults", desc: "Swap usage %, 5m page-in/page-out rate & thrash watchdog", run: () => openHostSwapActivityModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -19433,7 +19515,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (153)",
+              text: "Diagnostics Hub (158)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

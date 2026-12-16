@@ -284,6 +284,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_psp = get_json("/v1/live/prometheus/scrape-pools", auth=True)
     live_hcr = get_json("/v1/live/host/commit-ratio", auth=True)
     live_s500 = get_json("/v1/live/platform/seal-500", auth=True)
+    live_wq = get_json("/v1/live/cluster/workqueues", auth=True)
+    live_scm = get_json("/v1/live/security/seccomp-audit", auth=True)
+    live_cjf = get_json("/v1/live/cronjobs/freshness", auth=True)
+    live_rsm = get_json("/v1/live/routing/status-mix", auth=True)
+    live_swa = get_json("/v1/live/host/swap-activity", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -559,11 +564,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_scrape_pools": int((live_psp.get("summary") or {}).get("poolsTotal") or 0),
         "live_host_commit_ratio_pct": float((live_hcr.get("summary") or {}).get("commitRatioPct") or 0.0),
         "live_seal_500_sha": str(live_s500.get("sha256") or "")[:12],
+        "live_workqueue_depth": int((live_wq.get("summary") or {}).get("totalDepth") or 0),
+        "live_seccomp_enforced_pct": float((live_scm.get("summary") or {}).get("enforcedPct") or 0.0),
+        "live_cron_never_ok": int((live_cjf.get("summary") or {}).get("neverSucceededActiveCount") or 0),
+        "live_edge_non5xx_24h_pct": float((live_rsm.get("summary") or {}).get("non5xxAvailabilityPct") or 0.0),
+        "live_swap_used_pct": float((live_swa.get("summary") or {}).get("swapUsedPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 500
+    assert checks["openapi_paths"] >= 505
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
