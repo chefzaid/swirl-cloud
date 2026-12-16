@@ -130,6 +130,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ph = get_json("/v1/live/probes/history?window=6h", auth=True)
     live_chg = get_json("/v1/live/workloads/changes?hours=24", auth=True)
     live_den = get_json("/v1/live/cluster/density", auth=True)
+    live_trm = get_json("/v1/live/workloads/termination-reasons", auth=True)
+    live_orp = get_json("/v1/live/routing/orphans", auth=True)
+    live_krn = get_json("/v1/live/host/kernel", auth=True)
+    live_exd = get_json("/v1/live/compliance/executive-digest", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -251,11 +255,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_probe_history_samples": int((live_ph.get("summary") or {}).get("samples") or 0),
         "live_changes_24h": int((live_chg.get("summary") or {}).get("totalChanges") or 0),
         "live_density_namespaces": int((live_den.get("summary") or {}).get("namespacesCount") or 0),
+        "live_termination_findings": int((live_trm.get("summary") or {}).get("findingsTotal") or 0),
+        "live_routing_integrity_pct": float((live_orp.get("summary") or {}).get("routingIntegrityPct") or 0.0),
+        "live_host_kernel_status": str(live_krn.get("status") or ""),
+        "live_exec_digest_grade": str(live_exd.get("grade") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 346
+    assert checks["openapi_paths"] >= 350
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

@@ -1775,6 +1775,27 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, den)
             self.assertTrue(den["available"])
             self.assertIn("namespacesCount", den["summary"])
+
+            code, trm = req2("/v1/live/workloads/termination-reasons")
+            self.assertEqual(200, code, trm)
+            self.assertTrue(trm["available"])
+            self.assertIn("findingsTotal", trm["summary"])
+
+            code, orp = req2("/v1/live/routing/orphans")
+            self.assertEqual(200, code, orp)
+            self.assertTrue(orp["available"])
+            self.assertIn("routingIntegrityPct", orp["summary"])
+
+            code, krn = req2("/v1/live/host/kernel")
+            self.assertEqual(200, code, krn)
+            self.assertTrue(krn["available"])
+            self.assertIn("metrics", krn)
+
+            code, ed = req2("/v1/live/compliance/executive-digest")
+            self.assertEqual(200, code, ed)
+            self.assertTrue(ed["available"])
+            self.assertEqual(len(ed["integritySha256"]), 64)
+            self.assertIn("Executive Compliance", ed["markdown"])
         finally:
             srv2.shutdown()
             srv2.server_close()

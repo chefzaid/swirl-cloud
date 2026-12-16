@@ -1000,6 +1000,26 @@ TOOLS = [
         "description": "Read-only multi-namespace CPU, RAM, Pod, and PVC density and cluster resource share matrix (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_termination_reasons",
+        "description": "Read-only forensic breakdown of container termination exit codes (137 OOMKilled, 143 SIGTERM, 1 Error) and active Waiting states (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_routing_orphans",
+        "description": "Read-only Ingress and Service orphan/broken-backend detector flagging 0-endpoint Services and missing Ingress targets (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_kernel",
+        "description": "Read-only bare-metal Linux kernel saturation profiler: load average, file descriptors %, conntrack %, TCP sockets, and PSI (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_executive_digest",
+        "description": "Read-only SHA-256 tamper-evident Executive Compliance & SRE Certification Digest (JSON + Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1150,6 +1170,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_probes_history": "/v1/live/probes/history",
     "swirl_live_cluster_changes": "/v1/live/workloads/changes",
     "swirl_live_cluster_density": "/v1/live/cluster/density",
+    "swirl_live_termination_reasons": "/v1/live/workloads/termination-reasons",
+    "swirl_live_routing_orphans": "/v1/live/routing/orphans",
+    "swirl_live_host_kernel": "/v1/live/host/kernel",
+    "swirl_live_executive_digest": "/v1/live/compliance/executive-digest",
 }
 
 

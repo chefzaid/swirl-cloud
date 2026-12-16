@@ -774,6 +774,10 @@ function openCommandPalette() {
     { label: "Live Pod Volume & Mount Topology Auditor (PVC / HostPath / EmptyDir)", key: "mounts", run: () => openPodVolumeMountsModal() },
     { label: "What Changed Recently? — 24h / 72h Cluster Change Timeline", key: "changes", run: () => openClusterChangesModal() },
     { label: "Live Namespace Resource Density & CPU/RAM Share Matrix", key: "density", run: () => openClusterDensityModal() },
+    { label: "Container Exit-Code & Crash Termination Forensics (OOM / SIGTERM)", key: "terminations", run: () => openTerminationReasonsModal() },
+    { label: "Ingress & Service Orphan / Dead-Route Detector (503 Audit)", key: "orphans", run: () => openRoutingOrphansModal() },
+    { label: "Bare-Metal Linux Kernel, Conntrack, FD & PSI Saturation Profiler", key: "kernel", run: () => openHostKernelModal() },
+    { label: "Executive Compliance & SRE Certification Digest (SHA-256 Markdown)", key: "cert-digest", run: () => openExecutiveDigestModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10063,6 +10067,128 @@ async function openClusterDensityModal() {
   }
 }
 
+async function openTerminationReasonsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning live container termination exit codes and active Waiting/CrashLoop states…" });
+  openModal("Container Termination & Exit-Code Forensics", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/termination-reasons");
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Findings", String(sm.findingsTotal || 0), `${sm.distinctExitCodes || 0} distinct exit code(s)`),
+      kpiCard("OOMKills (137)", String(sm.oomKills || 0), sm.oomKills ? "Inspect memory limits" : "Zero OOMKills"),
+      kpiCard("Active Waiting Errors", String(sm.activeWaitingErrors || 0), "CrashLoop / ImagePull / ConfigErr"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Reason / Code", "Restarts", "Remediation Hint"], rows.slice(0, 50).map((f) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.pod}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: f.container }),
+      el("span", { class: `pill ${f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"}`, text: `${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}` }),
+      String(f.restartCount),
+      el("span", { style: "font-size:12px", text: f.hint }),
+    ])) : el("div", { class: "callout ok", text: "Clean fleet! Zero container crash terminations or Waiting errors detected." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openRoutingOrphansModal() {
+  const slot = el("div", { class: "card-sub", text: "Cross-checking all Ingress backends against live Services and Endpoints…" });
+  openModal("Live Ingress & Service Orphan / Dead-Route Detector", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/orphans");
+    const sm = res.summary || {};
+    const broken = res.brokenIngresses || [];
+    const empty = res.emptyServices || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Routing Integrity", `${sm.routingIntegrityPct ?? 100}%`, `${sm.totalIngressBackends || 0} Ingress backend(s)`),
+      kpiCard("Broken Ingress Routes", String(sm.brokenIngressBackends || 0), sm.brokenIngressBackends ? "503 risk" : "All routes backed"),
+      kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`),
+    ));
+    if (broken.length) {
+      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Broken Ingress Backends (${broken.length})` }));
+      slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
+        el("strong", { class: "mono", style: "font-size:11px", text: `${b.namespace}/${b.ingress}` }),
+        el("span", { class: "mono", style: "font-size:11px", text: `${b.host}${b.path}` }),
+        el("span", { class: "mono", text: b.service }),
+        el("span", { class: "pill pill-err", text: b.issue }),
+      ])));
+    } else {
+      slot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: `100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.` }));
+    }
+    if (empty.length) {
+      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: `Zero-Endpoint Services (${empty.length})` }));
+      slot.appendChild(buildTable(["Namespace", "Service", "Type", "Issue"], empty.slice(0, 30).map((s) => [
+        el("span", { class: "mono", text: s.namespace }),
+        el("strong", { class: "mono", text: s.service }),
+        s.type,
+        s.issue,
+      ])));
+    }
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostKernelModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying live bare-metal Linux kernel load, conntrack, file descriptors, TCP sockets, and PSI…" });
+  openModal("Bare-Metal Linux Kernel & Socket Saturation Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/kernel");
+    const m = res.metrics || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Load (1m / 5m / 15m)", `${m.load1 ?? "—"} / ${m.load5 ?? "—"} / ${m.load15 ?? "—"}`, `${m.cpuCores || 0} cores · ${m.loadPerCore ?? "—"}/core`),
+      kpiCard("Conntrack Table", m.conntrackPct != null ? `${m.conntrackPct}%` : "—", `${m.conntrackEntries ?? "—"} / ${m.conntrackLimit ?? "—"}`),
+      kpiCard("Open File Descriptors", m.fileFdPct != null ? `${m.fileFdPct}%` : "—", `${m.fileFdAllocated ?? "—"} / ${m.fileFdMax ?? "—"}`),
+      kpiCard("TCP Sockets", String(m.tcpEstablished ?? "—"), `TIME_WAIT: ${m.tcpTimeWait ?? "—"}`),
+    ));
+    slot.appendChild(buildTable(["Kernel Pressure Signal (5m PSI)", "Value", "Assessment"], [
+      ["CPU Stall Wait %", m.psiCpuWaitPct != null ? `${m.psiCpuWaitPct}%` : "—", el("span", { class: `pill ${(m.psiCpuWaitPct || 0) > 10 ? "pill-warn" : "pill-ok"}`, text: (m.psiCpuWaitPct || 0) > 10 ? "elevated" : "healthy" })],
+      ["Memory Stall Wait %", m.psiMemWaitPct != null ? `${m.psiMemWaitPct}%` : "—", el("span", { class: `pill ${(m.psiMemWaitPct || 0) > 5 ? "pill-warn" : "pill-ok"}`, text: (m.psiMemWaitPct || 0) > 5 ? "elevated" : "healthy" })],
+      ["Disk I/O Stall Wait %", m.psiIoWaitPct != null ? `${m.psiIoWaitPct}%` : "—", el("span", { class: `pill ${(m.psiIoWaitPct || 0) > 10 ? "pill-warn" : "pill-ok"}`, text: (m.psiIoWaitPct || 0) > 10 ? "elevated" : "healthy" })],
+    ]));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openExecutiveDigestModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing SHA-256 Executive Compliance & SRE Certification Digest…" });
+  let cachedMd = "";
+  openModal("Executive Compliance & SRE Certification Digest (SHA-256)", slot, [
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Markdown Brief", onclick: () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); } }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/compliance/executive-digest");
+    cachedMd = res.markdown || "";
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Certification Grade", `${res.grade || "—"} (${res.overallScore ?? 0}/100)`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
+      kpiCard("Passing Pillars", `${(res.pillars || []).filter((p) => p.status === "pass").length} / ${(res.pillars || []).length}`, formatDate(res.checkedAt)),
+    ));
+    slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [
+      el("strong", { text: p.pillar }),
+      `${p.scorePct}%`,
+      el("span", { class: `pill ${p.status === "pass" ? "pill-ok" : "pill-warn"}`, text: p.status.toUpperCase() }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -11876,6 +12002,12 @@ async function renderLiveCluster(container) {
                     tSlot.appendChild(renderActionableError(e));
                   }
                 },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Orphan Routes",
+                onclick: () => openRoutingOrphansModal(),
               }),
               el("button", {
                 class: "btn btn-sm",
@@ -15325,6 +15457,24 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Namespace Density",
               onclick: () => openClusterDensityModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Kernel & PSI",
+              onclick: () => openHostKernelModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Exit Forensics",
+              onclick: () => openTerminationReasonsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Cert Digest",
+              onclick: () => openExecutiveDigestModal(),
             }),
             el("button", {
               class: "btn btn-sm",

@@ -6402,3 +6402,165 @@ class LiveK8sClient:
             },
             "changes": changes[:100],
         }
+
+    def audit_termination_reasons(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "byExitCode": [], "findings": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        exit_hints = {
+            137: "OOMKilled or SIGKILL (raise memory limit or inspect heap/leak)",
+            143: "SIGTERM graceful shutdown (normal rollout or eviction)",
+            1: "Application runtime error (check previous container logs)",
+            2: "CLI/shell argument misuse or fatal panic",
+            126: "Command cannot execute (permissions or binary format)",
+            127: "Command not found in container image",
+            139: "SIGSEGV segmentation fault (native crash)",
+        }
+        findings = []
+        code_buckets: dict[int, int] = {}
+        oom_cnt = 0
+        waiting_cnt = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            pname = str(meta.get("name") or "")
+            st = pod.get("status") or {}
+            for kind_key in ("initContainerStatuses", "containerStatuses"):
+                for cs in (st.get(kind_key) or []):
+                    cname = str(cs.get("name") or "")
+                    restarts = int(cs.get("restartCount") or 0)
+                    state = cs.get("state") or {}
+                    last = cs.get("lastState") or {}
+                    wait = state.get("waiting") or {}
+                    term = last.get("terminated") or state.get("terminated") or {}
+                    if wait and wait.get("reason") not in ("", "ContainerCreating", "PodInitializing"):
+                        waiting_cnt += 1
+                        findings.append({
+                            "namespace": ns,
+                            "pod": pname,
+                            "container": cname,
+                            "state": "waiting",
+                            "reason": str(wait.get("reason") or "Waiting"),
+                            "exitCode": None,
+                            "restartCount": restarts,
+                            "finishedAt": "",
+                            "message": str(wait.get("message") or "")[:180],
+                            "hint": "Inspect pod events, image pull secret, or referenced ConfigMap/Secret.",
+                        })
+                    elif term and (restarts > 0 or int(term.get("exitCode") or 0) != 0):
+                        ecode = int(term.get("exitCode") or 0)
+                        reason = str(term.get("reason") or ("OOMKilled" if ecode == 137 else "Terminated"))
+                        if reason == "OOMKilled" or ecode == 137:
+                            oom_cnt += 1
+                        code_buckets[ecode] = code_buckets.get(ecode, 0) + 1
+                        findings.append({
+                            "namespace": ns,
+                            "pod": pname,
+                            "container": cname,
+                            "state": "terminated",
+                            "reason": reason,
+                            "exitCode": ecode,
+                            "restartCount": restarts,
+                            "finishedAt": str(term.get("finishedAt") or ""),
+                            "message": str(term.get("message") or "")[:180],
+                            "hint": exit_hints.get(ecode, "Inspect container previous logs via Pod Inspector."),
+                        })
+        findings.sort(key=lambda x: (0 if x["state"] == "waiting" else (1 if x["exitCode"] == 137 else 2), -x["restartCount"], x["namespace"], x["pod"]))
+        by_code = [
+            {"exitCode": ec, "count": cnt, "hint": exit_hints.get(ec, "Non-zero exit code")}
+            for ec, cnt in sorted(code_buckets.items(), key=lambda x: (-x[1], x[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "findingsTotal": len(findings),
+                "oomKills": oom_cnt,
+                "activeWaitingErrors": waiting_cnt,
+                "distinctExitCodes": len(by_code),
+            },
+            "byExitCode": by_code,
+            "findings": findings[:80],
+        }
+
+    def audit_routing_orphans(self) -> dict[str, Any]:
+        """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
+        if not self.available:
+            return {"available": False, "summary": {}, "brokenIngresses": [], "emptyServices": []}
+        try:
+            ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "brokenIngresses": [], "emptyServices": []}
+
+        svc_res = self.list_services()
+        svc_map: dict[tuple[str, str], dict[str, Any]] = {}
+        empty_svcs = []
+        for s in (svc_res.get("services") or []):
+            ns = str(s.get("namespace") or "")
+            nm = str(s.get("name") or "")
+            stype = str(s.get("type") or "ClusterIP")
+            has_selector = bool(s.get("hasSelector"))
+            standby_opt = bool(s.get("standbyOptional"))
+            ready = int(s.get("readyEndpoints") or 0)
+            svc_map[(ns, nm)] = {"type": stype, "hasSelector": has_selector, "readyEndpoints": ready}
+            if has_selector and not standby_opt and ready == 0 and stype != "ExternalName":
+                empty_svcs.append({
+                    "namespace": ns,
+                    "service": nm,
+                    "type": stype,
+                    "readyEndpoints": 0,
+                    "issue": "Service selector matches zero Ready pod endpoints",
+                })
+
+        broken_ings = []
+        total_backends = 0
+        for ing in (ing_raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            iname = str(meta.get("name") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                host = str(rule.get("host") or "*")
+                for path_obj in ((rule.get("http") or {}).get("paths") or []):
+                    ppath = str(path_obj.get("path") or "/")
+                    b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name") or ""
+                    if not b_svc:
+                        continue
+                    total_backends += 1
+                    svc_info = svc_map.get((ns, b_svc))
+                    if svc_info is None:
+                        broken_ings.append({
+                            "namespace": ns, "ingress": iname, "host": host, "path": ppath,
+                            "service": b_svc, "issue": "Target Service does not exist (503/404)",
+                            "severity": "critical",
+                        })
+                    elif svc_info["type"] != "ExternalName" and svc_info["readyEndpoints"] == 0:
+                        broken_ings.append({
+                            "namespace": ns, "ingress": iname, "host": host, "path": ppath,
+                            "service": b_svc, "issue": "Target Service has 0 Ready endpoints (503)",
+                            "severity": "critical",
+                        })
+
+        broken_ings.sort(key=lambda x: (x["namespace"], x["host"], x["path"]))
+        empty_svcs.sort(key=lambda x: (x["namespace"], x["service"]))
+        healthy_pct = round(100.0 * (total_backends - len(broken_ings)) / total_backends, 1) if total_backends else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalIngressBackends": total_backends,
+                "brokenIngressBackends": len(broken_ings),
+                "totalServices": len(svc_map),
+                "emptyServices": len(empty_svcs),
+                "routingIntegrityPct": healthy_pct,
+            },
+            "brokenIngresses": broken_ings[:60],
+            "emptyServices": empty_svcs[:60],
+        }
