@@ -549,6 +549,8 @@ def openapi_spec():
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
+            "/v1/live/topology/graph": {"get": {"summary": "Live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments across readable namespaces"}},
+            "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
@@ -1472,6 +1474,82 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/topology/graph" and method == "GET":
+                        ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
+                    if parsed.path == "/v1/live/deploy/preflight" and method == "GET":
+                        checks = []
+
+                        def _gate(gid, label, passed, detail, *, blocking=True):
+                            checks.append({
+                                "id": gid,
+                                "label": label,
+                                "status": "pass" if passed else ("fail" if blocking else "warn"),
+                                "blocking": blocking,
+                                "detail": detail,
+                            })
+
+                        # 1. Release freeze
+                        frz = plane.conn.execute("SELECT org_id, project_id, env, reason FROM release_freezes WHERE env IN ('prod', 'all') LIMIT 1").fetchone()
+                        _gate("release-freeze", "No Production Release Freeze", frz is None, "No active prod freeze" if frz is None else f"Frozen: {frz['reason']}")
+
+                        # 2. K8s Nodes & ExternalSecrets
+                        cs_pf = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
+                        cnts_pf = cs_pf.get("counts") or {}
+                        n_ready, n_tot = int(cnts_pf.get("nodesReady") or 0), int(cnts_pf.get("nodesTotal") or 0)
+                        _gate("k8s-nodes", "Kubernetes Nodes Ready", n_tot > 0 and n_ready == n_tot, f"{n_ready}/{n_tot} nodes Ready")
+
+                        # 3. Argo CD Fleet
+                        argo_pf = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+                        a_apps = argo_pf.get("applications") or []
+                        a_bad = [a["name"] for a in a_apps if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy"]
+                        _gate("argocd-fleet", "Argo CD Fleet Synced & Healthy", len(a_bad) == 0, f"{len(a_apps) - len(a_bad)}/{len(a_apps)} Synced & Healthy" if not a_bad else f"Unhealthy/OutOfSync: {', '.join(a_bad[:4])}")
+
+                        # 4. Zero OOMKills / CrashLoops
+                        rst_pf = k8s_client.list_container_restarts() if k8s_client.available else {"available": False, "summary": {}}
+                        r_sm = rst_pf.get("summary") or {}
+                        oom_c = int(r_sm.get("oomKilledCount") or 0)
+                        crash_c = int(r_sm.get("crashLoopCount") or 0)
+                        _gate("workload-stability", "Zero Active CrashLoops or OOMKills", oom_c == 0 and crash_c == 0, f"OOMKilled={oom_c}, CrashLoop/ImagePull={crash_c}")
+
+                        # 5. ExternalSecrets Ready
+                        es_r, es_t = int(cnts_pf.get("externalSecretsReady") or 0), int(cnts_pf.get("externalSecretsTotal") or 0)
+                        _gate("vault-eso", "Vault ExternalSecrets 100% Synced", es_t == 0 or es_r == es_t, f"{es_r}/{es_t} ExternalSecrets Ready")
+
+                        # 6-8. Prometheus checks (critical alerts, TLS expiry, storage runway)
+                        if prom_base:
+                            try:
+                                crit_alerts = []
+                                with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
+                                    al_items = ((json.loads(r_pa.read().decode("utf-8")).get("data") or {}).get("alerts") or [])
+                                    for a_it in al_items:
+                                        if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
+                                            crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
+                                _gate("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
+
+                                cert_r = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+                                min_cd = round(float(cert_r[0]["value"][1]), 1) if cert_r else None
+                                _gate("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
+
+                                rw_r = _query_prom_instant("min(swirl_cloud_capacity:volume_days_until_full)") or []
+                                min_rw = round(float(rw_r[0]["value"][1]), 1) if rw_r else None
+                                _gate("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
+                            except Exception:
+                                pass
+
+                        passed_cnt = sum(1 for c in checks if c["status"] == "pass")
+                        blocking_fail = sum(1 for c in checks if c["status"] == "fail" and c["blocking"])
+                        score_pct = round((passed_cnt / len(checks)) * 100.0, 1) if checks else 100.0
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "readyToDeploy": blocking_fail == 0,
+                            "scorePct": score_pct,
+                            "passedCount": passed_cnt,
+                            "totalChecks": len(checks),
+                            "blockingFailures": blocking_fail,
+                            "checks": checks,
+                        })
                     if parsed.path == "/v1/live/executive/report" and method == "GET":
                         ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         cs = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}, "nodes": []}

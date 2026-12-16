@@ -763,6 +763,7 @@ function openCommandPalette() {
     { label: "Live OpenAPI Explorer — Search & Test 225+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status & Keyboard Shortcuts — Backend Latency Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
+    { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -1613,6 +1614,45 @@ async function openExecutiveReportModal() {
   }
 }
 
+async function openReleasePreflightModal() {
+  const holder = el("div", { class: "card-sub", text: "Evaluating 8 live production release pre-flight gates across release freezes, nodes, Argo CD, CrashLoops/OOMKills, Vault/ESO, alerts, TLS certs, and storage runway…" });
+  let cachedPf = null;
+  openModal("Swirl Cloud — Live Production Release Pre-Flight Gate", holder, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Download Gate Proof JSON",
+      onclick: () => {
+        if (!cachedPf) return;
+        downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json");
+      },
+    }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const pf = await apiGet("/v1/live/deploy/preflight");
+    cachedPf = pf;
+    holder.textContent = "";
+    const goBanner = el("div", {
+      class: `callout ${pf.readyToDeploy ? "ok" : "err"}`,
+      style: "margin-bottom:12px",
+      text: pf.readyToDeploy
+        ? `GO FOR DEPLOY — ${pf.passedCount}/${pf.totalChecks} gates passed (${pf.scorePct}%, 0 blocking failures).`
+        : `NO-GO — ${pf.blockingFailures} blocking gate failure(s) detected (${pf.passedCount}/${pf.totalChecks} passed). Resolve before production rollout.`,
+    });
+    holder.appendChild(goBanner);
+    holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [
+      el("strong", { text: c.label }),
+      el("span", { class: "pill pill-muted", text: c.blocking ? "Blocking" : "Advisory" }),
+      el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : (c.status === "warn" ? "pill-warn" : "pill-err")}`, text: c.status.toUpperCase() }),
+      c.detail || "—",
+    ])));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(renderActionableError(e));
+  }
+}
+
 function renderOverview(container) {
   const u = (state.quota && state.quota.used) || {};
   const l = (state.quota && state.quota.limits) || {};
@@ -1625,6 +1665,9 @@ function renderOverview(container) {
     "overview",
     [
       el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
+      (state.me && state.me.live_k8s)
+        ? el("button", { class: "btn", type: "button", text: "Release Pre-Flight", onclick: () => openReleasePreflightModal() })
+        : null,
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Executive Report", onclick: () => openExecutiveReportModal() })
         : null,
@@ -5312,13 +5355,14 @@ async function renderTopology(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc] = await Promise.all([
+    const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
       apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] })),
       apiGet("/v1/live/capacity").catch(() => ({ available: false })),
       apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
       apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [] })),
       apiGet("/v1/live/datastores").catch(() => ({ available: false, services: [], summary: {} })),
       apiGet("/v1/live/services").catch(() => ({ available: false, services: [] })),
+      apiGet("/v1/live/topology/graph").catch(() => ({ available: false, summary: {}, nodes: [], edges: [] })),
     ]);
     const peerings = peerData.items || [];
     slot.textContent = "";
@@ -5333,6 +5377,49 @@ async function renderTopology(container) {
     const orange = "#e8650f";
     const okColor = isLight ? "#15803d" : "#4ade80";
     const errColor = isLight ? "#b91c1c" : "#f87171";
+
+    if (liveGraph && liveGraph.available && (liveGraph.edges || []).length) {
+      const gs = liveGraph.summary || {};
+      const allEdges = liveGraph.edges || [];
+      const nodeMap = Object.fromEntries((liveGraph.nodes || []).map((n) => [n.id, n]));
+      const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
+      const gNsSel = el("select", { style: "max-width:165px" },
+        el("option", { value: "", text: `All namespaces (${allEdges.length} links)` }),
+        ...gNsSet.map((n) => el("option", { value: n, text: n })),
+      );
+      const gSlot = el("div");
+      function paintGraph() {
+        const nf = gNsSel.value;
+        const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
+        gSlot.textContent = "";
+        gSlot.appendChild(vis.length ? buildTable(["Namespace", "Source", "Relation", "Target", "Status"], vis.slice(0, 50).map((e) => {
+          const srcN = nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" };
+          const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
+          return [
+            el("span", { class: "pill pill-muted mono", text: srcN.namespace || "—" }),
+            el("span", { class: "mono", text: `${srcN.kind}: ${srcN.label}` }),
+            el("span", { class: "pill pill-info", text: e.relation }),
+            el("strong", { class: "mono", text: `${dstN.kind}: ${dstN.label}` }),
+            el("span", { class: `pill ${dstN.status === "ready" || dstN.status === "linked" ? "pill-ok" : "pill-warn"}`, text: dstN.status || "active" }),
+          ];
+        })) : el("div", { class: "card-sub", text: "No live Ingress -> Service -> Deployment edges in this namespace." }));
+      }
+      gNsSel.addEventListener("change", paintGraph);
+      paintGraph();
+      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)` }),
+            el("div", { class: "card-sub", text: `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.` }),
+          ),
+          el("div", { class: "page-actions" },
+            gNsSel,
+            el("button", { class: "btn btn-sm", type: "button", text: "Export Graph JSON", onclick: () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json") }),
+          ),
+        ),
+        gSlot,
+      ));
+    }
 
     if (liveCap && liveCap.available && Array.isArray(liveCap.namespaces) && liveCap.namespaces.length) {
       const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));

@@ -456,6 +456,9 @@ def build_parser():
     lro.add_argument("deployment")
     lcb = live_sub.add_parser("chargeback", help="Compute live per-namespace FinOps showback/chargeback EUR attribution from Prometheus")
     lcb.add_argument("--monthly-eur", type=float, default=149.0)
+    ltopo = live_sub.add_parser("topology", help="Export live Kubernetes service dependency graph (Ingresses -> Services -> Deployments)")
+    ltopo.add_argument("--namespace", default="")
+    live_sub.add_parser("preflight", help="Run the 8-gate live Release Pre-Flight check before deploying to production")
     return parser
 
 
@@ -941,6 +944,13 @@ def _run_remote(args):
             return 0
         if args.action == "chargeback":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "topology":
+            qs = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/topology/graph{qs}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "preflight":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/deploy/preflight"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

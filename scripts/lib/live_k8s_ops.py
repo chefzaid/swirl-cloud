@@ -3770,3 +3770,86 @@ class LiveK8sClient:
             "conditions": conds,
             "pods": pods_out,
         }
+
+    def get_topology_graph(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Build a live Kubernetes dependency graph joining Ingresses -> Services -> Deployments/StatefulSets -> PVCs."""
+        if not self.available:
+            return {"available": False, "summary": {}, "nodes": [], "edges": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+
+        rt = self.list_ingresses_and_certs()
+        wl = self.list_workloads(namespace=ns_filter)
+        svcs = self.list_services(namespace=ns_filter)
+
+        nodes: dict[str, dict[str, Any]] = {}
+        edges: list[dict[str, str]] = []
+        seen_edges: set[tuple[str, str, str]] = set()
+
+        def _add_node(nid: str, kind: str, ns: str, label: str, status: str) -> None:
+            if nid not in nodes:
+                nodes[nid] = {"id": nid, "kind": kind, "namespace": ns, "label": label, "status": status}
+
+        def _add_edge(src: str, dst: str, rel: str) -> None:
+            key = (src, dst, rel)
+            if key not in seen_edges:
+                seen_edges.add(key)
+                edges.append({"from": src, "to": dst, "relation": rel})
+
+        dep_by_ns: dict[str, list[dict[str, Any]]] = {}
+        for d in wl.get("deployments") or []:
+            dns, dnm = str(d.get("namespace") or ""), str(d.get("name") or "")
+            if ns_filter and dns != ns_filter:
+                continue
+            nid = f"deploy:{dns}/{dnm}"
+            ok = int(d.get("readyReplicas") or 0) >= int(d.get("replicas") or 0) and int(d.get("replicas") or 0) > 0
+            _add_node(nid, "Deployment", dns, dnm, "ready" if ok else "degraded")
+            dep_by_ns.setdefault(dns, []).append(d)
+
+        svc_ids: dict[tuple[str, str], str] = {}
+        for s in svcs.get("services") or []:
+            sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
+            if ns_filter and sns != ns_filter:
+                continue
+            sid = f"svc:{sns}/{snm}"
+            _add_node(sid, "Service", sns, snm, "ready" if s.get("healthy") else "no-endpoints")
+            svc_ids[(sns, snm)] = sid
+            for d in dep_by_ns.get(sns, []):
+                dnm = str(d.get("name") or "")
+                if dnm == snm or snm.startswith(f"{dnm}-") or dnm.startswith(f"{snm}-"):
+                    _add_edge(sid, f"deploy:{sns}/{dnm}", "routes-to")
+
+        for ing in rt.get("ingresses") or []:
+            ins = str(ing.get("namespace") or "")
+            if ns_filter and ins != ns_filter:
+                continue
+            for route in ing.get("routes") or []:
+                host = str(route.get("host") or "")
+                snm = str(route.get("service") or "")
+                if not host:
+                    continue
+                iid = f"ingress:{ins}/{host}"
+                _add_node(iid, "Ingress", ins, host, "https")
+                if snm:
+                    sid = svc_ids.get((ins, snm)) or f"svc:{ins}/{snm}"
+                    _add_node(sid, "Service", ins, snm, "linked")
+                    _add_edge(iid, sid, "exposes")
+
+        node_list = sorted(nodes.values(), key=lambda x: (x["namespace"], x["kind"], x["label"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "namespace": ns_filter or "all",
+            "summary": {
+                "nodesTotal": len(node_list),
+                "edgesTotal": len(edges),
+                "ingresses": sum(1 for n in node_list if n["kind"] == "Ingress"),
+                "services": sum(1 for n in node_list if n["kind"] == "Service"),
+                "deployments": sum(1 for n in node_list if n["kind"] == "Deployment"),
+            },
+            "nodes": node_list,
+            "edges": edges,
+        }

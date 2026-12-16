@@ -428,6 +428,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"monthlyEur": {"type": "number"}}},
     },
     {
+        "name": "swirl_live_topology",
+        "description": "Read-only live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_preflight",
+        "description": "Read-only 8-gate live Release Pre-Flight check verifying release freeze, nodes, Argo CD, CrashLoops/OOMKills, Vault/ESO, critical alerts, TLS certs, and storage runway (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -560,6 +570,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvcs": "/v1/live/storage/pvcs",
     "swirl_live_executive_report": "/v1/live/executive/report",
     "swirl_live_chargeback": "/v1/live/finops/chargeback",
+    "swirl_live_topology": "/v1/live/topology/graph",
+    "swirl_live_preflight": "/v1/live/deploy/preflight",
 }
 
 

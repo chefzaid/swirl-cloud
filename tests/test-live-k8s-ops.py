@@ -989,6 +989,22 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, cb)
         self.assertIn("namespaces", cb)
 
+        code, tg = self.req("GET", "/v1/live/topology/graph", token="viewer-tok")
+        self.assertEqual(200, code, tg)
+        self.assertTrue(tg["available"])
+        self.assertGreaterEqual(tg["summary"]["nodesTotal"], 1)
+
+        code, pf = self.req("GET", "/v1/live/deploy/preflight", token="viewer-tok")
+        self.assertEqual(200, code, pf)
+        self.assertTrue(pf["available"])
+        self.assertGreaterEqual(pf["totalChecks"], 5)
+
+        # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
+        import subprocess as _sp  # noqa: PLC0415
+        for cli_args in (["--help"], ["live", "--help"]):
+            res_cli = _sp.run([sys.executable, str(ROOT / "scripts/swirl-cli.py"), *cli_args], capture_output=True, text=True, check=False)
+            self.assertEqual(0, res_cli.returncode, f"swirl-cli.py {cli_args} failed: {res_cli.stderr}")
+
         # Safe controller-owned pod delete/recreate: refuses infra (403), viewer (403), standalone pod (400), allows dev/admin on apps-int owned pod
         code, del_infra = self.req("DELETE", "/v1/live/pods/infra/vault-0", token="admin-tok")
         self.assertEqual(403, code, del_infra)
