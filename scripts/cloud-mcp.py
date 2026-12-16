@@ -508,6 +508,21 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_capacity_forecast",
+        "description": "Read-only 30d/90d linear capacity saturation forecast (CPU, RAM, root disk, PVC pool, Prometheus TSDB) from Prometheus predict_linear (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_externalsecrets_audit",
+        "description": "Read-only ExternalSecrets sync age, Vault SecretStore ref, refresh interval, and staleness audit across readable namespaces (zero Secret reads) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_mrs_audit",
+        "description": "Read-only open GitLab Merge Requests and Stale MR Radar (>7d without update, Draft/WIP detection) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -670,6 +685,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_netpol_audit": "/v1/live/networkpolicies/audit",
     "swirl_live_postmortem": "/v1/live/incidents/postmortem",
     "swirl_live_services_audit": "/v1/live/services/audit",
+    "swirl_live_capacity_forecast": "/v1/live/observability/capacity-forecast",
+    "swirl_live_externalsecrets_audit": "/v1/live/vault/externalsecrets/audit",
+    "swirl_live_mrs_audit": "/v1/live/gitlab/mrs/audit",
 }
 
 
@@ -815,7 +833,7 @@ class McpServer:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             query = None
-            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene"):
+            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene", "swirl_live_externalsecrets_audit"):
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}

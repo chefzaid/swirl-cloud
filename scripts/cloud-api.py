@@ -521,6 +521,7 @@ def openapi_spec():
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
             "/v1/live/gitlab/runners": {"get": {"summary": "Live GitLab CI Runner fleet capacity, active jobs, 24h job pass/fail throughput, and 6h queue P90 wait time from Prometheus"}},
+            "/v1/live/gitlab/mrs/audit": {"get": {"summary": "Live GitLab open Merge Request velocity and stale MR radar (>7d without activity, Draft/WIP detection, per-author load)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
@@ -576,7 +577,9 @@ def openapi_spec():
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
+            "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
+            "/v1/live/vault/externalsecrets/audit": {"get": {"summary": "Detailed ExternalSecrets sync age, Vault SecretStore ref, refresh interval, and staleness audit across readable namespaces (zero Kubernetes Secret reads)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
@@ -3208,6 +3211,93 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+                    if parsed.path == "/v1/live/vault/externalsecrets/audit" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_externalsecrets(namespace=ns))
+                    if parsed.path == "/v1/live/observability/capacity-forecast" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "dimensions": []})
+                        try:
+                            def _pf(expr):
+                                rows = _query_prom_instant(expr) or []
+                                if not rows:
+                                    return None
+                                v = float(rows[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            specs = [
+                                (
+                                    "host-cpu", "Host CPU Utilization", "%",
+                                    '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)',
+                                    '100 - (avg(predict_linear(node_cpu_seconds_total{mode="idle"}[7d], 30*86400)) * 0)',
+                                    None,
+                                ),
+                                (
+                                    "host-ram", "Host RAM Utilization", "%",
+                                    '(1 - (sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))) * 100',
+                                    '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 30*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
+                                    '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 90*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
+                                ),
+                                (
+                                    "root-disk", "Root Filesystem (/) Fill", "%",
+                                    '(1 - (min(node_filesystem_avail_bytes{mountpoint="/"}) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+                                    '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 30*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+                                    '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 90*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+                                ),
+                                (
+                                    "pvc-pool", "Cluster PVC Storage Fill", "%",
+                                    '(sum(kubelet_volume_stats_used_bytes) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+                                    '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 30*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+                                    '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 90*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+                                ),
+                                (
+                                    "prom-tsdb", "Prometheus Active Series", "series",
+                                    "sum(prometheus_tsdb_head_series)",
+                                    "sum(predict_linear(prometheus_tsdb_head_series[7d], 30*86400))",
+                                    "sum(predict_linear(prometheus_tsdb_head_series[7d], 90*86400))",
+                                ),
+                            ]
+                            dims = []
+                            at_risk = 0
+                            for did, label, unit, cur_e, p30_e, p90_e in specs:
+                                cur = _pf(cur_e)
+                                p30 = _pf(p30_e) if (did != "host-cpu" and p30_e) else cur
+                                p90 = _pf(p90_e) if p90_e else p30
+                                if unit == "%":
+                                    cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
+                                    p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
+                                    p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
+                                    days_to_85 = None
+                                    if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
+                                        daily_rate = (p30 - cur) / 30.0
+                                        days_to_85 = round((85.0 - cur) / daily_rate, 1)
+                                    status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else ("warning" if (p90 is not None and p90 >= 85.0) else "healthy")
+                                else:
+                                    cur = int(round(cur)) if cur is not None else None
+                                    p30 = int(round(max(0.0, p30))) if p30 is not None else None
+                                    p90 = int(round(max(0.0, p90))) if p90 is not None else None
+                                    days_to_85 = None
+                                    status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
+                                if status != "healthy":
+                                    at_risk += 1
+                                dims.append({
+                                    "id": did,
+                                    "label": label,
+                                    "unit": unit,
+                                    "current": cur,
+                                    "forecast30d": p30,
+                                    "forecast90d": p90,
+                                    "daysTo85Pct": days_to_85,
+                                    "status": status,
+                                })
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
+                                "dimensions": dims,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "dimensions": []})
                     if parsed.path == "/v1/live/vault/status" and method == "GET":
                         v_info = {"configured": vault_client.available, "initialized": None, "sealed": None, "active": None, "version": "", "clusterName": "", "runtimeAllocMiB": None}
                         if vault_client.available:
@@ -5936,6 +6026,60 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, res)
                     # Live GitLab GitOps & App Onboarding MR API (Developer-scoped group token)
                     if len(parts) >= 4 and parts[2] == "gitlab":
+                        if parsed.path == "/v1/live/gitlab/mrs/audit" and method == "GET":
+                            if not gl_client.available:
+                                return self._send(200, {"available": False, "reason": "GitLab credentials not configured", "summary": {}, "mergeRequests": []})
+                            try:
+                                mr_res = gl_client.list_merge_requests(state="opened")
+                                now_dt = datetime.now(timezone.utc)
+                                mrs_out = []
+                                stale_cnt = draft_cnt = 0
+                                authors: dict[str, int] = {}
+                                for m in (mr_res.get("mergeRequests") or []):
+                                    upd = str(m.get("updatedAt") or "")
+                                    age_d = None
+                                    if upd:
+                                        try:
+                                            age_d = round((now_dt - datetime.fromisoformat(upd.replace("Z", "+00:00"))).total_seconds() / 86400.0, 1)
+                                        except ValueError:
+                                            age_d = None
+                                    title = str(m.get("title") or "")
+                                    is_draft = title.lower().startswith(("draft:", "wip:"))
+                                    is_stale = age_d is not None and age_d >= 7.0
+                                    if is_stale:
+                                        stale_cnt += 1
+                                    if is_draft:
+                                        draft_cnt += 1
+                                    au = str(m.get("author") or "unknown")
+                                    authors[au] = authors.get(au, 0) + 1
+                                    mrs_out.append({
+                                        "id": m.get("id"),
+                                        "iid": m.get("iid"),
+                                        "projectId": m.get("projectId"),
+                                        "title": title,
+                                        "author": au,
+                                        "sourceBranch": m.get("sourceBranch"),
+                                        "targetBranch": m.get("targetBranch"),
+                                        "webUrl": m.get("webUrl"),
+                                        "updatedAt": upd,
+                                        "ageDays": age_d,
+                                        "draft": is_draft,
+                                        "stale": is_stale,
+                                    })
+                                mrs_out.sort(key=lambda x: (not x["stale"], -(x["ageDays"] or 0.0)))
+                                return self._send(200, {
+                                    "available": True,
+                                    "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "summary": {
+                                        "openTotal": len(mrs_out),
+                                        "staleOver7d": stale_cnt,
+                                        "draftCount": draft_cnt,
+                                        "activeAuthors": len(authors),
+                                    },
+                                    "mergeRequests": mrs_out,
+                                })
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mergeRequests": []})
                         if parsed.path == "/v1/live/gitlab/runners" and method == "GET":
                             if not prom_base:
                                 return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "runners": []})

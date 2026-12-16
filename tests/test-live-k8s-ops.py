@@ -1112,6 +1112,20 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(sa["available"])
         self.assertIn("meshHealthScorePct", sa["summary"])
 
+        # 30d/90d Capacity Forecast, ExternalSecrets Audit, and GitLab Stale MR Radar
+        code, fc = self.req("GET", "/v1/live/observability/capacity-forecast", token="viewer-tok")
+        self.assertEqual(200, code, fc)
+        self.assertIn("dimensions", fc)
+
+        code, esa = self.req("GET", "/v1/live/vault/externalsecrets/audit", token="viewer-tok")
+        self.assertEqual(200, code, esa)
+        self.assertTrue(esa["available"])
+        self.assertIn("externalSecrets", esa)
+
+        code, mra = self.req("GET", "/v1/live/gitlab/mrs/audit", token="viewer-tok")
+        self.assertEqual(200, code, mra)
+        self.assertIn("mergeRequests", mra)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

@@ -493,6 +493,75 @@ class LiveK8sClient:
             "volumes": vols,
         }
 
+    def audit_externalsecrets(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Inspect ExternalSecrets sync status, Vault store references, refresh intervals, and sync age (zero Secret reads)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "externalSecrets": []}
+        try:
+            raw = self._request("GET", "/apis/external-secrets.io/v1/externalsecrets")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "externalSecrets": []}
+        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
+        now_dt = _dt.now(_tz.utc)
+        items = []
+        synced = failed = stale24 = 0
+        stores: set[str] = set()
+        for es in (raw.get("items") or []):
+            meta = es.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if namespace and ns != namespace:
+                continue
+            spec = es.get("spec") or {}
+            st = es.get("status") or {}
+            store_ref = (spec.get("secretStoreRef") or {}).get("name") or "default"
+            stores.add(str(store_ref))
+            refresh = str(spec.get("refreshInterval") or "1h")
+            conds = st.get("conditions") or []
+            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            is_ready = str(ready_cond.get("status") or "").lower() == "true"
+            reason = str(ready_cond.get("reason") or ("SecretSynced" if is_ready else "Unknown"))
+            last_sync = str(st.get("refreshTime") or ready_cond.get("lastTransitionTime") or "")
+            age_h = None
+            if last_sync:
+                try:
+                    age_h = round((now_dt - _dt.fromisoformat(last_sync.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
+                except ValueError:
+                    age_h = None
+            if is_ready:
+                synced += 1
+            else:
+                failed += 1
+            if age_h is not None and age_h > 24.0:
+                stale24 += 1
+            key_cnt = len(spec.get("data") or []) + len(spec.get("dataFrom") or [])
+            items.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "secretStoreRef": str(store_ref),
+                "refreshInterval": refresh,
+                "ready": is_ready,
+                "reason": reason,
+                "lastSyncTime": last_sync,
+                "syncAgeHours": age_h,
+                "remoteKeyCount": key_cnt,
+                "canForceSync": ns in MUTABLE_WORKLOAD_NAMESPACES,
+            })
+        items.sort(key=lambda x: (x["ready"], -(x["syncAgeHours"] or 0.0), x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "total": len(items),
+                "synced": synced,
+                "failed": failed,
+                "staleOver24h": stale24,
+                "storesUsed": sorted(stores),
+            },
+            "externalSecrets": items,
+        }
+
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}

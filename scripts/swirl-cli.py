@@ -488,6 +488,10 @@ def build_parser():
     lpm.add_argument("--hours", type=int, default=24)
     lpm.add_argument("--markdown", action="store_true", help="Print Markdown post-mortem template instead of JSON")
     live_sub.add_parser("services-audit", help="Audit Kubernetes Services for dead Ingress backends, zero-ready endpoints, and exposed NodePort or LoadBalancer types")
+    live_sub.add_parser("forecast", help="Compute 30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, PVC pool, TSDB)")
+    lesa = live_sub.add_parser("es-audit", help="Audit ExternalSecrets sync age, Vault SecretStore refs, and staleness across readable namespaces")
+    lesa.add_argument("--namespace", default="")
+    live_sub.add_parser("mrs-audit", help="Inspect open GitLab Merge Requests and flag stale MRs older than 7 days")
     return parser
 
 
@@ -1043,6 +1047,16 @@ def _run_remote(args):
             return 0
         if args.action == "services-audit":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/services/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "forecast":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/observability/capacity-forecast"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "es-audit":
+            q_e = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/vault/externalsecrets/audit{q_e}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "mrs-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/mrs/audit"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

@@ -12048,6 +12048,36 @@ async function renderLiveCluster(container) {
           ),
         ));
       }
+      const mrRadarCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+      slot.appendChild(mrRadarCard);
+      apiGet("/v1/live/gitlab/mrs/audit").then((mra) => {
+        if (!mra || !mra.available) return;
+        const ms = mra.summary || {};
+        const mrs = mra.mergeRequests || [];
+        mrRadarCard.style.display = "";
+        mrRadarCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)` }),
+            el("div", { class: "card-sub", text: `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }),
+            mrs.length ? el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"])),
+            }) : null,
+          ),
+        ));
+        mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
+          /^https:\/\//.test(m.webUrl || "") ? el("a", { href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: `!${m.iid} ${m.title}` }) : el("strong", { text: `!${m.iid} ${m.title}` }),
+          el("span", { class: "mono", text: m.author }),
+          el("span", { class: "mono", style: "font-size:11px", text: `${m.sourceBranch} -> ${m.targetBranch}` }),
+          m.ageDays != null ? `${m.ageDays}d` : "—",
+          el("span", { class: `pill ${m.stale ? "pill-warn" : (m.draft ? "pill-muted" : "pill-ok")}`, text: m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active") }),
+        ])) : el("div", { class: "callout ok", text: "Zero open Merge Requests across all GitLab repositories — clean review queue!" }));
+      }).catch(() => {});
       if (runRes && runRes.available && runRes.summary) {
         const rs = runRes.summary;
         slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
@@ -12957,6 +12987,71 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "ExternalSecrets Audit",
+              onclick: async () => {
+                const holder = el("div", { class: "card-sub", text: "Auditing ExternalSecrets sync age & Vault SecretStore references…" });
+                let cachedEs = null;
+                openModal("Live ExternalSecrets Sync & Rotation Audit (Zero Secret Reads)", holder, [
+                  el("button", {
+                    class: "btn btn-sm",
+                    type: "button",
+                    text: "Export CSV",
+                    onclick: () => {
+                      if (!cachedEs) return;
+                      downloadCsv("swirl-externalsecrets-audit.csv", ["Namespace", "Name", "Store", "RefreshInterval", "Ready", "Reason", "SyncAgeHours", "Keys"], (cachedEs.externalSecrets || []).map((x) => [x.namespace, x.name, x.secretStoreRef, x.refreshInterval, x.ready, x.reason, x.syncAgeHours ?? "", x.remoteKeyCount]));
+                    },
+                  }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const ea = await apiGet("/v1/live/vault/externalsecrets/audit");
+                  cachedEs = ea;
+                  const sm = ea.summary || {};
+                  const list = ea.externalSecrets || [];
+                  const qIn = el("input", { type: "search", placeholder: "Filter namespace, name, store…", style: "max-width:240px;margin-bottom:8px" });
+                  const tSlot = el("div");
+                  function paintEs() {
+                    const q = qIn.value.trim().toLowerCase();
+                    const vis = list.filter((x) => !q || `${x.namespace} ${x.name} ${x.secretStoreRef} ${x.reason}`.toLowerCase().includes(q));
+                    tSlot.textContent = "";
+                    tSlot.appendChild(buildTable(["Namespace", "ExternalSecret", "Store / Refresh", "Status", "Sync Age", "Action"], vis.slice(0, 60).map((x) => [
+                      el("span", { class: "pill pill-muted mono", text: x.namespace }),
+                      el("strong", { class: "mono", style: "font-size:12px", text: x.name }),
+                      el("span", { class: "mono", style: "font-size:11px", text: `${x.secretStoreRef} (${x.refreshInterval})` }),
+                      el("span", { class: `pill ${x.ready ? "pill-ok" : "pill-err"}`, text: x.reason }),
+                      x.syncAgeHours != null ? `${x.syncAgeHours}h` : "—",
+                      x.canForceSync ? el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Force Sync",
+                        onclick: async () => {
+                          try {
+                            await apiRequest("POST", `/live/externalsecrets/${encodeURIComponent(x.namespace)}/${encodeURIComponent(x.name)}/sync`, {});
+                            toast(`Triggered force-sync on ${x.namespace}/${x.name}`, "ok");
+                          } catch (err) { toast(err.message, "err"); }
+                        },
+                      }) : el("span", { class: "card-sub", text: "GitOps only" }),
+                    ])));
+                  }
+                  qIn.addEventListener("input", paintEs);
+                  paintEs();
+                  holder.textContent = "";
+                  holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`),
+                    kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`),
+                    kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age"),
+                  ));
+                  holder.appendChild(qIn);
+                  holder.appendChild(tSlot);
+                } catch (e) {
+                  holder.textContent = "";
+                  holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to audit ExternalSecrets" }));
+                }
+              },
+            }),
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Post-Mortem Timeline", onclick: openIncidentPostmortemModal }),
             el("button", { class: "btn btn-sm", type: "button", text: "Reboot / Drain Readiness", onclick: openLiveDrainReadinessModal }),
             el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
@@ -12995,6 +13090,37 @@ async function renderLiveCluster(container) {
         ])) : null,
       ));
     }
+    const fcCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+    slot.appendChild(fcCard);
+    apiGet("/v1/live/observability/capacity-forecast").then((fc) => {
+      if (!fc || !fc.available || !(fc.dimensions || []).length) return;
+      const fs = fc.summary || {};
+      const dims = fc.dimensions || [];
+      fcCard.style.display = "";
+      fcCard.appendChild(el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)" }),
+          el("div", { class: "card-sub", text: "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead." }),
+        ),
+        el("div", { class: "page-actions" },
+          el("span", { class: `pill ${(fs.atRiskCount || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk` }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Export CSV",
+            onclick: () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status])),
+          }),
+        ),
+      ));
+      fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
+        el("strong", { text: d.label }),
+        el("span", { class: "mono", text: d.current != null ? `${d.current}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
+        el("span", { class: "mono", text: d.forecast30d != null ? `${d.forecast30d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
+        el("span", { class: "mono", text: d.forecast90d != null ? `${d.forecast90d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
+        el("span", { class: "mono", text: d.daysTo85Pct != null ? `${d.daysTo85Pct}d` : (d.unit === "%" ? ">90d / flat" : "—") }),
+        el("span", { class: `pill ${d.status === "healthy" ? "pill-ok" : (d.status === "warning" ? "pill-warn" : "pill-err")}`, text: d.status }),
+      ])));
+    }).catch(() => {});
     if (posture && posture.available) {
       const hw = posture.hardware || {};
       const slo = posture.slo || {};
