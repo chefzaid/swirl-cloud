@@ -564,6 +564,9 @@ def build_parser():
     lps = live_sub.add_parser("platform-scorecard", help="Generate single-number Executive Platform Scorecard (JSON or Markdown)")
     lps.add_argument("--markdown", action="store_true", help="Print Markdown scorecard instead of JSON")
     live_sub.add_parser("warning-events", help="List deduplicated live Kubernetes Warning events grouped by triage category")
+    live_sub.add_parser("network-drops", help="Inspect 24h Pod/CNI network packet drops, errors, and host TCP retransmission rate")
+    live_sub.add_parser("storage-iops", help="Inspect bare-metal NVMe/SSD block device IOPS, read/write latency ms, and I/O utilization")
+    live_sub.add_parser("rotation-calendar", help="Display unified 90-day TLS certificate and Vault credential rotation calendar")
     return parser
 
 
@@ -1297,6 +1300,15 @@ def _run_remote(args):
             return 0
         if args.action == "warning-events":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/events/warnings"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "network-drops":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/network/drops"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "storage-iops":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/iops"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "rotation-calendar":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/security/rotation-calendar"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

@@ -1384,6 +1384,18 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(wev["available"])
         self.assertIn("warnings", wev)
 
+        code, nd = self.req("GET", "/v1/live/network/drops", token="viewer-tok")
+        self.assertEqual(200, code, nd)
+        self.assertIn("pods", nd)
+
+        code, si = self.req("GET", "/v1/live/storage/iops", token="viewer-tok")
+        self.assertEqual(200, code, si)
+        self.assertIn("devices", si)
+
+        code, rc = self.req("GET", "/v1/live/security/rotation-calendar", token="viewer-tok")
+        self.assertEqual(200, code, rc)
+        self.assertIn("items", rc)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

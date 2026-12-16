@@ -578,6 +578,7 @@ def openapi_spec():
             "/v1/live/security/serviceaccounts": {"get": {"summary": "Audit running Pods for Kubernetes ServiceAccount token exposure (CIS 5.1.5 / 5.1.6: default SA and automountServiceAccountToken)"}},
             "/v1/live/security/image-policy": {"get": {"summary": "Audit running container images for mutable tags (:latest/:main), @sha256 digest pinning, pullPolicy, and sovereign registry share"}},
             "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
+            "/v1/live/security/rotation-calendar": {"get": {"summary": "Unified 90-day Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials sorted by urgency"}},
             "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/datastores/saturation": {"get": {"summary": "Live PostgreSQL, Redis, and Elasticsearch saturation advisor (cache hit %, connection pool %, memory %, JVM heap %, disk watermark %) with tuning recommendations"}},
@@ -597,10 +598,12 @@ def openapi_spec():
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
+            "/v1/live/network/drops": {"get": {"summary": "Live 24h Pod/CNI network packet drops, RX/TX errors, and host TCP retransmission rate from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
             "/v1/live/storage/backups/audit": {"get": {"summary": "Audit Longhorn off-site backup RPO freshness and VolumeSnapshot counts per volume, flagging never-backed-up or stale (>24h/72h) volumes"}},
-            "/v1/live/storage/ephemeral": {"get": {"summary": "Top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage from Prometheus cAdvisor to prevent disk-pressure pod evictions"}},
+            "/v1/live/storage/ephemeral": {"get": {"summary": "Top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage or cumulative disk writes from Prometheus cAdvisor"}},
+            "/v1/live/storage/iops": {"get": {"summary": "Live bare-metal NVMe/SSD block device IOPS, read/write latency (ms), and I/O utilization % from Prometheus node-exporter"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/platform/scorecard": {"get": {"summary": "Single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) unifying Rollouts, Security Posture, GitOps Drift, Backups RPO, and Service Mesh"}},
@@ -1677,6 +1680,40 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/security/image-policy" and method == "GET":
                         ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/rotation-calendar" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})
+                        try:
+                            now_s = time.time()
+                            cal_items = []
+                            for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                                inst = str((r.get("metric") or {}).get("instance") or "")
+                                exp_ts = float(r["value"][1])
+                                days_left = round((exp_ts - now_s) / 86400.0, 1)
+                                urg = "overdue" if days_left <= 0 else ("due-14d" if days_left <= 14 else ("due-30d" if days_left <= 30 else "ok"))
+                                cal_items.append({"kind": "tls-cert", "target": inst, "daysRemaining": days_left, "ageDays": None, "urgency": urg, "action": "Verify cert-manager / Cloudflare origin renewal"})
+                            for r in (_query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []):
+                                pth = str((r.get("metric") or {}).get("path") or "")
+                                wr_ts = float(r["value"][1])
+                                age_d = round(max(0.0, (now_s - wr_ts) / 86400.0), 1)
+                                days_to_90 = round(90.0 - age_d, 1)
+                                urg = "overdue" if days_to_90 <= 0 else ("due-14d" if days_to_90 <= 14 else ("due-30d" if days_to_90 <= 30 else "ok"))
+                                cal_items.append({"kind": "vault-secret", "target": pth, "daysRemaining": days_to_90, "ageDays": age_d, "urgency": urg, "action": "Rotate Vault KV credential before 90-day policy"})
+                            urg_ord = {"overdue": 0, "due-14d": 1, "due-30d": 2, "ok": 3}
+                            cal_items.sort(key=lambda x: (urg_ord.get(x["urgency"], 9), x["daysRemaining"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "itemsTotal": len(cal_items),
+                                    "overdue": sum(1 for x in cal_items if x["urgency"] == "overdue"),
+                                    "due14d": sum(1 for x in cal_items if x["urgency"] == "due-14d"),
+                                    "due30d": sum(1 for x in cal_items if x["urgency"] == "due-30d"),
+                                },
+                                "items": cal_items[:80],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "items": []})
                     if parsed.path == "/v1/live/security/posture" and method == "GET":
                         if not k8s_client.available:
                             return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
@@ -2530,6 +2567,41 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             },
                             "pvcs": pvc_rows,
                         })
+                    if parsed.path == "/v1/live/network/drops" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+                        try:
+                            drops_m: dict[tuple[str, str], dict[str, Any]] = {}
+                            for field, expr in (
+                                ("rxDropped24h", "sum by (namespace, pod) (increase(container_network_receive_packets_dropped_total{pod!=''}[24h]))"),
+                                ("txDropped24h", "sum by (namespace, pod) (increase(container_network_transmit_packets_dropped_total{pod!=''}[24h]))"),
+                                ("rxErrors24h", "sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=''}[24h]))"),
+                                ("txErrors24h", "sum by (namespace, pod) (increase(container_network_transmit_errors_total{pod!=''}[24h]))"),
+                            ):
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    ns_d, pod_d = str(m.get("namespace") or ""), str(m.get("pod") or "")
+                                    val_d = int(round(float(r["value"][1])))
+                                    if pod_d and val_d > 0:
+                                        rec = drops_m.setdefault((ns_d, pod_d), {"namespace": ns_d, "pod": pod_d, "rxDropped24h": 0, "txDropped24h": 0, "rxErrors24h": 0, "txErrors24h": 0})
+                                        rec[field] += val_d
+                            retrans_r = _query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
+                            tcp_retrans = round(float(retrans_r[0]["value"][1]), 2) if retrans_r else 0.0
+                            rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "podsWithDropsOrErrors24h": len(rows_d),
+                                    "totalDrops24h": sum(x["rxDropped24h"] + x["txDropped24h"] for x in rows_d),
+                                    "totalErrors24h": sum(x["rxErrors24h"] + x["txErrors24h"] for x in rows_d),
+                                    "hostTcpRetransPerSec": tcp_retrans,
+                                    "status": "watch" if (len(rows_d) > 0 or tcp_retrans >= 5.0) else "healthy",
+                                },
+                                "pods": rows_d[:30],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
                     if parsed.path == "/v1/live/network/telemetry" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": [], "namespaces": []})
@@ -5888,11 +5960,48 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
                     if parsed.path == "/v1/live/apps/parity" and method == "GET":
                         return self._send(200, k8s_client.audit_apps_env_parity())
+                    if parsed.path == "/v1/live/storage/iops" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+                        try:
+                            r_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+                            w_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+                            r_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant("rate(node_disk_read_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
+                            w_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant("rate(node_disk_write_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
+                            util = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 100.0 for r in (_query_prom_instant("rate(node_disk_io_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+                            devs = []
+                            for d in sorted(set(r_iops.keys()) | set(w_iops.keys())):
+                                if not d or "p" in d.split("n", 1)[-1]:
+                                    continue
+                                ri = round(r_iops.get(d, 0.0), 1)
+                                wi = round(w_iops.get(d, 0.0), 1)
+                                rl = round(r_lat.get(d, 0.0), 2) if r_iops.get(d, 0.0) > 0.1 else 0.0
+                                wl_v = round(w_lat.get(d, 0.0), 2) if w_iops.get(d, 0.0) > 0.1 else 0.0
+                                ut = round(min(100.0, util.get(d, 0.0)), 1)
+                                st_d = "critical" if (ut >= 85.0 or wl_v >= 25.0) else ("watch" if (ut >= 60.0 or wl_v >= 10.0) else "healthy")
+                                devs.append({"device": d, "readIops": ri, "writeIops": wi, "readLatencyMs": rl, "writeLatencyMs": wl_v, "ioUtilPct": ut, "status": st_d})
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "devicesCount": len(devs),
+                                    "totalIops": round(sum(x["readIops"] + x["writeIops"] for x in devs), 1),
+                                    "maxIoUtilPct": max((x["ioUtilPct"] for x in devs), default=0.0),
+                                    "maxWriteLatencyMs": max((x["writeLatencyMs"] for x in devs), default=0.0),
+                                },
+                                "devices": devs,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
                     if parsed.path == "/v1/live/storage/ephemeral" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
                         try:
+                            metric_mode = "fs-usage"
                             rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
+                            if not rows_e:
+                                metric_mode = "cumulative-writes"
+                                rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_writes_bytes_total{pod!=''}))") or []
                             pods_e = []
                             tot_mib = 0.0
                             for r in rows_e:
@@ -5909,6 +6018,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {
                                 "available": True,
                                 "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "metricMode": metric_mode,
                                 "summary": {
                                     "podsObserved": len(pods_e),
                                     "totalTopEphemeralMiB": round(tot_mib, 1),

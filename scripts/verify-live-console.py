@@ -105,6 +105,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_par = get_json("/v1/live/apps/parity", auth=True)
     live_ps = get_json("/v1/live/platform/scorecard", auth=True)
     live_wev = get_json("/v1/live/events/warnings", auth=True)
+    live_nd = get_json("/v1/live/network/drops", auth=True)
+    live_si = get_json("/v1/live/storage/iops", auth=True)
+    live_rc = get_json("/v1/live/security/rotation-calendar", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -201,11 +204,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_apps_parity_fams": int((live_par.get("summary") or {}).get("familiesTotal") or 0),
         "live_platform_grade": str(live_ps.get("grade") or ""),
         "live_unique_warning_events": int((live_wev.get("summary") or {}).get("uniqueWarnings") or 0),
+        "live_net_drops_24h": int((live_nd.get("summary") or {}).get("totalDrops24h") or 0),
+        "live_storage_iops": float((live_si.get("summary") or {}).get("totalIops") or 0.0),
+        "live_rotation_items": int((live_rc.get("summary") or {}).get("itemsTotal") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 320
+    assert checks["openapi_paths"] >= 323
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

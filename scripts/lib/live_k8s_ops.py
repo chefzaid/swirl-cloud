@@ -5632,14 +5632,19 @@ class LiveK8sClient:
                 continue
             conds = {c.get("type"): c for c in (st.get("conditions") or []) if c.get("status") == "True"}
             t_sched = (conds.get("PodScheduled") or {}).get("lastTransitionTime") or meta.get("creationTimestamp")
-            t_ready = (conds.get("Ready") or {}).get("lastTransitionTime")
+            start_times = [
+                str(((cs.get("state") or {}).get("running") or {}).get("startedAt") or "")
+                for cs in (st.get("containerStatuses") or [])
+                if ((cs.get("state") or {}).get("running") or {}).get("startedAt")
+            ]
+            t_ready = max(start_times) if start_times else (conds.get("Ready") or {}).get("lastTransitionTime")
             if not t_sched or not t_ready:
                 continue
             try:
                 sec = round(max(0.0, (_dt.fromisoformat(str(t_ready).replace("Z", "+00:00")) - _dt.fromisoformat(str(t_sched).replace("Z", "+00:00"))).total_seconds()), 1)
             except ValueError:
                 continue
-            if sec > 86400:
+            if sec > 3600:
                 continue
             rows.append({
                 "namespace": ns,

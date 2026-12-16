@@ -11263,6 +11263,34 @@ async function renderLiveCluster(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
+                text: "Packet Drops",
+                onclick: async () => {
+                  const dSlot = el("div", { class: "card-sub", text: "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…" });
+                  openModal("Live 24h Network Packet Drops & TCP Retransmissions", dSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/network/drops");
+                    const sm = res.summary || {};
+                    const rows = res.pods || [];
+                    dSlot.textContent = "";
+                    dSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
+                      kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
+                    ));
+                    dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: `${p.namespace}/${p.pod}` }),
+                      String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h),
+                    ])) : el("div", { class: "callout ok", text: "Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours." }));
+                  } catch (e) {
+                    dSlot.textContent = "";
+                    dSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
                 text: "TLS & Host Conflicts",
                 onclick: async () => {
                   const tSlot = el("div", { class: "card-sub", text: "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…" });
@@ -12694,6 +12722,49 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Rotation Calendar",
+              onclick: async () => {
+                const cSlot = el("div", { class: "card-sub", text: "Building unified 90-day TLS certificate & Vault credential rotation calendar…" });
+                openModal("Live 90-Day Security Rotation Calendar", cSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/security/rotation-calendar");
+                  const sm = res.summary || {};
+                  const items = res.items || [];
+                  cSlot.textContent = "";
+                  cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Tracked Assets", String(sm.itemsTotal || 0), `${sm.overdue || 0} overdue · ${sm.due14d || 0} <=14d`),
+                    kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets"),
+                  ));
+                  if (items.length) {
+                    cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export CSV",
+                        onclick: () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action])),
+                      }),
+                    ));
+                    cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
+                      el("span", { class: "pill pill-muted", text: x.kind }),
+                      el("strong", { class: "mono", style: "font-size:12px", text: x.target }),
+                      el("span", { class: "mono", text: `${x.daysRemaining}d` }),
+                      el("span", { class: `pill ${x.urgency === "ok" ? "pill-ok" : (x.urgency === "overdue" ? "pill-err" : "pill-warn")}`, text: x.urgency }),
+                      el("span", { style: "font-size:11.5px;color:var(--muted)", text: x.action }),
+                    ])));
+                  } else {
+                    cSlot.appendChild(el("div", { class: "callout info", text: "No TLS certificates or Vault credentials tracked in Prometheus yet." }));
+                  }
+                } catch (e) {
+                  cSlot.textContent = "";
+                  cSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "SA Token Audit",
               onclick: async () => {
                 const sSlot = el("div", { class: "card-sub", text: "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…" });
@@ -13012,6 +13083,35 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "NVMe IOPS & Latency",
+              onclick: async () => {
+                const iSlot = el("div", { class: "card-sub", text: "Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…" });
+                openModal("Live Bare-Metal Storage IOPS & Latency Profiler", iSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/storage/iops");
+                  const sm = res.summary || {};
+                  const devs = res.devices || [];
+                  iSlot.textContent = "";
+                  iSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Total IOPS", String(sm.totalIops ?? 0), `${sm.devicesCount || 0} block device(s)`),
+                    kpiCard("Peak I/O Util / W-Lat", `${sm.maxIoUtilPct ?? 0}%`, `Max write latency: ${sm.maxWriteLatencyMs ?? 0} ms`),
+                  ));
+                  iSlot.appendChild(devs.length ? buildTable(["Device", "Read IOPS", "Write IOPS", "Read ms", "Write ms", "I/O Util %", "Status"], devs.map((d) => [
+                    el("strong", { class: "mono", text: d.device }),
+                    String(d.readIops), String(d.writeIops), `${d.readLatencyMs}`, `${d.writeLatencyMs}`, `${d.ioUtilPct}%`,
+                    el("span", { class: `pill ${d.status === "healthy" ? "pill-ok" : (d.status === "watch" ? "pill-warn" : "pill-err")}`, text: d.status }),
+                  ])) : el("div", { class: "callout info", text: "No NVMe/SSD block device metrics reported." }));
+                } catch (e) {
+                  iSlot.textContent = "";
+                  iSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

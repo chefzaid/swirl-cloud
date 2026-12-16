@@ -856,6 +856,21 @@ TOOLS = [
         "description": "Read-only deduplicated live Kubernetes Warning events radar categorized by triage domain (scheduling, storage, image, probe, oom, network) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_network_drops",
+        "description": "Read-only 24h Pod/CNI network packet drops, RX/TX errors, and host TCP retransmission rate profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_iops",
+        "description": "Read-only bare-metal NVMe/SSD block device IOPS, read/write latency ms, and I/O utilization % profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_rotation_calendar",
+        "description": "Read-only 90-day unified Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -981,6 +996,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_apps_parity": "/v1/live/apps/parity",
     "swirl_live_platform_scorecard": "/v1/live/platform/scorecard",
     "swirl_live_warning_events": "/v1/live/events/warnings",
+    "swirl_live_network_drops": "/v1/live/network/drops",
+    "swirl_live_storage_iops": "/v1/live/storage/iops",
+    "swirl_live_rotation_calendar": "/v1/live/security/rotation-calendar",
 }
 
 
