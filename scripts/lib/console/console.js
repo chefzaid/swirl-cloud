@@ -1395,6 +1395,11 @@ function openCommandPalette() {
     { label: "Ingress TLS Secret Presence & Plaintext Route Watchdog", key: "ingress-tls-secret-presence-audit", run: () => openIngressTlsSecretPresenceAuditModal() },
     { label: "Prometheus Rule Groups Missed Evaluation Iterations Watchdog", key: "prom-rule-group-missed-iterations", run: () => openPromRuleGroupMissedIterationsModal() },
     { label: "Bare-Metal Linux Kernel PageTables, KernelStack & SUnreclaim Overhead", key: "host-memory-kernel-pagetables-overhead", run: () => openHostMemoryKernelPagetablesOverheadModal() },
+    { label: "CronJob ConcurrencyPolicy (Forbid/Replace/Allow) & History Limits Audit", key: "cronjob-concurrency-policy-audit", run: () => openCronjobConcurrencyPolicyAuditModal() },
+    { label: "Per-Namespace Running Container ReadinessProbe Coverage Audit", key: "pod-readiness-probe-coverage-audit", run: () => openPodReadinessProbeCoverageAuditModal() },
+    { label: "Cluster PVC Access Modes Breakdown (RWO / RWX / ROX / RWOP) & GiB", key: "pvc-access-modes-breakdown-audit", run: () => openPvcAccessModesBreakdownAuditModal() },
+    { label: "Top 10 Prometheus HTTP API Handlers by Request Volume", key: "prom-http-requests-handler-summary", run: () => openPromHttpRequestsHandlerSummaryModal() },
+    { label: "Bare-Metal Physical NIC 5m Rx/Tx Throughput (KB/s & Mbps)", key: "host-network-physical-nic-throughput", run: () => openHostNetworkPhysicalNicThroughputModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22349,6 +22354,91 @@ function openHostMemoryKernelPagetablesOverheadModal() {
   });
 }
 
+function openCronjobConcurrencyPolicyAuditModal() {
+  openLiveAuditModal("CronJob ConcurrencyPolicy & History Audit", "Auditing CronJobs for Forbid/Replace/Allow concurrencyPolicy & job history retention…", "/v1/live/workloads/cronjob-concurrency-policy-audit", "cronjob-concurrency-policy-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cronJobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Safe Concurrency %", `${sm.safeConcurrencyPct ?? 0}%`, `${sm.forbidCount ?? 0} Forbid / ${sm.replaceCount ?? 0} Replace / ${sm.allowCount ?? 0} Allow`),
+      kpiCard("CronJobs / Suspended", `${sm.cronJobsTotal ?? 0} / ${sm.suspendedCount ?? 0}`, "Prevent overlapping job pileups"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CronJob", "Concurrency", "Schedule", "Suspended", "History (OK/Fail)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.cronJob }),
+      el("span", { class: r.concurrencyPolicy === "Allow" ? "pill pill-warn" : "pill pill-ok", text: r.concurrencyPolicy }),
+      el("span", { class: "mono", text: r.schedule }),
+      el("span", { class: r.suspend ? "pill pill-warn" : "pill pill-info", text: r.suspend ? "YES" : "no" }),
+      el("span", { class: "mono", text: `${r.successHistoryLimit}/${r.failedHistoryLimit}` }),
+    ])) : el("div", { class: "callout info", text: "No CronJobs discovered." }));
+  });
+}
+
+function openPodReadinessProbeCoverageAuditModal() {
+  openLiveAuditModal("Per-Namespace ReadinessProbe Coverage", "Auditing Running containers for readinessProbe coverage across namespaces…", "/v1/live/workloads/pod-readiness-probe-coverage-audit", "pod-readiness-probe-coverage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ReadinessProbe Coverage", `${sm.readinessCoveragePct ?? 0}%`, `${sm.withReadinessProbe ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Missing ReadinessProbe", String(sm.missingReadinessProbe ?? 0), "Required for zero-downtime rollouts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With Readiness", "Missing", "Coverage %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.withReadiness) }),
+      el("span", { class: r.missingReadiness > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingReadiness) }),
+      el("span", { class: r.readinessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.readinessPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openPvcAccessModesBreakdownAuditModal() {
+  openLiveAuditModal("Cluster PVC Access Modes Breakdown", "Summarizing PersistentVolumeClaims by access mode (RWO / RWX / ROX) & GiB…", "/v1/live/storage/pvc-access-modes-breakdown-audit", "pvc-access-modes-breakdown-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.modes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PVCs / Total GiB", `${sm.pvcsTotal ?? 0} / ${sm.totalGiB ?? 0} GiB`, `${sm.distinctModes ?? 0} distinct access modes`),
+      kpiCard("RWO / RWX", `${sm.rwoCount ?? 0} / ${sm.rwxCount ?? 0}`, "Shared vs single-node claims"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Access Mode", "PVC Count", "Total GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.accessMode }),
+      el("span", { class: "pill pill-info", text: String(r.pvcCount) }),
+      el("span", { class: "pill pill-ok", text: `${r.totalGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs discovered." }));
+  });
+}
+
+function openPromHttpRequestsHandlerSummaryModal() {
+  openLiveAuditModal("Prometheus Top 10 HTTP API Handlers", "Querying topk(10) Prometheus HTTP request handlers by cumulative traffic…", "/v1/live/observability/prom-http-requests-handler-summary", "prom-http-requests-handler-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.handlers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Busiest Handler", String(sm.busiestHandler ?? "—"), `${sm.handlersReturned ?? 0} top handlers`),
+      kpiCard("Top-10 Cumulative Requests", String(sm.top10RequestsTotal ?? 0), "Prometheus query & probe load"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["HTTP Handler", "Cumulative Requests"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.handler }),
+      el("span", { class: "pill pill-info", text: String(r.requestsTotal) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus HTTP handler metrics reported." }));
+  });
+}
+
+function openHostNetworkPhysicalNicThroughputModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC Throughput (5m)", "Querying 5m Rx/Tx throughput across physical host NICs (excluding veth/cni/lo)…", "/v1/live/host/network-physical-nic-throughput", "host-network-physical-nic-throughput", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Physical Throughput", `${sm.totalMbps ?? 0} Mbps`, `${sm.physicalNics ?? 0} physical NICs`),
+      kpiCard("Rx / Tx (KB/s)", `${sm.totalRxKBps ?? 0} / ${sm.totalTxKBps ?? 0} KB/s`, "5m live wire throughput"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "Rx (KB/s)", "Tx (KB/s)", "Combined (Mbps)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.device }),
+      el("span", { class: "pill pill-info", text: String(r.rxKBps) }),
+      el("span", { class: "pill pill-info", text: String(r.txKBps) }),
+      el("span", { class: "pill pill-ok", text: `${r.totalMbps} Mbps` }),
+    ])) : el("div", { class: "callout info", text: "No physical NIC throughput metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22957,6 +23047,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress TLS Secret Presence", desc: "Audit spec.tls secretName coverage across all Kubernetes Ingresses", run: () => openIngressTlsSecretPresenceAuditModal() },
     { cat: "Observability", title: "Prom Rule Missed Iterations", desc: "Prometheus alerting/recording rule groups missed evaluation watchdog", run: () => openPromRuleGroupMissedIterationsModal() },
     { cat: "Host", title: "Bare-Metal Kernel PageTables & Slab", desc: "Linux kernel PageTables, KernelStack & SUnreclaim non-evictable RAM overhead", run: () => openHostMemoryKernelPagetablesOverheadModal() },
+    { cat: "Compute", title: "CronJob ConcurrencyPolicy Audit", desc: "Forbid/Replace/Allow concurrencyPolicy & job history limits across CronJobs", run: () => openCronjobConcurrencyPolicyAuditModal() },
+    { cat: "Compute", title: "ReadinessProbe Coverage Matrix", desc: "Per-namespace Running container readinessProbe coverage for zero-downtime rollouts", run: () => openPodReadinessProbeCoverageAuditModal() },
+    { cat: "Storage", title: "PVC Access Modes Breakdown", desc: "Cluster PVC counts & requested GiB split by RWO / RWX / ROX / RWOP", run: () => openPvcAccessModesBreakdownAuditModal() },
+    { cat: "Observability", title: "Prometheus Top 10 HTTP Handlers", desc: "Top 10 Prometheus HTTP API handlers ranked by cumulative request count", run: () => openPromHttpRequestsHandlerSummaryModal() },
+    { cat: "Host", title: "Bare-Metal Physical NIC Throughput", desc: "5m Rx/Tx KB/s & combined Mbps across physical host NICs (eno1/eno2)", run: () => openHostNetworkPhysicalNicThroughputModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28872,7 +28967,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (618)",
+              text: "Diagnostics Hub (623)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

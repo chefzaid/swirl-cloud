@@ -4095,6 +4095,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel PageTables, KernelStack & SUnreclaim memory overhead audit (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cronjob_concurrency_policy_audit",
+        "description": "Read-only CronJob concurrencyPolicy (Forbid/Replace/Allow) & history limits audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readiness_probe_coverage_audit",
+        "description": "Read-only per-namespace Running container readinessProbe coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_access_modes_breakdown_audit",
+        "description": "Read-only cluster PVC breakdown by access mode (RWO/RWX/ROX/RWOP) and total GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_http_requests_handler_summary",
+        "description": "Read-only top 10 Prometheus HTTP API handlers by cumulative request count (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_physical_nic_throughput",
+        "description": "Read-only bare-metal physical NIC 5m Rx/Tx throughput in KB/s & Mbps (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4864,6 +4889,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_secret_presence_audit": "/v1/live/network/ingress-tls-secret-presence-audit",
     "swirl_live_prom_rule_group_missed_iterations": "/v1/live/observability/prom-rule-group-missed-iterations",
     "swirl_live_host_memory_kernel_pagetables_overhead": "/v1/live/host/memory-kernel-pagetables-overhead",
+    "swirl_live_cronjob_concurrency_policy_audit": "/v1/live/workloads/cronjob-concurrency-policy-audit",
+    "swirl_live_pod_readiness_probe_coverage_audit": "/v1/live/workloads/pod-readiness-probe-coverage-audit",
+    "swirl_live_pvc_access_modes_breakdown_audit": "/v1/live/storage/pvc-access-modes-breakdown-audit",
+    "swirl_live_prom_http_requests_handler_summary": "/v1/live/observability/prom-http-requests-handler-summary",
+    "swirl_live_host_network_physical_nic_throughput": "/v1/live/host/network-physical-nic-throughput",
 }
 
 

@@ -22984,3 +22984,134 @@ class LiveK8sClient:
             },
             "ingresses": rows,
         }
+
+    def audit_cronjob_concurrency_policy_audit(self) -> dict[str, Any]:
+        """Audit CronJobs for concurrencyPolicy (Forbid/Replace/Allow) and history limit hygiene."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "cronJobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        tot = forbid = replace = allow = suspended = 0
+        rows: list[dict[str, Any]] = []
+        for cj in (raw.get("items") or []):
+            tot += 1
+            meta = cj.get("metadata") or {}
+            spec = cj.get("spec") or {}
+            pol = str(spec.get("concurrencyPolicy") or "Allow")
+            susp = bool(spec.get("suspend"))
+            if susp:
+                suspended += 1
+            if pol == "Forbid":
+                forbid += 1
+            elif pol == "Replace":
+                replace += 1
+            else:
+                allow += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "cronJob": str(meta.get("name") or ""),
+                "concurrencyPolicy": pol,
+                "schedule": str(spec.get("schedule") or ""),
+                "suspend": susp,
+                "successHistoryLimit": int(spec.get("successfulJobsHistoryLimit") if spec.get("successfulJobsHistoryLimit") is not None else 3),
+                "failedHistoryLimit": int(spec.get("failedJobsHistoryLimit") if spec.get("failedJobsHistoryLimit") is not None else 1),
+            })
+        rows.sort(key=lambda x: (x["concurrencyPolicy"] != "Allow", x["namespace"], x["cronJob"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": tot,
+                "forbidCount": forbid,
+                "replaceCount": replace,
+                "allowCount": allow,
+                "suspendedCount": suspended,
+                "safeConcurrencyPct": round(((forbid + replace) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "cronJobs": rows,
+        }
+
+    def audit_pod_readiness_probe_coverage_audit(self) -> dict[str, Any]:
+        """Per-namespace Running container readinessProbe coverage audit for zero-downtime rollouts."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_rp = missing_rp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withReadiness": 0, "missingReadiness": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if c.get("readinessProbe"):
+                    with_rp += 1
+                    b["withReadiness"] += 1
+                else:
+                    missing_rp += 1
+                    b["missingReadiness"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "readinessPct": round((v["withReadiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingReadiness"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "withReadinessProbe": with_rp,
+                "missingReadinessProbe": missing_rp,
+                "readinessCoveragePct": round((with_rp / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_access_modes_breakdown_audit(self) -> dict[str, Any]:
+        """Breakdown of all PVCs by access mode (RWO / RWX / ROX / RWOP) with counts and requested GiB."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "modes": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "modes": []}
+        mode_map: dict[str, dict[str, Any]] = {}
+        tot_pvcs = 0
+        tot_gib = 0.0
+        for pvc in (raw.get("items") or []):
+            tot_pvcs += 1
+            spec = pvc.get("spec") or {}
+            qty = str(((pvc.get("status") or {}).get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(qty), 2)
+            tot_gib += gib
+            modes = spec.get("accessModes") or ["Unspecified"]
+            for m in modes:
+                b = mode_map.setdefault(str(m), {"pvcCount": 0, "totalGiB": 0.0})
+                b["pvcCount"] += 1
+                b["totalGiB"] = round(b["totalGiB"] + gib, 2)
+        rows = [
+            {"accessMode": k, **v}
+            for k, v in sorted(mode_map.items(), key=lambda kv: (-kv[1]["pvcCount"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot_pvcs,
+                "distinctModes": len(rows),
+                "rwoCount": mode_map.get("ReadWriteOnce", {}).get("pvcCount", 0),
+                "rwxCount": mode_map.get("ReadWriteMany", {}).get("pvcCount", 0),
+                "totalGiB": round(tot_gib, 2),
+            },
+            "modes": rows,
+        }

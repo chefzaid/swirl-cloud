@@ -749,6 +749,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_itsp = get_json("/v1/live/network/ingress-tls-secret-presence-audit", auth=True)
     live_prgm = get_json("/v1/live/observability/prom-rule-group-missed-iterations", auth=True)
     live_hmkp = get_json("/v1/live/host/memory-kernel-pagetables-overhead", auth=True)
+    live_cjcp = get_json("/v1/live/workloads/cronjob-concurrency-policy-audit", auth=True)
+    live_prpc = get_json("/v1/live/workloads/pod-readiness-probe-coverage-audit", auth=True)
+    live_pamb = get_json("/v1/live/storage/pvc-access-modes-breakdown-audit", auth=True)
+    live_phhs = get_json("/v1/live/observability/prom-http-requests-handler-summary", auth=True)
+    live_hpnt = get_json("/v1/live/host/network-physical-nic-throughput", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1489,11 +1494,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ing_tls_sec_pct": float((live_itsp.get("summary") or {}).get("tlsCoveragePct") or 0.0),
         "live_prom_rules_missed": int((live_prgm.get("summary") or {}).get("totalMissedIterations") or 0),
         "live_host_kern_ov_pct": float((live_hmkp.get("summary") or {}).get("kernelOverheadPct") or 0.0),
+        "live_cj_safe_conc_pct": float((live_cjcp.get("summary") or {}).get("safeConcurrencyPct") or 0.0),
+        "live_readiness_cov_pct": float((live_prpc.get("summary") or {}).get("readinessCoveragePct") or 0.0),
+        "live_pvc_rwo_cnt": int((live_pamb.get("summary") or {}).get("rwoCount") or 0),
+        "live_prom_top10_reqs": int((live_phhs.get("summary") or {}).get("top10RequestsTotal") or 0),
+        "live_host_nic_mbps": float((live_hpnt.get("summary") or {}).get("totalMbps") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 965
+    assert checks["openapi_paths"] >= 970
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
