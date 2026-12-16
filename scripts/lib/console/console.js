@@ -1019,6 +1019,11 @@ function openCommandPalette() {
     { label: "StorageClass Provisioner, ReclaimPolicy & VolumeBindingMode Audit", key: "storageclass-parameters", run: () => openStorageclassParametersModal() },
     { label: "Executive FinOps Cluster Capacity -> Requested -> Actual Funnel", key: "cluster-utilization-summary", run: () => openClusterUtilizationSummaryModal() },
     { label: "400-MCP / 590-OpenAPI / 243-Hub SHA-256 Executive Readiness Seal", key: "platform-seal-400-mcp", run: () => openPlatformSeal400McpModal() },
+    { label: "Pod InitContainers, Native Sidecars & Init Failure Triage", key: "pod-init-containers", run: () => openPodInitContainersModal() },
+    { label: "Namespace Governance Guardrails (ResourceQuota + LimitRange Matrix)", key: "namespace-quotas-limitranges", run: () => openNamespaceQuotasLimitrangesModal() },
+    { label: "Cluster Service CIDR Allocations, IPFamilyPolicy & TrafficPolicy", key: "service-clusterips", run: () => openServiceClusteripsModal() },
+    { label: "Prometheus 24h Scrape Target Availability SLA per Job", key: "prom-targets-down-history", run: () => openPromTargetsDownHistoryModal() },
+    { label: "Bare-Metal Linux Kernel Resource Ceilings (Conntrack/FDs/Entropy)", key: "host-kernel-limits", run: () => openHostKernelLimitsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -15410,6 +15415,89 @@ function openPlatformSeal400McpModal() {
   });
 }
 
+function openPodInitContainersModal() {
+  openLiveAuditModal("Pod InitContainers & Native Sidecars Audit", "Inspecting initContainers, K8s native sidecar policies & init completion status…", "/v1/live/workloads/pod-init-containers", "pod-init-containers", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.initContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("InitContainers / Pods", `${sm.initContainersTotal || 0} / ${sm.podsWithInitContainers || 0}`, `${sm.nativeSidecarCount || 0} native sidecars`),
+      kpiCard("Pending / Failing Inits", String(sm.failingOrPendingInitCount || 0), "Pod bootstrap health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "InitContainer", "Native Sidecar", "Restarts", "Status"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      el("span", { class: "mono", text: r.initContainer }),
+      r.nativeSidecar ? "yes" : "no",
+      String(r.restarts),
+      el("span", { class: `pill ${r.completedOrReady ? "pill-ok" : "pill-warn"}`, text: r.completedOrReady ? "ok" : "pending" }),
+    ])) : el("div", { class: "callout info", text: "No pods declare initContainers." }));
+  });
+}
+
+function openNamespaceQuotasLimitrangesModal() {
+  openLiveAuditModal("Namespace ResourceQuota & LimitRange Matrix", "Cross-joining readable namespaces with ResourceQuotas & LimitRanges…", "/v1/live/security/namespace-quotas-limitranges", "namespace-quotas-limitranges", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Quotas / LimitRanges", `${sm.withResourceQuota || 0} / ${sm.withLimitRange || 0}`, `${sm.namespacesTotal || 0} namespaces audited`),
+      kpiCard("Both Guardrails Enforced", `${sm.bothGuardrailsPct ?? 0}%`, `${sm.withBothCount || 0}/${sm.namespacesTotal || 0} namespaces`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "ResourceQuotas", "LimitRanges", "Status"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.resourceQuotas),
+      String(n.limitRanges),
+      el("span", { class: `pill ${n.bothEnforced ? "pill-ok" : "pill-info"}`, text: n.bothEnforced ? "full" : "partial" }),
+    ])) : el("div", { class: "callout info", text: "No namespaces audited." }));
+  });
+}
+
+function openServiceClusteripsModal() {
+  openLiveAuditModal("Cluster Service CIDR & IPFamilyPolicy Audit", "Auditing Service ClusterIP allocations, headless services & IPFamilyPolicy…", "/v1/live/network/service-clusterips", "service-clusterips", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byPolicy || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Allocated ClusterIPs", String(sm.allocatedClusterIps || 0), `${sm.servicesTotal || 0} Services total`),
+      kpiCard("Headless / ExternalName", `${sm.headlessCount || 0} / ${sm.externalNameCount || 0}`, `Local ETP: ${sm.localExternalTrafficPolicyCount || 0}`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["IPFamilyPolicy", "Services"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.ipFamilyPolicy }),
+      String(r.services),
+    ])) : el("div", { class: "callout info", text: "No Services found." }));
+  });
+}
+
+function openPromTargetsDownHistoryModal() {
+  openLiveAuditModal("Prometheus 24h Scrape Target Availability SLA", "Computing 24-hour avg_over_time(up[24h]) availability % across all scrape jobs…", "/v1/live/observability/prom-targets-down-history", "prom-targets-down-history", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet 24h Scrape SLA", `${sm.fleetAvg24hPct ?? 100}%`, `${sm.jobsTracked || 0} jobs tracked`),
+      kpiCard("Lowest Job / <99.9%", `${sm.lowestJob24hPct ?? 100}% · ${sm.jobsUnder999Pct || 0}`, "24h transient flap detector"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "24h Availability %"], rows.map((j) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+      el("span", { class: `pill ${j.availability24hPct < 99.0 ? "pill-err" : j.availability24hPct < 99.9 ? "pill-warn" : "pill-ok"} mono`, text: `${j.availability24hPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No 24h scrape history available." }));
+  });
+}
+
+function openHostKernelLimitsModal() {
+  openLiveAuditModal("Bare-Metal Linux Kernel Resource Ceilings", "Comparing live conntrack, file descriptors & entropy pool against hard kernel limits…", "/v1/live/host/kernel-limits", "host-kernel-limits", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ceilings || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Conntrack / FileFD %", `${sm.conntrackUsedPct ?? 0}% / ${sm.filefdUsedPct ?? 0}%`, sm.healthy ? "All kernel ceilings green" : "Approaching kernel ceiling"),
+      kpiCard("Kernel Entropy Pool", `${sm.entropyBits || 0} bits`, "CSPRNG cryptographic headroom"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel Table / Limit", "Current", "Limit", "Used %", "Status"], rows.map((c) => [
+      el("strong", { text: c.resource }),
+      el("span", { class: "mono", text: String(c.current) }),
+      el("span", { class: "mono", text: String(c.limit) }),
+      `${c.usedPct}%`,
+      el("span", { class: `pill ${c.status === "ok" ? "pill-ok" : "pill-warn"}`, text: c.status }),
+    ])) : el("div", { class: "callout info", text: "No kernel ceiling telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -15485,6 +15573,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "FinOps Namespace Burst Ratios", desc: "Per-namespace CPU & Memory Limits-to-Requests overcommit multipliers", run: () => openNamespaceRequestsVsLimitsModal() },
     { cat: "Compute", title: "DaemonSet Tolerations & HostNet", desc: "UpdateStrategy, hostNetwork & catch-all node taint toleration audit", run: () => openDaemonsetTolerationsModal() },
     { cat: "Compute", title: "CronJob History & Concurrency", desc: "Successful/failed job retention limits, Forbid/Allow & suspend flags", run: () => openCronjobHistoryLimitsModal() },
+    { cat: "Compute", title: "InitContainers & Native Sidecars", desc: "Pod initContainer completion, restarts & K8s native sidecar audit", run: () => openPodInitContainersModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -15537,6 +15626,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "IngressClass & Legacy Annotations", desc: "IngressClass distribution, path totals & legacy annotation detector", run: () => openIngressClassesModal() },
     { cat: "Network", title: "Public Ingress FQDNs Directory", desc: "Exposed attack-surface FQDNs grouped by apex domain, paths & TLS", run: () => openIngressHostsInventoryModal() },
     { cat: "Network", title: "Ingress PathType Portability", desc: "Prefix/Exact vs ImplementationSpecific & deep/wildcard path counts", run: () => openIngressPathTypesModal() },
+    { cat: "Network", title: "Service ClusterIP & IPFamily", desc: "ClusterIP CIDR allocations, Headless, ExternalName & IPFamilyPolicy", run: () => openServiceClusteripsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -15612,6 +15702,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus 24h Series Churn", desc: "Head series/chunks, symbol table MiB & 24h series creation ratio", run: () => openPromSeriesChurnModal() },
     { cat: "Observability", title: "Prometheus Alert/Rec Rules Mix", desc: "Alerting vs recording rule inventory, severities & firing states", run: () => openPromAlertRulesSummaryModal() },
     { cat: "Observability", title: "Prometheus Targets by Namespace", desc: "Up/down scrape targets & sample volume per Kubernetes namespace", run: () => openPromScrapeTargetsByNsModal() },
+    { cat: "Observability", title: "Prometheus 24h Scrape SLA", desc: "24-hour avg_over_time(up[24h]) availability % per scrape job", run: () => openPromTargetsDownHistoryModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -15644,6 +15735,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal 1h CPU & IOWait", desc: "1-hour sustained user/system/iowait/steal/idle bare-metal CPU profile", run: () => openHostCpuStealIowaitModal() },
     { cat: "Host", title: "Bare-Metal Inode Exhaustion Guard", desc: "Physical mountpoint total/used/free inode counts & saturation %", run: () => openHostDiskInodesDetailModal() },
     { cat: "Host", title: "Bare-Metal NIC 1h/24h Bandwidth", desc: "1h sustained RX/TX Mbps & 24h cumulative GiB transferred per NIC", run: () => openHostNetworkThroughput1hModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Ceilings", desc: "Live conntrack, file descriptors & entropy vs hard kernel limits", run: () => openHostKernelLimitsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -15654,6 +15746,7 @@ function openDiagnosticsHubModal() {
     { cat: "Governance", title: "ResourceQuota Headroom Simulator", desc: "Remaining medium-pod scheduling headroom per quota namespace", run: () => openQuotaHeadroomModal() },
     { cat: "Governance", title: "ResourceQuota Saturation Watchdog", desc: "Used/hard % across all ResourceQuota dimensions (>=80% hot)", run: () => openQuotasSaturationModal() },
     { cat: "Governance", title: "Namespace LimitRange Guardrails", desc: "Default CPU/RAM LimitRange coverage across workload namespaces", run: () => openLimitRangesAuditModal() },
+    { cat: "Governance", title: "Quota + LimitRange Matrix", desc: "Combined per-namespace ResourceQuota & LimitRange guardrail coverage", run: () => openNamespaceQuotasLimitrangesModal() },
     { cat: "Governance", title: "ConfigMap Usage & Orphan Detector", desc: "Detect unmounted/unused ConfigMaps across namespaces", run: () => openConfigMapUsageModal() },
     { cat: "Governance", title: "ISO 27001 Asset Register CMDB", desc: "SHA-256 tamper-evident cluster asset inventory export", run: () => openInventoryExportModal() },
     { cat: "Governance", title: "Platform Capabilities Directory", desc: "Full catalog of OpenAPI domains & live MCP capabilities", run: () => openCapabilitiesDirModal() },
@@ -21454,7 +21547,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (243)",
+              text: "Diagnostics Hub (248)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

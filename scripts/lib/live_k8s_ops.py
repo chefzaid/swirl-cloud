@@ -13195,3 +13195,145 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_pod_init_containers(self) -> dict[str, Any]:
+        """Audit Pod initContainers, K8s native sidecar initContainers (restartPolicy=Always), and init failures."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        pods_with_init = tot_init = native_sc = failed_init = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            spec = p.get("spec") or {}
+            inits = list(spec.get("initContainers") or [])
+            if not inits:
+                continue
+            pods_with_init += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            st_map = {str(s.get("name") or ""): s for s in ((p.get("status") or {}).get("initContainerStatuses") or [])}
+            for ic in inits:
+                tot_init += 1
+                cn = str(ic.get("name") or "")
+                rp = str(ic.get("restartPolicy") or "")
+                is_sc = rp == "Always"
+                if is_sc:
+                    native_sc += 1
+                ist = st_map.get(cn) or {}
+                rc = int(ist.get("restartCount") or 0)
+                ok = bool(ist.get("ready")) or bool(((ist.get("state") or {}).get("terminated") or {}).get("exitCode") == 0)
+                if not ok:
+                    failed_init += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "initContainer": cn,
+                    "nativeSidecar": is_sc,
+                    "restarts": rc,
+                    "completedOrReady": ok,
+                })
+        rows.sort(key=lambda x: (x["completedOrReady"], -x["restarts"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsWithInitContainers": pods_with_init,
+                "initContainersTotal": tot_init,
+                "nativeSidecarCount": native_sc,
+                "failingOrPendingInitCount": failed_init,
+            },
+            "initContainers": rows[:60],
+        }
+
+    def audit_namespace_quotas_limitranges(self) -> dict[str, Any]:
+        """Map every readable namespace to its ResourceQuota and LimitRange guardrail counts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            ns_raw = self._request("GET", "/api/v1/namespaces")
+            rq_raw = self._request("GET", "/api/v1/resourcequotas")
+            lr_raw = self._request("GET", "/api/v1/limitranges")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        rq_c: dict[str, int] = {}
+        for x in (rq_raw.get("items") or []):
+            ns = str((x.get("metadata") or {}).get("namespace") or "")
+            rq_c[ns] = rq_c.get(ns, 0) + 1
+        lr_c: dict[str, int] = {}
+        for x in (lr_raw.get("items") or []):
+            ns = str((x.get("metadata") or {}).get("namespace") or "")
+            lr_c[ns] = lr_c.get(ns, 0) + 1
+        rows: list[dict[str, Any]] = []
+        with_rq = with_lr = with_both = 0
+        for n in (ns_raw.get("items") or []):
+            ns = str((n.get("metadata") or {}).get("name") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            rqc, lrc = rq_c.get(ns, 0), lr_c.get(ns, 0)
+            if rqc > 0:
+                with_rq += 1
+            if lrc > 0:
+                with_lr += 1
+            if rqc > 0 and lrc > 0:
+                with_both += 1
+            rows.append({"namespace": ns, "resourceQuotas": rqc, "limitRanges": lrc, "bothEnforced": rqc > 0 and lrc > 0})
+        rows.sort(key=lambda x: (x["bothEnforced"], x["namespace"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": tot,
+                "withResourceQuota": with_rq,
+                "withLimitRange": with_lr,
+                "withBothCount": with_both,
+                "bothGuardrailsPct": round((with_both / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "namespaces": rows,
+        }
+
+    def audit_service_clusterips(self) -> dict[str, Any]:
+        """Audit Service ClusterIP allocations, ipFamilyPolicy, and externalTrafficPolicy across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byPolicy": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byPolicy": []}
+        tot = allocated_ip = headless = ext_name = local_etp = 0
+        pol_map: dict[str, int] = {}
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = s.get("spec") or {}
+            st = str(spec.get("type") or "ClusterIP")
+            cip = str(spec.get("clusterIP") or "")
+            if st == "ExternalName":
+                ext_name += 1
+            elif cip == "None":
+                headless += 1
+            elif cip:
+                allocated_ip += 1
+            ipf = str(spec.get("ipFamilyPolicy") or "SingleStack")
+            pol_map[ipf] = pol_map.get(ipf, 0) + 1
+            if str(spec.get("externalTrafficPolicy") or "") == "Local":
+                local_etp += 1
+        rows = [{"ipFamilyPolicy": k, "services": v} for k, v in sorted(pol_map.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "allocatedClusterIps": allocated_ip,
+                "headlessCount": headless,
+                "externalNameCount": ext_name,
+                "localExternalTrafficPolicyCount": local_etp,
+            },
+            "byPolicy": rows,
+        }

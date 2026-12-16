@@ -2220,6 +2220,31 @@ TOOLS = [
         "description": "Read-only tamper-evident SHA-256 executive readiness seal attesting 400+ live MCP tools & 590+ OpenAPI paths (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_init_containers",
+        "description": "Read-only Pod initContainers, K8s native sidecar initContainers (restartPolicy=Always), and init failures audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_quotas_limitranges",
+        "description": "Read-only namespace ResourceQuota and LimitRange governance guardrail coverage matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_clusterips",
+        "description": "Read-only Service ClusterIP CIDR allocations, ipFamilyPolicy, ExternalName, and externalTrafficPolicy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_down_history",
+        "description": "Read-only Prometheus 24h scrape target availability SLA (avg_over_time(up[24h])) per scrape job (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_kernel_limits",
+        "description": "Read-only bare-metal Linux kernel ceilings (conntrack, file descriptors, entropy pool) vs current usage (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2614,6 +2639,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_storageclass_parameters": "/v1/live/storage/storageclass-parameters",
     "swirl_live_cluster_utilization_summary": "/v1/live/finops/cluster-utilization-summary",
     "swirl_live_platform_seal_400_mcp": "/v1/live/platform/seal-400-mcp",
+    "swirl_live_pod_init_containers": "/v1/live/workloads/pod-init-containers",
+    "swirl_live_namespace_quotas_limitranges": "/v1/live/security/namespace-quotas-limitranges",
+    "swirl_live_service_clusterips": "/v1/live/network/service-clusterips",
+    "swirl_live_prom_targets_down_history": "/v1/live/observability/prom-targets-down-history",
+    "swirl_live_host_kernel_limits": "/v1/live/host/kernel-limits",
 }
 
 
