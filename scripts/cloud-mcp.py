@@ -3670,6 +3670,31 @@ TOOLS = [
         "description": "Read-only bare-metal mounted ext4/xfs filesystem inode utilization % pressure watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_resource_requests_ratio_matrix",
+        "description": "Read-only per-namespace Running container CPU+memory requests coverage matrix (both/partial/none) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_aliases_audit",
+        "description": "Read-only per-namespace Running pod spec.hostAliases (/etc/hosts injection) watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_headless_vs_clusterip_matrix",
+        "description": "Read-only per-namespace Service Headless (clusterIP=None) vs ClusterIP vs LoadBalancer matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_timeout_pct",
+        "description": "Read-only per-job Prometheus peak scrape duration vs 15s scrape timeout headroom % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_anon_and_shmem_watch",
+        "description": "Read-only bare-metal Linux kernel AnonPages, Shmem (/dev/shm), PageTables & KernelStack GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4354,6 +4379,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_runas_user_zero_watch": "/v1/live/security/pod-runas-user-zero-watch",
     "swirl_live_longhorn_replica_health_ratio": "/v1/live/storage/longhorn-replica-health-ratio",
     "swirl_live_host_filesystem_inode_pressure_top": "/v1/live/host/filesystem-inode-pressure-top",
+    "swirl_live_pod_resource_requests_ratio_matrix": "/v1/live/workloads/pod-resource-requests-ratio-matrix",
+    "swirl_live_pod_host_aliases_audit": "/v1/live/security/pod-host-aliases-audit",
+    "swirl_live_service_headless_vs_clusterip_matrix": "/v1/live/network/service-headless-vs-clusterip-matrix",
+    "swirl_live_prom_targets_scrape_timeout_pct": "/v1/live/observability/prom-targets-scrape-timeout-pct",
+    "swirl_live_host_memory_anon_and_shmem_watch": "/v1/live/host/memory-anon-and-shmem-watch",
 }
 
 

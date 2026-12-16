@@ -20727,3 +20727,133 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_resource_requests_ratio_matrix(self) -> dict[str, Any]:
+        """Audit Running containers for explicit CPU & memory requests across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = both = partial = none_r = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "bothRequests": 0, "partialRequests": 0, "noRequests": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                req = (c.get("resources") or {}).get("requests") or {}
+                has_cpu = bool(req.get("cpu"))
+                has_mem = bool(req.get("memory"))
+                tot += 1
+                b["containers"] += 1
+                if has_cpu and has_mem:
+                    both += 1
+                    b["bothRequests"] += 1
+                elif has_cpu or has_mem:
+                    partial += 1
+                    b["partialRequests"] += 1
+                else:
+                    none_r += 1
+                    b["noRequests"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["noRequests"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "bothRequestsCount": both,
+                "partialRequestsCount": partial,
+                "noRequestsCount": none_r,
+                "bothRequestsPct": round((both / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_aliases_audit(self) -> dict[str, Any]:
+        """Audit Running pods injecting custom /etc/hosts entries via spec.hostAliases."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_ha = entries_tot = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            ha = (p.get("spec") or {}).get("hostAliases") or []
+            b = ns_map.setdefault(ns, {"pods": 0, "withHostAliases": 0, "aliasEntries": 0})
+            tot += 1
+            b["pods"] += 1
+            if ha:
+                with_ha += 1
+                b["withHostAliases"] += 1
+                entries_tot += len(ha)
+                b["aliasEntries"] += len(ha)
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withHostAliases"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "podsWithHostAliases": with_ha,
+                "aliasEntriesTotal": entries_tot,
+                "cleanDnsOnly": with_ha == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_headless_vs_clusterip_matrix(self) -> dict[str, Any]:
+        """Audit Kubernetes Services: Headless (clusterIP=None) vs standard ClusterIP vs LoadBalancer."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = headless = clusterip = other = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            spec = s.get("spec") or {}
+            stype = str(spec.get("type") or "ClusterIP")
+            cip = str(spec.get("clusterIP") or "")
+            b = ns_map.setdefault(ns, {"services": 0, "headless": 0, "clusterIP": 0, "otherTypes": 0})
+            tot += 1
+            b["services"] += 1
+            if cip == "None":
+                headless += 1
+                b["headless"] += 1
+            elif stype == "ClusterIP":
+                clusterip += 1
+                b["clusterIP"] += 1
+            else:
+                other += 1
+                b["otherTypes"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "headlessCount": headless,
+                "clusterIpCount": clusterip,
+                "otherTypesCount": other,
+                "headlessPct": round((headless / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }

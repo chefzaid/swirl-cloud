@@ -1310,6 +1310,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Container Explicit runAsUser: 0 (UID 0 Root) Watchdog", key: "pod-runas-user-zero-watch", run: () => openPodRunasUserZeroWatchModal() },
     { label: "Longhorn Node Storage Pool Capacity, Used & Reserved GiB Profiler", key: "longhorn-replica-health-ratio", run: () => openLonghornReplicaHealthRatioModal() },
     { label: "Bare-Metal Mounted ext4/xfs Filesystem Inode Utilization % Watchdog", key: "host-filesystem-inode-pressure-top", run: () => openHostFilesystemInodePressureTopModal() },
+    { label: "Per-Namespace Container CPU+Memory Requests Coverage Ratio Matrix", key: "pod-resource-requests-ratio-matrix", run: () => openPodResourceRequestsRatioMatrixModal() },
+    { label: "Per-Namespace Pod spec.hostAliases (/etc/hosts Injection) Watchdog", key: "pod-host-aliases-audit", run: () => openPodHostAliasesAuditModal() },
+    { label: "Per-Namespace Service Headless (clusterIP=None) vs ClusterIP Matrix", key: "service-headless-vs-clusterip-matrix", run: () => openServiceHeadlessVsClusteripMatrixModal() },
+    { label: "Per-Job Prometheus Peak Scrape Duration vs 15s Timeout Budget %", key: "prom-targets-scrape-timeout-pct", run: () => openPromTargetsScrapeTimeoutPctModal() },
+    { label: "Bare-Metal Kernel AnonPages, Shmem, PageTables & KernelStack GiB", key: "host-memory-anon-and-shmem-watch", run: () => openHostMemoryAnonAndShmemWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20783,6 +20788,91 @@ function openHostFilesystemInodePressureTopModal() {
   });
 }
 
+function openPodResourceRequestsRatioMatrixModal() {
+  openLiveAuditModal("Container CPU+RAM Requests Coverage Matrix", "Auditing Running containers for explicit CPU & memory requests…", "/v1/live/workloads/pod-resource-requests-ratio-matrix", "pod-resource-requests-ratio-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Both CPU+RAM Requests", `${sm.bothRequestsPct ?? 100}%`, `${sm.bothRequestsCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Partial / No Requests", `${sm.partialRequestsCount ?? 0} / ${sm.noRequestsCount ?? 0}`, "Scheduling & OOM predictability"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Both", "Partial", "None"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.bothRequests) }),
+      el("span", { class: "mono", text: String(r.partialRequests) }),
+      el("span", { class: r.noRequests ? "pill pill-warn" : "mono", text: String(r.noRequests) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodHostAliasesAuditModal() {
+  openLiveAuditModal("Pod spec.hostAliases (/etc/hosts) Watchdog", "Auditing Running pods injecting static /etc/hosts overrides…", "/v1/live/security/pod-host-aliases-audit", "pod-host-aliases-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pods with hostAliases", String(sm.podsWithHostAliases ?? 0), sm.cleanDnsOnly ? "Pure cluster DNS (0 overrides)" : `${sm.aliasEntriesTotal ?? 0} static entries`),
+      kpiCard("Running Pods Scanned", String(sm.runningPods ?? 0), "DNS spoofing / drift guardrail"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "With hostAliases", "Entries"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: r.withHostAliases ? "pill pill-warn" : "pill pill-ok", text: String(r.withHostAliases) }),
+      el("span", { class: "mono", text: String(r.aliasEntries) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openServiceHeadlessVsClusteripMatrixModal() {
+  openLiveAuditModal("Service Headless vs ClusterIP Matrix", "Auditing Kubernetes Service clusterIP=None vs standard ClusterIP…", "/v1/live/network/service-headless-vs-clusterip-matrix", "service-headless-vs-clusterip-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Headless / ClusterIP", `${sm.headlessCount ?? 0} / ${sm.clusterIpCount ?? 0}`, `${sm.headlessPct ?? 0}% headless`),
+      kpiCard("Services Total / Other", `${sm.servicesTotal ?? 0} / ${sm.otherTypesCount ?? 0}`, "StatefulSet DNS vs VIP services"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "Headless", "ClusterIP", "Other"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: "pill pill-info", text: String(r.headless) }),
+      el("span", { class: "mono", text: String(r.clusterIP) }),
+      el("span", { class: "mono", text: String(r.otherTypes) }),
+    ])) : el("div", { class: "callout info", text: "No services found." }));
+  });
+}
+
+function openPromTargetsScrapeTimeoutPctModal() {
+  openLiveAuditModal("Prometheus Scrape 15s Timeout Budget %", "Querying max by (job) (scrape_duration_seconds) vs 15s budget…", "/v1/live/observability/prom-targets-scrape-timeout-pct", "prom-targets-scrape-timeout-pct", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak 15s Budget Used", `${sm.peakBudget15sPct ?? 0}%`, sm.healthy ? "Ample scrape timeout headroom" : "Approaching timeout"),
+      kpiCard("Slowest Job / Jobs", String(sm.slowestJob ?? "—"), `${sm.jobsMonitored ?? 0} scrape jobs`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Max Duration (s)", "15s Budget Used %"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: `${j.maxDurationSec}s` }),
+      el("span", { class: j.budget15sUsedPct >= 50 ? "pill pill-warn" : "pill pill-ok", text: `${j.budget15sUsedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No scrape timeout budget metrics reported." }));
+  });
+}
+
+function openHostMemoryAnonAndShmemWatchModal() {
+  openLiveAuditModal("Bare-Metal AnonPages, Shmem & KernelStack GiB", "Querying Linux kernel AnonPages, Shmem, PageTables & KernelStack bytes…", "/v1/live/host/memory-anon-and-shmem-watch", "host-memory-anon-and-shmem-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.segments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("AnonPages / Shmem", `${sm.anonPagesGiB ?? 0} / ${sm.shmemGiB ?? 0} GiB`, String(sm.node || "swirl-node-01")),
+      kpiCard("PageTables / KernelStack", `${sm.pageTablesGiB ?? 0} / ${sm.kernelStackGiB ?? 0} GiB`, "Kernel overhead footprint"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Kernel Segment", "GiB"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.segment }),
+      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No kernel memory segment metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21306,6 +21396,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Container Explicit UID 0 Watch", desc: "Per-namespace explicit runAsUser: 0 (root UID) watchdog", run: () => openPodRunasUserZeroWatchModal() },
     { cat: "Storage", title: "Longhorn Node Storage Pool", desc: "Longhorn storage capacity, used, reserved GiB & utilization %", run: () => openLonghornReplicaHealthRatioModal() },
     { cat: "Host", title: "Bare-Metal Filesystem Inodes", desc: "Mounted ext4/xfs filesystem inode utilization % pressure watch", run: () => openHostFilesystemInodePressureTopModal() },
+    { cat: "Workloads", title: "Container Requests Coverage", desc: "Per-namespace CPU+RAM explicit requests coverage ratio matrix", run: () => openPodResourceRequestsRatioMatrixModal() },
+    { cat: "Security", title: "Pod hostAliases (/etc/hosts)", desc: "Per-namespace static /etc/hosts override & DNS drift watchdog", run: () => openPodHostAliasesAuditModal() },
+    { cat: "Network", title: "Service Headless vs ClusterIP", desc: "Per-namespace clusterIP=None vs standard ClusterIP distribution", run: () => openServiceHeadlessVsClusteripMatrixModal() },
+    { cat: "Observability", title: "Prom 15s Scrape Timeout Budget", desc: "Per-job max scrape duration % of 15s scrape timeout budget", run: () => openPromTargetsScrapeTimeoutPctModal() },
+    { cat: "Host", title: "Bare-Metal AnonPages & Shmem", desc: "Kernel AnonPages, /dev/shm Shmem, PageTables & KernelStack GiB", run: () => openHostMemoryAnonAndShmemWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27213,7 +27308,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (533)",
+              text: "Diagnostics Hub (538)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
