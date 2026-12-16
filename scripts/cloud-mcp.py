@@ -1645,6 +1645,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux live CPU frequency MHz vs turbo max and 24h hardware thermal throttle watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pull_errors",
+        "description": "Read-only Warning event forensics for ErrImagePull, ImagePullBackOff, FailedScheduling, FailedMount, and probe failures (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_deployments_health",
+        "description": "Read-only cluster Deployment unavailable replicas, paused rollouts, and outdated generation auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_backups_inventory",
+        "description": "Read-only Longhorn Backup object inventory: Completed vs Failed counts, volumes backed up, and stored GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_query_errors",
+        "description": "Read-only Prometheus 24h query volume, HTTP 5xx errors, and on-disk TSDB retention span in days (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_clocksource",
+        "description": "Read-only bare-metal Linux active kernel clocksource (tsc vs hpet), kernel release, arch, and OS identity (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1924,6 +1949,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_affinity": "/v1/live/routing/service-affinity",
     "swirl_live_am_resources": "/v1/live/alerts/am-resources",
     "swirl_live_host_cpu_freq": "/v1/live/host/cpu-freq",
+    "swirl_live_pull_errors": "/v1/live/workloads/pull-errors",
+    "swirl_live_deployments_health": "/v1/live/workloads/deployments-health",
+    "swirl_live_backups_inventory": "/v1/live/storage/backups-inventory",
+    "swirl_live_prom_query_errors": "/v1/live/prometheus/query-errors",
+    "swirl_live_host_clocksource": "/v1/live/host/clocksource",
 }
 
 

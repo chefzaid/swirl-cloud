@@ -10103,3 +10103,139 @@ class LiveK8sClient:
             },
             "services": rows[:80],
         }
+
+    def audit_pull_errors(self) -> dict[str, Any]:
+        """Scan cluster Warning events for image-pull, scheduling, mount, and probe failure forensics."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "events": []}
+        try:
+            raw = self._request("GET", "/api/v1/events")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "events": []}
+        watch_reasons = {"ErrImagePull", "ImagePullBackOff", "Failed", "BackOff", "FailedScheduling", "FailedMount", "FailedAttachVolume", "Unhealthy", "OOMKilling"}
+        by_reason: dict[str, int] = {}
+        rows: list[dict[str, Any]] = []
+        for ev in (raw.get("items") or []):
+            if str(ev.get("type") or "") != "Warning":
+                continue
+            rsn = str(ev.get("reason") or "")
+            if rsn not in watch_reasons:
+                continue
+            cnt = int(ev.get("count") or 1)
+            by_reason[rsn] = by_reason.get(rsn, 0) + cnt
+            inv = ev.get("involvedObject") or {}
+            rows.append({
+                "namespace": str(inv.get("namespace") or (ev.get("metadata") or {}).get("namespace") or ""),
+                "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
+                "reason": rsn,
+                "count": cnt,
+                "message": str(ev.get("message") or "")[:160],
+            })
+        rows.sort(key=lambda x: (-x["count"], x["reason"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "failureEventsCount": len(rows),
+                "totalOccurrences": sum(by_reason.values()),
+                "byReason": by_reason,
+                "clean": len(rows) == 0,
+            },
+            "events": rows[:60],
+        }
+
+    def audit_deployments_health(self) -> dict[str, Any]:
+        """Audit cluster Deployments for unavailable replicas, paused rollouts, and outdated generations."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        items = list(raw.get("items") or [])
+        degraded = paused = outdated = 0
+        rows: list[dict[str, Any]] = []
+        for d in items:
+            meta = d.get("metadata") or {}
+            spec = d.get("spec") or {}
+            st = d.get("status") or {}
+            des = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+            rdy = int(st.get("readyReplicas") or 0)
+            unav = int(st.get("unavailableReplicas") or 0)
+            upd = int(st.get("updatedReplicas") or 0)
+            is_paused = bool(spec.get("paused"))
+            is_outdated = (des > 0 and upd < des)
+            ok = (unav == 0 and rdy >= des and not is_paused)
+            if not ok:
+                degraded += 1
+            if is_paused:
+                paused += 1
+            if is_outdated:
+                outdated += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "ready": f"{rdy}/{des}",
+                "unavailable": unav,
+                "paused": is_paused,
+                "healthy": ok,
+            })
+        rows.sort(key=lambda x: (x["healthy"], -x["unavailable"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": len(rows),
+                "degradedCount": degraded,
+                "pausedCount": paused,
+                "outdatedRolloutsCount": outdated,
+                "allHealthy": degraded == 0,
+            },
+            "deployments": rows[:80],
+        }
+
+    def audit_backups_inventory(self) -> dict[str, Any]:
+        """Audit all Longhorn Backup objects for Completed vs Error states and stored GiB per volume."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byVolume": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byVolume": []}
+        items = list(raw.get("items") or [])
+        completed = failed = in_prog = 0
+        tot_b = 0
+        by_vol: dict[str, dict[str, Any]] = {}
+        for bk in items:
+            st = bk.get("status") or {}
+            state = str(st.get("state") or "Unknown")
+            vol = str(st.get("volumeName") or "unknown")
+            sz = int(st.get("size") or 0)
+            tot_b += sz
+            if state == "Completed":
+                completed += 1
+            elif state in ("Error", "Unknown"):
+                failed += 1
+            else:
+                in_prog += 1
+            rec = by_vol.setdefault(vol, {"volume": vol, "backupsCount": 0, "completedCount": 0, "latestAt": ""})
+            rec["backupsCount"] += 1
+            if state == "Completed":
+                rec["completedCount"] += 1
+            ts = str(st.get("backupCreatedAt") or "")
+            if ts > rec["latestAt"]:
+                rec["latestAt"] = ts
+        rows = sorted(by_vol.values(), key=lambda x: (-x["backupsCount"], x["volume"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backupsTotal": len(items),
+                "completedCount": completed,
+                "failedCount": failed,
+                "inProgressCount": in_prog,
+                "volumesBackedUp": len(rows),
+                "totalBackupGiB": round(tot_b / (1024 ** 3), 2),
+            },
+            "byVolume": rows[:60],
+        }

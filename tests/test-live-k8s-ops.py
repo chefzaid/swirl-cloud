@@ -1880,8 +1880,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 475)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 285)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 480)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 290)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2126,7 +2126,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 475)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 480)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2226,8 +2226,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 475)
-            self.assertEqual(285, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 480)
+            self.assertEqual(290, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2450,6 +2450,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hcf)
             self.assertTrue(hcf["available"])
             self.assertIn("avgFreqMHz", hcf["summary"])
+
+            code, ple = req2("/v1/live/workloads/pull-errors")
+            self.assertEqual(200, code, ple)
+            self.assertTrue(ple["available"])
+            self.assertIn("failureEventsCount", ple["summary"])
+
+            code, dph = req2("/v1/live/workloads/deployments-health")
+            self.assertEqual(200, code, dph)
+            self.assertTrue(dph["available"])
+            self.assertIn("deploymentsTotal", dph["summary"])
+
+            code, bki = req2("/v1/live/storage/backups-inventory")
+            self.assertEqual(200, code, bki)
+            self.assertTrue(bki["available"])
+            self.assertIn("backupsTotal", bki["summary"])
+
+            code, pqe = req2("/v1/live/prometheus/query-errors")
+            self.assertEqual(200, code, pqe)
+            self.assertTrue(pqe["available"])
+            self.assertIn("http5xx24h", pqe["summary"])
+
+            code, clk = req2("/v1/live/host/clocksource")
+            self.assertEqual(200, code, clk)
+            self.assertTrue(clk["available"])
+            self.assertIn("clocksource", clk["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

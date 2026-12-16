@@ -904,6 +904,11 @@ function openCommandPalette() {
     { label: "Service SessionAffinity, TrafficPolicy & Dual-Stack Audit", key: "service-affinity", run: () => openServiceAffinityModal() },
     { label: "Alertmanager Server RSS, Goroutines & Cluster Telemetry", key: "am-resources", run: () => openAmResourcesModal() },
     { label: "Bare-Metal CPU Frequency Scaling & Hardware Throttle Watchdog", key: "host-cpu-freq", run: () => openHostCpuFreqModal() },
+    { label: "Warning Event Forensics (ImagePull, Scheduling, Mount, Probe Failures)", key: "pull-errors", run: () => openPullErrorsModal() },
+    { label: "Cluster Deployments Availability, Paused & Partial Rollout Audit", key: "deployments-health", run: () => openDeploymentsHealthModal() },
+    { label: "Longhorn Off-Site Backup Objects Inventory (Completed vs Failed)", key: "backups-inventory", run: () => openBackupsInventoryModal() },
+    { label: "Prometheus 24h Query Volume, HTTP 5xx & TSDB Retention Days", key: "prom-query-errors", run: () => openPromQueryErrorsModal() },
+    { label: "Bare-Metal Kernel Clocksource (TSC/HPET), Kernel & OS Identity", key: "host-clocksource", run: () => openHostClocksourceModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13233,6 +13238,77 @@ function openHostCpuFreqModal() {
   });
 }
 
+function openPullErrorsModal() {
+  openLiveAuditModal("Warning Event Forensics (Pull/Mount/Scheduling)", "Scanning Kubernetes Warning events for ImagePull, Scheduling, Mount & Probe failures…", "/v1/live/workloads/pull-errors", "pull-errors", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.events || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Failure Warning Events", String(sm.failureEventsCount || 0), sm.clean ? "Zero active failure warnings" : `${sm.totalOccurrences || 0} total occurrences`),
+      kpiCard("Distinct Reasons", String(Object.keys(sm.byReason || {}).length), "ErrImagePull / FailedMount / BackOff"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Object", "Reason", "Count", "Message"], rows.map((e) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.object}` }),
+      el("span", { class: "pill pill-err mono", text: e.reason }),
+      String(e.count),
+      el("span", { style: "font-size:11px", text: e.message }),
+    ])) : el("div", { class: "callout ok", text: "Zero ImagePull, FailedScheduling, FailedMount, or CrashBackOff warning events." }));
+  });
+}
+
+function openDeploymentsHealthModal() {
+  openLiveAuditModal("Cluster Deployments Rollout & Availability Health", "Auditing all cluster Deployments for unavailable replicas and paused rollouts…", "/v1/live/workloads/deployments-health", "deployments-health", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.deployments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Deployments / Degraded", `${sm.deploymentsTotal || 0} / ${sm.degradedCount || 0}`, sm.allHealthy ? "100% Deployments available" : "Inspect degraded Deployments"),
+      kpiCard("Paused / Outdated", `${sm.pausedCount || 0} / ${sm.outdatedRolloutsCount || 0}`, "Rollout convergence"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Deployment", "Ready", "Unavailable", "Status"], rows.slice(0, 60).map((d) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.name}` }),
+      el("span", { class: "mono", text: d.ready }),
+      String(d.unavailable),
+      el("span", { class: `pill ${d.healthy ? "pill-ok" : "pill-err"}`, text: d.paused ? "Paused" : (d.healthy ? "Healthy" : "Degraded") }),
+    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+  });
+}
+
+function openBackupsInventoryModal() {
+  openLiveAuditModal("Longhorn Off-Site Backup Objects Inventory", "Aggregating Completed vs Failed Longhorn Backup objects across volumes…", "/v1/live/storage/backups-inventory", "backups-inventory", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byVolume || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Completed / Failed Backups", `${sm.completedCount || 0} / ${sm.failedCount || 0}`, `${sm.backupsTotal || 0} total (${sm.inProgressCount || 0} running)`),
+      kpiCard("Volumes / Stored Size", `${sm.volumesBackedUp || 0} vols`, `${sm.totalBackupGiB ?? 0} GiB total backups`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume", "Backups", "Completed", "Latest Backup"], rows.map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+      String(v.backupsCount),
+      String(v.completedCount),
+      el("span", { class: "mono", style: "font-size:11px", text: v.latestAt || "—" }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn Backup objects found." }));
+  });
+}
+
+function openPromQueryErrorsModal() {
+  openLiveAuditModal("Prometheus Query Volume, 5xx & TSDB Retention", "Querying 24h PromQL query count, HTTP 5xx errors, and TSDB retention span…", "/v1/live/prometheus/query-errors", "prom-query-errors", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h Queries / 5xx Errors", `${sm.queries24h || 0} / ${sm.http5xx24h || 0}`, sm.healthy ? "Zero Prometheus 5xx errors" : "Investigate 5xx errors"),
+      kpiCard("On-Disk TSDB Span", `${sm.tsdbRetentionSpanDays ?? 0} days`, "Oldest retained TSDB block"),
+    ));
+  });
+}
+
+function openHostClocksourceModal() {
+  openLiveAuditModal("Bare-Metal Clocksource, Kernel & OS Identity", "Checking active Linux kernel clocksource (TSC vs HPET), kernel release, and OS…", "/v1/live/host/clocksource", "host-clocksource", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Clocksource", sm.clocksource || "unknown", sm.optimalTsc ? "Optimal low-latency clocksource" : "Check clocksource fallback"),
+      kpiCard("Kernel / Arch", sm.kernelRelease || "—", `${sm.machineArch || ""} · ${sm.osPrettyName || ""}`),
+    ));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13256,6 +13332,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "StatefulSet PVC Retention Audit", desc: "Retain vs Delete PVC policies & replica readiness", run: () => openStatefulSetsAuditModal() },
     { cat: "Compute", title: "Stuck Terminating & Pending Pods", desc: "Detect deletionTimestamp finalizer hangs & Unschedulable pods", run: () => openTerminatingPodsModal() },
     { cat: "Compute", title: "Live ContainerStatuses Triage", desc: "Running/Waiting/Terminated & CrashLoop/ImagePull reason audit", run: () => openContainerStatesModal() },
+    { cat: "Compute", title: "Deployments Rollout & Health", desc: "Unavailable replicas, paused rollouts & convergence across Deployments", run: () => openDeploymentsHealthModal() },
+    { cat: "Compute", title: "Pull/Mount/Scheduling Failure Events", desc: "Warning event forensics for ErrImagePull, FailedMount & BackOff", run: () => openPullErrorsModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -13281,6 +13359,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn RecurringJobs Policy", desc: "Backup/trim cron schedules & PVC coverage %", run: () => openLonghornRecurringJobsModal() },
     { cat: "Storage", title: "Off-Site Backup Footprint", desc: "Total S3/NFS backup storage footprint per volume", run: () => openBackupFootprintModal() },
     { cat: "Storage", title: "Off-Site Backup 26h RPO Watchdog", desc: "Check Longhorn BackupVolume lastBackupAt age vs 26h RPO SLA", run: () => openBackupRpoModal() },
+    { cat: "Storage", title: "Longhorn Backup Objects Inventory", desc: "Completed vs Failed backup counts & stored GiB per volume", run: () => openBackupsInventoryModal() },
     { cat: "Storage", title: "StorageClasses & Reclaim Policy", desc: "Cluster StorageClasses, default class & expansion support", run: () => openStorageClassesModal() },
     { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
@@ -13332,6 +13411,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Exporter Matrix (Up/Down)", desc: "Per-job exporter up/down target counts & availability %", run: () => openPromJobsUpModal() },
     { cat: "Observability", title: "Prometheus Go Runtime & RSS", desc: "Goroutines, RSS MiB, GC pause rate & concurrent query slots", run: () => openPromRuntimeModal() },
     { cat: "Observability", title: "Prometheus Rule Interval Budgets", desc: "Rule group evaluationTime vs interval % headroom profiler", run: () => openPromRuleGroupsModal() },
+    { cat: "Observability", title: "Prometheus 24h Queries & TSDB Span", desc: "24h PromQL query volume, HTTP 5xx errors & retention span days", run: () => openPromQueryErrorsModal() },
     { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
     { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
     { cat: "Observability", title: "Alertmanager Routing Tree", desc: "Receivers, group_by, repeat_interval & inhibit rules", run: () => openAlertRoutingModal() },
@@ -13353,6 +13433,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Read-Only Mount Guard", desc: "Detects ext4/xfs read-only remounts & filesystem device errors", run: () => openHostRoMountsModal() },
     { cat: "Host", title: "Bare-Metal 7d OOM & Slab Watchdog", desc: "7-day kernel OOM kills, slab/reclaimable GiB & page tables", run: () => openHostOomWatchdogModal() },
     { cat: "Host", title: "Bare-Metal CPU Freq & Throttles", desc: "Live MHz clock vs turbo max & 24h hardware thermal throttles", run: () => openHostCpuFreqModal() },
+    { cat: "Host", title: "Bare-Metal Clocksource & OS", desc: "Active kernel clocksource (TSC/HPET), kernel release & OS identity", run: () => openHostClocksourceModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -19023,7 +19104,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (128)",
+              text: "Diagnostics Hub (133)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

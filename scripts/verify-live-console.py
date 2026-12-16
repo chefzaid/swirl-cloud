@@ -259,6 +259,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_saf = get_json("/v1/live/routing/service-affinity", auth=True)
     live_amr = get_json("/v1/live/alerts/am-resources", auth=True)
     live_hcf = get_json("/v1/live/host/cpu-freq", auth=True)
+    live_ple = get_json("/v1/live/workloads/pull-errors", auth=True)
+    live_dph = get_json("/v1/live/workloads/deployments-health", auth=True)
+    live_bki = get_json("/v1/live/storage/backups-inventory", auth=True)
+    live_pqe = get_json("/v1/live/prometheus/query-errors", auth=True)
+    live_clk = get_json("/v1/live/host/clocksource", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -509,11 +514,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_dual_stack": int((live_saf.get("summary") or {}).get("dualStackCount") or 0),
         "live_am_rss_mib": float((live_amr.get("summary") or {}).get("rssMiB") or 0.0),
         "live_host_cpu_mhz": float((live_hcf.get("summary") or {}).get("avgFreqMHz") or 0.0),
+        "live_pull_error_events": int((live_ple.get("summary") or {}).get("failureEventsCount") or 0),
+        "live_deploys_degraded": int((live_dph.get("summary") or {}).get("degradedCount") or 0),
+        "live_lh_backups_completed": int((live_bki.get("summary") or {}).get("completedCount") or 0),
+        "live_prom_5xx_24h": int((live_pqe.get("summary") or {}).get("http5xx24h") or 0),
+        "live_host_clocksource": str((live_clk.get("summary") or {}).get("clocksource") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 475
+    assert checks["openapi_paths"] >= 480
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
