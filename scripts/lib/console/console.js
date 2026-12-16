@@ -9388,13 +9388,27 @@ function openLiveRolloutWatchModal(namespace, deployment) {
         try {
           const hist = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`);
           const revs = hist.revisions || [];
+          const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
           hSlot.textContent = "";
-          hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created"], revs.map((r) => [
+          hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
             el("strong", { class: "mono", text: `#${r.revision}` }),
             el("span", { class: "mono", style: "font-size:11px", text: r.replicaSet }),
             el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
             el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
             formatDate(r.createdAt),
+            (!r.active && canRollbackNonProd) ? el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Roll Back Here",
+              onclick: async () => {
+                try {
+                  await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
+                  toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
+                  closeModal();
+                  openLiveRolloutWatchModal(namespace, deployment);
+                } catch (err) { toast(err.message, "err"); }
+              },
+            }) : (r.active ? el("span", { class: "pill pill-ok", text: "Current" }) : el("span", { class: "card-sub", text: "GitOps only" })),
           ])) : el("div", { class: "card-sub", text: "No ReplicaSet revisions found." }));
         } catch (e) {
           hSlot.textContent = "";
@@ -9637,9 +9651,10 @@ async function openConsoleStatusModal() {
     ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
   ];
   try {
-    const [st, apiM] = await Promise.all([
+    const [st, apiM, capM] = await Promise.all([
       apiGet("/v1/live/status"),
       apiGet("/v1/live/api/metrics").catch(() => ({ available: false })),
+      apiGet("/v1/live/capabilities").catch(() => ({ available: false, permissions: {} })),
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
@@ -9666,6 +9681,15 @@ async function openConsoleStatusModal() {
           el("strong", { class: "mono", text: `${r.p95Ms}` }),
           `${r.maxMs}`,
         ]))),
+      ));
+    }
+    if (capM && capM.available && capM.permissions) {
+      const perms = Object.entries(capM.permissions);
+      holder.appendChild(el("div", { style: "margin-bottom:12px" },
+        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})` }),
+        el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+          ...perms.map(([pk, pv]) => el("span", { class: `pill ${pv ? "pill-ok" : "pill-muted"} mono`, text: `${pv ? "✓" : "×"} ${pk}` })),
+        ),
       ));
     }
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));

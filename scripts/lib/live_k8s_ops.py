@@ -1023,6 +1023,83 @@ class LiveK8sClient:
             "revisions": revs[:20],
         }
 
+    def rollback_nonprod_deployment(
+        self,
+        namespace: str,
+        deployment: str,
+        target_revision: int,
+        *,
+        actor: str,
+    ) -> dict[str, Any]:
+        """Roll back a non-production Deployment (apps-int/apps-uat only) to the verified container images of a prior ReplicaSet revision."""
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in SLEEPABLE_NAMESPACES:
+            raise LiveK8sError(
+                f"Direct Deployment rollback is restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); use GitOps Argo CD rollback for {ns!r}",
+                status_code=403,
+            )
+        rev_int = int(target_revision)
+        if rev_int <= 0:
+            raise LiveK8sError("target_revision must be a positive integer", status_code=400)
+        raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
+        target_ctrs = None
+        target_rs = ""
+        for rs in (raw.get("items") or []):
+            meta = rs.get("metadata") or {}
+            owners = meta.get("ownerReferences") or []
+            if not any(o.get("kind") == "Deployment" and o.get("name") == dep for o in owners):
+                continue
+            ann = meta.get("annotations") or {}
+            if int(ann.get("deployment.kubernetes.io/revision") or 0) == rev_int:
+                target_ctrs = [
+                    {"name": str(c.get("name") or ""), "image": str(c.get("image") or "")}
+                    for c in (((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+                    if c.get("name") and c.get("image")
+                ]
+                target_rs = str(meta.get("name") or "")
+                break
+        if not target_ctrs:
+            raise LiveK8sError(f"ReplicaSet revision #{rev_int} not found for {ns}/{dep}", status_code=404)
+        patch = {
+            "metadata": {
+                "annotations": {
+                    "kubernetes.io/change-cause": f"Rolled back to revision #{rev_int} ({target_rs}) by {actor}",
+                }
+            },
+            "spec": {
+                "template": {
+                    "metadata": {
+                        "annotations": {
+                            "swirl-cloud.io/rolled-back-to-revision": str(rev_int),
+                            "swirl-cloud.io/rolled-back-by": actor[:64],
+                            "swirl-cloud.io/rolled-back-at": _utc_now_iso(),
+                        }
+                    },
+                    "spec": {
+                        "containers": target_ctrs,
+                    },
+                }
+            },
+        }
+        updated = self._request(
+            "PATCH",
+            f"/apis/apps/v1/namespaces/{quote(ns)}/deployments/{quote(dep)}",
+            body=patch,
+            content_type="application/strategic-merge-patch+json",
+        )
+        return {
+            "rolledBack": True,
+            "namespace": ns,
+            "deployment": dep,
+            "targetRevision": rev_int,
+            "sourceReplicaSet": target_rs,
+            "containers": target_ctrs,
+            "generation": (updated.get("metadata") or {}).get("generation"),
+            "actor": actor,
+            "rolledBackAt": _utc_now_iso(),
+        }
+
     def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "policies": [], "namespaceSummary": []}

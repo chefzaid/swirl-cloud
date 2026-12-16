@@ -508,6 +508,12 @@ def build_parser():
     lwd.add_argument("--markdown", action="store_true", help="Print Markdown digest instead of JSON")
     live_sub.add_parser("efficiency", help="Inspect per-namespace CPU and Memory allocation efficiency (actual vs requested slack)")
     live_sub.add_parser("host-info", help="Inspect bare-metal host OS, kernel, K3s kubelet, containerd, uptime days, and load averages")
+    ldrb = live_sub.add_parser("dep-rollback", help="Roll back a non-production Deployment (apps-int or apps-uat) to a verified prior ReplicaSet revision")
+    ldrb.add_argument("namespace", choices=["apps-int", "apps-uat"])
+    ldrb.add_argument("deployment")
+    ldrb.add_argument("--revision", type=int, required=True)
+    live_sub.add_parser("events-summary", help="Aggregate live Kubernetes Warning and Normal events by reason, namespace, and noisiest objects")
+    live_sub.add_parser("capabilities", help="Inspect live platform capabilities, connected backends, and caller RBAC permissions")
     return parser
 
 
@@ -1112,6 +1118,15 @@ def _run_remote(args):
             return 0
         if args.action == "host-info":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/host/info"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "dep-rollback":
+            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollback", payload={"revision": args.revision}), indent=2, sort_keys=True))
+            return 0
+        if args.action == "events-summary":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/events/summary"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "capabilities":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/capabilities"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

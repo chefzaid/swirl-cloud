@@ -442,6 +442,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
             "/v1/live/workloads/{namespace}/{deployment}/rollout": {"get": {"summary": "Inspect live Kubernetes Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)"}},
             "/v1/live/workloads/{namespace}/{deployment}/history": {"get": {"summary": "Inspect live Kubernetes Deployment ReplicaSet revision history (revision numbers, images, active vs retired ReplicaSets, creation timestamps)"}},
+            "/v1/live/workloads/{namespace}/{deployment}/rollback": {"post": {"summary": "Audited non-production Deployment rollback (apps-int/apps-uat only) to the verified container images of a prior ReplicaSet revision; refuses prod/infra with 403"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
             "/v1/live/pods/{namespace}/{pod}/metrics": {"get": {"summary": "Fetch live Prometheus CPU millicores, memory working set MiB, and network KiB/s time-series trends for a specific Kubernetes pod (1h/6h/24h)"}},
@@ -561,6 +562,8 @@ def openapi_spec():
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
+            "/v1/live/events/summary": {"get": {"summary": "Aggregate live Kubernetes Warning & Normal cluster events by reason, namespace, and noisiest recurring objects"}},
+            "/v1/live/capabilities": {"get": {"summary": "Live machine-readable platform capabilities, OpenAPI surface count, connected backends, and caller RBAC mutation permissions"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/services/audit": {"get": {"summary": "Live Service Mesh & Dead-Backend Auditor: detects Ingress routes pointing to 0-ready-endpoint Services, NotReady pods behind Services, orphan Services, and exposed NodePort/LoadBalancer Services"}},
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
@@ -1592,6 +1595,89 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.list_running_images(namespace=ns_filter))
                     if parsed.path == "/v1/live/capacity" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_capacity())
+                    if parsed.path == "/v1/live/capabilities" and method == "GET":
+                        is_adm = role in ("owner", "admin")
+                        is_dev = role in ("owner", "admin", "developer")
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "openapiPaths": len(openapi_spec()["paths"]),
+                            "actor": actor,
+                            "role": role,
+                            "backends": {
+                                "kubernetes": k8s_client.available,
+                                "prometheus": bool(prom_base),
+                                "alertmanager": bool(am_base),
+                                "vault": vault_client.available,
+                                "keycloak": kc_client.available,
+                                "gitlab": gl_client.available,
+                            },
+                            "permissions": {
+                                "canRestartApps": is_dev and k8s_client.available,
+                                "canSleepNonProd": is_dev and k8s_client.available,
+                                "canRollbackNonProd": is_dev and k8s_client.available,
+                                "canSyncArgoCd": is_adm and k8s_client.available,
+                                "canExecPods": is_dev and k8s_client.available,
+                                "canManageSilences": is_adm and bool(am_base),
+                                "canManageIam": is_adm and kc_client.available,
+                                "canMintDbCreds": is_adm and vault_client.available,
+                                "canPatchAppConfigMaps": is_dev and k8s_client.available,
+                            },
+                            "securityPosture": {
+                                "zeroCdn": True,
+                                "cspStrict": True,
+                                "k8sSecretReadsAllowed": False,
+                                "mcpLiveToolsReadOnly": True,
+                            },
+                        })
+                    if parsed.path == "/v1/live/events/summary" and method == "GET":
+                        ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
+                        if not ev_all.get("available"):
+                            return self._send(200, {"available": False, "summary": {}, "topReasons": [], "topObjects": [], "byNamespace": []})
+                        evs = ev_all.get("events") or []
+                        reasons_map: dict[tuple[str, str], int] = {}
+                        objs_map: dict[tuple[str, str], dict[str, Any]] = {}
+                        ns_map: dict[str, dict[str, int]] = {}
+                        warn_tot = norm_tot = 0
+                        for e in evs:
+                            et = str(e.get("type") or "Normal")
+                            cnt = max(1, int(e.get("count") or 1))
+                            ns_e = str(e.get("namespace") or "default")
+                            rsn = str(e.get("reason") or "Unknown")
+                            obj = str(e.get("object") or "")
+                            if et == "Warning":
+                                warn_tot += cnt
+                            else:
+                                norm_tot += cnt
+                            reasons_map[(et, rsn)] = reasons_map.get((et, rsn), 0) + cnt
+                            nr = ns_map.setdefault(ns_e, {"normal": 0, "warning": 0})
+                            nr["warning" if et == "Warning" else "normal"] += cnt
+                            if et == "Warning" and obj:
+                                orec = objs_map.setdefault((ns_e, obj), {"namespace": ns_e, "object": obj, "warnings": 0, "lastReason": rsn, "lastMessage": str(e.get("message") or "")[:160]})
+                                orec["warnings"] += cnt
+                        top_reasons = [
+                            {"type": k[0], "reason": k[1], "count": v}
+                            for k, v in sorted(reasons_map.items(), key=lambda kv: (0 if kv[0][0] == "Warning" else 1, -kv[1]))[:20]
+                        ]
+                        top_objs = sorted(objs_map.values(), key=lambda x: -x["warnings"])[:15]
+                        by_ns = [
+                            {"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]}
+                            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))
+                        ]
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "eventsScanned": len(evs),
+                                "warningOccurrences": warn_tot,
+                                "normalOccurrences": norm_tot,
+                                "distinctReasons": len(reasons_map),
+                                "noisyWarningObjects": len(objs_map),
+                            },
+                            "topReasons": top_reasons,
+                            "topObjects": top_objs,
+                            "byNamespace": by_ns,
+                        })
                     if parsed.path == "/v1/live/events" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
@@ -5309,6 +5395,24 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
                         return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollback" and method == "POST":
+                        _require_live_dev_or_admin()
+                        target_ns, target_dep = parts[3], parts[4]
+                        _check_any_active_freeze(target_ns)
+                        body = self._read_json()
+                        rev_num = int(body.get("revision") or 0)
+                        res = k8s_client.rollback_nonprod_deployment(target_ns, target_dep, rev_num, actor=actor)
+                        plane._record_audit(
+                            actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}",
+                            None, res, "allowed", f"rolled back non-prod deployment to ReplicaSet revision #{rev_num}", None,
+                        )
+                        plane.conn.commit()
+                        live_webhook_worker.dispatch_matching_webhooks(
+                            plane, event="deployment.started", env=target_ns, app=target_dep, actor=actor,
+                            message=f"Rolled back {target_ns}/{target_dep} to revision #{rev_num}",
+                            transport=webhook_transport,
+                        )
+                        return self._send(200, res)
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "errors" and method == "GET":
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["250"])[0] or "250")

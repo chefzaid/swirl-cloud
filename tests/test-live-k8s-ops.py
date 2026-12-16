@@ -1188,6 +1188,27 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(hinfo["available"])
         self.assertIn("host", hinfo)
 
+        # Non-prod Deployment Rollback (refuses prod/viewer 403, allows dev on apps-int), Events Summary, Capabilities
+        code, rb_prod = self.req("POST", "/v1/live/workloads/apps/demo-api/rollback", token="admin-tok", body={"revision": 3})
+        self.assertEqual(403, code, rb_prod)
+        code, rb_view = self.req("POST", "/v1/live/workloads/apps-int/demo-api/rollback", token="viewer-tok", body={"revision": 3})
+        self.assertEqual(403, code, rb_view)
+        code, rb_ok = self.req("POST", "/v1/live/workloads/apps-int/demo-api/rollback", token="dev-tok", body={"revision": 3})
+        self.assertEqual(200, code, rb_ok)
+        self.assertTrue(rb_ok["rolledBack"])
+        self.assertEqual(rb_ok["targetRevision"], 3)
+
+        code, evs = self.req("GET", "/v1/live/events/summary", token="viewer-tok")
+        self.assertEqual(200, code, evs)
+        self.assertTrue(evs["available"])
+        self.assertIn("topReasons", evs)
+
+        code, caps = self.req("GET", "/v1/live/capabilities", token="admin-tok")
+        self.assertEqual(200, code, caps)
+        self.assertTrue(caps["available"])
+        self.assertFalse(caps["securityPosture"]["k8sSecretReadsAllowed"])
+        self.assertTrue(caps["permissions"]["canRollbackNonProd"])
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

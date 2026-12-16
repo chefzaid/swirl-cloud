@@ -578,6 +578,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_events_summary",
+        "description": "Read-only aggregation of live Kubernetes Warning & Normal cluster events by reason, namespace, and noisiest recurring objects (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_capabilities",
+        "description": "Read-only machine-readable platform capabilities, OpenAPI surface count, connected backends, and caller RBAC permissions (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -753,6 +763,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_weekly_digest": "/v1/live/slo/weekly-digest",
     "swirl_live_efficiency": "/v1/live/workloads/efficiency",
     "swirl_live_host_info": "/v1/live/host/info",
+    "swirl_live_events_summary": "/v1/live/events/summary",
+    "swirl_live_capabilities": "/v1/live/capabilities",
 }
 
 
