@@ -8589,3 +8589,147 @@ class LiveK8sClient:
             },
             "highBurst": high[:60],
         }
+
+    def audit_pdb_safety(self) -> dict[str, Any]:
+        """Audit PodDisruptionBudgets for zero-disruption drain blockers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pdbs": []}
+        try:
+            raw = self._request("GET", "/apis/policy/v1/poddisruptionbudgets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pdbs": []}
+        items = list(raw.get("items") or [])
+        rows: list[dict[str, Any]] = []
+        blockers = 0
+        for item in items:
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            st = item.get("status") or {}
+            allowed = int(st.get("disruptionsAllowed") or 0)
+            expected = int(st.get("expectedPods") or 0)
+            healthy = int(st.get("currentHealthy") or 0)
+            desired = int(st.get("desiredHealthy") or 0)
+            is_blocker = (expected > 0 and allowed == 0)
+            if is_blocker:
+                blockers += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "minAvailable": spec.get("minAvailable"),
+                "maxUnavailable": spec.get("maxUnavailable"),
+                "currentHealthy": healthy,
+                "desiredHealthy": desired,
+                "expectedPods": expected,
+                "disruptionsAllowed": allowed,
+                "drainBlocker": is_blocker,
+            })
+        rows.sort(key=lambda x: (not x["drainBlocker"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pdbsTotal": len(rows),
+                "drainBlockersCount": blockers,
+                "drainSafe": blockers == 0,
+            },
+            "pdbs": rows[:80],
+        }
+
+    def audit_storage_attachments(self) -> dict[str, Any]:
+        """Audit Longhorn volume attachment states, robustness, and backup freshness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        items = list(raw.get("items") or [])
+        rows: list[dict[str, Any]] = []
+        attached = detached = degraded = no_backup = 0
+        for v in items:
+            meta = v.get("metadata") or {}
+            spec = v.get("spec") or {}
+            st = v.get("status") or {}
+            ks = st.get("kubernetesStatus") or {}
+            state = str(st.get("state") or "unknown").lower()
+            rob = str(st.get("robustness") or "unknown").lower()
+            last_bk = str(st.get("lastBackupAt") or "")
+            if state == "attached":
+                attached += 1
+            else:
+                detached += 1
+            if rob in ("degraded", "faulted"):
+                degraded += 1
+            if not last_bk:
+                no_backup += 1
+            size_b = int(spec.get("size") or 0)
+            act_b = int(st.get("actualSize") or 0)
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "namespace": str(ks.get("namespace") or ""),
+                "pvc": str(ks.get("pvcName") or ""),
+                "state": state,
+                "robustness": rob,
+                "replicas": int(spec.get("numberOfReplicas") or 0),
+                "sizeGiB": round(size_b / (1024 ** 3), 2),
+                "actualGiB": round(act_b / (1024 ** 3), 2),
+                "lastBackupAt": last_bk or None,
+            })
+        rows.sort(key=lambda x: (x["robustness"] not in ("degraded", "faulted"), x["state"] == "attached", x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "attachedCount": attached,
+                "detachedCount": detached,
+                "degradedCount": degraded,
+                "withoutBackupCount": no_backup,
+            },
+            "volumes": rows[:80],
+        }
+
+    def audit_tls_posture(self) -> dict[str, Any]:
+        """Audit Kubernetes Ingress TLS termination coverage and Traefik security middlewares."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        items = list(raw.get("items") or [])
+        rows: list[dict[str, Any]] = []
+        tls_ok = mw_ok = 0
+        for ing in items:
+            meta = ing.get("metadata") or {}
+            ann = meta.get("annotations") or {}
+            spec = ing.get("spec") or {}
+            hosts = [str(r.get("host") or "*") for r in (spec.get("rules") or [])]
+            tls_entries = list(spec.get("tls") or [])
+            has_tls = bool(tls_entries) or ("websecure" in str(ann.get("traefik.ingress.kubernetes.io/router.entrypoints") or ""))
+            mw = str(ann.get("traefik.ingress.kubernetes.io/router.middlewares") or "")
+            if has_tls:
+                tls_ok += 1
+            if mw:
+                mw_ok += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "hosts": hosts[:5],
+                "hasTls": has_tls,
+                "tlsSecretCount": len(tls_entries),
+                "middlewares": [m.strip() for m in mw.split(",") if m.strip()],
+            })
+        rows.sort(key=lambda x: (x["hasTls"], x["namespace"], x["name"]))
+        total = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": total,
+                "tlsProtectedCount": tls_ok,
+                "tlsCoveragePct": round((tls_ok / total) * 100.0, 1) if total else 100.0,
+                "withMiddlewaresCount": mw_ok,
+            },
+            "ingresses": rows[:100],
+        }

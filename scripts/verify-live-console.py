@@ -199,6 +199,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_hcb = get_json("/v1/live/host/cpu-breakdown", auth=True)
     live_brt = get_json("/v1/live/workloads/burst-ratios", auth=True)
     live_avel = get_json("/v1/live/audit/velocity", auth=True)
+    live_pdb = get_json("/v1/live/workloads/pdb-safety", auth=True)
+    live_att = get_json("/v1/live/storage/attachments", auth=True)
+    live_prl = get_json("/v1/live/prometheus/rule-latency", auth=True)
+    live_tlsp = get_json("/v1/live/routing/tls-posture", auth=True)
+    live_rv = get_json("/v1/live/workloads/restart-velocity", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -389,11 +394,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_host_cpu_busy_pct": float((live_hcb.get("summary") or {}).get("busyPct") or 0.0),
         "live_high_burst_cnt": int((live_brt.get("summary") or {}).get("highBurstOver4xCount") or 0),
         "live_audit_events_30d": int((live_avel.get("summary") or {}).get("events30d") or 0),
+        "live_pdb_drain_blockers": int((live_pdb.get("summary") or {}).get("drainBlockersCount") or 0),
+        "live_storage_attached": int((live_att.get("summary") or {}).get("attachedCount") or 0),
+        "live_prom_rule_max_ms": float((live_prl.get("summary") or {}).get("maxDurationMs") or 0.0),
+        "live_tls_coverage_pct": float((live_tlsp.get("summary") or {}).get("tlsCoveragePct") or 0.0),
+        "live_restarts_24h": int((live_rv.get("summary") or {}).get("totalRestarts24h") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 415
+    assert checks["openapi_paths"] >= 420
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

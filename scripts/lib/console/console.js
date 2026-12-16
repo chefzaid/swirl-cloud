@@ -843,6 +843,11 @@ function openCommandPalette() {
     { label: "Bare-Metal Linux CPU Mode Breakdown (User/Sys/IOWait/Steal)", key: "cpu-breakdown", run: () => openHostCpuBreakdownModal() },
     { label: "Container CPU/RAM Limit-to-Request Burst Ratio Audit (>=4x)", key: "burst-ratios", run: () => openBurstRatiosModal() },
     { label: "Platform Audit Ledger Velocity & Top Actions (24h/7d/30d)", key: "audit-velocity", run: () => openAuditVelocityModal() },
+    { label: "PodDisruptionBudget (PDB) Node Drain Safety Simulator", key: "pdb-safety", run: () => openPdbSafetyModal() },
+    { label: "Longhorn Volume Attachment & Backup Freshness Auditor", key: "storage-attachments", run: () => openStorageAttachmentsModal() },
+    { label: "Prometheus Rule Group Evaluation Latency Profiler", key: "prom-rule-latency", run: () => openPromRuleLatencyModal() },
+    { label: "Ingress TLS Termination & Traefik Middleware Posture", key: "tls-posture", run: () => openTlsPostureModal() },
+    { label: "Container Restart & Crash-Loop Velocity Watchdog (1h/24h)", key: "restart-velocity", run: () => openRestartVelocityModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11964,6 +11969,133 @@ async function openAuditVelocityModal() {
   }
 }
 
+async function openPdbSafetyModal() {
+  const slot = el("div", { class: "card-sub", text: "Simulating node drain safety across all PodDisruptionBudgets…" });
+  openModal("PodDisruptionBudget (PDB) Drain Safety Simulator", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/pdb-safety");
+    const sm = res.summary || {};
+    const rows = res.pdbs || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total PDBs", String(sm.pdbsTotal || 0), sm.drainSafe ? "Node drain safe" : "Drain blockers detected"),
+      kpiCard("Drain Blockers (Allowed=0)", String(sm.drainBlockersCount || 0), "Disruptions allowed == 0"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / PDB", "Healthy / Desired", "Allowed", "Status"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.name}` }),
+      `${p.currentHealthy} / ${p.desiredHealthy} (exp ${p.expectedPods})`,
+      String(p.disruptionsAllowed),
+      el("span", { class: `pill ${p.drainBlocker ? "pill-warn" : "pill-ok"}`, text: p.drainBlocker ? "Blocker" : "Safe" }),
+    ])) : el("div", { class: "callout ok", text: "No PodDisruptionBudgets configured; node drains are unblocked." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openStorageAttachmentsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn volume attachment states, robustness, and backup freshness…" });
+  openModal("Longhorn Volume Attachments & Backup Freshness", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/attachments");
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Attached / Detached", `${sm.attachedCount || 0} / ${sm.detachedCount || 0}`, `of ${sm.volumesTotal || 0} volumes`),
+      kpiCard("Degraded / No Backup", `${sm.degradedCount || 0} / ${sm.withoutBackupCount || 0}`, "Replica & backup posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "State / Robustness", "Actual / Size", "Last Backup"], rows.slice(0, 40).map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${v.namespace || "-"}/${v.pvc || v.name}` }),
+      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: `${v.state} · ${v.robustness}` }),
+      `${v.actualGiB} / ${v.sizeGiB} GiB`,
+      el("span", { class: "mono", style: "font-size:11px", text: v.lastBackupAt || "never" }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromRuleLatencyModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling Prometheus recording & alerting rule group evaluation latencies…" });
+  openModal("Prometheus Rule Group Evaluation Latency", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/rule-latency");
+    const sm = res.summary || {};
+    const rows = res.groups || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Slowest Rule Group", `${sm.maxDurationMs ?? 0} ms`, `${sm.groupsSampled || 0} groups sampled`),
+      kpiCard("Overruns / Eval Failures", `${sm.intervalOverruns || 0} / ${sm.evalFailuresTotal || 0}`, "Interval health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Rule Group", "Last Eval Duration"], rows.map((g) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: g.ruleGroup }),
+      el("span", { class: "mono", text: `${g.durationMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No rule group latency metrics available." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openTlsPostureModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Ingress TLS termination and Traefik security middlewares…" });
+  openModal("Ingress TLS & Traefik Security Middleware Posture", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/tls-posture");
+    const sm = res.summary || {};
+    const rows = res.ingresses || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Coverage", `${sm.tlsCoveragePct ?? 100}%`, `${sm.tlsProtectedCount || 0} / ${sm.ingressesTotal || 0} Ingresses`),
+      kpiCard("With Middlewares", String(sm.withMiddlewaresCount || 0), "Auth / HSTS / Rate-limit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Hosts", "TLS", "Middlewares"], rows.slice(0, 50).map((i) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${i.namespace}/${i.name}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: (i.hosts || []).join(", ") }),
+      el("span", { class: `pill ${i.hasTls ? "pill-ok" : "pill-warn"}`, text: i.hasTls ? "HTTPS" : "HTTP" }),
+      el("span", { class: "mono", style: "font-size:11px", text: (i.middlewares || []).join(", ") || "—" }),
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openRestartVelocityModal() {
+  const slot = el("div", { class: "card-sub", text: "Checking 1h and 24h container restart velocity across all namespaces…" });
+  openModal("Container Restart & Crash-Loop Velocity Watchdog", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/restart-velocity");
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Restarts (1h / 24h)", `${sm.totalRestarts1h || 0} / ${sm.totalRestarts24h || 0}`, sm.activeCrashVelocity ? "Active restarts in 1h" : "Zero restarts in last hour"),
+      kpiCard("Containers Restarted (24h)", String(sm.restartingContainers24h || 0), "Across all namespaces"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "1h Restarts", "24h Restarts"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      el("span", { class: `pill ${r.restarts1h > 0 ? "pill-err" : "pill-ok"} mono`, text: String(r.restarts1h) }),
+      el("span", { class: "mono", text: String(r.restarts24h) }),
+    ])) : el("div", { class: "callout ok", text: "Zero container restarts detected across the entire cluster in the last 24 hours." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -17640,6 +17772,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Audit Velocity",
               onclick: () => openAuditVelocityModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "PDB Safety",
+              onclick: () => openPdbSafetyModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Vol Attach",
+              onclick: () => openStorageAttachmentsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Rule Latency",
+              onclick: () => openPromRuleLatencyModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "TLS Posture",
+              onclick: () => openTlsPostureModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Restart Watch",
+              onclick: () => openRestartVelocityModal(),
             }),
             el("button", {
               class: "btn btn-sm",

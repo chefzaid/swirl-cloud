@@ -1345,6 +1345,31 @@ TOOLS = [
         "description": "Read-only durable SQLite audit_events velocity (24h/7d/30d), denied actions, and top action breakdown (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pdb_safety",
+        "description": "Read-only PodDisruptionBudget drain safety simulator detecting zero-disruption node drain blockers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_attachments",
+        "description": "Read-only Longhorn volume attachment states, replica robustness, and backup freshness auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_latency",
+        "description": "Read-only Prometheus recording & alerting rule group evaluation latency and missed-interval profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_tls_posture",
+        "description": "Read-only cluster-wide Ingress TLS termination coverage and Traefik security middleware hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_restart_velocity",
+        "description": "Read-only 1h and 24h container restart velocity watchdog from Prometheus kube-state-metrics (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1564,6 +1589,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_host_cpu_breakdown": "/v1/live/host/cpu-breakdown",
     "swirl_live_burst_ratios": "/v1/live/workloads/burst-ratios",
     "swirl_live_audit_velocity": "/v1/live/audit/velocity",
+    "swirl_live_pdb_safety": "/v1/live/workloads/pdb-safety",
+    "swirl_live_storage_attachments": "/v1/live/storage/attachments",
+    "swirl_live_prom_rule_latency": "/v1/live/prometheus/rule-latency",
+    "swirl_live_tls_posture": "/v1/live/routing/tls-posture",
+    "swirl_live_restart_velocity": "/v1/live/workloads/restart-velocity",
 }
 
 

@@ -255,6 +255,14 @@ def make_mock_k8s():
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "longhorn", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "driver.longhorn.io", "reclaimPolicy": "Delete", "volumeBindingMode": "Immediate", "allowVolumeExpansion": True},
             ]})
+        if method == "GET" and path == "/apis/policy/v1/poddisruptionbudgets":
+            return 200, json.dumps({"items": [
+                {"metadata": {"namespace": "apps-int", "name": "demo-pdb"}, "spec": {"minAvailable": 1}, "status": {"currentHealthy": 2, "desiredHealthy": 1, "expectedPods": 2, "disruptionsAllowed": 1}},
+            ]})
+        if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes":
+            return 200, json.dumps({"items": [
+                {"metadata": {"name": "pvc-123"}, "spec": {"size": "5368709120", "numberOfReplicas": 1}, "status": {"state": "attached", "robustness": "healthy", "actualSize": 1073741824, "lastBackupAt": "2026-12-14T03:00:00Z", "kubernetesStatus": {"namespace": "apps-int", "pvcName": "demo-data"}}},
+            ]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs":
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "daily-backup"}, "spec": {"task": "backup", "cron": "0 5 * * *", "retain": 14, "concurrency": 2, "groups": ["default"]}},
@@ -1846,8 +1854,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 415)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 225)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 420)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 230)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2092,7 +2100,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 415)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 420)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2118,6 +2126,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, av)
             self.assertTrue(av["available"])
             self.assertIn("totalEvents", av["summary"])
+
+            code, pdb = req2("/v1/live/workloads/pdb-safety")
+            self.assertEqual(200, code, pdb)
+            self.assertTrue(pdb["available"])
+            self.assertIn("drainSafe", pdb["summary"])
+
+            code, att = req2("/v1/live/storage/attachments")
+            self.assertEqual(200, code, att)
+            self.assertTrue(att["available"])
+            self.assertIn("volumesTotal", att["summary"])
+
+            code, rl = req2("/v1/live/prometheus/rule-latency")
+            self.assertEqual(200, code, rl)
+            self.assertTrue(rl["available"])
+            self.assertIn("groups", rl)
+
+            code, tlsp = req2("/v1/live/routing/tls-posture")
+            self.assertEqual(200, code, tlsp)
+            self.assertTrue(tlsp["available"])
+            self.assertIn("tlsCoveragePct", tlsp["summary"])
+
+            code, rv = req2("/v1/live/workloads/restart-velocity")
+            self.assertEqual(200, code, rv)
+            self.assertTrue(rv["available"])
+            self.assertIn("totalRestarts24h", rv["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
