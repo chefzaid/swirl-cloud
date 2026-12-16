@@ -848,6 +848,12 @@ function openCommandPalette() {
     { label: "Prometheus Rule Group Evaluation Latency Profiler", key: "prom-rule-latency", run: () => openPromRuleLatencyModal() },
     { label: "Ingress TLS Termination & Traefik Middleware Posture", key: "tls-posture", run: () => openTlsPostureModal() },
     { label: "Container Restart & Crash-Loop Velocity Watchdog (1h/24h)", key: "restart-velocity", run: () => openRestartVelocityModal() },
+    { label: "Interactive Categorized SRE Diagnostics Hub (Search All Live Audits)", key: "diagnostics-hub", run: () => openDiagnosticsHubModal() },
+    { label: "CoreDNS Live QPS, SERVFAIL/NXDOMAIN & p99 Latency", key: "coredns-health", run: () => openCoreDnsHealthModal() },
+    { label: "CronJob Schedule Collisions & Concurrency Policy Audit", key: "cronjob-collisions", run: () => openCronJobCollisionsModal() },
+    { label: "Container ReadOnlyRootFS, Non-Root & Seccomp Posture", key: "readonly-rootfs", run: () => openReadOnlyRootfsModal() },
+    { label: "Bare-Metal Disk I/O Throughput, Util % & Queue Depth", key: "disk-io", run: () => openHostDiskIoModal() },
+    { label: "Workload StartupProbe & Aggressive Liveness Grace Audit", key: "startup-probes", run: () => openStartupProbesModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12096,6 +12102,213 @@ async function openRestartVelocityModal() {
   }
 }
 
+async function openCoreDnsHealthModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying live CoreDNS QPS, response rcodes, and p99 resolution latency…" });
+  openModal("CoreDNS Live Health & Latency", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/network/coredns-health");
+    const sm = res.summary || {};
+    const rcs = Object.entries(res.rcodes || {}).sort((a, b) => b[1] - a[1]);
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("DNS QPS / p99", `${sm.qps ?? 0} q/s`, sm.p99LatencyMs != null ? `p99: ${sm.p99LatencyMs} ms` : "p99: —"),
+      kpiCard("SERVFAIL / NXDOMAIN", `${sm.servfailPerSec ?? 0} / ${sm.nxdomainPerSec ?? 0} /s`, sm.healthy ? "DNS healthy" : "Check SERVFAIL spike"),
+    ));
+    slot.appendChild(rcs.length ? buildTable(["Response Code", "Rate (req/s)"], rcs.map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: "mono", text: `${v}/s` }),
+    ])) : el("div", { class: "callout info", text: "No CoreDNS response metrics reported yet." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openCronJobCollisionsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning cluster CronJobs for schedule collisions and concurrencyPolicy hygiene…" });
+  openModal("CronJob Schedule Collisions & Concurrency Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/cronjobs/collisions");
+    const sm = res.summary || {};
+    const cols = res.collisions || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Suspended", `${sm.activeCount || 0} / ${sm.suspendedCount || 0}`, `${sm.cronJobsTotal || 0} total CronJobs`),
+      kpiCard("Collision Buckets / Allow-No-Deadline", `${sm.collisionBuckets || 0} / ${sm.allowWithoutDeadlineCount || 0}`, "Thundering-herd & overlap risk"),
+    ));
+    slot.appendChild(cols.length ? buildTable(["Cron Schedule", "Overlapping Jobs"], cols.map((c) => [
+      el("strong", { class: "mono", text: c.schedule }),
+      el("span", { class: "mono", style: "font-size:11px", text: `${c.count}: ${(c.jobs || []).join(", ")}` }),
+    ])) : el("div", { class: "callout ok", text: "Zero overlapping CronJob schedules detected." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openReadOnlyRootfsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing running containers for readOnlyRootFilesystem, non-root, and seccomp posture…" });
+  openModal("Container ReadOnlyRootFS & Hardening Matrix", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/readonly-rootfs");
+    const sm = res.summary || {};
+    const byNs = res.byNamespace || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ReadOnlyRootFS / Non-Root", `${sm.readOnlyRootfsPct ?? 0}% / ${sm.runAsNonRootPct ?? 0}%`, `${sm.containersScanned || 0} containers`),
+      kpiCard("NoPrivEsc / Seccomp", `${sm.noPrivEscalationPct ?? 0}% / ${sm.seccompPct ?? 0}%`, `${sm.writableRootfsCount || 0} writable rootfs`),
+    ));
+    slot.appendChild(byNs.length ? buildTable(["Namespace", "Containers", "ReadOnlyRootFS", "Non-Root", "NoPrivEsc"], byNs.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.containers),
+      `${n.readOnlyRootfs}/${n.containers}`,
+      `${n.nonRoot}/${n.containers}`,
+      `${n.noPrivEsc}/${n.containers}`,
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostDiskIoModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying bare-metal block device read/write MiB/s, utilization %, and queue depth…" });
+  openModal("Bare-Metal Disk I/O & Queue Depth Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/disk-io");
+    const sm = res.summary || {};
+    const devs = res.devices || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Read / Write", `${sm.totalReadMiBPerSec ?? 0} / ${sm.totalWriteMiBPerSec ?? 0} MiB/s`, `${sm.devicesCount || 0} block devices`),
+      kpiCard("Peak I/O Util / Queue", `${sm.peakIoUtilPct ?? 0}% / q=${sm.peakQueueDepth ?? 0}`, "5m rolling average"),
+    ));
+    slot.appendChild(devs.length ? buildTable(["Device", "Read MiB/s", "Write MiB/s", "Util %", "Queue"], devs.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      String(d.readMiBPerSec),
+      String(d.writeMiBPerSec),
+      el("span", { class: `pill ${d.ioUtilPct >= 80 ? "pill-err" : d.ioUtilPct >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${d.ioUtilPct}%` }),
+      String(d.queueDepth),
+    ])) : el("div", { class: "callout info", text: "No block device I/O metrics reported." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openStartupProbesModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning Deployments & StatefulSets for startupProbe coverage and aggressive liveness windows…" });
+  openModal("Workload StartupProbe & Liveness Grace Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/startup-probes");
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StartupProbe Coverage", `${sm.startupProbePct ?? 0}%`, `${sm.withStartupProbeCount || 0} / ${sm.containersScanned || 0} containers`),
+      kpiCard("Aggressive Liveness (<45s)", String(sm.aggressiveLivenessCount || 0), "Without startupProbe guard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "Container", "Grace (s)", "Recommendation"], rows.map((f) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.kind}/${f.workload}` }),
+      el("span", { class: "mono", text: f.container }),
+      el("span", { class: "pill pill-warn mono", text: `${f.livenessGraceSeconds}s` }),
+      f.recommendation,
+    ])) : el("div", { class: "callout ok", text: "Zero containers with aggressive (<45s) unguarded livenessProbes." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+function openDiagnosticsHubModal() {
+  const catalog = [
+    { cat: "Executive", title: "Executive Platform Pulse", desc: "Single-call green/attention status across nodes, pods, env leaks & routes", run: openExecPulseModal },
+    { cat: "Executive", title: "Platform Readiness Certificate", desc: "SHA-256 signed readiness certificate + live OpenAPI/MCP surface", run: openPlatformCertificateModal },
+    { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: openLatencyBenchModal },
+    { cat: "Compute", title: "Restart & Crash Velocity (1h/24h)", desc: "Active crash-loop and 24h container restart watchdog", run: openRestartVelocityModal },
+    { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: openPdbSafetyModal },
+    { cat: "Compute", title: "Container Burst Ratios (>=4x)", desc: "Detect extreme CPU/RAM limit-to-request burst ratios", run: openBurstRatiosModal },
+    { cat: "Compute", title: "StartupProbe & Liveness Grace Audit", desc: "Catch aggressive (<45s) unguarded livenessProbes", run: openStartupProbesModal },
+    { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: openCronJobCollisionsModal },
+    { cat: "Compute", title: "Workload Labels & Ownership Audit", desc: "Check standard app and part-of/instance label coverage", run: openWorkloadLabelsModal },
+    { cat: "Storage", title: "Longhorn Volume Attachments & Backups", desc: "Attached/detached state, robustness, and lastBackupAt freshness", run: openStorageAttachmentsModal },
+    { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: openEmptyDirAuditModal },
+    { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: openCoreDnsHealthModal },
+    { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: openTlsPostureModal },
+    { cat: "Network", title: "Traefik 401/403/429 Rate-Limit Radar", desc: "24h auth-denial and rate-limit hotspots per backend", run: openRateLimitsModal },
+    { cat: "Network", title: "Container Ports & HostPort Bypass", desc: "Inventory of exposed container ports & hostPort bindings", run: openContainerPortsModal },
+    { cat: "Security", title: "ReadOnlyRootFS & Hardening Matrix", desc: "Per-namespace readOnlyRootFilesystem, non-root & seccomp posture", run: openReadOnlyRootfsModal },
+    { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: openEnvComplexityModal },
+    { cat: "Security", title: "Image Tag Immutability Audit", desc: "Digest-pinned vs semver vs mutable floating image tags", run: openImageTagsModal },
+    { cat: "Observability", title: "Prometheus Rule Eval Latency", desc: "Slowest rule groups, interval overruns & eval failures", run: openPromRuleLatencyModal },
+    { cat: "Observability", title: "Prometheus TSDB 1h Series Churn", desc: "1h series creation/removal churn & symbol table MiB", run: openPromChurnModal },
+    { cat: "Observability", title: "Alertmanager Delivery Profiler", desc: "24h notification sent vs failed counts by integration", run: openAlertDeliveryModal },
+    { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: openHostCpuBreakdownModal },
+    { cat: "Host", title: "Bare-Metal Disk I/O & Queue Depth", desc: "Block device read/write MiB/s, util %, and in-flight queue", run: openHostDiskIoModal },
+    { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: openHostTimeSyncModal },
+    { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: openNodeDetailModal },
+    { cat: "Governance", title: "Audit Ledger Velocity (24h/7d/30d)", desc: "Append-only SQLite audit velocity, denials & top actions", run: openAuditVelocityModal },
+  ];
+  const cats = ["All", ...Array.from(new Set(catalog.map((c) => c.cat)))];
+  let activeCat = "All";
+  let query = "";
+  const searchInp = el("input", { class: "input", type: "search", placeholder: "Filter diagnostics by keyword (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom)…" });
+  const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px" });
+  const listSlot = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;max-height:54vh;overflow:auto;padding-right:4px" });
+  const renderList = () => {
+    const q = query.trim().toLowerCase();
+    const filtered = catalog.filter((item) => (activeCat === "All" || item.cat === activeCat) && (!q || `${item.cat} ${item.title} ${item.desc}`.toLowerCase().includes(q)));
+    listSlot.textContent = "";
+    if (!filtered.length) {
+      listSlot.appendChild(el("div", { class: "callout info", text: "No diagnostics match that filter." }));
+      return;
+    }
+    filtered.forEach((item) => {
+      listSlot.appendChild(el("button", {
+        type: "button",
+        class: "card",
+        style: "text-align:left;padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:4px",
+        onclick: () => { closeModal(); item.run(); },
+      },
+        el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px" },
+          el("strong", { style: "font-size:12px", text: item.title }),
+          el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
+        ),
+        el("div", { class: "card-sub", style: "font-size:11px;margin:0", text: item.desc }),
+      ));
+    });
+  };
+  const renderChips = () => {
+    chipBar.textContent = "";
+    cats.forEach((c) => {
+      chipBar.appendChild(el("button", {
+        type: "button",
+        class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`,
+        text: c,
+        onclick: () => { activeCat = c; renderChips(); renderList(); },
+      }));
+    });
+  };
+  searchInp.addEventListener("input", () => { query = searchInp.value; renderList(); });
+  const wrap = el("div", {}, searchInp, chipBar, listSlot);
+  renderChips();
+  renderList();
+  openModal("Enterprise SRE Diagnostics Hub (Live Audits)", wrap, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  setTimeout(() => searchInp.focus(), 20);
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -17798,10 +18011,46 @@ async function renderLiveCluster(container) {
               onclick: () => openTlsPostureModal(),
             }),
             el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Diagnostics Hub",
+              onclick: () => openDiagnosticsHubModal(),
+            }),
+            el("button", {
               class: "btn btn-sm",
               type: "button",
               text: "Restart Watch",
               onclick: () => openRestartVelocityModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "CoreDNS",
+              onclick: () => openCoreDnsHealthModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Cron Collisions",
+              onclick: () => openCronJobCollisionsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "RootFS Matrix",
+              onclick: () => openReadOnlyRootfsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Disk I/O",
+              onclick: () => openHostDiskIoModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "StartupProbes",
+              onclick: () => openStartupProbesModal(),
             }),
             el("button", {
               class: "btn btn-sm",

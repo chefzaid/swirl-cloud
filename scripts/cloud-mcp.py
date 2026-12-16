@@ -1370,6 +1370,31 @@ TOOLS = [
         "description": "Read-only 1h and 24h container restart velocity watchdog from Prometheus kube-state-metrics (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_coredns_health",
+        "description": "Read-only live CoreDNS 5m QPS, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and p99 latency (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cronjob_collisions",
+        "description": "Read-only CronJob schedule collision detector and Allow concurrencyPolicy deadline audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_readonly_rootfs",
+        "description": "Read-only audit of running containers for readOnlyRootFilesystem, non-root, no-priv-escalation, and seccomp posture (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_io",
+        "description": "Read-only bare-metal block device read/write MiB/s throughput, I/O util %, and queue depth (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_startup_probes",
+        "description": "Read-only audit of Deployments and StatefulSets for startupProbe presence and aggressive liveness timings (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1594,6 +1619,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_rule_latency": "/v1/live/prometheus/rule-latency",
     "swirl_live_tls_posture": "/v1/live/routing/tls-posture",
     "swirl_live_restart_velocity": "/v1/live/workloads/restart-velocity",
+    "swirl_live_coredns_health": "/v1/live/network/coredns-health",
+    "swirl_live_cronjob_collisions": "/v1/live/cronjobs/collisions",
+    "swirl_live_readonly_rootfs": "/v1/live/security/readonly-rootfs",
+    "swirl_live_host_disk_io": "/v1/live/host/disk-io",
+    "swirl_live_startup_probes": "/v1/live/workloads/startup-probes",
 }
 
 

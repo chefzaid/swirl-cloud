@@ -8733,3 +8733,164 @@ class LiveK8sClient:
             },
             "ingresses": rows[:100],
         }
+
+    def audit_cronjob_collisions(self) -> dict[str, Any]:
+        """Audit cluster CronJobs for schedule collisions and concurrencyPolicy hygiene."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "collisions": [], "cronJobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "collisions": [], "cronJobs": []}
+        items = list(raw.get("items") or [])
+        by_sched: dict[str, list[str]] = {}
+        rows: list[dict[str, Any]] = []
+        allow_no_deadline = suspended = 0
+        for cj in items:
+            meta = cj.get("metadata") or {}
+            spec = cj.get("spec") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            sched = str(spec.get("schedule") or "").strip()
+            conc = str(spec.get("concurrencyPolicy") or "Allow")
+            susp = bool(spec.get("suspend"))
+            sdl = spec.get("startingDeadlineSeconds")
+            if susp:
+                suspended += 1
+            else:
+                by_sched.setdefault(sched, []).append(f"{ns}/{name}")
+            if conc == "Allow" and sdl is None and not susp:
+                allow_no_deadline += 1
+            rows.append({
+                "namespace": ns,
+                "name": name,
+                "schedule": sched,
+                "concurrencyPolicy": conc,
+                "startingDeadlineSeconds": sdl,
+                "suspended": susp,
+            })
+        collisions = [
+            {"schedule": s, "count": len(jobs), "jobs": sorted(jobs)}
+            for s, jobs in sorted(by_sched.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            if len(jobs) > 1
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": len(rows),
+                "activeCount": len(rows) - suspended,
+                "suspendedCount": suspended,
+                "collisionBuckets": len(collisions),
+                "allowWithoutDeadlineCount": allow_no_deadline,
+            },
+            "collisions": collisions[:30],
+            "cronJobs": rows[:80],
+        }
+
+    def audit_readonly_rootfs(self) -> dict[str, Any]:
+        """Audit running Pod containers for readOnlyRootFilesystem, non-root, and seccomp posture."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "writableContainers": []}
+        wl = self.list_workloads()
+        if not wl.get("available"):
+            return {"available": False, "reason": wl.get("reason", "unavailable"), "summary": {}, "byNamespace": [], "writableContainers": []}
+        total = ro_ok = no_pe_ok = nonroot_ok = seccomp_ok = 0
+        ns_stats: dict[str, dict[str, Any]] = {}
+        writable: list[dict[str, Any]] = []
+        for p in (wl.get("pods") or []):
+            if str(p.get("phase") or "") != "Running":
+                continue
+            ns = str(p.get("namespace") or "")
+            pname = str(p.get("name") or "")
+            p_sc = ((p.get("raw") or {}).get("spec") or {}).get("securityContext") or {}
+            spec_cs = ((p.get("raw") or {}).get("spec") or {}).get("containers") or []
+            for c in spec_cs:
+                total += 1
+                sc = c.get("securityContext") or {}
+                ro = bool(sc.get("readOnlyRootFilesystem") is True)
+                no_pe = bool(sc.get("allowPrivilegeEscalation") is False)
+                nonroot = bool(sc.get("runAsNonRoot") is True or p_sc.get("runAsNonRoot") is True)
+                sec_t = str((sc.get("seccompProfile") or p_sc.get("seccompProfile") or {}).get("type") or "")
+                sec = sec_t in ("RuntimeDefault", "Localhost")
+                if ro:
+                    ro_ok += 1
+                else:
+                    writable.append({"namespace": ns, "pod": pname, "container": str(c.get("name") or ""), "nonRoot": nonroot, "noPrivEsc": no_pe})
+                if no_pe:
+                    no_pe_ok += 1
+                if nonroot:
+                    nonroot_ok += 1
+                if sec:
+                    seccomp_ok += 1
+                rec = ns_stats.setdefault(ns, {"namespace": ns, "containers": 0, "readOnlyRootfs": 0, "nonRoot": 0, "noPrivEsc": 0})
+                rec["containers"] += 1
+                if ro:
+                    rec["readOnlyRootfs"] += 1
+                if nonroot:
+                    rec["nonRoot"] += 1
+                if no_pe:
+                    rec["noPrivEsc"] += 1
+        by_ns = sorted(ns_stats.values(), key=lambda x: (-x["containers"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": total,
+                "readOnlyRootfsPct": round((ro_ok / total) * 100.0, 1) if total else 100.0,
+                "noPrivEscalationPct": round((no_pe_ok / total) * 100.0, 1) if total else 100.0,
+                "runAsNonRootPct": round((nonroot_ok / total) * 100.0, 1) if total else 100.0,
+                "seccompPct": round((seccomp_ok / total) * 100.0, 1) if total else 100.0,
+                "writableRootfsCount": len(writable),
+            },
+            "byNamespace": by_ns,
+            "writableContainers": writable[:60],
+        }
+
+    def audit_startup_probes(self) -> dict[str, Any]:
+        """Audit Deployments & StatefulSets for startupProbe presence and aggressive liveness timings."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
+        wl = self.list_workloads()
+        if not wl.get("available"):
+            return {"available": False, "reason": wl.get("reason", "unavailable"), "summary": {}, "findings": []}
+        scanned = with_startup = aggressive = 0
+        findings: list[dict[str, Any]] = []
+        for kind, key in (("Deployment", "deployments"), ("StatefulSet", "statefulSets")):
+            for item in (wl.get(key) or []):
+                ns = str(item.get("namespace") or "")
+                name = str(item.get("name") or "")
+                cs = (((item.get("raw") or {}).get("spec") or {}).get("template") or {}).get("spec", {}).get("containers") or []
+                for c in cs:
+                    scanned += 1
+                    sp = c.get("startupProbe")
+                    lp = c.get("livenessProbe")
+                    if sp:
+                        with_startup += 1
+                    elif lp:
+                        init_d = int(lp.get("initialDelaySeconds") or 0)
+                        per_s = int(lp.get("periodSeconds") or 10)
+                        fail_t = int(lp.get("failureThreshold") or 3)
+                        grace_s = init_d + per_s * fail_t
+                        if grace_s < 45:
+                            aggressive += 1
+                            findings.append({
+                                "namespace": ns,
+                                "kind": kind,
+                                "workload": name,
+                                "container": str(c.get("name") or ""),
+                                "livenessGraceSeconds": grace_s,
+                                "recommendation": "Add startupProbe or widen livenessProbe grace >= 45s",
+                            })
+        findings.sort(key=lambda x: (x["livenessGraceSeconds"], x["namespace"], x["workload"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": scanned,
+                "withStartupProbeCount": with_startup,
+                "startupProbePct": round((with_startup / scanned) * 100.0, 1) if scanned else 100.0,
+                "aggressiveLivenessCount": aggressive,
+            },
+            "findings": findings[:50],
+        }

@@ -204,6 +204,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_prl = get_json("/v1/live/prometheus/rule-latency", auth=True)
     live_tlsp = get_json("/v1/live/routing/tls-posture", auth=True)
     live_rv = get_json("/v1/live/workloads/restart-velocity", auth=True)
+    live_cdh = get_json("/v1/live/network/coredns-health", auth=True)
+    live_cjc = get_json("/v1/live/cronjobs/collisions", auth=True)
+    live_rfs = get_json("/v1/live/security/readonly-rootfs", auth=True)
+    live_dio = get_json("/v1/live/host/disk-io", auth=True)
+    live_stp = get_json("/v1/live/workloads/startup-probes", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -399,11 +404,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_rule_max_ms": float((live_prl.get("summary") or {}).get("maxDurationMs") or 0.0),
         "live_tls_coverage_pct": float((live_tlsp.get("summary") or {}).get("tlsCoveragePct") or 0.0),
         "live_restarts_24h": int((live_rv.get("summary") or {}).get("totalRestarts24h") or 0),
+        "live_coredns_qps": float((live_cdh.get("summary") or {}).get("qps") or 0.0),
+        "live_cron_collisions": int((live_cjc.get("summary") or {}).get("collisionBuckets") or 0),
+        "live_ro_rootfs_pct": float((live_rfs.get("summary") or {}).get("readOnlyRootfsPct") or 0.0),
+        "live_disk_peak_util_pct": float((live_dio.get("summary") or {}).get("peakIoUtilPct") or 0.0),
+        "live_startup_probe_pct": float((live_stp.get("summary") or {}).get("startupProbePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 420
+    assert checks["openapi_paths"] >= 425
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

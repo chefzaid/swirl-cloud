@@ -1854,8 +1854,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 420)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 230)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 425)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 235)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2100,7 +2100,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 420)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 425)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2151,6 +2151,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, rv)
             self.assertTrue(rv["available"])
             self.assertIn("totalRestarts24h", rv["summary"])
+
+            code, cdh = req2("/v1/live/network/coredns-health")
+            self.assertEqual(200, code, cdh)
+            self.assertTrue(cdh["available"])
+            self.assertIn("qps", cdh["summary"])
+
+            code, cjc = req2("/v1/live/cronjobs/collisions")
+            self.assertEqual(200, code, cjc)
+            self.assertTrue(cjc["available"])
+            self.assertIn("collisionBuckets", cjc["summary"])
+
+            code, rfs = req2("/v1/live/security/readonly-rootfs")
+            self.assertEqual(200, code, rfs)
+            self.assertTrue(rfs["available"])
+            self.assertIn("readOnlyRootfsPct", rfs["summary"])
+
+            code, dio = req2("/v1/live/host/disk-io")
+            self.assertEqual(200, code, dio)
+            self.assertTrue(dio["available"])
+            self.assertIn("devices", dio)
+
+            code, stp = req2("/v1/live/workloads/startup-probes")
+            self.assertEqual(200, code, stp)
+            self.assertTrue(stp["available"])
+            self.assertIn("startupProbePct", stp["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
