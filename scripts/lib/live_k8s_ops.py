@@ -16955,3 +16955,135 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_deployment_update_strategy_audit(self) -> dict[str, Any]:
+        """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxSurge & maxUnavailable."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        rows: list[dict[str, Any]] = []
+        rolling = recreate = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            st = sp.get("strategy") or {}
+            stype = str(st.get("type") or "RollingUpdate")
+            ru = st.get("rollingUpdate") or {}
+            if stype == "Recreate":
+                recreate += 1
+            else:
+                rolling += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "deployment": str(m.get("name") or ""),
+                "strategy": stype,
+                "maxSurge": str(ru.get("maxSurge") if stype == "RollingUpdate" and ru.get("maxSurge") is not None else "—"),
+                "maxUnavailable": str(ru.get("maxUnavailable") if stype == "RollingUpdate" and ru.get("maxUnavailable") is not None else "—"),
+                "replicas": int(sp.get("replicas") if sp.get("replicas") is not None else 1),
+            })
+        rows.sort(key=lambda x: (x["strategy"] != "Recreate", x["namespace"], x["deployment"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "rollingUpdateCount": rolling,
+                "recreateCount": recreate,
+                "zeroDowntimeStrategyPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "deployments": rows[:60],
+        }
+
+    def audit_pod_uid_gid_summary(self) -> dict[str, Any]:
+        """Per-namespace breakdown of explicit runAsUser/runAsGroup UID=0 root vs non-root numeric UIDs."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = root_u = nonroot_u = unset_u = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_u = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsUser")
+            b = ns_map.setdefault(ns, {"containers": 0, "uid0Root": 0, "nonRootNumeric": 0, "imageDefault": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                cu = (c.get("securityContext") or {}).get("runAsUser")
+                eff = cu if cu is not None else pod_u
+                if eff is None:
+                    unset_u += 1
+                    b["imageDefault"] += 1
+                elif int(eff) == 0:
+                    root_u += 1
+                    b["uid0Root"] += 1
+                else:
+                    nonroot_u += 1
+                    b["nonRootNumeric"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["uid0Root"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "explicitUid0Count": root_u,
+                "explicitNonRootUidCount": nonroot_u,
+                "imageDefaultUidCount": unset_u,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_selector_orphans(self) -> dict[str, Any]:
+        """Pinpoint Services with pod selectors that currently resolve to ZERO ready Endpoints."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "orphans": []}
+        try:
+            svcs = self._request("GET", "/api/v1/services")
+            eps = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "orphans": []}
+        ep_ready: dict[tuple[str, str], int] = {}
+        for e in (eps.get("items") or []):
+            m = e.get("metadata") or {}
+            ep_ready[(str(m.get("namespace") or ""), str(m.get("name") or ""))] = sum(
+                len(s.get("addresses") or []) for s in (e.get("subsets") or [])
+            )
+        checked = 0
+        orphans: list[dict[str, Any]] = []
+        for s in (svcs.get("items") or []):
+            sp = s.get("spec") or {}
+            sel = sp.get("selector") or {}
+            if not sel or str(sp.get("type") or "") == "ExternalName":
+                continue
+            checked += 1
+            m = s.get("metadata") or {}
+            ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            if ep_ready.get((ns, nm), 0) == 0:
+                orphans.append({
+                    "namespace": ns,
+                    "service": nm,
+                    "type": str(sp.get("type") or "ClusterIP"),
+                    "selector": ", ".join(f"{k}={v}" for k, v in sorted(sel.items()))[:60],
+                })
+        orphans.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "selectorServicesChecked": checked,
+                "zeroReadyOrphansCount": len(orphans),
+                "healthyPct": round(((checked - len(orphans)) / checked) * 100.0, 1) if checked else 100.0,
+            },
+            "orphans": orphans[:40],
+        }

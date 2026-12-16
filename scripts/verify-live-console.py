@@ -514,6 +514,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_npse = get_json("/v1/live/security/namespace-pss-enforcement", auth=True)
     live_scda = get_json("/v1/live/storage/storageclass-default-audit", auth=True)
     live_crat = get_json("/v1/live/observability/coredns-rcodes-and-types", auth=True)
+    live_dusa = get_json("/v1/live/workloads/deployment-update-strategy-audit", auth=True)
+    live_pugs = get_json("/v1/live/security/pod-uid-gid-summary", auth=True)
+    live_sso = get_json("/v1/live/network/service-selector-orphans", auth=True)
+    live_te24 = get_json("/v1/live/observability/traefik-entrypoint-24h-codes", auth=True)
+    live_hcss = get_json("/v1/live/host/cpu-softirq-steal-watch", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1019,11 +1024,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ns_pss_labeled_pct": float((live_npse.get("summary") or {}).get("labeledPct") or 0.0),
         "live_sc_single_def_ok": bool((live_scda.get("summary") or {}).get("singleDefaultValid")),
         "live_coredns_servfail_qps": float((live_crat.get("summary") or {}).get("servfailQps") or 0.0),
+        "live_deploy_rolling_pct": float((live_dusa.get("summary") or {}).get("zeroDowntimeStrategyPct") or 0.0),
+        "live_pod_uid0_cnt": int((live_pugs.get("summary") or {}).get("explicitUid0Count") or 0),
+        "live_svc_selector_orphans": int((live_sso.get("summary") or {}).get("zeroReadyOrphansCount") or 0),
+        "live_traefik_24h_reqs": int((live_te24.get("summary") or {}).get("totalRequests24h") or 0),
+        "live_host_softirq_pct": float((live_hcss.get("summary") or {}).get("softirqPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 730
+    assert checks["openapi_paths"] >= 735
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

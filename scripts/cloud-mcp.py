@@ -2920,6 +2920,31 @@ TOOLS = [
         "description": "Read-only live 5m CoreDNS response rcode mix (NOERROR/NXDOMAIN/SERVFAIL) & query type rates (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_update_strategy_audit",
+        "description": "Read-only Deployment rollout strategy audit (RollingUpdate vs Recreate, maxSurge & maxUnavailable) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_uid_gid_summary",
+        "description": "Read-only per-namespace breakdown of explicit runAsUser UID=0 root vs non-root numeric UIDs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_selector_orphans",
+        "description": "Read-only dead-backend detector listing selector Services resolving to zero ready Endpoints (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_traefik_entrypoint_24h_codes",
+        "description": "Read-only live 24h Traefik edge HTTP status code volume ledger & 5xx error ratio % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_softirq_steal_watch",
+        "description": "Read-only bare-metal Linux 5m CPU contention watchdog (irq, softirq, steal, iowait & nice %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3454,6 +3479,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_namespace_pss_enforcement": "/v1/live/security/namespace-pss-enforcement",
     "swirl_live_storageclass_default_audit": "/v1/live/storage/storageclass-default-audit",
     "swirl_live_coredns_rcodes_and_types": "/v1/live/observability/coredns-rcodes-and-types",
+    "swirl_live_deployment_update_strategy_audit": "/v1/live/workloads/deployment-update-strategy-audit",
+    "swirl_live_pod_uid_gid_summary": "/v1/live/security/pod-uid-gid-summary",
+    "swirl_live_service_selector_orphans": "/v1/live/network/service-selector-orphans",
+    "swirl_live_traefik_entrypoint_24h_codes": "/v1/live/observability/traefik-entrypoint-24h-codes",
+    "swirl_live_host_cpu_softirq_steal_watch": "/v1/live/host/cpu-softirq-steal-watch",
 }
 
 

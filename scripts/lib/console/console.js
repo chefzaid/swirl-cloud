@@ -1160,6 +1160,11 @@ function openCommandPalette() {
     { label: "Namespace Pod Security Standards (Enforce/Audit/Warn) Audit", key: "namespace-pss-enforcement", run: () => openNamespacePssEnforcementModal() },
     { label: "StorageClass Single-Default Guard, ReclaimPolicy & Expansion", key: "storageclass-default-audit", run: () => openStorageclassDefaultAuditModal() },
     { label: "CoreDNS Live 5m Response RCodes (NOERROR/NXDOMAIN/SERVFAIL) & Types", key: "coredns-rcodes-and-types", run: () => openCorednsRcodesAndTypesModal() },
+    { label: "Deployment Rollout Strategy (RollingUpdate vs Recreate & Surge)", key: "deployment-update-strategy-audit", run: () => openDeploymentUpdateStrategyAuditModal() },
+    { label: "Running Containers Explicit UID=0 Root vs Non-Root Summary by NS", key: "pod-uid-gid-summary", run: () => openPodUidGidSummaryModal() },
+    { label: "Service Selector Zero-Ready-Endpoint Orphans Watchdog", key: "service-selector-orphans", run: () => openServiceSelectorOrphansModal() },
+    { label: "Traefik Ingress 24h HTTP Status Codes & 5xx Error Rate Breakdown", key: "traefik-entrypoint-24h-codes", run: () => openTraefikEntrypoint24hCodesModal() },
+    { label: "Bare-Metal CPU SoftIRQ, IRQ, IOWait & Hypervisor Steal Watchdog", key: "host-cpu-softirq-steal-watch", run: () => openHostCpuSoftirqStealWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16186,7 +16191,7 @@ function openHostCpuFrequencyGovernorModal() {
 function openKeyboardShortcutsModal() {
   const shortcuts = [
     ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 283+ audits)", () => { closeModal(); openCommandPalette(); }],
-    ["Shift + D", "Open Enterprise SRE Diagnostics Hub (283 Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
+    ["Shift + D", "Open Enterprise SRE Diagnostics Hub (All Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
     ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
@@ -18007,6 +18012,91 @@ function openCorednsRcodesAndTypesModal() {
   });
 }
 
+function openDeploymentUpdateStrategyAuditModal() {
+  openLiveAuditModal("Deployment Rollout Strategy (RollingUpdate vs Recreate)", "Auditing Deployment spec.strategy.type, maxSurge & maxUnavailable…", "/v1/live/workloads/deployment-update-strategy-audit", "deployment-update-strategy-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.deployments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Downtime Strategy", `${sm.zeroDowntimeStrategyPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} RollingUpdate / ${sm.deploymentsTotal ?? 0} Deployments`),
+      kpiCard("Recreate Strategy", String(sm.recreateCount ?? 0), sm.recreateCount ? "Brief downtime during updates" : "All Deployments RollingUpdate"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Deployment", "Strategy", "maxSurge", "maxUnavailable", "Replicas"], rows.map((d) => [
+      el("span", { class: "mono", text: d.namespace }),
+      el("strong", { class: "mono", text: d.deployment }),
+      el("span", { class: `pill ${d.strategy === "RollingUpdate" ? "pill-ok" : "pill-warn"}`, text: d.strategy }),
+      el("span", { class: "mono", text: d.maxSurge }),
+      el("span", { class: "mono", text: d.maxUnavailable }),
+      el("span", { class: "mono", text: String(d.replicas) }),
+    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+  });
+}
+
+function openPodUidGidSummaryModal() {
+  openLiveAuditModal("Running Containers UID=0 Root vs Non-Root by Namespace", "Scanning Running container securityContext.runAsUser posture per namespace…", "/v1/live/security/pod-uid-gid-summary", "pod-uid-gid-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit Non-Root UID", String(sm.explicitNonRootUidCount ?? 0), `out of ${sm.containersScanned ?? 0} Running containers`),
+      kpiCard("Explicit UID=0 Root", String(sm.explicitUid0Count ?? 0), `${sm.imageDefaultUidCount ?? 0} inherit container image USER`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Explicit UID=0", "Non-Root UID", "Image Default"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: `pill ${r.uid0Root ? "pill-warn" : "pill-ok"}`, text: String(r.uid0Root) }),
+      el("span", { class: "pill pill-info", text: String(r.nonRootNumeric) }),
+      el("span", { class: "mono", text: String(r.imageDefault) }),
+    ])) : el("div", { class: "callout info", text: "No Running pods found." }));
+  });
+}
+
+function openServiceSelectorOrphansModal() {
+  openLiveAuditModal("Service Selector Zero-Ready-Endpoint Orphans", "Cross-checking all selector-backed Services against live ready Endpoints…", "/v1/live/network/service-selector-orphans", "service-selector-orphans", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.orphans || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Service Backing Health", `${sm.healthyPct ?? 100}%`, `${sm.selectorServicesChecked ?? 0} selector-backed Services checked`),
+      kpiCard("Zero-Ready Orphans", String(sm.zeroReadyOrphansCount ?? 0), sm.zeroReadyOrphansCount ? "Services routing to 0 ready pods" : "Every selector Service has live pods"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type", "Pod Selector"], rows.map((o) => [
+      el("span", { class: "mono", text: o.namespace }),
+      el("strong", { class: "mono", text: o.service }),
+      el("span", { class: "pill pill-warn", text: o.type }),
+      el("span", { class: "mono", style: "font-size:11px", text: o.selector }),
+    ])) : el("div", { class: "callout ok", text: "Zero orphaned selector Services — 100% resolve to live ready Endpoints." }));
+  });
+}
+
+function openTraefikEntrypoint24hCodesModal() {
+  openLiveAuditModal("Traefik Ingress 24h HTTP Status Codes & 5xx Rate", "Querying traefik_entrypoint_requests_total[24h] grouped by HTTP status code…", "/v1/live/observability/traefik-entrypoint-24h-codes", "traefik-entrypoint-24h-codes", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.codes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h Total Requests", String(sm.totalRequests24h ?? 0), `${sm.distinctCodesCount ?? 0} distinct HTTP status codes`),
+      kpiCard("24h 5xx Error Rate", `${sm.error5xxPct ?? 0}%`, `${sm.errors5xx24h ?? 0} server errors in 24h`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["HTTP Code", "24h Requests", "Traffic Share"], rows.map((r) => [
+      el("span", { class: `pill ${String(r.httpCode).startsWith("5") ? "pill-danger" : String(r.httpCode).startsWith("4") ? "pill-warn" : "pill-ok"}`, text: r.httpCode }),
+      el("strong", { class: "mono", text: String(r.requests24h) }),
+      el("span", { class: "mono", text: `${r.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Traefik entrypoint requests recorded in the last 24h." }));
+  });
+}
+
+function openHostCpuSoftirqStealWatchModal() {
+  openLiveAuditModal("Bare-Metal CPU SoftIRQ, IRQ, IOWait & Steal Watchdog", "Querying 5m Linux kernel CPU interrupt, I/O wait & steal percentages…", "/v1/live/host/cpu-softirq-steal-watch", "host-cpu-softirq-steal-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.signals || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("IOWait / SoftIRQ", `${sm.iowaitPct ?? 0}% / ${sm.softirqPct ?? 0}%`, `IRQ ${sm.irqPct ?? 0}% · Steal ${sm.stealPct ?? 0}%`),
+      kpiCard("Host CPU Hygiene", sm.healthy ? "Clean" : "Elevated", "Thresholds: IOWait <5%, SoftIRQ <5%, Steal <2%"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel CPU Signal", "5m Avg %"], rows.map((s) => [
+      el("strong", { text: s.signal }),
+      el("span", { class: `pill ${s.pct >= 5 ? "pill-warn" : "pill-ok"}`, text: `${s.pct}%` }),
+    ])) : el("div", { class: "callout info", text: "No CPU interrupt telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -18129,6 +18219,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Missing CPU/RAM Requests Gaps", desc: "Exact running containers missing CPU or Memory requests punch-list", run: () => openPodResourceRequestsGapsModal() },
     { cat: "Compute", title: "FinOps NS 5m CPU Usage Share", desc: "Per-namespace live 5m CPU cores burned & cluster share %", run: () => openNamespaceCpuUsageShareModal() },
     { cat: "Compute", title: "NS Ephemeral-Storage Limits", desc: "Per-namespace explicit ephemeral-storage requests & limits coverage", run: () => openPodEphemeralStorageLimitsModal() },
+    { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy, maxSurge & maxUnavailable matrix", run: () => openDeploymentUpdateStrategyAuditModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -18209,6 +18300,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Ingress Annotations Inventory", desc: "Distinct Ingress annotation keys & deprecated/legacy key detector", run: () => openIngressAnnotationsInventoryModal() },
     { cat: "Network", title: "Headless Services Inventory", desc: "clusterIP=None Services & publishNotReadyAddresses peer discovery", run: () => openServiceHeadlessInventoryModal() },
     { cat: "Network", title: "Ingress Routing Complexity", desc: "Complete catalog of Ingress host/path/TLS counts & IngressClass", run: () => openIngressHostPathsCountModal() },
+    { cat: "Network", title: "Service Selector Orphans", desc: "Selector-backed Services currently resolving to zero ready Endpoints", run: () => openServiceSelectorOrphansModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -18260,6 +18352,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "ExternalSecrets Sync Triage", desc: "Live Ready/SecretSynced status & refreshTime across all ExternalSecrets", run: () => openExternalsecretsSyncErrorsModal() },
     { cat: "Security", title: "Default SA Pods & Token Check", desc: "Running pods on shared 'default' SA & token automount posture", run: () => openPodDefaultSaUsageModal() },
     { cat: "Security", title: "Namespace PSS PSA Labels", desc: "Pod Security Admission enforce/audit/warn restricted/baseline matrix", run: () => openNamespacePssEnforcementModal() },
+    { cat: "Security", title: "Container UID=0 vs Non-Root", desc: "Per-namespace explicit runAsUser root vs non-root container posture", run: () => openPodUidGidSummaryModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -18326,6 +18419,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus WAL & Compactions", desc: "TSDB WAL truncations, compactions, failure counters & head GCs", run: () => openPromWalReplayAndHeadModal() },
     { cat: "Observability", title: "Prometheus Active Alerts List", desc: "Live ALERTS firing & pending table grouped by severity & namespace", run: () => openPromAlertRulesFiringListModal() },
     { cat: "Observability", title: "CoreDNS RCodes & Query Types", desc: "5m NOERROR/NXDOMAIN/SERVFAIL rates & A/AAAA/PTR query type split", run: () => openCorednsRcodesAndTypesModal() },
+    { cat: "Observability", title: "Traefik 24h HTTP Status Codes", desc: "24h Ingress request volume by HTTP status code & 5xx error share", run: () => openTraefikEntrypoint24hCodesModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -18380,6 +18474,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal 5m CPU Mode Split", desc: "Live 5m user, system, iowait, irq, softirq & idle % across cores", run: () => openHostCpuUserSysIowaitRatioModal() },
     { cat: "Host", title: "Bare-Metal Free Disk GiB Map", desc: "Physical mountpoint free GiB, total GiB, used % & block device map", run: () => openHostDiskSpaceFreeGibModal() },
     { cat: "Host", title: "Bare-Metal Mem Active/File Split", desc: "Active/Inactive anonymous heap vs file-backed page cache & Dirty MiB", run: () => openHostMemoryActiveInactiveSplitModal() },
+    { cat: "Host", title: "Bare-Metal CPU SoftIRQ & Steal", desc: "5m kernel IOWait, SoftIRQ, IRQ & hypervisor CPU steal watchdog", run: () => openHostCpuSoftirqStealWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -24286,7 +24381,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (383)",
+              text: "Diagnostics Hub (388)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
