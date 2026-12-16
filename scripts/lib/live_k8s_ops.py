@@ -7551,3 +7551,188 @@ class LiveK8sClient:
             },
             "applications": rows,
         }
+
+    def audit_namespace_pss_labels(self) -> dict[str, Any]:
+        """Audit Kubernetes Namespace Pod Security Standards (PSS) enforce/audit/warn labels."""
+        if not self.available:
+            return {"available": False, "summary": {}, "namespaces": []}
+        try:
+            raw = self._request("GET", "/api/v1/namespaces")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "namespaces": []}
+        rows = []
+        restricted_cnt = baseline_cnt = privileged_cnt = unlabeled_cnt = 0
+        for item in (raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            name = str(meta.get("name") or "")
+            labels = meta.get("labels") or {}
+            enf = str(labels.get("pod-security.kubernetes.io/enforce") or "")
+            aud = str(labels.get("pod-security.kubernetes.io/audit") or "")
+            wrn = str(labels.get("pod-security.kubernetes.io/warn") or "")
+            if enf == "restricted":
+                restricted_cnt += 1
+            elif enf == "baseline":
+                baseline_cnt += 1
+            elif enf == "privileged":
+                privileged_cnt += 1
+            else:
+                unlabeled_cnt += 1
+            rows.append({
+                "namespace": name,
+                "enforce": enf or "unlabeled",
+                "audit": aud or "—",
+                "warn": wrn or "—",
+                "isAppNamespace": name in MUTABLE_WORKLOAD_NAMESPACES,
+            })
+        rows.sort(key=lambda x: (not x["isAppNamespace"], x["enforce"] != "restricted", x["namespace"]))
+        app_rows = [r for r in rows if r["isAppNamespace"]]
+        app_restricted = sum(1 for r in app_rows if r["enforce"] == "restricted")
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": len(rows),
+                "restrictedCount": restricted_cnt,
+                "baselineCount": baseline_cnt,
+                "privilegedCount": privileged_cnt,
+                "unlabeledCount": unlabeled_cnt,
+                "appNamespacesRestrictedPct": round(100.0 * app_restricted / len(app_rows), 1) if app_rows else 100.0,
+            },
+            "namespaces": rows,
+        }
+
+    def audit_deployment_strategies(self) -> dict[str, Any]:
+        """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxUnavailable, maxSurge, and revisionHistoryLimit."""
+        if not self.available:
+            return {"available": False, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "deployments": []}
+        rows = []
+        recreate_cnt = zero_downtime_cnt = high_rev_cnt = 0
+        for item in (raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            spec = item.get("spec") or {}
+            strat = spec.get("strategy") or {}
+            stype = str(strat.get("type") or "RollingUpdate")
+            ru = strat.get("rollingUpdate") or {}
+            max_unavail = str(ru.get("maxUnavailable", "25%")) if stype == "RollingUpdate" else "100%"
+            max_surge = str(ru.get("maxSurge", "25%")) if stype == "RollingUpdate" else "0"
+            rev_lim = int(spec.get("revisionHistoryLimit") if spec.get("revisionHistoryLimit") is not None else 10)
+            replicas = int(spec.get("replicas") or 0)
+            if stype == "Recreate":
+                recreate_cnt += 1
+            if stype == "RollingUpdate" and (max_unavail in ("0", "0%") or replicas >= 2):
+                zero_downtime_cnt += 1
+            if rev_lim > 10:
+                high_rev_cnt += 1
+            rows.append({
+                "namespace": ns,
+                "deployment": str(meta.get("name") or ""),
+                "replicas": replicas,
+                "strategy": stype,
+                "maxUnavailable": max_unavail,
+                "maxSurge": max_surge,
+                "revisionHistoryLimit": rev_lim,
+                "zeroDowntimeSafe": stype == "RollingUpdate" and (max_unavail in ("0", "0%") or replicas >= 2),
+            })
+        rows.sort(key=lambda x: (x["zeroDowntimeSafe"], x["namespace"], x["deployment"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "rollingUpdateCount": tot - recreate_cnt,
+                "recreateCount": recreate_cnt,
+                "zeroDowntimeCount": zero_downtime_cnt,
+                "highRevisionLimitCount": high_rev_cnt,
+            },
+            "deployments": rows[:120],
+        }
+
+    def audit_cronjob_durations(self) -> dict[str, Any]:
+        """Join CronJobs with recent Job executions to measure duration seconds and check activeDeadlineSeconds safety."""
+        if not self.available:
+            return {"available": False, "summary": {}, "cronjobs": []}
+        try:
+            cj_raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "cronjobs": []}
+        job_by_owner: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        try:
+            jobs_raw = self._request("GET", "/apis/batch/v1/jobs")
+            for j in (jobs_raw.get("items") or []):
+                jmeta = j.get("metadata") or {}
+                jns = str(jmeta.get("namespace") or "")
+                if jns not in READABLE_NAMESPACES:
+                    continue
+                for ow in (jmeta.get("ownerReferences") or []):
+                    if ow.get("kind") == "CronJob":
+                        job_by_owner.setdefault((jns, str(ow.get("name") or "")), []).append(j)
+        except LiveK8sError:
+            pass
+
+        rows = []
+        no_deadline = 0
+        slow_cnt = 0
+        for cj in (cj_raw.get("items") or []):
+            meta = cj.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            name = str(meta.get("name") or "")
+            spec = cj.get("spec") or {}
+            jt_spec = (spec.get("jobTemplate") or {}).get("spec") or {}
+            deadline = jt_spec.get("activeDeadlineSeconds")
+            if not deadline:
+                no_deadline += 1
+            jobs = job_by_owner.get((ns, name), [])
+            jobs.sort(key=lambda x: str((x.get("metadata") or {}).get("creationTimestamp") or ""), reverse=True)
+            last_dur = None
+            last_status = "no-recent-jobs"
+            if jobs:
+                jst = jobs[0].get("status") or {}
+                st_t = str(jst.get("startTime") or "")
+                co_t = str(jst.get("completionTime") or "")
+                if jst.get("succeeded"):
+                    last_status = "succeeded"
+                elif jst.get("failed"):
+                    last_status = "failed"
+                elif jst.get("active"):
+                    last_status = "running"
+                if st_t and co_t:
+                    try:
+                        d1 = dt.datetime.fromisoformat(st_t.replace("Z", "+00:00"))
+                        d2 = dt.datetime.fromisoformat(co_t.replace("Z", "+00:00"))
+                        last_dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
+                        if last_dur > 300.0:
+                            slow_cnt += 1
+                    except ValueError:
+                        pass
+            rows.append({
+                "namespace": ns,
+                "cronjob": name,
+                "schedule": str(spec.get("schedule") or ""),
+                "suspended": bool(spec.get("suspend")),
+                "activeDeadlineSeconds": int(deadline) if deadline else None,
+                "lastJobStatus": last_status,
+                "lastDurationSeconds": last_dur,
+                "recentJobsCount": len(jobs),
+            })
+        rows.sort(key=lambda x: (-(x["lastDurationSeconds"] or -1.0), x["namespace"], x["cronjob"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronjobsTotal": len(rows),
+                "missingDeadlineCount": no_deadline,
+                "slowOver300sCount": slow_cnt,
+                "maxDurationSeconds": max((r["lastDurationSeconds"] for r in rows if r["lastDurationSeconds"] is not None), default=0.0),
+            },
+            "cronjobs": rows,
+        }

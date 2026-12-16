@@ -808,6 +808,11 @@ function openCommandPalette() {
     { label: "Bare-Metal Linux RAM & Page-Cache Breakdown", key: "ram-breakdown", run: () => openHostMemBreakdownModal() },
     { label: "Argo CD GitOps Governance (Auto-Sync / Prune / SelfHeal)", key: "argo-gov", run: () => openArgoGovModal() },
     { label: "Platform Capabilities Directory (380 OpenAPI / 190 MCP)", key: "capabilities-dir", run: () => openCapabilitiesDirModal() },
+    { label: "Namespace Pod Security Standards (PSS) Label Audit", key: "pss-labels", run: () => openPssLabelsModal() },
+    { label: "Alertmanager Silence Hygiene & Expiry Radar", key: "silences-audit", run: () => openSilencesAuditModal() },
+    { label: "Deployment Rollout Strategy & Zero-Downtime Audit", key: "deploy-strategies", run: () => openDeployStrategiesModal() },
+    { label: "CronJob Execution Duration & Deadline Guard Profiler", key: "cj-durations", run: () => openCronJobDurationsModal() },
+    { label: "Executive SLA & 99.9% Monthly Error-Budget Dashboard", key: "slo-summary", run: () => openSloSummaryModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11046,6 +11051,141 @@ async function openCapabilitiesDirModal() {
   }
 }
 
+async function openPssLabelsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Namespace Pod Security Standards (PSS) enforce/audit/warn labels…" });
+  openModal("Kubernetes Namespace Pod Security Standards (PSS) Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/pss-labels");
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App Namespaces Restricted", `${sm.appNamespacesRestrictedPct ?? 100}%`, `${sm.restrictedCount || 0} restricted · ${sm.baselineCount || 0} baseline · ${sm.privilegedCount || 0} privileged`),
+      kpiCard("Unlabeled Namespaces", String(sm.unlabeledCount || 0), `${sm.namespacesTotal || 0} total namespaces`),
+    ));
+    slot.appendChild(buildTable(["Namespace", "Enforce", "Audit", "Warn", "Scope"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: `pill ${n.enforce === "restricted" ? "pill-ok" : (n.enforce === "unlabeled" ? "pill-warn" : "pill-muted")}`, text: n.enforce }),
+      n.audit,
+      n.warn,
+      n.isAppNamespace ? "App" : "Platform",
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openSilencesAuditModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Alertmanager silences for forgotten long-term (>30d) rules and 24h expirations…" });
+  openModal("Alertmanager Silence Hygiene & Expiry Radar", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/alerts/silences-audit");
+    const sm = res.summary || {};
+    const rows = res.silences || [];
+    slot.textContent = "";
+    if (!res.available) {
+      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
+      return;
+    }
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active Silences", String(sm.activeCount || 0), `${sm.expiringWithin24h || 0} expiring <24h`),
+      kpiCard("Long-Term (>30d) Risk", String(sm.longTermOver30d || 0), `${sm.expiredHistoryCount || 0} expired in history`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["ID", "Author", "Matchers", "Duration", "Remaining", "Comment"], rows.map((s) => [
+      el("span", { class: "mono", text: s.id }),
+      s.createdBy || "—",
+      el("span", { class: "mono", style: "font-size:11px", text: (s.matchers || []).join(", ") }),
+      el("span", { class: `pill ${s.longTermRisk ? "pill-warn" : "pill-muted"}`, text: `${s.durationDays}d` }),
+      `${s.remainingHours}h`,
+      el("span", { style: "font-size:11px", text: s.comment }),
+    ])) : el("div", { class: "callout ok", text: "Zero active Alertmanager silences — all alerts route unmuted." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openDeployStrategiesModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Deployment rollout strategies, maxUnavailable, and revisionHistoryLimit…" });
+  openModal("Deployment Rollout Strategy & Zero-Downtime Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/strategies");
+    const sm = res.summary || {};
+    const rows = res.deployments || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("RollingUpdate / Recreate", `${sm.rollingUpdateCount || 0} / ${sm.recreateCount || 0}`, `${sm.deploymentsTotal || 0} Deployments`),
+      kpiCard("Zero-Downtime Safe", String(sm.zeroDowntimeCount || 0), `${sm.highRevisionLimitCount || 0} with revHistory > 10`),
+    ));
+    slot.appendChild(buildTable(["Namespace / Deployment", "Replicas", "Strategy", "maxUnavail / Surge", "RevLimit", "Zero-DT"], rows.slice(0, 60).map((d) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.deployment}` }),
+      String(d.replicas),
+      d.strategy,
+      `${d.maxUnavailable} / ${d.maxSurge}`,
+      String(d.revisionHistoryLimit),
+      el("span", { class: `pill ${d.zeroDowntimeSafe ? "pill-ok" : "pill-warn"}`, text: d.zeroDowntimeSafe ? "Safe" : "Risk" }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openCronJobDurationsModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling CronJob execution durations and activeDeadlineSeconds guards…" });
+  openModal("CronJob Execution Duration & Deadline Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/cronjobs/durations");
+    const sm = res.summary || {};
+    const rows = res.cronjobs || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("CronJobs / Max Duration", `${sm.cronjobsTotal || 0}`, `Slowest: ${sm.maxDurationSeconds ?? 0}s (${sm.slowOver300sCount || 0} >5m)`),
+      kpiCard("Missing Deadline Guard", String(sm.missingDeadlineCount || 0), "activeDeadlineSeconds"),
+    ));
+    slot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Last Status", "Duration", "Deadline"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.cronjob}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: c.schedule }),
+      el("span", { class: `pill ${c.lastJobStatus === "succeeded" ? "pill-ok" : (c.lastJobStatus === "failed" ? "pill-err" : "pill-muted")}`, text: c.lastJobStatus }),
+      c.lastDurationSeconds != null ? `${c.lastDurationSeconds}s` : "—",
+      c.activeDeadlineSeconds != null ? `${c.activeDeadlineSeconds}s` : "unset",
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openSloSummaryModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing live SLA attainment and 99.9% monthly error budget…" });
+  openModal("Executive SLA & 99.9% Monthly Error-Budget Dashboard", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/slo/summary");
+    const sm = res.summary || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h Edge Availability SLI", `${sm.edgeAvailability24hPct ?? 100}%`, `Target: ${res.sloTargetPct || 99.9}%`),
+      kpiCard("6h Synthetic Probes", `${sm.syntheticProbe6hPct ?? 100}%`, `K3s API SLI: ${sm.k3sApiErrorFreePct ?? 100}%`),
+      kpiCard("Remaining Monthly Budget", `${sm.remainingMonthlyBudgetMin ?? 43.2} min`, `of ${res.monthlyBudgetMinutes || 43.2} min/mo`),
+    ));
+    slot.appendChild(el("div", { class: `callout ${sm.meetingSlo ? "ok" : "warn"}`, text: sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -16512,6 +16652,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "API Directory",
               onclick: () => openCapabilitiesDirModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "PSS Labels",
+              onclick: () => openPssLabelsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Strategies",
+              onclick: () => openDeployStrategiesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Cron Durations",
+              onclick: () => openCronJobDurationsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Silences Audit",
+              onclick: () => openSilencesAuditModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "SLA Budget",
+              onclick: () => openSloSummaryModal(),
             }),
             el("button", {
               class: "btn btn-sm",

@@ -164,6 +164,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_hmb = get_json("/v1/live/host/memory-breakdown", auth=True)
     live_agv = get_json("/v1/live/argocd/governance", auth=True)
     live_capd = get_json("/v1/live/catalog/capabilities", auth=True)
+    live_pss = get_json("/v1/live/security/pss-labels", auth=True)
+    live_sil = get_json("/v1/live/alerts/silences-audit", auth=True)
+    live_stg = get_json("/v1/live/workloads/strategies", auth=True)
+    live_cjd = get_json("/v1/live/cronjobs/durations", auth=True)
+    live_sls = get_json("/v1/live/slo/summary", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -319,11 +324,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_host_pagecache_gib": (live_hmb.get("memory") or {}).get("pageCacheGiB"),
         "live_argocd_gov_score": float((live_agv.get("summary") or {}).get("avgGovernanceScore") or 0.0),
         "live_capabilities_domains": int((live_capd.get("summary") or {}).get("domainsCount") or 0),
+        "live_pss_app_restricted_pct": float((live_pss.get("summary") or {}).get("appNamespacesRestrictedPct") or 0.0),
+        "live_silences_active": int((live_sil.get("summary") or {}).get("activeCount") or 0),
+        "live_deploy_recreate_cnt": int((live_stg.get("summary") or {}).get("recreateCount") or 0),
+        "live_cronjob_max_dur_s": float((live_cjd.get("summary") or {}).get("maxDurationSeconds") or 0.0),
+        "live_slo_budget_rem_min": float((live_sls.get("summary") or {}).get("remainingMonthlyBudgetMin") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 380
+    assert checks["openapi_paths"] >= 385
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

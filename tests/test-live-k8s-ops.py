@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 380)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 190)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 385)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 195)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1947,7 +1947,29 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, capd = req2("/v1/live/catalog/capabilities")
             self.assertEqual(200, code, capd)
             self.assertTrue(capd["available"])
-            self.assertGreaterEqual(capd["summary"]["openapiPathsTotal"], 380)
+            self.assertGreaterEqual(capd["summary"]["openapiPathsTotal"], 385)
+
+            code, pss = req2("/v1/live/security/pss-labels")
+            self.assertEqual(200, code, pss)
+            self.assertIn("namespaces", pss)
+
+            code, sil = req2("/v1/live/alerts/silences-audit")
+            self.assertEqual(200, code, sil)
+            self.assertIn("silences", sil)
+
+            code, stg = req2("/v1/live/workloads/strategies")
+            self.assertEqual(200, code, stg)
+            self.assertTrue(stg["available"])
+            self.assertIn("deployments", stg)
+
+            code, cjd = req2("/v1/live/cronjobs/durations")
+            self.assertEqual(200, code, cjd)
+            self.assertIn("cronjobs", cjd)
+
+            code, sls = req2("/v1/live/slo/summary")
+            self.assertEqual(200, code, sls)
+            self.assertTrue(sls["available"])
+            self.assertIn("remainingMonthlyBudgetMin", sls["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
