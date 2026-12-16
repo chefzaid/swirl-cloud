@@ -3945,6 +3945,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel 5m softnet packet ring processed/s, dropped/s & times_squeezed/s (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_750_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 750 live read-only MCP tools & 940 OpenAPI 3.1 paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_termination_grace_over_60s_list",
+        "description": "Read-only exact inventory of Running pods with terminationGracePeriodSeconds > 60s for drain planning (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_seccomp_unconfined_list",
+        "description": "Read-only exact inventory of Running pods lacking explicit RuntimeDefault/Localhost seccompProfile (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_storage_capacity_top",
+        "description": "Read-only top 25 cluster PersistentVolumeClaims ranked by requested storage capacity (GiB) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_up_by_job_down_list",
+        "description": "Read-only exact list of Prometheus scrape targets currently down (up == 0) across all jobs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4684,6 +4709,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_default_backend_watch": "/v1/live/network/ingress-default-backend-watch",
     "swirl_live_prom_targets_scrape_up_by_namespace": "/v1/live/observability/prom-targets-scrape-up-by-namespace",
     "swirl_live_host_network_softnet_processed_and_squeezed": "/v1/live/host/network-softnet-processed-and-squeezed",
+    "swirl_live_platform_seal_750_mcp": "/v1/live/platform/seal-750-mcp",
+    "swirl_live_pod_termination_grace_over_60s_list": "/v1/live/workloads/pod-termination-grace-over-60s-list",
+    "swirl_live_pod_seccomp_unconfined_list": "/v1/live/security/pod-seccomp-unconfined-list",
+    "swirl_live_pvc_storage_capacity_top": "/v1/live/storage/pvc-storage-capacity-top",
+    "swirl_live_prom_targets_scrape_up_by_job_down_list": "/v1/live/observability/prom-targets-scrape-up-by-job-down-list",
 }
 
 

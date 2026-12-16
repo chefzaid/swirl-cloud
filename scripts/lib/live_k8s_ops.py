@@ -22163,3 +22163,122 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_termination_grace_over_60s_list(self) -> dict[str, Any]:
+        """List every Running pod with terminationGracePeriodSeconds > 60s for node-drain planning."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        tot = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            gp = (p.get("spec") or {}).get("terminationGracePeriodSeconds")
+            sec = 30 if gp is None else int(gp)
+            tot += 1
+            if sec > 60:
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "graceSeconds": sec,
+                })
+        rows.sort(key=lambda r: (-r["graceSeconds"], r["namespace"], r["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "longGracePodsOver60s": len(rows),
+                "maxGraceSeconds": rows[0]["graceSeconds"] if rows else 30,
+            },
+            "pods": rows,
+        }
+
+    def audit_pod_seccomp_unconfined_list(self) -> dict[str, Any]:
+        """List every Running pod lacking explicit RuntimeDefault/Localhost seccompProfile."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        tot = app_gaps = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            spec = p.get("spec") or {}
+            pod_st = str((((spec.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "")
+            good_pod = pod_st in ("RuntimeDefault", "Localhost")
+            ctrs = spec.get("containers") or []
+            good_all_c = bool(ctrs) and all(
+                str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "") in ("RuntimeDefault", "Localhost")
+                for c in ctrs
+            )
+            tot += 1
+            if not (good_pod or good_all_c):
+                is_sys = ns in sys_ns
+                if not is_sys:
+                    app_gaps += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": str(meta.get("name") or ""),
+                    "podSeccomp": pod_st or "(unset)",
+                    "systemExempt": is_sys,
+                })
+        rows.sort(key=lambda r: (r["systemExempt"], r["namespace"], r["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "seccompGapPods": len(rows),
+                "nonSystemSeccompGaps": app_gaps,
+                "enforcedPct": round(((tot - len(rows)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "pods": rows,
+        }
+
+    def audit_pvc_storage_capacity_top(self) -> dict[str, Any]:
+        """Rank top 25 cluster PersistentVolumeClaims by requested capacity GiB."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        rows: list[dict[str, Any]] = []
+        tot_gib = 0.0
+        for c in (raw.get("items") or []):
+            meta = c.get("metadata") or {}
+            spec = c.get("spec") or {}
+            req_s = str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(req_s), 2)
+            tot_gib += gib
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "storageClass": str(spec.get("storageClassName") or "(default)"),
+                "phase": str((c.get("status") or {}).get("phase") or "Unknown"),
+                "requestedGiB": gib,
+            })
+        rows.sort(key=lambda r: (-r["requestedGiB"], r["namespace"], r["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": len(rows),
+                "totalRequestedGiB": round(tot_gib, 2),
+                "largestPvcGiB": rows[0]["requestedGiB"] if rows else 0.0,
+                "largestPvc": f"{rows[0]['namespace']}/{rows[0]['name']}" if rows else "none",
+            },
+            "pvcs": rows[:25],
+        }
