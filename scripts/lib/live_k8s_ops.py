@@ -18062,3 +18062,131 @@ class LiveK8sClient:
             },
             "pods": rows[:60],
         }
+
+    def audit_pod_init_container_images(self) -> dict[str, Any]:
+        """Audit Running pod initContainers for registry provenance, :latest tags & explicit resource limits."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        rows: list[dict[str, Any]] = []
+        latest_cnt = with_lims = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for ic in ((p.get("spec") or {}).get("initContainers") or []):
+                img = str(ic.get("image") or "")
+                is_lat = img.endswith(":latest") or (":" not in img.split("/")[-1] and "@" not in img)
+                lims = (ic.get("resources") or {}).get("limits") or {}
+                has_l = bool(lims.get("cpu") and lims.get("memory"))
+                if is_lat:
+                    latest_cnt += 1
+                if has_l:
+                    with_lims += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "initContainer": str(ic.get("name") or ""),
+                    "image": img[:72],
+                    "hasLimits": has_l,
+                    "usesLatest": is_lat,
+                })
+        rows.sort(key=lambda x: (not x["usesLatest"], x["hasLimits"], x["namespace"], x["pod"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "initContainersTotal": tot,
+                "withResourceLimits": with_lims,
+                "usesLatestCount": latest_cnt,
+                "limitsCoveragePct": round((with_lims / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "initContainers": rows[:60],
+        }
+
+    def audit_pod_capabilities_drop_matrix(self) -> dict[str, Any]:
+        """Per-namespace matrix of Running containers dropping ALL Linux capabilities vs adding extra capabilities."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = dropped_all = added_extra = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "addExtra": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                caps = ((c.get("securityContext") or {}).get("capabilities") or {})
+                drops = [str(x).upper() for x in (caps.get("drop") or [])]
+                adds = [str(x).upper() for x in (caps.get("add") or [])]
+                if "ALL" in drops:
+                    dropped_all += 1
+                    b["dropAll"] += 1
+                if adds:
+                    added_extra += 1
+                    b["addExtra"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["addExtra"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "dropAllCount": dropped_all,
+                "addedCapsCount": added_extra,
+                "dropAllPct": round((dropped_all / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_ports_protocol_audit(self) -> dict[str, Any]:
+        """Audit all Service port specs for TCP/UDP/SCTP protocol mix, named ports & NodePort exposure."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "protocols": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "protocols": []}
+        proto_map: dict[str, int] = {}
+        tot_ports = named_p = node_ports = 0
+        for s in (raw.get("items") or []):
+            for pt in ((s.get("spec") or {}).get("ports") or []):
+                tot_ports += 1
+                pr = str(pt.get("protocol") or "TCP").upper()
+                proto_map[pr] = proto_map.get(pr, 0) + 1
+                if pt.get("name"):
+                    named_p += 1
+                if pt.get("nodePort"):
+                    node_ports += 1
+        rows = [
+            {"protocol": k, "ports": v, "sharePct": round((v / tot_ports) * 100.0, 1) if tot_ports else 0.0}
+            for k, v in sorted(proto_map.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalServicePorts": tot_ports,
+                "namedPortsPct": round((named_p / tot_ports) * 100.0, 1) if tot_ports else 100.0,
+                "exposedNodePorts": node_ports,
+                "distinctProtocols": len(rows),
+            },
+            "protocols": rows,
+        }

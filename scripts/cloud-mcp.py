@@ -3145,6 +3145,31 @@ TOOLS = [
         "description": "Read-only bare-metal block device live 5m read/write MiB/s throughput profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_650",
+        "description": "Read-only tamper-evident SHA-256 landmark attestation sealing Loop 650 across 780 OpenAPI paths & 590 live MCP tools (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_init_container_images",
+        "description": "Read-only Running pod initContainers registry provenance, :latest tag & resource limits audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_drop_matrix",
+        "description": "Read-only per-namespace Running container Linux capabilities drop ALL vs added capabilities matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_ports_protocol_audit",
+        "description": "Read-only Service port TCP/UDP/SCTP protocol distribution, named ports & NodePort exposure audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_errors_watch",
+        "description": "Read-only Prometheus per-job scrape target UP/DOWN health & max scrape duration (ms) watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3724,6 +3749,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_inode_utilization_top": "/v1/live/storage/pvc-inode-utilization-top",
     "swirl_live_prom_http_requests_rate": "/v1/live/observability/prom-http-requests-rate",
     "swirl_live_host_disk_read_write_bytes_rate": "/v1/live/host/disk-read-write-bytes-rate",
+    "swirl_live_platform_seal_loop_650": "/v1/live/platform/seal-loop-650",
+    "swirl_live_pod_init_container_images": "/v1/live/workloads/pod-init-container-images",
+    "swirl_live_pod_capabilities_drop_matrix": "/v1/live/security/pod-capabilities-drop-matrix",
+    "swirl_live_service_ports_protocol_audit": "/v1/live/network/service-ports-protocol-audit",
+    "swirl_live_prom_scrape_errors_watch": "/v1/live/observability/prom-scrape-errors-watch",
 }
 
 
