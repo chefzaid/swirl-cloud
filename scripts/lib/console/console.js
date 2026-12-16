@@ -1049,6 +1049,11 @@ function openCommandPalette() {
     { label: "Ingress DefaultBackend, Hostless Rules & Shared FQDNs Audit", key: "ingress-default-backends", run: () => openIngressDefaultBackendsModal() },
     { label: "Prometheus HTTP API 24h Query Volume & Error Handler Telemetry", key: "prom-http-requests", run: () => openPromHttpRequestsModal() },
     { label: "Bare-Metal Linux NTP/Chrony Precision, Offset (ms) & Drift Watchdog", key: "host-time-ntp-drift", run: () => openHostTimeNtpDriftModal() },
+    { label: "Pod imagePullSecrets Names Per-Namespace Zero-Secret Audit", key: "pod-pull-secrets-audit", run: () => openPodPullSecretsAuditModal() },
+    { label: "CIS 5.2.7/5.2.9 Capabilities drop=['ALL'] & Added Caps Matrix", key: "pod-capabilities-drop-all", run: () => openPodCapabilitiesDropAllModal() },
+    { label: "Per-Namespace PVC Claimed GiB & Bound Storage Chargeback Matrix", key: "pvc-storageclass-usage", run: () => openPvcStorageclassUsageModal() },
+    { label: "FinOps Namespace Live Usage vs Resource Limits Utilization %", key: "namespace-limits-efficiency", run: () => openNamespaceLimitsEfficiencyModal() },
+    { label: "Bare-Metal Per-Core CPU Scaling Frequency (MHz) & Turbo Matrix", key: "host-cpu-frequency-governor", run: () => openHostCpuFrequencyGovernorModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -15946,6 +15951,93 @@ function openHostTimeNtpDriftModal() {
   });
 }
 
+function openPodPullSecretsAuditModal() {
+  openLiveAuditModal("Pod imagePullSecrets Per-Namespace Zero-Secret Audit", "Scanning running pods for imagePullSecrets names per namespace…", "/v1/live/workloads/pod-pull-secrets-audit", "pod-pull-secrets-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pods with PullSecrets", `${sm.podsWithPullSecretCount ?? 0} / ${sm.runningPodsScanned ?? 0}`, "Private registry auth"),
+      kpiCard("Unique PullSecrets", String(sm.uniquePullSecretsCount ?? 0), "Names only (zero secret read)"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Running Pods", "With PullSecret", "Referenced Secret Names"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: `pill ${r.withPullSecret > 0 ? "pill-info" : "pill-muted"}`, text: String(r.withPullSecret) }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.secretNames }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openPodCapabilitiesDropAllModal() {
+  openLiveAuditModal("CIS 5.2.7/5.2.9 Capabilities drop=['ALL'] Matrix", "Auditing capabilities.drop=['ALL'] and elevated capabilities.add per namespace…", "/v1/live/security/pod-capabilities-drop-all", "pod-capabilities-drop-all", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Drop ALL Coverage", `${sm.dropAllPct ?? 0}%`, `${sm.dropAllCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Added Capabilities", String(sm.withAddedCapsCount ?? 0), sm.withAddedCapsCount ? "Review elevated caps" : "Zero elevated caps"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Drop ALL", "Drop ALL %", "Added Caps"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.dropAll) }),
+      el("span", { class: `pill ${r.dropAllPct >= 90 ? "pill-ok" : (r.dropAllPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.dropAllPct}%` }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.addedCaps }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openPvcStorageclassUsageModal() {
+  openLiveAuditModal("Per-Namespace PVC Claimed GiB & Bound Chargeback", "Aggregating PVC claimed GiB and Bound counts per namespace…", "/v1/live/storage/pvc-storageclass-usage", "pvc-storageclass-usage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.namespacesWithPvcs ?? 0} namespaces`),
+      kpiCard("Bound PVCs", `${sm.boundTotal ?? 0} / ${sm.pvcsTotal ?? 0}`, "Active persistent volumes"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVCs", "Bound", "Claimed GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pvcs) }),
+      el("span", { class: `pill ${r.bound === r.pvcs ? "pill-ok" : "pill-warn"}`, text: String(r.bound) }),
+      el("strong", { class: "mono", text: `${r.claimedGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PersistentVolumeClaims found." }));
+  });
+}
+
+function openNamespaceLimitsEfficiencyModal() {
+  openLiveAuditModal("FinOps Namespace Live Usage vs Resource Limits %", "Comparing 5m actual CPU/RAM usage against namespace limits…", "/v1/live/finops/namespace-limits-efficiency", "namespace-limits-efficiency", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Memory Limit %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.namespacesCount ?? 0} namespaces measured`),
+      kpiCard("Peak CPU Limit %", `${sm.peakCpuLimitPct ?? 0}%`, "Live 5m actual vs limit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CPU Used/Lim", "CPU Lim %", "Mem Used/Lim", "Mem Lim %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: "mono", text: `${n.cpuUsageCores} / ${n.cpuLimCores}c` }),
+      el("span", { class: `pill ${n.cpuLimPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.cpuLimPct}%` }),
+      el("span", { class: "mono", text: `${n.memUsageGiB} / ${n.memLimGiB} GiB` }),
+      el("span", { class: `pill ${n.memLimPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.memLimPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No namespace limit telemetry reported." }));
+  });
+}
+
+function openHostCpuFrequencyGovernorModal() {
+  openLiveAuditModal("Bare-Metal Per-Core CPU Scaling Frequency & Turbo", "Querying live per-core scaling MHz, turbo % & 24h throttles…", "/v1/live/host/cpu-frequency-governor", "host-cpu-frequency-governor", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cores || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg / Peak Clock", `${sm.avgFreqMHz ?? 0} / ${sm.maxFreqMHz ?? 0} MHz`, `${sm.coresSampled ?? 0} logical cores`),
+      kpiCard("24h Thermal Throttles", String(sm.thermalThrottles24h ?? 0), sm.healthy ? "Zero thermal throttling" : "Thermal throttle detected!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Core", "Current MHz", "Max MHz", "Turbo %"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.cpu }),
+      el("span", { class: "mono", text: `${c.currentMHz} MHz` }),
+      el("span", { class: "mono", text: `${c.maxMHz} MHz` }),
+      el("span", { class: "pill pill-info", text: `${c.turboPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No CPU scaling frequency telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16030,6 +16122,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "ReplicaSet Active vs History", desc: "Per-namespace active ReplicaSets vs retained zero-replica history", run: () => openReplicasetActiveSummaryModal() },
     { cat: "Compute", title: "FinOps Top 20 Network Pods", desc: "5m RX + TX KiB/s top network bandwidth consumers across pods", run: () => openPodNetworkIoTopModal() },
     { cat: "Compute", title: "Batch Jobs & TTL Cleanup", desc: "Active/succeeded/failed Jobs & ttlSecondsAfterFinished hygiene", run: () => openJobCompletionsAuditModal() },
+    { cat: "Compute", title: "Pod imagePullSecrets Audit", desc: "Zero-secret per-namespace imagePullSecrets reference inventory", run: () => openPodPullSecretsAuditModal() },
+    { cat: "Compute", title: "FinOps Usage vs Limits %", desc: "Per-namespace live 5m CPU & RAM usage vs configured limits %", run: () => openNamespaceLimitsEfficiencyModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16063,6 +16157,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "StorageClass Parameters Matrix", desc: "Provisioner, Retain/Delete reclaimPolicy, WFFC binding & expansion", run: () => openStorageclassParametersModal() },
     { cat: "Storage", title: "Longhorn Snapshot Size Breakdown", desc: "Per-volume snapshot GiB overhead & user vs system snapshot split", run: () => openLonghornSnapshotSizesModal() },
     { cat: "Storage", title: "Longhorn Thin-Provision Savings", desc: "Provisioned vs actual disk GiB thin-provisioning savings & timeouts", run: () => openLonghornVolumeFrontendsModal() },
+    { cat: "Storage", title: "Namespace PVC Storage Chargeback", desc: "Per-namespace PVC claimed GiB, Bound counts & storage allocation", run: () => openPvcStorageclassUsageModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -16118,6 +16213,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "ReadOnly VolumeMounts Audit", desc: "Per-namespace readOnly vs writable container volumeMount ratio %", run: () => openPodReadonlyMountsModal() },
     { cat: "Security", title: "Projected SA Token TTL Audit", desc: "Zero-token hardening & bound projected serviceAccountToken TTLs", run: () => openPodAutomountTokensModal() },
     { cat: "Security", title: "CIS 5.2.6 RunAsNonRoot Matrix", desc: "Per-namespace runAsNonRoot=true container compliance breakdown", run: () => openPodRunasNonrootModal() },
+    { cat: "Security", title: "CIS 5.2.7/9 Drop-ALL Caps Matrix", desc: "Per-namespace capabilities.drop=['ALL'] & elevated caps.add audit", run: () => openPodCapabilitiesDropAllModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -16209,6 +16305,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Disk Busy % & Queue", desc: "Physical block device 5m busy utilization % & in-flight I/O queue", run: () => openHostDiskQueueUtilizationModal() },
     { cat: "Host", title: "Bare-Metal Hardware Thermals", desc: "Physical hwmon °C sensors & critical thermal headroom per chip", run: () => openHostCpuTemperaturesPowerModal() },
     { cat: "Host", title: "Bare-Metal NTP Precision/Drift", desc: "Kernel timex clock sync status, offset ms & estimated error bounds", run: () => openHostTimeNtpDriftModal() },
+    { cat: "Host", title: "Bare-Metal Per-Core CPU Freq", desc: "Per-core scaling MHz, turbo ceiling % & 24h thermal throttles", run: () => openHostCpuFrequencyGovernorModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -22045,7 +22142,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (273)",
+              text: "Diagnostics Hub (278)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

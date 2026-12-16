@@ -2370,6 +2370,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux Chrony/NTP clock sync status, offset ms, estimated error, and max error watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_pull_secrets_audit",
+        "description": "Read-only zero-secret audit of Pod imagePullSecrets references per namespace (names only, never Secret data) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_drop_all",
+        "description": "Read-only CIS 5.2.7/5.2.9 per-namespace audit of capabilities.drop=['ALL'] and elevated capabilities.add (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_storageclass_usage",
+        "description": "Read-only per-namespace PVC claimed GiB and Bound/Pending storage chargeback matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_limits_efficiency",
+        "description": "Read-only FinOps per-namespace actual 5m CPU & Memory usage as % of configured container limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_frequency_governor",
+        "description": "Read-only bare-metal CPU scaling frequency (MHz), turbo max envelope, and 24h hardware thermal throttle watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2794,6 +2819,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_default_backends": "/v1/live/network/ingress-default-backends",
     "swirl_live_prom_http_requests": "/v1/live/observability/prom-http-requests",
     "swirl_live_host_time_ntp_drift": "/v1/live/host/time-ntp-drift",
+    "swirl_live_pod_pull_secrets_audit": "/v1/live/workloads/pod-pull-secrets-audit",
+    "swirl_live_pod_capabilities_drop_all": "/v1/live/security/pod-capabilities-drop-all",
+    "swirl_live_pvc_storageclass_usage": "/v1/live/storage/pvc-storageclass-usage",
+    "swirl_live_namespace_limits_efficiency": "/v1/live/finops/namespace-limits-efficiency",
+    "swirl_live_host_cpu_frequency_governor": "/v1/live/host/cpu-frequency-governor",
 }
 
 

@@ -14012,3 +14012,145 @@ class LiveK8sClient:
             },
             "sharedHosts": shared[:40],
         }
+
+    def audit_pod_pull_secrets_audit(self) -> dict[str, Any]:
+        """Zero-secret audit of Pod imagePullSecrets references per namespace (names only, never Secret data)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = with_ps = 0
+        ns_map: dict[str, dict[str, Any]] = {}
+        uniq_names: set[str] = set()
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pss = [str(x.get("name") or "") for x in ((p.get("spec") or {}).get("imagePullSecrets") or []) if x.get("name")]
+            b = ns_map.setdefault(ns, {"pods": 0, "withPullSecret": 0, "secretNames": set()})
+            b["pods"] += 1
+            if pss:
+                with_ps += 1
+                b["withPullSecret"] += 1
+                for sn in pss:
+                    b["secretNames"].add(sn)
+                    uniq_names.add(f"{ns}/{sn}")
+        rows = [
+            {"namespace": k, "pods": v["pods"], "withPullSecret": v["withPullSecret"], "secretNames": ", ".join(sorted(v["secretNames"])) or "—"}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withPullSecret"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "podsWithPullSecretCount": with_ps,
+                "uniquePullSecretsCount": len(uniq_names),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_capabilities_drop_all(self) -> dict[str, Any]:
+        """CIS 5.2.7/5.2.9 per-namespace audit of capabilities.drop=['ALL'] and elevated capabilities.add."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = drop_all_c = with_add_c = 0
+        ns_map: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "withAdd": 0, "addedCaps": set()})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                caps = ((c.get("securityContext") or {}).get("capabilities") or {})
+                drops = [str(x).upper() for x in (caps.get("drop") or [])]
+                adds = [str(x).upper() for x in (caps.get("add") or [])]
+                if "ALL" in drops:
+                    drop_all_c += 1
+                    b["dropAll"] += 1
+                if adds:
+                    with_add_c += 1
+                    b["withAdd"] += 1
+                    for a in adds:
+                        b["addedCaps"].add(a)
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "dropAll": v["dropAll"],
+                "withAdd": v["withAdd"],
+                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                "addedCaps": ", ".join(sorted(v["addedCaps"])) or "none",
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["dropAll"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "dropAllCount": drop_all_c,
+                "withAddedCapsCount": with_add_c,
+                "dropAllPct": round((drop_all_c / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_storageclass_usage(self) -> dict[str, Any]:
+        """Per-namespace PVC claimed GiB and Bound/Pending storage chargeback matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        def _to_gib(qs: str) -> float:
+            s = str(qs or "").strip()
+            try:
+                if s.endswith("Ti"):
+                    return float(s[:-2]) * 1024.0
+                if s.endswith("Gi"):
+                    return float(s[:-2])
+                if s.endswith("Mi"):
+                    return float(s[:-2]) / 1024.0
+                if s.endswith("G"):
+                    return float(s[:-1]) * 0.9313
+                return float(s) / (1024.0 ** 3) if s else 0.0
+            except ValueError:
+                return 0.0
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_p = tot_b = 0
+        tot_g = 0.0
+        for pvc in (raw.get("items") or []):
+            tot_p += 1
+            ns = str((pvc.get("metadata") or {}).get("namespace") or "")
+            ph = str((pvc.get("status") or {}).get("phase") or "")
+            g = _to_gib(str((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            tot_g += g
+            b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "bound": 0, "claimedGiB": 0.0})
+            b["pvcs"] += 1
+            if ph == "Bound":
+                tot_b += 1
+                b["bound"] += 1
+            b["claimedGiB"] = round(b["claimedGiB"] + g, 2)
+        rows = sorted(ns_map.values(), key=lambda x: (-x["claimedGiB"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesWithPvcs": len(rows),
+                "pvcsTotal": tot_p,
+                "boundTotal": tot_b,
+                "totalClaimedGiB": round(tot_g, 2),
+            },
+            "byNamespace": rows,
+        }
