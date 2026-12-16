@@ -1179,6 +1179,10 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, dh_forb = self.req("GET", "/v1/live/workloads/kube-system/coredns/history", token="viewer-tok")
         self.assertEqual(403, code, dh_forb)
 
+        code, eff = self.req("GET", "/v1/live/workloads/efficiency", token="viewer-tok")
+        self.assertEqual(200, code, eff)
+        self.assertIn("namespaces", eff)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

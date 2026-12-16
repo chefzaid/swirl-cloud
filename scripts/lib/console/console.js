@@ -3086,6 +3086,34 @@ async function renderFinops(container) {
     const invSlot = el("div");
     container.appendChild(mSlot);
     container.appendChild(cbSlot);
+    const effSlot = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+    container.appendChild(effSlot);
+    apiGet("/v1/live/workloads/efficiency").then((ef) => {
+      if (!ef || !ef.available || !(ef.namespaces || []).length) return;
+      const es = ef.summary || {};
+      const erows = ef.namespaces || [];
+      effSlot.style.display = "";
+      effSlot.appendChild(el("div", { class: "card-header" },
+        el("div", null,
+          el("h3", { class: "card-title", text: "Live Namespace CPU & Memory Allocation Efficiency Matrix" }),
+          el("div", { class: "card-sub", text: `Cluster efficiency: CPU ${es.clusterCpuEfficiencyPct ?? "—"}% · RAM ${es.clusterMemEfficiencyPct ?? "—"}% · Unutilized slack: ${es.totalSlackCpuCores ?? 0} cores / ${es.totalSlackMemGiB ?? 0} GiB` }),
+        ),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Export CSV",
+          onclick: () => downloadCsv("swirl-namespace-efficiency.csv", ["Namespace", "ActualCpuCores", "RequestedCpuCores", "SlackCpuCores", "CpuEffPct", "ActualMemGiB", "RequestedMemGiB", "SlackMemGiB", "MemEffPct"], erows.map((r) => [r.namespace, r.actualCpuCores, r.requestedCpuCores, r.slackCpuCores, r.cpuEfficiencyPct ?? "", r.actualMemGiB, r.requestedMemGiB, r.slackMemGiB, r.memEfficiencyPct ?? ""])),
+        }),
+      ));
+      effSlot.appendChild(buildTable(["Namespace", "CPU (Act / Req)", "CPU Eff %", "RAM (Act / Req)", "RAM Eff %", "Slack RAM"], erows.map((r) => [
+        el("strong", { class: "mono", text: r.namespace }),
+        el("span", { class: "mono", text: `${r.actualCpuCores}c / ${r.requestedCpuCores}c` }),
+        el("span", { class: `pill ${r.cpuEfficiencyPct != null && r.cpuEfficiencyPct >= 30 ? "pill-ok" : "pill-muted"} mono`, text: r.cpuEfficiencyPct != null ? `${r.cpuEfficiencyPct}%` : "—" }),
+        el("span", { class: "mono", text: `${r.actualMemGiB} / ${r.requestedMemGiB} GiB` }),
+        el("span", { class: `pill ${r.memEfficiencyPct != null && r.memEfficiencyPct >= 40 ? "pill-ok" : "pill-warn"} mono`, text: r.memEfficiencyPct != null ? `${r.memEfficiencyPct}%` : "—" }),
+        el("span", { class: "mono", text: `${r.slackMemGiB} GiB` }),
+      ])));
+    }).catch(() => {});
     container.appendChild(invSlot);
 
     async function loadChargeback(eurVal = 149) {

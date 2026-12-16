@@ -64,6 +64,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_fc = get_json("/v1/live/observability/capacity-forecast", auth=True)
     live_es_a = get_json("/v1/live/vault/externalsecrets/audit", auth=True)
     live_sov = get_json("/v1/live/sovereignty/scorecard", auth=True)
+    live_age = get_json("/v1/live/workloads/age-audit", auth=True)
+    live_qa = get_json("/v1/live/quotas/audit", auth=True)
+    live_wd = get_json("/v1/live/slo/weekly-digest", auth=True)
+    live_eff = get_json("/v1/live/workloads/efficiency", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -118,11 +122,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_es_synced": int((live_es_a.get("summary") or {}).get("synced") or 0),
         "live_sovereignty_grade": str(live_sov.get("grade") or ""),
         "live_sovereignty_score": float(live_sov.get("overallScore") or 0.0),
+        "live_pod_max_age_days": float((live_age.get("summary") or {}).get("maxAgeDays") or 0.0),
+        "live_quotas_max_pct": float((live_qa.get("summary") or {}).get("maxUtilizationPct") or 0.0),
+        "live_weekly_digest_deploys": int((live_wd.get("metrics") or {}).get("deployments7d") or 0),
+        "live_cluster_mem_eff_pct": (live_eff.get("summary") or {}).get("clusterMemEfficiencyPct"),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 270
+    assert checks["openapi_paths"] >= 280
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

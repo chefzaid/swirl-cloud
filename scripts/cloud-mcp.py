@@ -568,6 +568,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_efficiency",
+        "description": "Read-only per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes requests (slack cores, slack GiB, efficiency %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -741,6 +746,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_silences_audit": "/v1/live/alerts/silences/audit",
     "swirl_live_quotas_audit": "/v1/live/quotas/audit",
     "swirl_live_weekly_digest": "/v1/live/slo/weekly-digest",
+    "swirl_live_efficiency": "/v1/live/workloads/efficiency",
 }
 
 

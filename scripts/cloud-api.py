@@ -436,6 +436,7 @@ def openapi_spec():
             "/v1/live/workloads/hygiene": {"get": {"summary": "SRE Production-Readiness Workload Hygiene Audit: checks livenessProbe, readinessProbe, CPU/Memory requests & limits, and mutable :latest tags across all live Deployments, StatefulSets, and DaemonSets"}},
             "/v1/live/workloads/scheduling": {"get": {"summary": "Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass distribution, host-namespace flags, and Pending pod root-cause conditions"}},
             "/v1/live/workloads/age-audit": {"get": {"summary": "Audit running Pod runtime ages across readable namespaces (<24h, 1-7d, 7-30d, >30d stale) to flag long-running runtimes needing refresh"}},
+            "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
@@ -4954,6 +4955,67 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_pod_age(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+                        try:
+                            def _nsm(expr):
+                                out = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    n = str((r.get("metric") or {}).get("namespace") or "")
+                                    if n:
+                                        try:
+                                            v = float(r["value"][1])
+                                            if v == v and v not in (float("inf"), float("-inf")):
+                                                out[n] = v
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out
+
+                            act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+                            req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
+                            act_mem = _nsm('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
+                            req_mem = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory"}) / 1073741824')
+                            all_ns = sorted(set(act_cpu) | set(req_cpu) | set(act_mem) | set(req_mem))
+                            rows_e = []
+                            tot_ac = tot_rc = tot_am = tot_rm = 0.0
+                            for n in all_ns:
+                                ac = round(act_cpu.get(n, 0.0), 3)
+                                rc = round(req_cpu.get(n, 0.0), 3)
+                                am = round(act_mem.get(n, 0.0), 2)
+                                rm = round(req_mem.get(n, 0.0), 2)
+                                tot_ac += ac
+                                tot_rc += rc
+                                tot_am += am
+                                tot_rm += rm
+                                ce = round((ac / rc) * 100.0, 1) if rc > 0 else None
+                                me = round((am / rm) * 100.0, 1) if rm > 0 else None
+                                rows_e.append({
+                                    "namespace": n,
+                                    "actualCpuCores": ac,
+                                    "requestedCpuCores": rc,
+                                    "slackCpuCores": round(max(0.0, rc - ac), 3),
+                                    "cpuEfficiencyPct": ce,
+                                    "actualMemGiB": am,
+                                    "requestedMemGiB": rm,
+                                    "slackMemGiB": round(max(0.0, rm - am), 2),
+                                    "memEfficiencyPct": me,
+                                })
+                            rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "namespacesCount": len(rows_e),
+                                    "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
+                                    "clusterMemEfficiencyPct": round((tot_am / tot_rm) * 100.0, 1) if tot_rm > 0 else None,
+                                    "totalSlackCpuCores": round(max(0.0, tot_rc - tot_ac), 2),
+                                    "totalSlackMemGiB": round(max(0.0, tot_rm - tot_am), 2),
+                                },
+                                "namespaces": rows_e,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
                     if parsed.path == "/v1/live/sovereignty/scorecard" and method == "GET":
                         ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         np_cov = k8s_client.audit_network_policy_coverage() if k8s_client.available else {"available": False, "summary": {}}

@@ -506,6 +506,7 @@ def build_parser():
     live_sub.add_parser("quotas-audit", help="Audit ResourceQuota utilization percentages and flag dimensions nearing exhaustion")
     lwd = live_sub.add_parser("weekly-digest", help="Generate a ready-to-share Weekly Operations and SLA Digest (JSON or Markdown)")
     lwd.add_argument("--markdown", action="store_true", help="Print Markdown digest instead of JSON")
+    live_sub.add_parser("efficiency", help="Inspect per-namespace CPU and Memory allocation efficiency (actual vs requested slack)")
     return parser
 
 
@@ -1104,6 +1105,9 @@ def _run_remote(args):
                 sys.stdout.write(res_wd.get("markdown") or "")
             else:
                 print(json.dumps(res_wd, indent=2, sort_keys=True))
+            return 0
+        if args.action == "efficiency":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/efficiency"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
