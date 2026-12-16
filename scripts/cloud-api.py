@@ -1942,19 +1942,57 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 status_code=403,
                             )
                         import http.client as _hc  # noqa: PLC0415
+                        import socket as _sock  # noqa: PLC0415
                         import ssl as _ssl  # noqa: PLC0415
                         t0 = time.monotonic()
-                        ctx_tls = _ssl.create_default_context()
-                        conn = _hc.HTTPSConnection(target_host, 443, timeout=5, context=ctx_tls)
+                        traefik_addr = os.environ.get("SWIRL_TRAEFIK_HTTPS_ADDR", "traefik.infra.svc.cluster.local").strip()
+                        use_incluster = False
+                        if traefik_addr:
+                            try:
+                                _sock.getaddrinfo(traefik_addr, 443, type=_sock.SOCK_STREAM)
+                                use_incluster = True
+                            except OSError:
+                                use_incluster = False
+                        connect_host = traefik_addr if use_incluster else target_host
+
+                        class _SniHTTPSConnection(_hc.HTTPSConnection):
+                            def __init__(self, c_host, port, *, sni_host, **kw):
+                                super().__init__(c_host, port, **kw)
+                                self._sni_host = sni_host
+
+                            def connect(self):
+                                raw = _sock.create_connection((self.host, self.port), self.timeout)
+                                self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
+
+                        def _probe_once(verify_ca: bool):
+                            ctx = _ssl.create_default_context()
+                            if not verify_ca:
+                                ctx.check_hostname = False
+                                ctx.verify_mode = _ssl.CERT_NONE
+                            c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ctx)
+                            try:
+                                c.request("GET", "/", headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
+                                r_h = c.getresponse()
+                                r_h.read(512)
+                                s = c.sock
+                                return r_h.status, list(r_h.getheaders()), (s.version() if s else ""), ((s.cipher() or ("",))[0] if s else ""), (s.getpeercert() if s else {})
+                            finally:
+                                try:
+                                    c.close()
+                                except Exception:
+                                    pass
+
                         try:
-                            conn.request("GET", "/", headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
-                            resp_h = conn.getresponse()
-                            resp_h.read(512)
+                            tls_verified = "ca-verified"
+                            try:
+                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(True)
+                            except _ssl.SSLCertVerificationError:
+                                if not use_incluster:
+                                    raise
+                                # Traefik serves the Cloudflare Origin CA cert in-cluster (not in Alpine public roots)
+                                tls_verified = "origin-ca-in-cluster"
+                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(False)
                             lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
-                            sock = conn.sock
-                            tls_ver = sock.version() if sock else ""
-                            tls_ciph = (sock.cipher() or ("",))[0] if sock else ""
-                            cert = sock.getpeercert() if sock else {}
                             not_after = str((cert or {}).get("notAfter") or "")
                             days_left = None
                             if not_after:
@@ -1963,7 +2001,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
                                 except Exception:
                                     days_left = None
-                            hdr_map = {k.lower(): v for k, v in resp_h.getheaders()}
+                            if days_left is None and prom_base:
+                                try:
+                                    rows_ssl = _query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{target_host}.*"}}') or []
+                                    if rows_ssl:
+                                        days_left = round((float(rows_ssl[0]["value"][1]) - time.time()) / 86400.0, 1)
+                                except Exception:
+                                    pass
+                            hdr_map = {k.lower(): v for k, v in hdr_list}
                             sec_checks = [
                                 ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
                                 ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
@@ -1972,17 +2017,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
                             ]
                             present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
+                            score_pct = round((present_cnt / len(sec_checks)) * 100.0, 1) if sec_checks else 0.0
                             grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
                             return self._send(200, {
                                 "available": True,
                                 "host": target_host,
+                                "via": "traefik-in-cluster" if use_incluster else "direct",
+                                "tlsVerified": tls_verified,
                                 "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "httpStatus": resp_h.status,
+                                "httpStatus": http_st,
                                 "latencyMs": lat_ms,
                                 "tlsVersion": tls_ver,
                                 "tlsCipher": tls_ciph,
                                 "certDaysRemaining": days_left,
                                 "grade": grade,
+                                "scorePct": score_pct,
                                 "headersPresent": present_cnt,
                                 "headersTotal": len(sec_checks),
                                 "headers": [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks],
@@ -1991,14 +2040,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {
                                 "available": False,
                                 "host": target_host,
+                                "via": "traefik-in-cluster" if use_incluster else "direct",
                                 "error": str(exc)[:200],
                                 "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
                             })
-                        finally:
-                            try:
-                                conn.close()
-                            except Exception:
-                                pass
                     if parsed.path == "/v1/live/routing/trace" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns = (q.get("namespace") or [""])[0].strip()
