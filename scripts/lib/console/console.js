@@ -1420,6 +1420,11 @@ function openCommandPalette() {
     { label: "Exact Inventory of Running hostNetwork=true Pods (System vs Workload)", key: "pod-hostnetwork-exemptions-list", run: () => openPodHostnetworkExemptionsListModal() },
     { label: "PVC Effective StorageClass ReclaimPolicy (Retain vs Delete) Distribution", key: "pvc-reclaim-policy-distribution", run: () => openPvcReclaimPolicyDistributionModal() },
     { label: "Bare-Metal Linux 5m CPU Mode Breakdown (User / System / IOWait / Idle)", key: "host-cpu-iowait-ratio-watch", run: () => openHostCpuIowaitRatioWatchModal() },
+    { label: "Deployment minReadySeconds Rollout Soak-Time & ProgressDeadline Audit", key: "deployment-min-ready-seconds-audit", run: () => openDeploymentMinReadySecondsAuditModal() },
+    { label: "Per-Namespace Pod fsGroup, OnRootMismatch & SupplementalGroups Audit", key: "pod-supplemental-groups-audit", run: () => openPodSupplementalGroupsAuditModal() },
+    { label: "Ingress HTTP Rule pathType Distribution (Prefix / Exact / ImplSpecific)", key: "ingress-path-type-distribution", run: () => openIngressPathTypeDistributionModal() },
+    { label: "Prometheus Fleet-Wide Scrape Latency p95 / Max / Avg (ms) Watchdog", key: "prom-scrape-duration-p95-watch", run: () => openPromScrapeDurationP95WatchModal() },
+    { label: "Bare-Metal Linux MemAvailable vs MemTotal & Cached RAM Headroom", key: "host-memory-available-ratio-watch", run: () => openHostMemoryAvailableRatioWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22800,6 +22805,86 @@ function openHostCpuIowaitRatioWatchModal() {
   });
 }
 
+function openDeploymentMinReadySecondsAuditModal() {
+  openLiveAuditModal("Deployment Rollout Soak-Time Audit", "Auditing Deployments for minReadySeconds > 0 & custom progressDeadlineSeconds…", "/v1/live/workloads/deployment-min-ready-seconds-audit", "deployment-min-ready-seconds-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Soak-Time Coverage", `${sm.soakCoveragePct ?? 0}%`, `${sm.withMinReadySeconds ?? 0} / ${sm.deploymentsTotal ?? 0} Deployments`),
+      kpiCard("Custom ProgressDeadline", String(sm.customProgressDeadline ?? 0), "Non-default rollout timeouts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Deployments", "With minReadySeconds", "Custom Deadline"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.deployments) }),
+      el("span", { class: r.withMinReady > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.withMinReady) }),
+      el("span", { class: "pill pill-info", text: String(r.customDeadline) }),
+    ])) : el("div", { class: "callout info", text: "No Deployments discovered." }));
+  });
+}
+
+function openPodSupplementalGroupsAuditModal() {
+  openLiveAuditModal("Pod fsGroup & SupplementalGroups Audit", "Auditing Running pod securityContext fsGroup, OnRootMismatch & supplementalGroups…", "/v1/live/security/pod-supplemental-groups-audit", "pod-supplemental-groups-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pods With fsGroup", `${sm.withFsGroupCount ?? 0} / ${sm.runningPods ?? 0}`, `${sm.onRootMismatchCount ?? 0} OnRootMismatch`),
+      kpiCard("SupplementalGroups", String(sm.withSupplementalGroups ?? 0), "Volume permission scoping"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "With fsGroup", "OnRootMismatch", "Supplemental"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.pods) }),
+      el("span", { class: "pill pill-info", text: String(r.withFsGroup) }),
+      el("span", { class: r.onRootMismatch > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.onRootMismatch) }),
+      el("span", { class: "pill pill-info", text: String(r.withSupplemental) }),
+    ])) : el("div", { class: "callout info", text: "No running pods discovered." }));
+  });
+}
+
+function openIngressPathTypeDistributionModal() {
+  openLiveAuditModal("Ingress Rule pathType Distribution", "Auditing Kubernetes Ingress HTTP paths by pathType (Prefix, Exact, ImplSpecific)…", "/v1/live/network/ingress-path-type-distribution", "ingress-path-type-distribution", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pathTypes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit pathType %", `${sm.explicitPathTypePct ?? 0}%`, `${sm.prefixCount ?? 0} Prefix / ${sm.exactCount ?? 0} Exact`),
+      kpiCard("ImplementationSpecific", String(sm.implementationSpecificCount ?? 0), `out of ${sm.pathsTotal ?? 0} total paths`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["pathType", "Rules Count"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.pathType }),
+      el("span", { class: r.pathType === "ImplementationSpecific" ? "pill pill-warn" : "pill pill-ok", text: String(r.count) }),
+    ])) : el("div", { class: "callout info", text: "No Ingress HTTP paths discovered." }));
+  });
+}
+
+function openPromScrapeDurationP95WatchModal() {
+  openLiveAuditModal("Prometheus Fleet Scrape Latency SLA", "Querying fleet-wide scrape_duration_seconds p95, max & avg milliseconds…", "/v1/live/observability/prom-scrape-duration-p95-watch", "prom-scrape-duration-p95-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("p95 / Max Scrape Latency", `${sm.p95ScrapeMs ?? 0} / ${sm.maxScrapeMs ?? 0} ms`, sm.healthy ? "Fast scrape SLA (<1000ms)" : "Slow exporter detected"),
+      kpiCard("Avg Scrape Latency", `${sm.avgScrapeMs ?? 0} ms`, "Fleet-wide Prometheus scrape speed"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Latency Metric", "Milliseconds"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: `${m.value} ms` }),
+    ])) : el("div", { class: "callout info", text: "No scrape duration metrics reported." }));
+  });
+}
+
+function openHostMemoryAvailableRatioWatchModal() {
+  openLiveAuditModal("Bare-Metal MemAvailable & Cached Headroom", "Querying Linux MemAvailable vs MemTotal & reclaimable page-cache headroom (GiB)…", "/v1/live/host/memory-available-ratio-watch", "host-memory-available-ratio-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("MemAvailable Headroom", `${sm.availableGiB ?? 0} / ${sm.totalGiB ?? 0} GiB (${sm.availablePct ?? 0}%)`, sm.healthy ? "Ample RAM headroom (>=15%)" : "Low RAM headroom!"),
+      kpiCard("Reclaimable Page Cache", `${sm.cachedGiB ?? 0} GiB`, "Linux kernel filesystem cache"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Host Memory Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No host memory headroom metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23433,6 +23518,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "hostNetwork=true Pods List", desc: "Exact Running pods using hostNetwork=true (system vs workload)", run: () => openPodHostnetworkExemptionsListModal() },
     { cat: "Storage", title: "PVC ReclaimPolicy Distribution", desc: "Join PVCs with StorageClasses to audit Retain vs Delete policies", run: () => openPvcReclaimPolicyDistributionModal() },
     { cat: "Host", title: "Bare-Metal CPU IOWait & Modes", desc: "5m Linux CPU mode breakdown (User / System / IOWait / Idle %)", run: () => openHostCpuIowaitRatioWatchModal() },
+    { cat: "Compute", title: "Deployment minReadySeconds Audit", desc: "Rollout soak-time minReadySeconds & progressDeadlineSeconds hygiene", run: () => openDeploymentMinReadySecondsAuditModal() },
+    { cat: "Security", title: "Pod fsGroup & SupplementalGroups", desc: "Per-namespace fsGroup, OnRootMismatch & supplementalGroups posture", run: () => openPodSupplementalGroupsAuditModal() },
+    { cat: "Network", title: "Ingress pathType Distribution", desc: "Distribution of Ingress HTTP rule pathType (Prefix/Exact/ImplSpecific)", run: () => openIngressPathTypeDistributionModal() },
+    { cat: "Observability", title: "Prometheus Scrape p95 Latency", desc: "Fleet-wide scrape_duration_seconds p95, max & avg milliseconds SLA", run: () => openPromScrapeDurationP95WatchModal() },
+    { cat: "Host", title: "Bare-Metal MemAvailable Headroom", desc: "Linux MemAvailable vs MemTotal & reclaimable page-cache RAM GiB", run: () => openHostMemoryAvailableRatioWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29348,7 +29438,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (643)",
+              text: "Diagnostics Hub (648)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

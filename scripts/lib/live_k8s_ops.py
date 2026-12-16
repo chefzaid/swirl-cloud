@@ -23672,3 +23672,117 @@ class LiveK8sClient:
             },
             "byPolicy": rows,
         }
+
+    def audit_deployment_min_ready_seconds_audit(self) -> dict[str, Any]:
+        """Audit Deployments for minReadySeconds rollout soak-time and progressDeadlineSeconds."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_min_rdy = custom_dl = 0
+        for d in (raw.get("items") or []):
+            ns = str((d.get("metadata") or {}).get("namespace") or "")
+            spec = d.get("spec") or {}
+            mrs = int(spec.get("minReadySeconds") or 0)
+            pdl = int(spec.get("progressDeadlineSeconds") if spec.get("progressDeadlineSeconds") is not None else 600)
+            b = ns_map.setdefault(ns, {"deployments": 0, "withMinReady": 0, "customDeadline": 0})
+            tot += 1
+            b["deployments"] += 1
+            if mrs > 0:
+                with_min_rdy += 1
+                b["withMinReady"] += 1
+            if pdl != 600:
+                custom_dl += 1
+                b["customDeadline"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withMinReady"], -kv[1]["deployments"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "withMinReadySeconds": with_min_rdy,
+                "customProgressDeadline": custom_dl,
+                "soakCoveragePct": round((with_min_rdy / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_supplemental_groups_audit(self) -> dict[str, Any]:
+        """Per-namespace audit of pod securityContext fsGroup, fsGroupChangePolicy & supplementalGroups."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_fsg = on_root_mm = with_supp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sc = (p.get("spec") or {}).get("securityContext") or {}
+            b = ns_map.setdefault(ns, {"pods": 0, "withFsGroup": 0, "onRootMismatch": 0, "withSupplemental": 0})
+            tot += 1
+            b["pods"] += 1
+            if sc.get("fsGroup") is not None:
+                with_fsg += 1
+                b["withFsGroup"] += 1
+            if str(sc.get("fsGroupChangePolicy") or "") == "OnRootMismatch":
+                on_root_mm += 1
+                b["onRootMismatch"] += 1
+            if sc.get("supplementalGroups"):
+                with_supp += 1
+                b["withSupplemental"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withFsGroup"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "withFsGroupCount": with_fsg,
+                "onRootMismatchCount": on_root_mm,
+                "withSupplementalGroups": with_supp,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_path_type_distribution(self) -> dict[str, Any]:
+        """Distribution of Ingress HTTP rule pathType (Prefix, Exact, ImplementationSpecific)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "pathTypes": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pathTypes": []}
+        pt_map: dict[str, int] = {}
+        tot_paths = 0
+        for ing in (raw.get("items") or []):
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                for p in ((rule.get("http") or {}).get("paths") or []):
+                    pt = str(p.get("pathType") or "ImplementationSpecific")
+                    tot_paths += 1
+                    pt_map[pt] = pt_map.get(pt, 0) + 1
+        rows = [{"pathType": k, "count": v} for k, v in sorted(pt_map.items(), key=lambda kv: (-kv[1], kv[0]))]
+        explicit = pt_map.get("Prefix", 0) + pt_map.get("Exact", 0)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pathsTotal": tot_paths,
+                "prefixCount": pt_map.get("Prefix", 0),
+                "exactCount": pt_map.get("Exact", 0),
+                "implementationSpecificCount": pt_map.get("ImplementationSpecific", 0),
+                "explicitPathTypePct": round((explicit / tot_paths) * 100.0, 1) if tot_paths else 100.0,
+            },
+            "pathTypes": rows,
+        }

@@ -4220,6 +4220,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m CPU mode breakdown (user %, system %, iowait %, idle %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_min_ready_seconds_audit",
+        "description": "Read-only Deployment minReadySeconds soak-time & progressDeadlineSeconds audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_supplemental_groups_audit",
+        "description": "Read-only per-namespace Running pod fsGroup, fsGroupChangePolicy & supplementalGroups audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_path_type_distribution",
+        "description": "Read-only distribution of Ingress HTTP rule pathType (Prefix, Exact, ImplementationSpecific) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_duration_p95_watch",
+        "description": "Read-only Prometheus fleet-wide scrape latency p95, max & avg milliseconds SLA watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_available_ratio_watch",
+        "description": "Read-only bare-metal Linux MemAvailable vs MemTotal & cached reclaimable RAM headroom (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5014,6 +5039,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_hostnetwork_exemptions_list": "/v1/live/security/pod-hostnetwork-exemptions-list",
     "swirl_live_pvc_reclaim_policy_distribution": "/v1/live/storage/pvc-reclaim-policy-distribution",
     "swirl_live_host_cpu_iowait_ratio_watch": "/v1/live/host/cpu-iowait-ratio-watch",
+    "swirl_live_deployment_min_ready_seconds_audit": "/v1/live/workloads/deployment-min-ready-seconds-audit",
+    "swirl_live_pod_supplemental_groups_audit": "/v1/live/security/pod-supplemental-groups-audit",
+    "swirl_live_ingress_path_type_distribution": "/v1/live/network/ingress-path-type-distribution",
+    "swirl_live_prom_scrape_duration_p95_watch": "/v1/live/observability/prom-scrape-duration-p95-watch",
+    "swirl_live_host_memory_available_ratio_watch": "/v1/live/host/memory-available-ratio-watch",
 }
 
 
