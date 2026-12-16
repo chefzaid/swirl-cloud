@@ -2645,6 +2645,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical disk 5m read/write IOPS & average I/O await latency (ms) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_550",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing Loop 550, 680+ OpenAPI 3.1 paths, 490+ live MCP tools & 333-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_statefulset_pod_readiness",
+        "description": "Read-only StatefulSet replica readiness, updateStrategy, podManagementPolicy & revision convergence audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_pull_policy_audit",
+        "description": "Read-only container imagePullPolicy matrix & anti-pattern detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_blackbox_tls_versions",
+        "description": "Read-only live Prometheus Blackbox HTTPS endpoint TLS 1.3 vs TLS 1.2 & HTTP/2 protocol audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_systemd_and_boot_age",
+        "description": "Read-only bare-metal Linux kernel uname, architecture, boot timestamp & continuous uptime days (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3124,6 +3149,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_cert_expiry_map": "/v1/live/network/ingress-tls-cert-expiry-map",
     "swirl_live_namespace_memory_limits_slack": "/v1/live/finops/namespace-memory-limits-slack",
     "swirl_live_host_disk_io_latency_summary": "/v1/live/host/disk-io-latency-summary",
+    "swirl_live_platform_seal_loop_550": "/v1/live/platform/seal-loop-550",
+    "swirl_live_statefulset_pod_readiness": "/v1/live/workloads/statefulset-pod-readiness",
+    "swirl_live_pod_image_pull_policy_audit": "/v1/live/security/pod-image-pull-policy-audit",
+    "swirl_live_blackbox_tls_versions": "/v1/live/observability/blackbox-tls-versions",
+    "swirl_live_host_systemd_and_boot_age": "/v1/live/host/systemd-and-boot-age",
 }
 
 

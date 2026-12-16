@@ -1105,6 +1105,11 @@ function openCommandPalette() {
     { label: "TLS Certificate Expiry Countdown Map (cert-manager.io/v1)", key: "ingress-tls-cert-expiry-map", run: () => openIngressTlsCertExpiryMapModal() },
     { label: "FinOps Per-Namespace Memory Limits vs Working-Set Headroom GiB", key: "namespace-memory-limits-slack", run: () => openNamespaceMemoryLimitsSlackModal() },
     { label: "Bare-Metal Physical Disk 5m Read/Write IOPS & Await Latency (ms)", key: "host-disk-io-latency-summary", run: () => openHostDiskIoLatencySummaryModal() },
+    { label: "Loop 550 Executive Seal (680 OpenAPI / 490 MCP / 333 Hub)", key: "seal-loop-550", run: () => openPlatformSealLoop550Modal() },
+    { label: "StatefulSet Replica Readiness, UpdateStrategy & Revision Drift", key: "statefulset-pod-readiness", run: () => openStatefulsetPodReadinessModal() },
+    { label: "Container ImagePullPolicy Matrix & Anti-Pattern Detector", key: "pod-image-pull-policy-audit", run: () => openPodImagePullPolicyAuditModal() },
+    { label: "Blackbox Live Public HTTPS TLS 1.3 vs 1.2 & HTTP/2 Protocol Audit", key: "blackbox-tls-versions", run: () => openBlackboxTlsVersionsModal() },
+    { label: "Bare-Metal Linux Kernel Release, Architecture & Boot Uptime", key: "host-systemd-and-boot-age", run: () => openHostSystemdAndBootAgeModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -17021,6 +17026,89 @@ function openHostDiskIoLatencySummaryModal() {
   });
 }
 
+function openPlatformSealLoop550Modal() {
+  openLiveAuditModal("Loop 550 Executive Seal (680 OpenAPI / 490 MCP / 333 Hub)", "Computing tamper-evident SHA-256 executive attestation for Loop 550…", "/v1/live/platform/seal-loop-550", "platform-seal-loop-550", (slot, res) => {
+    const be = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0}`, `${res.diagnosticsHubAudits ?? 0} Diagnostics Hub audits`),
+      kpiCard("SHA-256 Loop-550 Seal", String(res.sha256 || "").slice(0, 12), res.milestone || "Loop-550"),
+    ));
+    slot.appendChild(buildTable(["Live Control-Plane Backend", "Status"], Object.entries(be).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openStatefulsetPodReadinessModal() {
+  openLiveAuditModal("StatefulSet Replica Readiness & Revision Convergence", "Inspecting StatefulSet readyReplicas, updateStrategy & revision sync…", "/v1/live/workloads/statefulset-pod-readiness", "statefulset-pod-readiness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.statefulSets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StatefulSets / Degraded", `${sm.statefulSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All StatefulSets converged" : "Check degraded STS!"),
+      kpiCard("Revision Drift", String(sm.revisionDriftCount ?? 0), "currentRevision == updateRevision"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "StatefulSet", "Ready", "Strategy", "PodMgmt", "Status"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: s.statefulSet }),
+      el("span", { class: "mono", text: s.ready }),
+      el("span", { class: "mono", text: s.updateStrategy }),
+      el("span", { class: "mono", text: s.podManagement }),
+      el("span", { class: `pill ${s.healthy && s.revisionSynced ? "pill-ok" : "pill-warn"}`, text: s.healthy ? (s.revisionSynced ? "Healthy" : "Drifted") : "Degraded" }),
+    ])) : el("div", { class: "callout info", text: "No StatefulSets found." }));
+  });
+}
+
+function openPodImagePullPolicyAuditModal() {
+  openLiveAuditModal("Container ImagePullPolicy Matrix & Anti-Pattern Guard", "Auditing IfNotPresent/Always/Never & digest-Always/latest-IfNotPresent traps…", "/v1/live/security/pod-image-pull-policy-audit", "pod-image-pull-policy-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("IfNotPresent / Always", `${sm.ifNotPresentCount ?? 0} / ${sm.alwaysCount ?? 0}`, `${sm.containersScanned ?? 0} containers`),
+      kpiCard("Pull Anti-Patterns", String(sm.antiPatternCount ?? 0), sm.antiPatternCount ? "Always@sha256 or IfNotPresent:latest" : "Zero pull policy anti-patterns"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ctrs", "IfNotPresent", "Always", "Anti-Patterns"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.ifNotPresent) }),
+      el("span", { class: "mono", text: String(r.always) }),
+      el("span", { class: `pill ${r.antiPatterns > 0 ? "pill-warn" : "pill-ok"}`, text: String(r.antiPatterns) }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openBlackboxTlsVersionsModal() {
+  openLiveAuditModal("Blackbox Live HTTPS TLS 1.3 & HTTP/2 Protocol Audit", "Querying Prometheus probe_tls_version_info & probe_http_version across endpoints…", "/v1/live/observability/blackbox-tls-versions", "blackbox-tls-versions", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.endpoints || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS 1.3 Coverage", `${sm.tls13Pct ?? 0}%`, `${sm.tls13Count ?? 0} / ${sm.endpointsTotal ?? 0} endpoints`),
+      kpiCard("HTTP/2 Enabled", String(sm.http2Count ?? 0), "Live synthetic blackbox probes"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "HTTPS Endpoint", "TLS Version", "HTTP"], rows.map((e) => [
+      el("strong", { class: "mono", text: e.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: e.endpoint }),
+      el("span", { class: `pill ${String(e.tlsVersion).includes("1.3") ? "pill-ok" : "pill-warn"}`, text: e.tlsVersion }),
+      el("span", { class: "pill pill-info", text: e.httpVersion }),
+    ])) : el("div", { class: "callout info", text: "No Blackbox TLS telemetry reported." }));
+  });
+}
+
+function openHostSystemdAndBootAgeModal() {
+  openLiveAuditModal("Bare-Metal Linux Kernel Release & Boot Uptime", "Querying node_uname_info & node_boot_time_seconds via Prometheus…", "/v1/live/host/systemd-and-boot-age", "host-systemd-and-boot-age", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.details || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Kernel Release", sm.kernelRelease || "—", sm.hostname || "bare-metal"),
+      kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted ${sm.bootTimeUtc || "—"}`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Bare-Metal Host Identity Field", "Live Value"], rows.map((d) => [
+      el("strong", { text: d.field }),
+      el("span", { class: "mono", text: String(d.value) }),
+    ])) : el("div", { class: "callout info", text: "No host boot telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17033,6 +17121,7 @@ function openDiagnosticsHubModal() {
     { cat: "Executive", title: "600-OpenAPI / 410-MCP / 253-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation for 600+ OpenAPI paths", run: () => openPlatformSeal600Modal() },
     { cat: "Executive", title: "Loop 500 Seal (630 API / 440 MCP)", desc: "Tamper-evident SHA-256 landmark attestation for Loop 500 across 6 live backends", run: () => openPlatformSealLoop500Modal() },
     { cat: "Executive", title: "650-OpenAPI / 460-MCP / 303-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation sealing 300+ Hub audits", run: () => openPlatformSeal650Modal() },
+    { cat: "Executive", title: "Loop 550 Seal (680 API / 490 MCP)", desc: "Tamper-evident SHA-256 attestation sealing Loop 550 & 333-Audit Hub", run: () => openPlatformSealLoop550Modal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -17124,6 +17213,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod QoS Eviction Risk List", desc: "Inventory BestEffort pods & Guaranteed/Burstable protection %", run: () => openPodQosEvictionRiskModal() },
     { cat: "Compute", title: "NS Container Restart Ledger", desc: "Per-namespace lifetime restart totals & zero-restart stability %", run: () => openPodRestartVelocityByNsModal() },
     { cat: "Compute", title: "FinOps NS Mem Limit Headroom", desc: "Per-namespace memory limits vs working-set headroom slack GiB", run: () => openNamespaceMemoryLimitsSlackModal() },
+    { cat: "Compute", title: "StatefulSet Readiness & Drift", desc: "StatefulSet readyReplicas, updateStrategy & revision convergence", run: () => openStatefulsetPodReadinessModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -17234,6 +17324,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Projected vs Raw Secret Vols", desc: "Per-namespace projected token/config vs raw Secret volume mounts", run: () => openPodVolumesProjectedAuditModal() },
     { cat: "Security", title: "Egress NetworkPolicy Posture", desc: "Per-namespace Egress policy counts & default-deny-egress coverage", run: () => openNetworkpolicyEgressRulesModal() },
     { cat: "Security", title: "HostNet/PID/IPC Pod Inventory", desc: "List every pod with hostNetwork/hostPID/hostIPC & app leak guard", run: () => openPodHostPidIpcNetSummaryModal() },
+    { cat: "Security", title: "ImagePullPolicy Anti-Patterns", desc: "Audit IfNotPresent/Always & catch Always@sha256 or IfNotPresent:latest", run: () => openPodImagePullPolicyAuditModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17293,6 +17384,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Scrape Sample Limits", desc: "Max samples scraped per single target vs post-relabeling kept total", run: () => openPromScrapeSampleLimitsModal() },
     { cat: "Observability", title: "Prometheus Relabel Reduction %", desc: "Per-job scraped vs post-relabel kept samples & cardinality drop %", run: () => openPromTargetsRelabelEfficiencyModal() },
     { cat: "Observability", title: "Prometheus Scrape Duration ms", desc: "Per-job max & avg scrape_duration_seconds slow-exporter profiler", run: () => openPromTargetsScrapeIntervalsModal() },
+    { cat: "Observability", title: "Blackbox Live TLS 1.3 & HTTP/2", desc: "Live TLS protocol versions & HTTP/2 adoption across public endpoints", run: () => openBlackboxTlsVersionsModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -17339,6 +17431,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Physical NIC Mbps", desc: "Physical NIC 5m RX/TX Mbps bandwidth & UP/DOWN carrier state", run: () => openHostNetworkInterfaceBandwidthModal() },
     { cat: "Host", title: "Bare-Metal Entropy & Load/Core", desc: "Kernel CSPRNG entropy pool % & normalized 1m/5m/15m load per core", run: () => openHostKernelEntropyAndLoadModal() },
     { cat: "Host", title: "Bare-Metal Disk IOPS & Await", desc: "Physical block device 5m read/write IOPS & average I/O await ms", run: () => openHostDiskIoLatencySummaryModal() },
+    { cat: "Host", title: "Bare-Metal Kernel & Boot Age", desc: "Linux kernel uname release, x86_64 arch, boot UTC & uptime days", run: () => openHostSystemdAndBootAgeModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23194,7 +23287,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (328)",
+              text: "Diagnostics Hub (333)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

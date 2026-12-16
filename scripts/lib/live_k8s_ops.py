@@ -15579,3 +15579,101 @@ class LiveK8sClient:
             },
             "certificates": rows[:60],
         }
+
+    def audit_statefulset_pod_readiness(self) -> dict[str, Any]:
+        """Audit StatefulSet replica readiness, updateStrategy, podManagementPolicy & revision convergence."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        rows: list[dict[str, Any]] = []
+        degraded = rev_drift = 0
+        for s in (raw.get("items") or []):
+            m = s.get("metadata") or {}
+            sp = s.get("spec") or {}
+            st = s.get("status") or {}
+            des = int(sp.get("replicas") if sp.get("replicas") is not None else 1)
+            rdy = int(st.get("readyReplicas") or 0)
+            cur_r = str(st.get("currentRevision") or "")
+            upd_r = str(st.get("updateRevision") or cur_r)
+            is_deg = rdy < des
+            is_dr = bool(cur_r and upd_r and cur_r != upd_r)
+            if is_deg:
+                degraded += 1
+            if is_dr:
+                rev_drift += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "statefulSet": str(m.get("name") or ""),
+                "ready": f"{rdy}/{des}",
+                "updateStrategy": str(((sp.get("updateStrategy") or {}).get("type")) or "RollingUpdate"),
+                "podManagement": str(sp.get("podManagementPolicy") or "OrderedReady"),
+                "revisionSynced": not is_dr,
+                "healthy": not is_deg,
+            })
+        rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["statefulSet"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulSetsTotal": len(rows),
+                "degradedCount": degraded,
+                "revisionDriftCount": rev_drift,
+                "allHealthy": degraded == 0 and rev_drift == 0,
+            },
+            "statefulSets": rows[:50],
+        }
+
+    def audit_pod_image_pull_policy_audit(self) -> dict[str, Any]:
+        """Audit container imagePullPolicy (IfNotPresent/Always/Never) & detect Always-on-digest or IfNotPresent-on-latest."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = if_np = always_c = never_c = anti_pat = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "ifNotPresent": 0, "always": 0, "never": 0, "antiPatterns": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                img = str(c.get("image") or "")
+                pol = str(c.get("imagePullPolicy") or ("Always" if img.endswith(":latest") else "IfNotPresent"))
+                if pol == "Always":
+                    always_c += 1
+                    b["always"] += 1
+                    if "@sha256:" in img:
+                        anti_pat += 1
+                        b["antiPatterns"] += 1
+                elif pol == "Never":
+                    never_c += 1
+                    b["never"] += 1
+                else:
+                    if_np += 1
+                    b["ifNotPresent"] += 1
+                    if img.endswith(":latest"):
+                        anti_pat += 1
+                        b["antiPatterns"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["antiPatterns"], -kv[1]["always"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "ifNotPresentCount": if_np,
+                "alwaysCount": always_c,
+                "neverCount": never_c,
+                "antiPatternCount": anti_pat,
+            },
+            "byNamespace": rows,
+        }
