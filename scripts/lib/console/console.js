@@ -3442,6 +3442,32 @@ async function renderFinops(container) {
           el("button", {
             class: "btn btn-sm",
             type: "button",
+            text: "Sovereign ROI",
+            onclick: async () => {
+              const sSlot = el("div", { class: "card-sub", text: "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…" });
+              openModal("Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings", sSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/finops/savings-summary?monthlyEur=180");
+                const sm = res.summary || {};
+                const rows = res.breakdown || [];
+                sSlot.textContent = "";
+                sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Sovereign Cost", `€${sm.bareMetalMonthlyEur}/mo`, "Bare-metal K3s cluster"),
+                  kpiCard("Hyperscaler Equiv.", `€${sm.hyperscalerMonthlyEur}/mo`, `${sm.savingsPct}% lower cost`),
+                  kpiCard("Annual Savings", `€${Number(sm.annualSavingsEur || 0).toLocaleString()}/yr`, `€${sm.monthlySavingsEur}/mo saved`),
+                ));
+                sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", "Est. Monthly EUR"], rows.map((r) => [r.service, el("strong", { class: "mono", text: `€${r.hyperscalerEur}` })])));
+              } catch (e) {
+                sSlot.textContent = "";
+                sSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
             text: "Limit Headroom",
             onclick: async () => {
               const hSlot = el("div", { class: "card-sub", text: "Classifying container memory limit headroom across all running pods…" });
@@ -11001,6 +11027,37 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "CPU Limit Risk",
+              onclick: async () => {
+                const cSlot = el("div", { class: "card-sub", text: "Comparing live 15m container CPU usage against configured CPU limits…" });
+                openModal("Live Container CPU Limit & Throttling Risk Audit", cSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/cpu-limits");
+                  const sm = res.summary || {};
+                  const rows = res.containers || [];
+                  cSlot.textContent = "";
+                  cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Throttling Risk (>=75%)", String(sm.throttlingRiskCount || 0), `${sm.containersEvaluated || 0} containers`),
+                    kpiCard("Peak Limit % / Over-Req", `${sm.maxLimitPct ?? 0}%`, `${sm.overRequestedCount || 0} over-requested`),
+                  ));
+                  cSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Req / Lim", "Limit %", "Status"], rows.slice(0, 45).map((x) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                    el("span", { class: "mono", text: x.container }),
+                    `${x.usedCores} / ${x.reqCores} / ${x.limCores}`,
+                    x.limitPct != null ? `${x.limitPct}%` : "—",
+                    el("span", { class: `pill ${x.status === "throttling-risk" ? "pill-err" : (x.status === "over-requested" ? "pill-warn" : "pill-ok")}`, text: x.status }),
+                  ])));
+                } catch (e) {
+                  cSlot.textContent = "";
+                  cSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Memory Leak Radar",
               onclick: async () => {
                 const mSlot = el("div", { class: "card-sub", text: "Analyzing 6h container memory working-set growth slopes…" });
@@ -11422,6 +11479,36 @@ async function renderLiveCluster(container) {
             ),
             el("div", { class: "page-actions" },
               wSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "TLS Compliance",
+                onclick: async () => {
+                  const tSlot = el("div", { class: "card-sub", text: "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…" });
+                  openModal("Live HTTPS TLS 1.2/1.3 Compliance Audit", tSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/security/tls-compliance");
+                    const sm = res.summary || {};
+                    const rows = res.endpoints || [];
+                    tSlot.textContent = "";
+                    tSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
+                      kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
+                    ));
+                    tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: x.endpoint }),
+                      el("span", { class: "pill pill-info mono", text: x.tlsVersion }),
+                      x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
+                      el("span", { class: `pill ${x.status === "compliant" ? "pill-ok" : "pill-err"}`, text: x.status }),
+                    ])));
+                  } catch (e) {
+                    tSlot.textContent = "";
+                    tSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
@@ -14754,6 +14841,35 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "API Server Deep-Dive",
+              onclick: async () => {
+                const aSlot = el("div", { class: "card-sub", text: "Querying live K3s API server verb throughput, P95 latency, and inflight requests…" });
+                openModal("Live K3s API Server Deep-Dive", aSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/cluster/apiserver");
+                  const sm = res.summary || {};
+                  const rows = res.byVerb || [];
+                  aSlot.textContent = "";
+                  aSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("API Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `Inflight: ${sm.inflightRequests || 0}`),
+                    kpiCard("Non-Watch P95 / 5xx", sm.nonWatchP95Ms != null ? `${sm.nonWatchP95Ms} ms` : "—", `5xx: ${sm.total5xxRps ?? 0}/s`),
+                  ));
+                  aSlot.appendChild(buildTable(["HTTP Verb", "5m RPS", "5xx RPS"], rows.map((x) => [
+                    el("strong", { class: "mono", text: x.verb }),
+                    `${x.rps5m}/s`,
+                    el("span", { class: `pill ${x.err5xxRps > 0 ? "pill-err" : "pill-ok"} mono`, text: `${x.err5xxRps}/s` }),
+                  ])));
+                } catch (e) {
+                  aSlot.textContent = "";
+                  aSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

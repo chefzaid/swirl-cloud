@@ -115,6 +115,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ex = get_json("/v1/live/exit/checklist", auth=True)
     live_priv = get_json("/v1/live/security/privileges", auth=True)
     live_gs = get_json("/v1/live/observability/golden-signals", auth=True)
+    live_cpul = get_json("/v1/live/workloads/cpu-limits", auth=True)
+    live_apis = get_json("/v1/live/cluster/apiserver", auth=True)
+    live_tlsc = get_json("/v1/live/security/tls-compliance", auth=True)
+    live_fsav = get_json("/v1/live/finops/savings-summary", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -221,11 +225,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_exit_readiness_pct": float((live_ex.get("summary") or {}).get("readinessPct") or 0.0),
         "live_privilege_score": float((live_priv.get("summary") or {}).get("privilegeScore") or 0.0),
         "live_golden_signals_ok": bool(live_gs.get("available")),
+        "live_cpu_limit_risk": int((live_cpul.get("summary") or {}).get("throttlingRiskCount") or 0),
+        "live_apiserver_rps": float((live_apis.get("summary") or {}).get("totalRps5m") or 0.0),
+        "live_tls_compliance_pct": float((live_tlsc.get("summary") or {}).get("compliancePct") or 0.0),
+        "live_annual_savings_eur": float((live_fsav.get("summary") or {}).get("annualSavingsEur") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 330
+    assert checks["openapi_paths"] >= 334
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

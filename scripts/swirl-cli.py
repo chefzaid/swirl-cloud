@@ -576,6 +576,11 @@ def build_parser():
     lpr = live_sub.add_parser("security-privileges", help="Deep-scan running Pods for privileged containers, hostNetwork/PID, hostPath, and dangerous capabilities")
     lpr.add_argument("--namespace", default="", help="Optional namespace filter")
     live_sub.add_parser("golden-signals", help="Display Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation) live from Prometheus")
+    live_sub.add_parser("cpu-limits", help="Compare live 15m container CPU usage against CPU requests and limits for throttling risk")
+    live_sub.add_parser("apiserver-health", help="Inspect K3s API server request rate by HTTP verb, 5xx rate, P95 latency, and inflight count")
+    live_sub.add_parser("tls-compliance", help="Audit all monitored HTTPS endpoints for TLS 1.2/1.3 compliance and cert expiry runway")
+    lfs = live_sub.add_parser("finops-savings", help="Calculate Sovereign Cloud ROI and annual EUR savings vs equivalent hyperscaler services")
+    lfs.add_argument("--monthly-eur", type=float, default=180.0, help="Bare-metal monthly EUR cost baseline")
     return parser
 
 
@@ -1341,6 +1346,18 @@ def _run_remote(args):
             return 0
         if args.action == "golden-signals":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/observability/golden-signals"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "cpu-limits":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/cpu-limits"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "apiserver-health":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/apiserver"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "tls-compliance":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/security/tls-compliance"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "finops-savings":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

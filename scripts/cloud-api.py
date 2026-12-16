@@ -430,6 +430,7 @@ def openapi_spec():
             "/v1/live/api/metrics": {"get": {"summary": "Live Console API runtime HTTP telemetry: uptime, total requests, 2xx/4xx/5xx buckets, gzip bandwidth saved, 304 cache hits, and per-route P50/P95/max latency leaderboard"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
+            "/v1/live/cluster/apiserver": {"get": {"summary": "Live K3s API server deep-dive from Prometheus: request rate by verb (GET/LIST/WATCH/PATCH/POST), 4xx/5xx error breakdown, P95 latency, and inflight requests"}},
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
             "/v1/live/cluster/pdb-audit": {"get": {"summary": "Audit multi-replica Deployments and StatefulSets against PodDisruptionBudgets and list PDBs blocking node drains (disruptionsAllowed=0)"}},
             "/v1/live/namespaces/summary": {"get": {"summary": "Multi-tenant directory of every readable Kubernetes namespace with live Pods, Deployments, StatefulSets, Services, Ingresses, and NetworkPolicies"}},
@@ -446,6 +447,7 @@ def openapi_spec():
             "/v1/live/workloads/boot-times": {"get": {"summary": "Profile Pod cold-start / boot durations (PodScheduled -> Ready seconds) across running pods to spot slow JVM/app startups"}},
             "/v1/live/workloads/memory-leaks": {"get": {"summary": "Proactive 6h container memory growth-slope & leak detector estimating hours until OOMKill from Prometheus cAdvisor"}},
             "/v1/live/workloads/headroom": {"get": {"summary": "Live container memory & CPU limit headroom heatmap classifying tight (>80%), healthy, and under-utilized (<15%) containers"}},
+            "/v1/live/workloads/cpu-limits": {"get": {"summary": "Compare live 15m container CPU usage against configured CPU requests and limits to flag imminent CPU throttling risk and idle CPU requests"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -539,6 +541,7 @@ def openapi_spec():
             "/v1/live/finops/rightsizing": {"get": {"summary": "Live FinOps container right-sizing & OOM-risk advisor comparing Prometheus actual CPU/RAM usage against Kubernetes requests and limits"}},
             "/v1/live/finops/rightsizing/patches": {"get": {"summary": "Generate copy-paste-ready Kubernetes resources YAML right-sizing patches with 40% headroom buffer and reclaimable CPU/RAM summary from live Prometheus metrics"}},
             "/v1/live/finops/waste": {"get": {"summary": "Live FinOps idle capacity & waste report identifying over-requested CPU/RAM slack per namespace and detached/unused Longhorn volumes with estimated EUR savings"}},
+            "/v1/live/finops/savings-summary": {"get": {"summary": "Executive Sovereign Cloud ROI & Annual EUR Savings calculator comparing bare-metal K3s cost against equivalent hyperscaler managed services using live cluster capacity"}},
             "/v1/live/finops/chargeback": {"get": {"summary": "Live per-namespace FinOps showback and cost attribution allocating actual sovereign bare-metal EUR/month proportionally by live Prometheus CPU, memory, and PVC storage share"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
@@ -584,6 +587,7 @@ def openapi_spec():
             "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
             "/v1/live/security/rotation-calendar": {"get": {"summary": "Unified 90-day Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials sorted by urgency"}},
             "/v1/live/security/privileges": {"get": {"summary": "Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath mounts, UID 0, and dangerous Linux capabilities"}},
+            "/v1/live/security/tls-compliance": {"get": {"summary": "Audit all monitored HTTPS endpoints for TLS 1.2/1.3 compliance, zero deprecated TLS 1.0/1.1, and certificate expiry runway from Prometheus"}},
             "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/datastores/saturation": {"get": {"summary": "Live PostgreSQL, Redis, and Elasticsearch saturation advisor (cache hit %, connection pool %, memory %, JVM heap %, disk watermark %) with tuning recommendations"}},
@@ -1687,6 +1691,56 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/security/image-policy" and method == "GET":
                         ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/tls-compliance" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "endpoints": []})
+                        try:
+                            now_s = time.time()
+                            ver_map = {}
+                            for r in (_query_prom_instant("probe_tls_version_info") or []):
+                                m = r.get("metric") or {}
+                                inst = str(m.get("instance") or "")
+                                if inst and float(r["value"][1]) >= 1.0:
+                                    ver_map[inst] = str(m.get("version") or "unknown")
+                            exp_map = {str((r.get("metric") or {}).get("instance") or ""): round((float(r["value"][1]) - now_s) / 86400.0, 1) for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or [])}
+                            rows_t = []
+                            tls13 = tls12 = legacy = 0
+                            for inst in sorted(set(ver_map.keys()) | set(exp_map.keys())):
+                                if not inst:
+                                    continue
+                                ver = ver_map.get(inst, "unknown")
+                                days = exp_map.get(inst)
+                                if "1.3" in ver:
+                                    tls13 += 1
+                                    ok_v = True
+                                elif "1.2" in ver:
+                                    tls12 += 1
+                                    ok_v = True
+                                elif ver in ("TLS 1.0", "TLS 1.1"):
+                                    legacy += 1
+                                    ok_v = False
+                                else:
+                                    ok_v = True
+                                st_t = "compliant" if (ok_v and (days is None or days > 14)) else "non-compliant"
+                                rows_t.append({"endpoint": inst, "tlsVersion": ver, "certDaysRemaining": days, "status": st_t})
+                            tot_t = len(rows_t)
+                            ok_t = sum(1 for x in rows_t if x["status"] == "compliant")
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "endpointsTotal": tot_t,
+                                    "compliantCount": ok_t,
+                                    "compliancePct": round((ok_t / tot_t) * 100.0, 1) if tot_t else 100.0,
+                                    "tls13Count": tls13,
+                                    "tls12Count": tls12,
+                                    "legacyTlsCount": legacy,
+                                    "minCertDaysRemaining": min((x["certDaysRemaining"] for x in rows_t if x["certDaysRemaining"] is not None), default=None),
+                                },
+                                "endpoints": rows_t,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "endpoints": []})
                     if parsed.path == "/v1/live/security/privileges" and method == "GET":
                         ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
@@ -3930,6 +3984,34 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/vault/externalsecrets/audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_externalsecrets(namespace=ns))
+                    if parsed.path == "/v1/live/cluster/apiserver" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "byVerb": []})
+                        try:
+                            verb_rps = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (verb) (rate(apiserver_request_total[5m]))") or [])}
+                            verb_err = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))') or [])}
+                            inflight_r = _query_prom_instant("sum(apiserver_current_inflight_requests)") or []
+                            inflight = int(round(float(inflight_r[0]["value"][1]))) if inflight_r else 0
+                            p95_r = _query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
+                            p95_ms = round(float(p95_r[0]["value"][1]), 1) if (p95_r and float(p95_r[0]["value"][1]) == float(p95_r[0]["value"][1])) else None
+                            by_v = [
+                                {"verb": v, "rps5m": round(verb_rps.get(v, 0.0), 2), "err5xxRps": round(verb_err.get(v, 0.0), 3)}
+                                for v in sorted(verb_rps.keys(), key=lambda x: -verb_rps[x]) if v
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "totalRps5m": round(sum(x["rps5m"] for x in by_v), 2),
+                                    "total5xxRps": round(sum(x["err5xxRps"] for x in by_v), 3),
+                                    "inflightRequests": inflight,
+                                    "nonWatchP95Ms": p95_ms,
+                                    "status": "degraded" if sum(x["err5xxRps"] for x in by_v) > 0.1 else "healthy",
+                                },
+                                "byVerb": by_v,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "byVerb": []})
                     if parsed.path == "/v1/live/observability/golden-signals" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "signals": {}})
@@ -3952,7 +4034,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             ram_pct = _gs_q("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
                             disk_pct = _gs_q("(1 - (node_filesystem_avail_bytes{mountpoint='/'} / node_filesystem_size_bytes{mountpoint='/'})) * 100")
                             pg_pool = _gs_q("100 * sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)")
-                            firing_g = len(_query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or [])
+                            firing_rows = _query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or []
+                            firing_g = len({str((r.get("metric") or {}).get("alertname") or "") for r in firing_rows if (r.get("metric") or {}).get("alertname")})
                             return self._send(200, {
                                 "available": True,
                                 "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -6101,7 +6184,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 m = r.get("metric") or {}
                                 k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
                                 slope_mib_h = float(r["value"][1])
-                                if not k[1] or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
+                                if not k[1] or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
                                     continue
                                 cur_v = round(cur_m.get(k, 0.0), 1)
                                 lim_v = round(lim_m.get(k, 0.0), 1)
@@ -6128,6 +6211,76 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "suspects": []})
+                    if parsed.path == "/v1/live/workloads/cpu-limits" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+                        try:
+                            c_use = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])") or [])}
+                            c_req = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("kube_pod_container_resource_requests{resource='cpu'}") or [])}
+                            c_lim = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='cpu'}") or [])}
+                            rows_c = []
+                            at_risk = 0
+                            for k, u_v in c_use.items():
+                                if not k[1]:
+                                    continue
+                                r_v = c_req.get(k, 0.0)
+                                l_v = c_lim.get(k, 0.0)
+                                lim_pct = round((u_v / l_v) * 100.0, 1) if l_v > 0 else None
+                                st_c = "throttling-risk" if (lim_pct is not None and lim_pct >= 75.0) else ("over-requested" if (r_v >= 0.5 and u_v < r_v * 0.2) else "ok")
+                                if st_c == "throttling-risk":
+                                    at_risk += 1
+                                rows_c.append({
+                                    "namespace": k[0], "pod": k[1], "container": k[2],
+                                    "usedCores": round(u_v, 3), "reqCores": round(r_v, 3), "limCores": round(l_v, 3),
+                                    "limitPct": lim_pct, "status": st_c,
+                                })
+                            rows_c.sort(key=lambda x: (-(x["limitPct"] or 0.0), -x["usedCores"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "containersEvaluated": len(rows_c),
+                                    "throttlingRiskCount": at_risk,
+                                    "overRequestedCount": sum(1 for x in rows_c if x["status"] == "over-requested"),
+                                    "maxLimitPct": max((x["limitPct"] for x in rows_c if x["limitPct"] is not None), default=0.0),
+                                },
+                                "containers": rows_c[:50],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+                    if parsed.path == "/v1/live/finops/savings-summary" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        try:
+                            bare_eur = max(10.0, float((q.get("monthlyEur") or ["180"])[0] or "180"))
+                        except ValueError:
+                            bare_eur = 180.0
+                        cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
+                        lh_s = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+                        cpu_cores = float(((cap.get("cluster") or {}).get("cpuAllocatableCores")) or 16.0)
+                        ram_gib = float(((cap.get("cluster") or {}).get("memoryAllocatableGiB")) or 125.0)
+                        stor_gib = float(lh_s.get("totalNominalGiB") or 200.0)
+                        line_items = [
+                            {"service": f"Managed K8s Compute ({int(round(cpu_cores))} vCPU / {int(round(ram_gib))} GiB RAM)", "hyperscalerEur": round(cpu_cores * 28.0 + ram_gib * 4.5, 2)},
+                            {"service": "Managed K8s Control Plane + Load Balancer", "hyperscalerEur": 95.0},
+                            {"service": f"Replicated Block Storage ({int(round(stor_gib))} GiB NVMe + Snapshots)", "hyperscalerEur": round(stor_gib * 0.16, 2)},
+                            {"service": "Managed PostgreSQL + Redis + Kafka + Elasticsearch", "hyperscalerEur": 420.0},
+                            {"service": "Managed Git CI/CD + OCI Registry + KMS/Vault + Egress", "hyperscalerEur": 185.0},
+                        ]
+                        hyper_tot = round(sum(x["hyperscalerEur"] for x in line_items), 2)
+                        monthly_sav = round(max(0.0, hyper_tot - bare_eur), 2)
+                        sav_pct = round((monthly_sav / hyper_tot) * 100.0, 1) if hyper_tot else 0.0
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "bareMetalMonthlyEur": bare_eur,
+                                "hyperscalerMonthlyEur": hyper_tot,
+                                "monthlySavingsEur": monthly_sav,
+                                "annualSavingsEur": round(monthly_sav * 12.0, 2),
+                                "savingsPct": sav_pct,
+                            },
+                            "breakdown": line_items,
+                        })
                     if parsed.path == "/v1/live/workloads/headroom" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})

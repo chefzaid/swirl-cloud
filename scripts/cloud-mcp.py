@@ -906,6 +906,26 @@ TOOLS = [
         "description": "Read-only Google SRE Four Golden Signals live dashboard (Latency, Traffic, Errors, Saturation) from Prometheus (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cpu_limits",
+        "description": "Read-only comparison of live 15m container CPU usage against configured CPU requests and limits for throttling risk (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_apiserver_health",
+        "description": "Read-only K3s API server deep-dive from Prometheus: request rate by verb, 5xx rate, P95 latency, and inflight count (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_tls_compliance",
+        "description": "Read-only TLS 1.2/1.3 compliance audit across all monitored HTTPS endpoints with minimum cert expiry runway (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_finops_savings",
+        "description": "Read-only Sovereign Cloud ROI & Annual EUR Savings calculator comparing bare-metal K3s cost against equivalent hyperscaler services (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"monthlyEur": {"type": "number"}}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1041,6 +1061,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_exit_checklist": "/v1/live/exit/checklist",
     "swirl_live_security_privileges": "/v1/live/security/privileges",
     "swirl_live_golden_signals": "/v1/live/observability/golden-signals",
+    "swirl_live_cpu_limits": "/v1/live/workloads/cpu-limits",
+    "swirl_live_apiserver_health": "/v1/live/cluster/apiserver",
+    "swirl_live_tls_compliance": "/v1/live/security/tls-compliance",
+    "swirl_live_finops_savings": "/v1/live/finops/savings-summary",
 }
 
 
