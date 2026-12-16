@@ -268,6 +268,10 @@ def make_mock_k8s():
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "pvc-123"}, "spec": {"size": "5368709120", "numberOfReplicas": 1}, "status": {"state": "attached", "robustness": "healthy", "actualSize": 1073741824, "lastBackupAt": "2026-12-14T03:00:00Z", "kubernetesStatus": {"namespace": "apps-int", "pvcName": "demo-data"}}},
             ]})
+        if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots":
+            return 200, json.dumps({"items": [
+                {"metadata": {"name": "snap-1"}, "spec": {"volume": "pvc-123"}, "status": {"size": 104857600, "userCreated": False}},
+            ]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs":
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "daily-backup"}, "spec": {"task": "backup", "cron": "0 5 * * *", "retain": 14, "concurrency": 2, "groups": ["default"]}},
@@ -1859,8 +1863,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 430)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 240)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 435)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 245)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2105,7 +2109,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 430)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 435)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2205,8 +2209,33 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 430)
-            self.assertEqual(240, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 435)
+            self.assertEqual(245, psc["summary"]["liveMcpTools"])
+
+            code, unb = req2("/v1/live/workloads/unbounded")
+            self.assertEqual(200, code, unb)
+            self.assertTrue(unb["available"])
+            self.assertGreater(unb["summary"]["containersScanned"], 0)
+
+            code, snp = req2("/v1/live/storage/snapshots-audit")
+            self.assertEqual(200, code, snp)
+            self.assertTrue(snp["available"])
+            self.assertIn("snapshotsTotal", snp["summary"])
+
+            code, icf = req2("/v1/live/routing/ingress-conflicts")
+            self.assertEqual(200, code, icf)
+            self.assertTrue(icf["available"])
+            self.assertIn("conflictFree", icf["summary"])
+
+            code, psl = req2("/v1/live/prometheus/scrape-latency")
+            self.assertEqual(200, code, psl)
+            self.assertTrue(psl["available"])
+            self.assertIn("targets", psl)
+
+            code, hmp = req2("/v1/live/host/memory-pressure")
+            self.assertEqual(200, code, hmp)
+            self.assertTrue(hmp["available"])
+            self.assertIn("dirtyMiB", hmp["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

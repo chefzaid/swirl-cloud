@@ -8989,3 +8989,145 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_unbounded_containers(self) -> dict[str, Any]:
+        """Audit running Pod containers for missing CPU/RAM requests or memory limits."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        scanned = no_cpu_req = no_mem_req = no_mem_lim = fully_bounded = 0
+        findings: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                scanned += 1
+                res = c.get("resources") or {}
+                rq = res.get("requests") or {}
+                lm = res.get("limits") or {}
+                miss = []
+                if not rq.get("cpu"):
+                    no_cpu_req += 1
+                    miss.append("requests.cpu")
+                if not rq.get("memory"):
+                    no_mem_req += 1
+                    miss.append("requests.memory")
+                if not lm.get("memory"):
+                    no_mem_lim += 1
+                    miss.append("limits.memory")
+                if not miss:
+                    fully_bounded += 1
+                else:
+                    findings.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "missing": miss,
+                    })
+        findings.sort(key=lambda x: (-len(x["missing"]), x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": scanned,
+                "fullyBoundedPct": round((fully_bounded / scanned) * 100.0, 1) if scanned else 100.0,
+                "missingCpuReqCount": no_cpu_req,
+                "missingMemReqCount": no_mem_req,
+                "missingMemLimCount": no_mem_lim,
+            },
+            "findings": findings[:60],
+        }
+
+    def audit_longhorn_snapshots(self) -> dict[str, Any]:
+        """Audit Longhorn snapshot tree depth and disk overhead per volume."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        items = list(raw.get("items") or [])
+        by_vol: dict[str, dict[str, Any]] = {}
+        tot_bytes = 0
+        for s in items:
+            spec = s.get("spec") or {}
+            st = s.get("status") or {}
+            vol = str(spec.get("volume") or "unknown")
+            sz = int(st.get("size") or 0)
+            tot_bytes += sz
+            rec = by_vol.setdefault(vol, {"volume": vol, "snapshotCount": 0, "userCreatedCount": 0, "sizeBytes": 0})
+            rec["snapshotCount"] += 1
+            if bool(st.get("userCreated")):
+                rec["userCreatedCount"] += 1
+            rec["sizeBytes"] += sz
+        rows = [
+            {
+                "volume": r["volume"],
+                "snapshotCount": r["snapshotCount"],
+                "userCreatedCount": r["userCreatedCount"],
+                "sizeGiB": round(r["sizeBytes"] / (1024 ** 3), 2),
+                "deepChain": r["snapshotCount"] >= 10,
+            }
+            for r in by_vol.values()
+        ]
+        rows.sort(key=lambda x: (-x["snapshotCount"], -x["sizeGiB"], x["volume"]))
+        deep = sum(1 for r in rows if r["deepChain"])
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "snapshotsTotal": len(items),
+                "volumesWithSnapshots": len(rows),
+                "totalSnapshotGiB": round(tot_bytes / (1024 ** 3), 2),
+                "deepChainVolumesCount": deep,
+            },
+            "volumes": rows[:60],
+        }
+
+    def audit_ingress_conflicts(self) -> dict[str, Any]:
+        """Detect duplicate (host, path) Ingress route collisions and missing ingressClassName."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "conflicts": [], "missingClass": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "conflicts": [], "missingClass": []}
+        items = list(raw.get("items") or [])
+        bindings: dict[tuple[str, str], list[str]] = {}
+        missing_cls: list[str] = []
+        for ing in items:
+            meta = ing.get("metadata") or {}
+            spec = ing.get("spec") or {}
+            ann = meta.get("annotations") or {}
+            ref = f"{meta.get('namespace', '')}/{meta.get('name', '')}"
+            if not spec.get("ingressClassName") and not ann.get("kubernetes.io/ingress.class"):
+                missing_cls.append(ref)
+            for rule in (spec.get("rules") or []):
+                host = str(rule.get("host") or "*")
+                for p in ((rule.get("http") or {}).get("paths") or []):
+                    path = str(p.get("path") or "/")
+                    bindings.setdefault((host, path), []).append(ref)
+        conflicts = [
+            {"host": h, "path": p, "ingresses": sorted(set(refs)), "count": len(set(refs))}
+            for (h, p), refs in sorted(bindings.items())
+            if len(set(refs)) > 1
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesScanned": len(items),
+                "routeBindingsTotal": len(bindings),
+                "conflictsCount": len(conflicts),
+                "missingClassCount": len(missing_cls),
+                "conflictFree": len(conflicts) == 0,
+            },
+            "conflicts": conflicts[:40],
+            "missingClass": sorted(missing_cls)[:40],
+        }

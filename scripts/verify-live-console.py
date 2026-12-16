@@ -214,6 +214,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_nsh = get_json("/v1/live/cluster/namespaces-health", auth=True)
     live_tcp = get_json("/v1/live/host/tcp-states", auth=True)
     live_psc = get_json("/v1/live/platform/domains-scorecard", auth=True)
+    live_unb = get_json("/v1/live/workloads/unbounded", auth=True)
+    live_snp = get_json("/v1/live/storage/snapshots-audit", auth=True)
+    live_icf = get_json("/v1/live/routing/ingress-conflicts", auth=True)
+    live_psl = get_json("/v1/live/prometheus/scrape-latency", auth=True)
+    live_hmp = get_json("/v1/live/host/memory-pressure", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -419,11 +424,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ns_terminating": int((live_nsh.get("summary") or {}).get("terminatingCount") or 0),
         "live_host_tcp_estab": int((live_tcp.get("summary") or {}).get("established") or 0),
         "live_scorecard_grade": str((live_psc.get("summary") or {}).get("grade") or ""),
+        "live_fully_bounded_pct": float((live_unb.get("summary") or {}).get("fullyBoundedPct") or 0.0),
+        "live_lh_snapshots_total": int((live_snp.get("summary") or {}).get("snapshotsTotal") or 0),
+        "live_ingress_conflicts": int((live_icf.get("summary") or {}).get("conflictsCount") or 0),
+        "live_prom_max_scrape_ms": float((live_psl.get("summary") or {}).get("maxScrapeMs") or 0.0),
+        "live_host_psi_mem_pct": float((live_hmp.get("summary") or {}).get("psiMemoryWaitingPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 430
+    assert checks["openapi_paths"] >= 435
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

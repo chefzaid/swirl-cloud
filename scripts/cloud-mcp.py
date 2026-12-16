@@ -1420,6 +1420,31 @@ TOOLS = [
         "description": "Read-only 8-domain Swirl Cloud Platform Executive Scorecard (Compute, Storage, Network, Security, Observability, GitOps, Host, Governance) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_unbounded_containers",
+        "description": "Read-only detector for running containers missing CPU/RAM requests or memory limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_snapshots",
+        "description": "Read-only Longhorn snapshot tree depth and disk overhead auditor per volume (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_conflicts",
+        "description": "Read-only detector for duplicate (host, path) Ingress route collisions and missing ingressClassName (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_latency",
+        "description": "Read-only profiler of slowest Prometheus scrape exporters and sample counts per job (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_pressure",
+        "description": "Read-only bare-metal Linux dirty-page writeback, swap usage, major page faults/s, and PSI memory stall profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1654,6 +1679,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_namespaces_health": "/v1/live/cluster/namespaces-health",
     "swirl_live_host_tcp_states": "/v1/live/host/tcp-states",
     "swirl_live_domains_scorecard": "/v1/live/platform/domains-scorecard",
+    "swirl_live_unbounded_containers": "/v1/live/workloads/unbounded",
+    "swirl_live_storage_snapshots": "/v1/live/storage/snapshots-audit",
+    "swirl_live_ingress_conflicts": "/v1/live/routing/ingress-conflicts",
+    "swirl_live_prom_scrape_latency": "/v1/live/prometheus/scrape-latency",
+    "swirl_live_host_memory_pressure": "/v1/live/host/memory-pressure",
 }
 
 

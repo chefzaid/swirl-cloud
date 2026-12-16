@@ -859,6 +859,11 @@ function openCommandPalette() {
     { label: "Cluster Namespace Lifecycle & Terminating Hang Audit", key: "namespaces-health", run: () => openNamespacesHealthModal() },
     { label: "Bare-Metal Linux TCP Socket States & Retransmit Profiler", key: "tcp-states", run: () => openHostTcpStatesModal() },
     { label: "8-Domain Swirl Cloud Platform Executive Scorecard", key: "platform-scorecard", run: () => openPlatformScorecardModal() },
+    { label: "Unbounded Containers Audit (Missing CPU/RAM Requests or Memory Limits)", key: "unbounded-containers", run: () => openUnboundedContainersModal() },
+    { label: "Longhorn Snapshot Tree Depth & Overhead Auditor", key: "storage-snapshots", run: () => openStorageSnapshotsModal() },
+    { label: "Ingress Host/Path Conflict & IngressClass Auditor", key: "ingress-conflicts", run: () => openIngressConflictsModal() },
+    { label: "Prometheus Slow Exporters & Scrape Duration Profiler", key: "prom-scrape-latency", run: () => openPromScrapeLatencyModal() },
+    { label: "Bare-Metal Memory Pressure, Swap & Dirty-Page Writeback Profiler", key: "host-mem-pressure", run: () => openHostMemoryPressureModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12355,44 +12360,225 @@ async function openPlatformScorecardModal() {
   }
 }
 
+async function openUnboundedContainersModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning running Pods for containers missing CPU/RAM requests or memory limits…" });
+  openModal("Unbounded Containers & Missing Resource Limits Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/unbounded");
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fully Bounded", `${sm.fullyBoundedPct ?? 100}%`, `of ${sm.containersScanned || 0} containers`),
+      kpiCard("Missing CPU / MemReq / MemLim", `${sm.missingCpuReqCount || 0} / ${sm.missingMemReqCount || 0} / ${sm.missingMemLimCount || 0}`, "OOM & scheduler hygiene"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Missing Fields"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      el("span", { class: "pill pill-warn mono", text: (r.missing || []).join(", ") }),
+    ])) : el("div", { class: "callout ok", text: "100% of running containers define CPU/RAM requests and memory limits." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openStorageSnapshotsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn snapshot tree depth and disk overhead across volumes…" });
+  openModal("Longhorn Snapshot Tree Depth & Disk Overhead", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/snapshots-audit");
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Snapshots / Size", `${sm.snapshotsTotal || 0} (${sm.totalSnapshotGiB ?? 0} GiB)`, `Across ${sm.volumesWithSnapshots || 0} volumes`),
+      kpiCard("Deep Chains (>=10)", String(sm.deepChainVolumesCount || 0), "Purge candidate volumes"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume", "Snapshots", "User-Created", "Overhead GiB"], rows.map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+      el("span", { class: `pill ${v.deepChain ? "pill-warn" : "pill-ok"} mono`, text: String(v.snapshotCount) }),
+      String(v.userCreatedCount),
+      `${v.sizeGiB} GiB`,
+    ])) : el("div", { class: "callout ok", text: "No Longhorn snapshot bloat detected." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openIngressConflictsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning cluster Ingresses for duplicate (host, path) collisions…" });
+  openModal("Ingress Route Conflicts & IngressClass Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/ingress-conflicts");
+    const sm = res.summary || {};
+    const rows = res.conflicts || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Route Collisions", String(sm.conflictsCount || 0), sm.conflictFree ? "Zero duplicate (host, path)" : "Resolve colliding routes"),
+      kpiCard("Ingresses / Missing Class", `${sm.ingressesScanned || 0} / ${sm.missingClassCount || 0}`, `${sm.routeBindingsTotal || 0} route bindings`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Host", "Path", "Colliding Ingresses"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.host }),
+      el("span", { class: "mono", text: c.path }),
+      el("span", { class: "mono", style: "font-size:11px", text: (c.ingresses || []).join(", ") }),
+    ])) : el("div", { class: "callout ok", text: `Zero duplicate (host, path) route collisions across ${sm.routeBindingsTotal || 0} Ingress bindings.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromScrapeLatencyModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling slowest Prometheus scrape exporters and sample counts…" });
+  openModal("Prometheus Slow Exporters & Scrape Latency", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/scrape-latency");
+    const sm = res.summary || {};
+    const rows = res.targets || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Slowest Exporter", `${sm.maxScrapeMs ?? 0} ms`, `${sm.targetsSampled || 0} targets sampled`),
+      kpiCard("Slow Targets (>=2s)", String(sm.slowOver2sCount || 0), "Scrape timeout risk"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Instance", "Duration", "Samples"], rows.map((tRow) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: tRow.job }),
+      el("span", { class: "mono", style: "font-size:11px", text: tRow.instance }),
+      el("span", { class: `pill ${tRow.durationMs >= 2000 ? "pill-warn" : "pill-ok"} mono`, text: `${tRow.durationMs} ms` }),
+      String(tRow.samplesScraped),
+    ])) : el("div", { class: "callout info", text: "No scrape duration metrics available." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostMemoryPressureModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying bare-metal dirty-page writeback, swap usage, page faults, and PSI memory stalls…" });
+  openModal("Bare-Metal Memory Pressure & Dirty Writeback", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/memory-pressure");
+    const sm = res.summary || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Dirty / Writeback", `${sm.dirtyMiB ?? 0} / ${sm.writebackMiB ?? 0} MiB`, `Swap used: ${sm.swapUsedMiB ?? 0} MiB`),
+      kpiCard("PSI Mem Wait / MajFaults", `${sm.psiMemoryWaitingPct ?? 0}% / ${sm.majorPageFaultsPerSec ?? 0}/s`, sm.healthy ? "Zero memory thrashing" : "Memory pressure detected"),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
-    { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: openPlatformScorecardModal },
-    { cat: "Executive", title: "Executive Platform Pulse", desc: "Single-call green/attention status across nodes, pods, env leaks & routes", run: openExecPulseModal },
-    { cat: "Executive", title: "Platform Readiness Certificate", desc: "SHA-256 signed readiness certificate + live OpenAPI/MCP surface", run: openPlatformCertificateModal },
-    { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: openLatencyBenchModal },
-    { cat: "Compute", title: "Multi-Replica Topology Spread", desc: "Check topologySpreadConstraints & podAntiAffinity for scale-out", run: openTopologySpreadModal },
-    { cat: "Compute", title: "Restart & Crash Velocity (1h/24h)", desc: "Active crash-loop and 24h container restart watchdog", run: openRestartVelocityModal },
-    { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: openPdbSafetyModal },
-    { cat: "Compute", title: "Container Burst Ratios (>=4x)", desc: "Detect extreme CPU/RAM limit-to-request burst ratios", run: openBurstRatiosModal },
-    { cat: "Compute", title: "StartupProbe & Liveness Grace Audit", desc: "Catch aggressive (<45s) unguarded livenessProbes", run: openStartupProbesModal },
-    { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: openCronJobCollisionsModal },
-    { cat: "Compute", title: "Workload Labels & Ownership Audit", desc: "Check standard app and part-of/instance label coverage", run: openWorkloadLabelsModal },
-    { cat: "Storage", title: "Longhorn Volume Attachments & Backups", desc: "Attached/detached state, robustness, and lastBackupAt freshness", run: openStorageAttachmentsModal },
-    { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: openEmptyDirAuditModal },
-    { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: openCoreDnsHealthModal },
-    { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: openTlsPostureModal },
-    { cat: "Network", title: "Traefik 401/403/429 Rate-Limit Radar", desc: "24h auth-denial and rate-limit hotspots per backend", run: openRateLimitsModal },
-    { cat: "Network", title: "Container Ports & HostPort Bypass", desc: "Inventory of exposed container ports & hostPort bindings", run: openContainerPortsModal },
-    { cat: "Security", title: "ReadOnlyRootFS & Hardening Matrix", desc: "Per-namespace readOnlyRootFilesystem, non-root & seccomp posture", run: openReadOnlyRootfsModal },
-    { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: openEnvComplexityModal },
-    { cat: "Security", title: "Image Tag Immutability Audit", desc: "Digest-pinned vs semver vs mutable floating image tags", run: openImageTagsModal },
-    { cat: "Observability", title: "Prometheus Rule Eval Latency", desc: "Slowest rule groups, interval overruns & eval failures", run: openPromRuleLatencyModal },
-    { cat: "Observability", title: "Prometheus TSDB 1h Series Churn", desc: "1h series creation/removal churn & symbol table MiB", run: openPromChurnModal },
-    { cat: "Observability", title: "Alertmanager Delivery Profiler", desc: "24h notification sent vs failed counts by integration", run: openAlertDeliveryModal },
-    { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: openHostCpuBreakdownModal },
-    { cat: "Host", title: "Bare-Metal Disk I/O & Queue Depth", desc: "Block device read/write MiB/s, util %, and in-flight queue", run: openHostDiskIoModal },
-    { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: openHostTimeSyncModal },
-    { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: openNodeDetailModal },
-    { cat: "Observability", title: "Alertmanager Mute Intervals & Inhibit Rules", desc: "Inspect mute_time_intervals, inhibit_rules & repeat timers", run: openAlertMuteIntervalsModal },
-    { cat: "Host", title: "Bare-Metal Linux TCP Socket States", desc: "Established, TIME_WAIT, orphan sockets & 5m retransmit rate", run: openHostTcpStatesModal },
-    { cat: "Governance", title: "Cluster Namespace Lifecycle & PSS Health", desc: "Detect Terminating hangs, empty namespaces & PSS enforce labels", run: openNamespacesHealthModal },
-    { cat: "Governance", title: "Audit Ledger Velocity (24h/7d/30d)", desc: "Append-only SQLite audit velocity, denials & top actions", run: openAuditVelocityModal },
+    { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
+    { cat: "Executive", title: "Executive Platform Pulse", desc: "Single-call green/attention status across nodes, pods, env leaks & routes", run: () => openExecPulseModal() },
+    { cat: "Executive", title: "Platform Readiness Certificate", desc: "SHA-256 signed readiness certificate + live OpenAPI/MCP surface", run: () => openPlatformCertModal() },
+    { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
+    { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
+    { cat: "Executive", title: "Weekly SRE Ops Brief", desc: "Executive 7-day operational summary (JSON + Markdown)", run: () => openWeeklyOpsModal() },
+    { cat: "Executive", title: "Executive SLA Error Budget", desc: "24h/30d edge availability SLI and remaining error budget minutes", run: () => openSloSummaryModal() },
+    { cat: "Executive", title: "Control Plane Self-Check", desc: "Python runtime, SQLite quick_check, API keys & live backend status", run: () => openControlPlaneSelfCheckModal() },
+    { cat: "Compute", title: "Restart & Crash Velocity (1h/24h)", desc: "Active crash-loop and 24h container restart watchdog", run: () => openRestartVelocityModal() },
+    { cat: "Compute", title: "Unready Pods Readiness Audit", desc: "Pods failing Ready condition & cluster-wide readiness %", run: () => openUnreadyPodsModal() },
+    { cat: "Compute", title: "Unbounded Containers Audit", desc: "Detect containers missing CPU/RAM requests or memory limits", run: () => openUnboundedContainersModal() },
+    { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
+    { cat: "Compute", title: "Multi-Replica Topology Spread", desc: "Check topologySpreadConstraints & podAntiAffinity for scale-out", run: () => openTopologySpreadModal() },
+    { cat: "Compute", title: "Workload HA Posture", desc: "Replica count, readiness probes & spread scoring across workloads", run: () => openHaPostureModal() },
+    { cat: "Compute", title: "Workload Stability Score", desc: "24h restart & uptime stability scoring per workload", run: () => openWorkloadStabilityModal() },
+    { cat: "Compute", title: "Container Burst Ratios (>=4x)", desc: "Detect extreme CPU/RAM limit-to-request burst ratios", run: () => openBurstRatiosModal() },
+    { cat: "Compute", title: "StartupProbe & Liveness Grace Audit", desc: "Catch aggressive (<45s) unguarded livenessProbes", run: () => openStartupProbesModal() },
+    { cat: "Compute", title: "Graceful Shutdown & PreStop Audit", desc: "Check preStop hooks & terminationGracePeriodSeconds", run: () => openShutdownSafetyModal() },
+    { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy audit across Deployments", run: () => openDeployStrategiesModal() },
+    { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
+    { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
+    { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
+    { cat: "Compute", title: "Sidecar Overhead Profiler", desc: "Multi-container sidecar footprint across running Pods", run: () => openSidecarOverheadModal() },
+    { cat: "Compute", title: "Cluster CPU/RAM Overcommit", desc: "Requests & limits overcommit ratios vs node allocatable capacity", run: () => openOvercommitModal() },
+    { cat: "Compute", title: "Workload Labels & Ownership Audit", desc: "Check standard app and part-of/instance label coverage", run: () => openWorkloadLabelsModal() },
+    { cat: "Compute", title: "Container Exit-Code Forensics", desc: "OOMKill (137), SIGTERM (143), and non-zero termination history", run: () => openTerminationReasonsModal() },
+    { cat: "Compute", title: "What Changed Recently (24h)", desc: "Recent Deployment/ConfigMap/rollout mutations timeline", run: () => openClusterChangesModal() },
+    { cat: "Storage", title: "Longhorn Volume Attachments & Backups", desc: "Attached/detached state, robustness, and lastBackupAt freshness", run: () => openStorageAttachmentsModal() },
+    { cat: "Storage", title: "Longhorn Snapshot Tree Depth", desc: "Snapshot counts, disk overhead & deep chain (>=10) detector", run: () => openStorageSnapshotsModal() },
+    { cat: "Storage", title: "Longhorn Thin-Provisioning Replicas", desc: "Actual vs provisioned GiB efficiency and replica health", run: () => openLonghornReplicasModal() },
+    { cat: "Storage", title: "Longhorn RecurringJobs Policy", desc: "Backup/trim cron schedules & PVC coverage %", run: () => openLonghornRecurringJobsModal() },
+    { cat: "Storage", title: "Off-Site Backup Footprint", desc: "Total S3/NFS backup storage footprint per volume", run: () => openBackupFootprintModal() },
+    { cat: "Storage", title: "StorageClasses & Reclaim Policy", desc: "Cluster StorageClasses, default class & expansion support", run: () => openStorageClassesModal() },
+    { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
+    { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
+    { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
+    { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
+    { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: () => openTlsPostureModal() },
+    { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
+    { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
+    { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
+    { cat: "Network", title: "Traefik 401/403/429 Rate-Limit Radar", desc: "24h auth-denial and rate-limit hotspots per backend", run: () => openRateLimitsRadarModal() },
+    { cat: "Network", title: "Service Exposure & Port Audit", desc: "NodePort/LoadBalancer exposure & non-standard port inventory", run: () => openServiceExposureModal() },
+    { cat: "Network", title: "Container Ports & HostPort Bypass", desc: "Inventory of exposed container ports & hostPort bindings", run: () => openContainerPortsModal() },
+    { cat: "Network", title: "Pod Network Top Talkers", desc: "Live RX/TX MiB/s top network consumers across pods", run: () => openNetTopTalkersModal() },
+    { cat: "Security", title: "ReadOnlyRootFS & Hardening Matrix", desc: "Per-namespace readOnlyRootFilesystem, non-root & seccomp posture", run: () => openReadOnlyRootfsModal() },
+    { cat: "Security", title: "CIS 5.2 Linux Capabilities Matrix", desc: "Drop-ALL compliance & elevated capability scanner", run: () => openLinuxCapsModal() },
+    { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
+    { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
+    { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
+    { cat: "Security", title: "Image Tag Immutability Audit", desc: "Digest-pinned vs semver vs mutable floating image tags", run: () => openImageTagsModal() },
+    { cat: "Security", title: "Image PullPolicy & Registry Provenance", desc: "Audit imagePullPolicy & unique upstream registries", run: () => openImageRegistriesModal() },
+    { cat: "Security", title: "Vault Engine Telemetry & Seal Status", desc: "Vault HA active/unsealed status, audit devices & secret mounts", run: () => openVaultMountsModal() },
+    { cat: "Security", title: "Vault KV -> ExternalSecret Map", desc: "Dependency map from Vault KV paths to K8s ExternalSecrets", run: () => openVaultEsMapModal() },
+    { cat: "Security", title: "Keycloak Realm Password & MFA Policy", desc: "Inspect SSO realm login, brute-force & MFA policies", run: () => openIamRealmPolicyModal() },
+    { cat: "Security", title: "TLS Certificate Issuers & Readiness", desc: "Certificate readiness and Ingress TLS fallback inventory", run: () => openCertIssuersModal() },
+    { cat: "GitOps", title: "Argo CD GitOps Governance Score", desc: "Auto-sync, prune, selfHeal & revision history hygiene", run: () => openArgoGovModal() },
+    { cat: "GitOps", title: "Argo CD Shadow-IT Unmanaged Detector", desc: "Detect workloads running outside Argo CD GitOps ownership", run: () => openArgoUnmanagedModal() },
+    { cat: "GitOps", title: "GitLab Repository Privacy Hygiene", desc: "Verify zero accidental public repository leaks", run: () => openGitLabHygieneModal() },
+    { cat: "GitOps", title: "GitLab Branch Hygiene Audit", desc: "Stale & merged branch counts across active projects", run: () => openGitLabBranchesModal() },
+    { cat: "Observability", title: "Observability Pipeline Coverage (5/5)", desc: "Verify Prometheus, Alertmanager, Loki/ES, Tracing & Control Plane", run: () => openObsCoverageModal() },
+    { cat: "Observability", title: "Prometheus Slow Exporters & Scrape Latency", desc: "Slowest scrape_duration_seconds targets & sample counts", run: () => openPromScrapeLatencyModal() },
+    { cat: "Observability", title: "Prometheus Rule Eval Latency", desc: "Slowest rule groups, interval overruns & eval failures", run: () => openPromRuleLatencyModal() },
+    { cat: "Observability", title: "Prometheus TSDB 1h Series Churn", desc: "1h series creation/removal churn & symbol table MiB", run: () => openPromChurnModal() },
+    { cat: "Observability", title: "Prometheus Ingestion & Query Rate", desc: "Live samples/sec ingestion rate and PromQL queries/sec", run: () => openPromIngestionModal() },
+    { cat: "Observability", title: "Prometheus TSDB Storage Health", desc: "Head chunks, compaction health & WAL status", run: () => openPromTsdbModal() },
+    { cat: "Observability", title: "Prometheus Targets Triage", desc: "Down/unhealthy scrape targets & error reasons", run: () => openPromTargetsHealthModal() },
+    { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
+    { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
+    { cat: "Observability", title: "Alertmanager Routing Tree", desc: "Receivers, group_by, repeat_interval & inhibit rules", run: () => openAlertRoutingModal() },
+    { cat: "Observability", title: "Alertmanager Delivery Profiler", desc: "24h notification sent vs failed counts by integration", run: () => openAlertsDeliveryModal() },
+    { cat: "Observability", title: "Alertmanager Mute Intervals & Inhibit Rules", desc: "Inspect mute_time_intervals, inhibit_rules & repeat timers", run: () => openAlertMuteIntervalsModal() },
+    { cat: "Observability", title: "Alertmanager Active Silences Audit", desc: "Review active/expired alert silences and creators", run: () => openSilencesAuditModal() },
+    { cat: "Observability", title: "Prometheus Pod Scrape Annotations", desc: "Inventory of prometheus.io/scrape annotated pods", run: () => openScrapeAnnotationsModal() },
+    { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
+    { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
+    { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
+    { cat: "Host", title: "Bare-Metal Memory Pressure & Writeback", desc: "Dirty pages, swap usage, major page faults & PSI memory stalls", run: () => openHostMemoryPressureModal() },
+    { cat: "Host", title: "Bare-Metal Disk I/O & Queue Depth", desc: "Block device read/write MiB/s, util %, and in-flight queue", run: () => openHostDiskIoModal() },
+    { cat: "Host", title: "Bare-Metal Filesystems & Inodes", desc: "Mountpoint space % and inode exhaustion audit", run: () => openHostFilesystemsModal() },
+    { cat: "Host", title: "Bare-Metal NICs & Packet Drops", desc: "Physical interface Mbps throughput and RX/TX drop counters", run: () => openHostNicsModal() },
+    { cat: "Host", title: "Bare-Metal Linux TCP Socket States", desc: "Established, TIME_WAIT, orphan sockets & 5m retransmit rate", run: () => openHostTcpStatesModal() },
+    { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
+    { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
+    { cat: "Governance", title: "Cluster Namespace Lifecycle & PSS Health", desc: "Detect Terminating hangs, empty namespaces & PSS enforce labels", run: () => openNamespacesHealthModal() },
+    { cat: "Governance", title: "Namespace Resource Density Matrix", desc: "Per-namespace pod density, CPU & RAM footprint", run: () => openClusterDensityModal() },
+    { cat: "Governance", title: "ResourceQuota Headroom Simulator", desc: "Remaining medium-pod scheduling headroom per quota namespace", run: () => openQuotaHeadroomModal() },
+    { cat: "Governance", title: "ConfigMap Usage & Orphan Detector", desc: "Detect unmounted/unused ConfigMaps across namespaces", run: () => openConfigMapUsageModal() },
+    { cat: "Governance", title: "ISO 27001 Asset Register CMDB", desc: "SHA-256 tamper-evident cluster asset inventory export", run: () => openInventoryExportModal() },
+    { cat: "Governance", title: "Platform Capabilities Directory", desc: "Full catalog of OpenAPI domains & live MCP capabilities", run: () => openCapabilitiesDirModal() },
+    { cat: "Governance", title: "Audit Ledger Velocity (24h/7d/30d)", desc: "Append-only SQLite audit velocity, denials & top actions", run: () => openAuditVelocityModal() },
+    { cat: "Governance", title: "Cluster Events Timeline", desc: "Chronological Normal & Warning cluster event stream", run: () => openEventsTimelineModal() },
   ];
   const cats = ["All", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let activeCat = "All";
   let query = "";
-  const searchInp = el("input", { class: "input", type: "search", placeholder: "Filter diagnostics by keyword (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom)…" });
+  const searchInp = el("input", { class: "input", type: "search", placeholder: `Search ${catalog.length} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px" });
   const listSlot = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;max-height:54vh;overflow:auto;padding-right:4px" });
   const renderList = () => {
@@ -12421,10 +12607,11 @@ function openDiagnosticsHubModal() {
   const renderChips = () => {
     chipBar.textContent = "";
     cats.forEach((c) => {
+      const cnt = c === "All" ? catalog.length : catalog.filter((x) => x.cat === c).length;
       chipBar.appendChild(el("button", {
         type: "button",
         class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`,
-        text: c,
+        text: `${c} (${cnt})`,
         onclick: () => { activeCat = c; renderChips(); renderList(); },
       }));
     });
@@ -12433,7 +12620,7 @@ function openDiagnosticsHubModal() {
   const wrap = el("div", {}, searchInp, chipBar, listSlot);
   renderChips();
   renderList();
-  openModal("Enterprise SRE Diagnostics Hub (Live Audits)", wrap, [
+  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits)`, wrap, [
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   setTimeout(() => searchInp.focus(), 20);
@@ -17967,183 +18154,9 @@ async function renderLiveCluster(container) {
               onclick: () => openObsCoverageModal(),
             }),
             el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Init Profiler",
-              onclick: () => openInitContainersModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Host NICs",
-              onclick: () => openHostNicsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Shadow-IT",
-              onclick: () => openArgoUnmanagedModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Vault Engine",
-              onclick: () => openVaultMountsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Sidecars",
-              onclick: () => openSidecarOverheadModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Overcommit",
-              onclick: () => openOvercommitModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Shutdown Safe",
-              onclick: () => openShutdownSafetyModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Scrape Ann.",
-              onclick: () => openScrapeAnnotationsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Git Privacy",
-              onclick: () => openGitLabHygieneModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Readiness Cert",
-              onclick: () => openPlatformCertModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Node Detail",
-              onclick: () => openNodesDetailModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Image Tags",
-              onclick: () => openImageTagsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Alert Delivery",
-              onclick: () => openAlertsDeliveryModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "HA Posture",
-              onclick: () => openHaPostureModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "EmptyDir",
-              onclick: () => openEmptyDirAuditModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Env Hygiene",
-              onclick: () => openEnvHygieneModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "401/429 Radar",
-              onclick: () => openRateLimitsRadarModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "TSDB Churn",
-              onclick: () => openPromChurnModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "NTP Clock",
-              onclick: () => openHostTimeSyncModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Exec Pulse",
-              onclick: () => openExecPulseModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "CPU Modes",
-              onclick: () => openHostCpuBreakdownModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Burst Ratios",
-              onclick: () => openBurstRatiosModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Labels Audit",
-              onclick: () => openWorkloadLabelsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "HostPorts",
-              onclick: () => openContainerPortsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Audit Velocity",
-              onclick: () => openAuditVelocityModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "PDB Safety",
-              onclick: () => openPdbSafetyModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Vol Attach",
-              onclick: () => openStorageAttachmentsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Rule Latency",
-              onclick: () => openPromRuleLatencyModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "TLS Posture",
-              onclick: () => openTlsPostureModal(),
-            }),
-            el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub",
+              text: "Diagnostics Hub (88)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -18155,38 +18168,14 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
-              text: "Restart Watch",
-              onclick: () => openRestartVelocityModal(),
+              text: "Exec Pulse",
+              onclick: () => openExecPulseModal(),
             }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
-              text: "CoreDNS",
-              onclick: () => openCoreDnsHealthModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Cron Collisions",
-              onclick: () => openCronJobCollisionsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "RootFS Matrix",
-              onclick: () => openReadOnlyRootfsModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Disk I/O",
-              onclick: () => openHostDiskIoModal(),
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "StartupProbes",
-              onclick: () => openStartupProbesModal(),
+              text: "Readiness Cert",
+              onclick: () => openPlatformCertModal(),
             }),
             el("button", {
               class: "btn btn-sm",
