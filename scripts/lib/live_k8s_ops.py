@@ -9515,3 +9515,130 @@ class LiveK8sClient:
             "byNamespace": by_ns,
             "issues": issues[:50],
         }
+
+    def audit_node_share(self) -> dict[str, Any]:
+        """Identify top pods consuming the largest share of cluster allocatable CPU & Memory requests."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "topPods": []}
+        try:
+            nodes_raw = self._request("GET", "/api/v1/nodes")
+            pods_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "topPods": []}
+        alloc_cpu = sum(self._parse_cpu_cores(((n.get("status") or {}).get("allocatable") or {}).get("cpu") or "0") for n in (nodes_raw.get("items") or []))
+        alloc_mem = sum(self._parse_mem_gib(((n.get("status") or {}).get("allocatable") or {}).get("memory") or "0") for n in (nodes_raw.get("items") or []))
+        rows: list[dict[str, Any]] = []
+        for p in (pods_raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            c_req = sum(self._parse_cpu_cores(((c.get("resources") or {}).get("requests") or {}).get("cpu") or "0") for c in ((p.get("spec") or {}).get("containers") or []))
+            m_req = sum(self._parse_mem_gib(((c.get("resources") or {}).get("requests") or {}).get("memory") or "0") for c in ((p.get("spec") or {}).get("containers") or []))
+            c_pct = round((c_req / alloc_cpu) * 100.0, 2) if alloc_cpu > 0 else 0.0
+            m_pct = round((m_req / alloc_mem) * 100.0, 2) if alloc_mem > 0 else 0.0
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "pod": str(meta.get("name") or ""),
+                "cpuReqCores": round(c_req, 3),
+                "memReqGiB": round(m_req, 2),
+                "cpuSharePct": c_pct,
+                "memSharePct": m_pct,
+                "maxSharePct": max(c_pct, m_pct),
+            })
+        rows.sort(key=lambda x: (-x["maxSharePct"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "allocatableCpuCores": round(alloc_cpu, 2),
+                "allocatableMemGiB": round(alloc_mem, 2),
+                "runningPodsScanned": len(rows),
+                "topPodMaxSharePct": rows[0]["maxSharePct"] if rows else 0.0,
+            },
+            "topPods": rows[:20],
+        }
+
+    def audit_scheduling_pins(self) -> dict[str, Any]:
+        """Audit running Pods for hard host pins (nodeSelector hostname / custom tolerations) that affect multi-node portability."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pinnedPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pinnedPods": []}
+        scanned = with_ns = with_host_pin = with_custom_tol = 0
+        pinned: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            meta = p.get("metadata") or {}
+            spec = p.get("spec") or {}
+            nsel = dict(spec.get("nodeSelector") or {})
+            tols = [t for t in (spec.get("tolerations") or []) if str(t.get("key") or "") not in ("node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable", "")]
+            if nsel:
+                with_ns += 1
+            if tols:
+                with_custom_tol += 1
+            host_pin = "kubernetes.io/hostname" in nsel
+            if host_pin:
+                with_host_pin += 1
+            if host_pin or nsel:
+                pinned.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "hostnamePinned": host_pin,
+                    "nodeSelector": nsel,
+                    "customTolerationsCount": len(tols),
+                })
+        pinned.sort(key=lambda x: (not x["hostnamePinned"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": scanned,
+                "withNodeSelectorCount": with_ns,
+                "hostnamePinnedCount": with_host_pin,
+                "withCustomTolerationsCount": with_custom_tol,
+                "portable": with_host_pin == 0,
+            },
+            "pinnedPods": pinned[:50],
+        }
+
+    def audit_netpol_matrix(self) -> dict[str, Any]:
+        """Build per-namespace zero-trust NetworkPolicy Ingress & Egress enforcement matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+            ns_raw = self._request("GET", "/api/v1/namespaces")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        by_ns: dict[str, dict[str, Any]] = {}
+        for n in (ns_raw.get("items") or []):
+            name = str((n.get("metadata") or {}).get("name") or "")
+            if name:
+                by_ns[name] = {"namespace": name, "policiesCount": 0, "ingressPolicies": 0, "egressPolicies": 0}
+        for pol in (np_raw.get("items") or []):
+            ns = str((pol.get("metadata") or {}).get("namespace") or "")
+            rec = by_ns.setdefault(ns, {"namespace": ns, "policiesCount": 0, "ingressPolicies": 0, "egressPolicies": 0})
+            rec["policiesCount"] += 1
+            ptypes = set((pol.get("spec") or {}).get("policyTypes") or [])
+            if "Ingress" in ptypes or not ptypes:
+                rec["ingressPolicies"] += 1
+            if "Egress" in ptypes:
+                rec["egressPolicies"] += 1
+        rows = sorted(by_ns.values(), key=lambda x: (-x["policiesCount"], x["namespace"]))
+        cov = sum(1 for r in rows if r["policiesCount"] > 0)
+        eg = sum(1 for r in rows if r["egressPolicies"] > 0)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": len(rows),
+                "policiesTotal": sum(r["policiesCount"] for r in rows),
+                "coveredNamespacesCount": cov,
+                "egressControlledNamespacesCount": eg,
+            },
+            "namespaces": rows,
+        }

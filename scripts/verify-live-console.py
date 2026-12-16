@@ -234,6 +234,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ela = get_json("/v1/live/routing/edge-latency", auth=True)
     live_prh = get_json("/v1/live/prometheus/rules-health", auth=True)
     live_htf = get_json("/v1/live/host/thermals-fds", auth=True)
+    live_nshr = get_json("/v1/live/workloads/node-share", auth=True)
+    live_spin = get_json("/v1/live/workloads/scheduling-pins", auth=True)
+    live_wal = get_json("/v1/live/prometheus/wal-health", auth=True)
+    live_npm = get_json("/v1/live/network/netpol-matrix", auth=True)
+    live_gcq = get_json("/v1/live/gitlab/ci-queue", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -459,11 +464,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_edge_p95_ms": (live_ela.get("summary") or {}).get("p95Ms"),
         "live_prom_unhealthy_rules": int((live_prh.get("summary") or {}).get("unhealthyRulesCount") or 0),
         "live_host_fd_used_pct": float((live_htf.get("summary") or {}).get("fdUsedPct") or 0.0),
+        "live_top_pod_share_pct": float((live_nshr.get("summary") or {}).get("topPodMaxSharePct") or 0.0),
+        "live_hostname_pins_cnt": int((live_spin.get("summary") or {}).get("hostnamePinnedCount") or 0),
+        "live_prom_wal_corrupt": int((live_wal.get("summary") or {}).get("walCorruptions") or 0),
+        "live_netpol_total": int((live_npm.get("summary") or {}).get("policiesTotal") or 0),
+        "live_ci_running_cnt": int((live_gcq.get("summary") or {}).get("runningCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 450
+    assert checks["openapi_paths"] >= 455
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

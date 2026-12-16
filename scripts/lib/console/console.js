@@ -879,6 +879,11 @@ function openCommandPalette() {
     { label: "Traefik Edge P50/P95/P99 Latency & Slowest Backends", key: "edge-latency", run: () => openEdgeLatencyModal() },
     { label: "Prometheus Alerting & Recording Rules Health Audit", key: "prom-rules-health", run: () => openPromRulesHealthModal() },
     { label: "Bare-Metal Hardware Thermal Sensors & File-Descriptor Headroom", key: "thermals-fds", run: () => openHostThermalsFdsModal() },
+    { label: "Top 20 Pods by Cluster Allocatable CPU/RAM Share (Noisy Neighbors)", key: "node-share", run: () => openNodeShareModal() },
+    { label: "Pod Hostname Pins, NodeSelectors & Custom Tolerations Audit", key: "scheduling-pins", run: () => openSchedulingPinsModal() },
+    { label: "Prometheus TSDB WAL Corruption & Compaction Health Profiler", key: "prom-wal-health", run: () => openPromWalHealthModal() },
+    { label: "Zero-Trust NetworkPolicy Ingress/Egress Namespace Matrix", key: "netpol-matrix", run: () => openNetpolMatrixModal() },
+    { label: "GitLab CI Pipeline Concurrency, Queue Depth & Pass-Rate", key: "gitlab-ci-queue", run: () => openGitLabCiQueueModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11859,25 +11864,16 @@ async function openHostTimeSyncModal() {
   }
 }
 
-async function openExecPulseModal() {
-  const slot = el("div", { class: "card-sub", text: "Reading live Executive Platform Pulse…" });
-  openModal("Swirl Cloud Executive Platform Pulse", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/executive/pulse");
+function openExecPulseModal() {
+  openLiveAuditModal("Swirl Cloud Executive Platform Pulse", "Reading live Executive Platform Pulse…", "/v1/live/executive/pulse", "exec-pulse", (slot, res) => {
     const p = res.pulse || {};
     const sf = res.surface || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Overall Pulse", String(res.status || "green").toUpperCase(), `${sf.openapiPaths || 410} OpenAPI · ${sf.liveMcpTools || 220} MCP`),
+      kpiCard("Overall Pulse", String(res.status || "green").toUpperCase(), `${sf.openapiPaths || 455} OpenAPI · ${sf.liveMcpTools || 265} MCP`),
       kpiCard("Nodes & Pods", `${p.nodesReady || "—"} nodes`, `${p.podReadinessPct ?? 100}% ready (${p.unreadyPods || 0} unready)`),
       kpiCard("Security & Routing", `${p.secretInEnvLeaks || 0} env leaks`, `${p.brokenIngressRoutes || 0} broken routes`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openContainerPortsModal() {
@@ -12350,29 +12346,20 @@ async function openHostTcpStatesModal() {
   }
 }
 
-async function openPlatformScorecardModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing 8-domain Swirl Cloud Platform Executive Scorecard…" });
-  openModal("Swirl Cloud 8-Domain Executive Scorecard", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/platform/domains-scorecard");
+function openPlatformScorecardModal() {
+  openLiveAuditModal("Swirl Cloud 8-Domain Executive Scorecard", "Computing 8-domain Swirl Cloud Platform Executive Scorecard…", "/v1/live/platform/domains-scorecard", "domains-scorecard", (slot, res) => {
     const sm = res.summary || {};
     const doms = res.domains || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Overall Grade", `${sm.grade || "A"} (${sm.overallScore ?? 0}/100)`, `Across ${sm.domainsCount || 8} live domains`),
-      kpiCard("Control Plane Surface", `${sm.openapiPaths || 430} OpenAPI`, `${sm.liveMcpTools || 240} read-only live MCP tools`),
+      kpiCard("Control Plane Surface", `${sm.openapiPaths || 455} OpenAPI`, `${sm.liveMcpTools || 265} read-only live MCP tools`),
     ));
     slot.appendChild(doms.length ? buildTable(["Domain", "Score", "Live Evidence"], doms.map((d) => [
       el("strong", { text: d.domain }),
       el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : d.score >= 75 ? "pill-warn" : "pill-err"} mono`, text: `${d.score}/100` }),
       el("span", { style: "font-size:12px", text: d.detail }),
     ])) : el("div", { class: "callout info", text: "No domain scores available." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openUnboundedContainersModal() {
@@ -12827,6 +12814,83 @@ function openHostThermalsFdsModal() {
   });
 }
 
+function openNodeShareModal() {
+  openLiveAuditModal("Top 20 Pods by Cluster Allocatable Share", "Computing top 20 pods consuming the largest share of cluster CPU & RAM requests…", "/v1/live/workloads/node-share", "node-share", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.topPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Allocatable", `${sm.allocatableCpuCores ?? 0} cores`, `${sm.allocatableMemGiB ?? 0} GiB RAM`),
+      kpiCard("Peak Single-Pod Share", `${sm.topPodMaxSharePct ?? 0}%`, `${sm.runningPodsScanned || 0} running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "CPU Req (%)", "RAM Req (%)"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      `${p.cpuReqCores}c (${p.cpuSharePct}%)`,
+      `${p.memReqGiB} GiB (${p.memSharePct}%)`,
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openSchedulingPinsModal() {
+  openLiveAuditModal("Pod Hostname Pins & NodeSelector Audit", "Scanning running Pods for hostname pins, nodeSelectors, and custom tolerations…", "/v1/live/workloads/scheduling-pins", "scheduling-pins", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pinnedPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Hostname Pinned Pods", String(sm.hostnamePinnedCount || 0), sm.portable ? "Multi-node portable" : "Hard hostname pins found"),
+      kpiCard("NodeSelectors / Tolerations", `${sm.withNodeSelectorCount || 0} / ${sm.withCustomTolerationsCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Hostname Pin", "NodeSelector"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      el("span", { class: `pill ${r.hostnamePinned ? "pill-warn" : "pill-info"}`, text: r.hostnamePinned ? "Pinned" : "Selector" }),
+      el("span", { class: "mono", style: "font-size:11px", text: JSON.stringify(r.nodeSelector || {}) }),
+    ])) : el("div", { class: "callout ok", text: "Zero hard-pinned pods; workloads are portable across nodes." }));
+  });
+}
+
+function openPromWalHealthModal() {
+  openLiveAuditModal("Prometheus TSDB WAL & Compaction Health", "Checking Prometheus WAL corruptions, compaction failures, and storage blocks…", "/v1/live/prometheus/wal-health", "prom-wal-health", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("WAL Corruptions / Failures", `${sm.walCorruptions || 0} / ${sm.compactionsFailed || 0}`, `Head trunc fails: ${sm.headTruncationsFailed || 0}`),
+      kpiCard("TSDB Blocks / 24h Compactions", `${sm.storageBlocksGiB ?? 0} GiB`, `${sm.compactions24h || 0} compactions (24h)`),
+    ));
+    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "err"}`, text: sm.healthy ? "Prometheus TSDB WAL and compaction pipeline are 100% healthy." : "Investigate TSDB WAL corruption or compaction failures immediately." }));
+  });
+}
+
+function openNetpolMatrixModal() {
+  openLiveAuditModal("Zero-Trust NetworkPolicy Namespace Matrix", "Building per-namespace NetworkPolicy Ingress & Egress enforcement matrix…", "/v1/live/network/netpol-matrix", "netpol-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Policies", String(sm.policiesTotal || 0), `${sm.coveredNamespacesCount || 0}/${sm.namespacesTotal || 0} namespaces covered`),
+      kpiCard("Egress-Controlled NS", String(sm.egressControlledNamespacesCount || 0), "Zero-trust egress enforcement"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Policies", "Ingress", "Egress"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.policiesCount),
+      String(n.ingressPolicies),
+      String(n.egressPolicies),
+    ])) : el("div", { class: "callout info", text: "No namespaces found." }));
+  });
+}
+
+function openGitLabCiQueueModal() {
+  openLiveAuditModal("GitLab CI Concurrency & Queue Telemetry", "Querying active GitLab CI pipelines, queued pending jobs, and recent pass rate…", "/v1/live/gitlab/ci-queue", "gitlab-ci-queue", (slot, res) => {
+    const sm = res.summary || {};
+    const act = res.active || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Running / Queued", `${sm.runningCount || 0} / ${sm.queuedPendingCount || 0}`, `${sm.pipelinesSampled || 0} recent pipelines sampled`),
+      kpiCard("Recent CI Pass Rate", `${sm.recentSuccessRatePct ?? 100}%`, "Across visible projects"),
+    ));
+    slot.appendChild(act.length ? buildTable(["Project", "Pipeline", "Ref", "Status"], act.map((p) => [
+      el("strong", { class: "mono", text: p.projectPath || p.projectName || "-" }),
+      el("span", { class: "mono", text: `#${p.pipelineId}` }),
+      el("span", { class: "mono", text: p.ref || "-" }),
+      el("span", { class: "pill pill-info", text: p.status || "-" }),
+    ])) : el("div", { class: "callout ok", text: "Zero pipelines currently queued or running; runners are idle and ready." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -12843,6 +12907,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "OOMKill & Memory Limit Radar (Top 20)", desc: "Top 20 containers closest to memory limit % + recent OOMKills", run: () => openOomRadarModal() },
     { cat: "Compute", title: "Pod PriorityClasses & Preemption Audit", desc: "PriorityClass coverage across running pods & critical namespaces", run: () => openPriorityAuditModal() },
     { cat: "Compute", title: "Workload Image Version Skew", desc: "Detect mixed container image versions inside the same workload", run: () => openImageSkewModal() },
+    { cat: "Compute", title: "Top 20 Pods by Cluster Share", desc: "Largest CPU & RAM request consumers (noisy-neighbor radar)", run: () => openNodeShareModal() },
+    { cat: "Compute", title: "Pod Hostname Pins & Tolerations", desc: "Detect hostname nodeSelectors & custom tolerations blocking scale-out", run: () => openSchedulingPinsModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -12874,6 +12940,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
     { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: () => openTlsPostureModal() },
     { cat: "Network", title: "Traefik Edge P50/P95/P99 Latency", desc: "5m global edge percentiles & top 10 slowest backend services", run: () => openEdgeLatencyModal() },
+    { cat: "Network", title: "Zero-Trust NetworkPolicy Matrix", desc: "Per-namespace Ingress & Egress NetworkPolicy enforcement counts", run: () => openNetpolMatrixModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
     { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
@@ -12898,6 +12965,7 @@ function openDiagnosticsHubModal() {
     { cat: "GitOps", title: "Argo CD Shadow-IT Unmanaged Detector", desc: "Detect workloads running outside Argo CD GitOps ownership", run: () => openArgoUnmanagedModal() },
     { cat: "GitOps", title: "GitLab Repository Privacy Hygiene", desc: "Verify zero accidental public repository leaks", run: () => openGitLabHygieneModal() },
     { cat: "GitOps", title: "GitLab Branch Hygiene Audit", desc: "Stale & merged branch counts across active projects", run: () => openGitLabBranchesModal() },
+    { cat: "GitOps", title: "GitLab CI Queue & Concurrency", desc: "Active running/queued pipelines & recent pass-rate telemetry", run: () => openGitLabCiQueueModal() },
     { cat: "Observability", title: "Observability Pipeline Coverage (5/5)", desc: "Verify Prometheus, Alertmanager, Loki/ES, Tracing & Control Plane", run: () => openObsCoverageModal() },
     { cat: "Observability", title: "Prometheus Slow Exporters & Scrape Latency", desc: "Slowest scrape_duration_seconds targets & sample counts", run: () => openPromScrapeLatencyModal() },
     { cat: "Observability", title: "Prometheus Rule Eval Latency", desc: "Slowest rule groups, interval overruns & eval failures", run: () => openPromRuleLatencyModal() },
@@ -12905,6 +12973,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus TSDB 1h Series Churn", desc: "1h series creation/removal churn & symbol table MiB", run: () => openPromChurnModal() },
     { cat: "Observability", title: "Prometheus Ingestion & Query Rate", desc: "Live samples/sec ingestion rate and PromQL queries/sec", run: () => openPromIngestionModal() },
     { cat: "Observability", title: "Prometheus TSDB Storage Health", desc: "Head chunks, compaction health & WAL status", run: () => openPromTsdbModal() },
+    { cat: "Observability", title: "Prometheus TSDB WAL & Compactions", desc: "WAL corruptions, failed compactions & storage blocks GiB", run: () => openPromWalHealthModal() },
     { cat: "Observability", title: "Prometheus Targets Triage", desc: "Down/unhealthy scrape targets & error reasons", run: () => openPromTargetsHealthModal() },
     { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
     { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
@@ -18518,7 +18587,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (103)",
+              text: "Diagnostics Hub (108)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -1520,6 +1520,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux hardware thermal sensors (C) and kernel file-descriptor headroom % (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_node_share",
+        "description": "Read-only top 20 pods consuming the largest share of cluster allocatable CPU & Memory requests (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_scheduling_pins",
+        "description": "Read-only audit of running Pods for hostname nodeSelector pins and custom tolerations affecting portability (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_wal_health",
+        "description": "Read-only Prometheus TSDB WAL corruptions, compaction failures, truncation failures, and storage blocks GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_netpol_matrix",
+        "description": "Read-only per-namespace zero-trust NetworkPolicy Ingress & Egress enforcement matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_gitlab_ci_queue",
+        "description": "Read-only live GitLab CI pipeline concurrency, pending queue depth, and recent pass-rate telemetry (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1774,6 +1799,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_edge_latency": "/v1/live/routing/edge-latency",
     "swirl_live_prom_rules_health": "/v1/live/prometheus/rules-health",
     "swirl_live_host_thermals_fds": "/v1/live/host/thermals-fds",
+    "swirl_live_node_share": "/v1/live/workloads/node-share",
+    "swirl_live_scheduling_pins": "/v1/live/workloads/scheduling-pins",
+    "swirl_live_prom_wal_health": "/v1/live/prometheus/wal-health",
+    "swirl_live_netpol_matrix": "/v1/live/network/netpol-matrix",
+    "swirl_live_gitlab_ci_queue": "/v1/live/gitlab/ci-queue",
 }
 
 
