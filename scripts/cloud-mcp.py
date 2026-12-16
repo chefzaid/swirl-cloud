@@ -3720,6 +3720,31 @@ TOOLS = [
         "description": "Read-only per-job Prometheus down scrape targets (up == 0) & fleet scrape failure rate % (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_startup_and_liveness_thresholds",
+        "description": "Read-only per-namespace Running container livenessProbe failureThreshold & timeoutSeconds tuning audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostpath_root_exposure",
+        "description": "Read-only per-namespace Running pod hostPath sensitive host-root (/etc, /proc, /sys, sockets) exposure watch (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_backend_port_types",
+        "description": "Read-only per-namespace Ingress named vs numeric backend ports & TLS secretName coverage matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_staleness_watch",
+        "description": "Read-only per-job Prometheus scrape freshness / staleness lag watchdog (seconds since last sample) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_read_write_throughput_mbs",
+        "description": "Read-only bare-metal block device live 5m Read & Write throughput (MB/s) top profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4414,6 +4439,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_readonly_secret_mounts": "/v1/live/security/pod-readonly-secret-mounts",
     "swirl_live_pvc_capacity_buckets_histogram": "/v1/live/storage/pvc-capacity-buckets-histogram",
     "swirl_live_prom_targets_scrape_errors_rate": "/v1/live/observability/prom-targets-scrape-errors-rate",
+    "swirl_live_pod_startup_and_liveness_thresholds": "/v1/live/workloads/pod-startup-and-liveness-thresholds",
+    "swirl_live_pod_hostpath_root_exposure": "/v1/live/security/pod-hostpath-root-exposure",
+    "swirl_live_ingress_backend_port_types": "/v1/live/network/ingress-backend-port-types",
+    "swirl_live_prom_targets_scrape_staleness_watch": "/v1/live/observability/prom-targets-scrape-staleness-watch",
+    "swirl_live_host_disk_read_write_throughput_mbs": "/v1/live/host/disk-read-write-throughput-mbs",
 }
 
 

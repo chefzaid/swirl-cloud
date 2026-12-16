@@ -1320,6 +1320,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Pod Secret volumeMounts ReadOnly Hardening Audit", key: "pod-readonly-secret-mounts", run: () => openPodReadonlySecretMountsModal() },
     { label: "Cluster PVC Capacity Tier Histogram (<=1Gi to >200Gi)", key: "pvc-capacity-buckets-histogram", run: () => openPvcCapacityBucketsHistogramModal() },
     { label: "Per-Job Prometheus Down Scrape Targets (up==0) & Failure Rate %", key: "prom-targets-scrape-errors-rate", run: () => openPromTargetsScrapeErrorsRateModal() },
+    { label: "Per-Namespace Liveness Probe failureThreshold & timeoutSeconds Audit", key: "pod-startup-and-liveness-thresholds", run: () => openPodStartupAndLivenessThresholdsModal() },
+    { label: "Per-Namespace Pod hostPath Sensitive Root (/etc, /proc, /sys) Watch", key: "pod-hostpath-root-exposure", run: () => openPodHostpathRootExposureModal() },
+    { label: "Per-Namespace Ingress Named vs Numeric Backend Ports & TLS Secret Matrix", key: "ingress-backend-port-types", run: () => openIngressBackendPortTypesModal() },
+    { label: "Per-Job Prometheus Scrape Freshness / Staleness Lag Watchdog (sec)", key: "prom-targets-scrape-staleness-watch", run: () => openPromTargetsScrapeStalenessWatchModal() },
+    { label: "Bare-Metal Block Device Live 5m Read & Write Throughput (MB/s)", key: "host-disk-read-write-throughput-mbs", run: () => openHostDiskReadWriteThroughputMbsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20960,6 +20965,92 @@ function openPromTargetsScrapeErrorsRateModal() {
   });
 }
 
+function openPodStartupAndLivenessThresholdsModal() {
+  openLiveAuditModal("Liveness Probe Thresholds & Timeouts Audit", "Auditing Running container livenessProbe failureThreshold & timeoutSeconds…", "/v1/live/workloads/pod-startup-and-liveness-thresholds", "pod-startup-and-liveness-thresholds", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Liveness Probes Scanned", `${sm.withLivenessProbe ?? 0} / ${sm.containersScanned ?? 0}`, "Running containers"),
+      kpiCard("Tight Thresholds (<=1 / <=1s)", `${sm.tightFailureThresholdLe1 ?? 0} / ${sm.tightTimeoutLe1s ?? 0}`, "Flapping risk indicators"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With Liveness", "Failure<=1", "Timeout<=1s"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-info", text: String(r.withLiveness) }),
+      el("span", { class: r.tightFailureThreshold ? "pill pill-warn" : "mono", text: String(r.tightFailureThreshold) }),
+      el("span", { class: "mono", text: String(r.tightTimeout1s) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodHostpathRootExposureModal() {
+  openLiveAuditModal("Pod hostPath Sensitive Root Exposure Watch", "Auditing Running pod hostPath volumes targeting /, /etc, /proc, /sys & sockets…", "/v1/live/security/pod-hostpath-root-exposure", "pod-hostpath-root-exposure", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-System Sensitive Paths", String(sm.nonSystemSensitivePaths ?? 0), sm.zeroAppSensitiveHostPaths ? "Zero app sensitive hostPaths" : "Review app hostPath mounts"),
+      kpiCard("Total hostPath / Sensitive", `${sm.hostPathVolumesTotal ?? 0} / ${sm.sensitiveRootPathsTotal ?? 0}`, "Across all running pods"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "hostPath Vols", "Sensitive Roots"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.hostPathVolumes) }),
+      el("span", { class: (r.sensitiveRootPaths && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.sensitiveRootPaths) }),
+    ])) : el("div", { class: "callout info", text: "No hostPath volumes found." }));
+  });
+}
+
+function openIngressBackendPortTypesModal() {
+  openLiveAuditModal("Ingress Backend Port Types & TLS Secrets Matrix", "Auditing Ingress named vs numeric backend ports & TLS secretName coverage…", "/v1/live/network/ingress-backend-port-types", "ingress-backend-port-types", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Named / Numeric Backend Ports", `${sm.namedBackendPorts ?? 0} / ${sm.numericBackendPorts ?? 0}`, `${sm.ingressesTotal ?? 0} ingresses total`),
+      kpiCard("TLS Secret Coverage", `${sm.tlsSecretPct ?? 100}%`, `${sm.tlsWithSecretName ?? 0} with explicit secretName`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingresses", "Named Ports", "Numeric Ports", "TLS Secret"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.ingresses) }),
+      el("span", { class: "pill pill-info", text: String(r.namedPorts) }),
+      el("span", { class: "mono", text: String(r.numericPorts) }),
+      el("span", { class: "pill pill-ok", text: String(r.tlsWithSecretName) }),
+    ])) : el("div", { class: "callout info", text: "No ingresses found." }));
+  });
+}
+
+function openPromTargetsScrapeStalenessWatchModal() {
+  openLiveAuditModal("Prometheus Scrape Freshness & Staleness Watch", "Querying time() - max by (job) (timestamp(up)) across all scrape jobs…", "/v1/live/observability/prom-targets-scrape-staleness-watch", "prom-targets-scrape-staleness-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Max Scrape Lag", `${sm.maxLagSec ?? 0}s`, sm.allFresh ? "All jobs fresh (<120s)" : `${sm.staleJobsOver120s ?? 0} stale jobs`),
+      kpiCard("Jobs Monitored", String(sm.jobsMonitored ?? 0), "Real-time scrape ingestion freshness"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Lag (sec)", "Status"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: `${j.lagSec}s` }),
+      el("span", { class: j.staleOver120s ? "pill pill-warn" : "pill pill-ok", text: j.staleOver120s ? "STALE" : "FRESH" }),
+    ])) : el("div", { class: "callout info", text: "No scrape staleness metrics reported." }));
+  });
+}
+
+function openHostDiskReadWriteThroughputMbsModal() {
+  openLiveAuditModal("Bare-Metal Disk Read & Write Throughput (MB/s)", "Querying 5m whole-device NVMe/SATA/MD Read & Write throughput (MB/s)…", "/v1/live/host/disk-read-write-throughput-mbs", "host-disk-read-write-throughput-mbs", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Read / Write", `${sm.totalReadMBs ?? 0} / ${sm.totalWriteMBs ?? 0} MB/s`, `${sm.devicesMonitored ?? 0} block devices`),
+      kpiCard("Busiest Device", String(sm.busiestDevice ?? "—"), "5m live block I/O throughput"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "Read (MB/s)", "Write (MB/s)", "Total (MB/s)"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      el("span", { class: "mono", text: `${d.readMBs} MB/s` }),
+      el("span", { class: "mono", text: `${d.writeMBs} MB/s` }),
+      el("span", { class: "pill pill-info", text: `${d.totalMBs} MB/s` }),
+    ])) : el("div", { class: "callout info", text: "No block device throughput metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21493,6 +21584,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Pod Secret Mounts ReadOnly", desc: "Per-namespace secret volumeMounts readOnly: true hardening audit", run: () => openPodReadonlySecretMountsModal() },
     { cat: "Storage", title: "PVC Capacity Tier Histogram", desc: "Cluster PVC size distribution from <=1Gi up to >200Gi tiers", run: () => openPvcCapacityBucketsHistogramModal() },
     { cat: "Observability", title: "Prom Per-Job Scrape Errors", desc: "Per-job down Prometheus targets (up == 0) & fleet error rate %", run: () => openPromTargetsScrapeErrorsRateModal() },
+    { cat: "Workloads", title: "Liveness Thresholds & Timeouts", desc: "Per-namespace livenessProbe failureThreshold & timeoutSeconds", run: () => openPodStartupAndLivenessThresholdsModal() },
+    { cat: "Security", title: "Pod hostPath Root Exposure", desc: "Sensitive host-root (/etc, /proc, /sys, sockets) hostPath watch", run: () => openPodHostpathRootExposureModal() },
+    { cat: "Network", title: "Ingress Backend Port Types", desc: "Per-namespace named vs numeric backend ports & TLS secretName", run: () => openIngressBackendPortTypesModal() },
+    { cat: "Observability", title: "Prom Scrape Staleness Watch", desc: "Per-job lag in seconds since last Prometheus sample ingestion", run: () => openPromTargetsScrapeStalenessWatchModal() },
+    { cat: "Host", title: "Bare-Metal Disk Read/Write MB/s", desc: "5m whole-device NVMe/SATA/MD Read & Write throughput profiler", run: () => openHostDiskReadWriteThroughputMbsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27400,7 +27496,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (543)",
+              text: "Diagnostics Hub (548)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

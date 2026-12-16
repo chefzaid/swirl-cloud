@@ -20987,3 +20987,140 @@ class LiveK8sClient:
             },
             "buckets": rows,
         }
+
+    def audit_pod_startup_and_liveness_thresholds(self) -> dict[str, Any]:
+        """Audit Running container livenessProbe failureThreshold & timeoutSeconds tuning."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_lp = tight_ft = tight_to = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withLiveness": 0, "tightFailureThreshold": 0, "tightTimeout1s": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                lp = c.get("livenessProbe")
+                if lp:
+                    with_lp += 1
+                    b["withLiveness"] += 1
+                    ft = int(lp.get("failureThreshold") or 3)
+                    to = int(lp.get("timeoutSeconds") or 1)
+                    if ft <= 1:
+                        tight_ft += 1
+                        b["tightFailureThreshold"] += 1
+                    if to <= 1:
+                        tight_to += 1
+                        b["tightTimeout1s"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tightTimeout1s"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "withLivenessProbe": with_lp,
+                "tightFailureThresholdLe1": tight_ft,
+                "tightTimeoutLe1s": tight_to,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_hostpath_root_exposure(self) -> dict[str, Any]:
+        """Audit Running pod hostPath volumes targeting sensitive host roots (/etc, /proc, /sys, /, sockets)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        sens_prefixes = ("/etc", "/proc", "/sys", "/var/run/docker.sock", "/run/k3s", "/var/lib/kubelet")
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_hp = sens_cnt = app_sens = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                hp = v.get("hostPath")
+                if not hp:
+                    continue
+                path = str(hp.get("path") or "").strip()
+                b = ns_map.setdefault(ns, {"hostPathVolumes": 0, "sensitiveRootPaths": 0})
+                tot_hp += 1
+                b["hostPathVolumes"] += 1
+                is_sens = (path == "/") or any(path == sp or path.startswith(sp + "/") for sp in sens_prefixes)
+                if is_sens:
+                    sens_cnt += 1
+                    b["sensitiveRootPaths"] += 1
+                    if ns not in sys_ns:
+                        app_sens += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["sensitiveRootPaths"], -kv[1]["hostPathVolumes"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostPathVolumesTotal": tot_hp,
+                "sensitiveRootPathsTotal": sens_cnt,
+                "nonSystemSensitivePaths": app_sens,
+                "zeroAppSensitiveHostPaths": app_sens == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_backend_port_types(self) -> dict[str, Any]:
+        """Audit Ingress backend target ports (named vs numeric) & TLS secretName coverage."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_ing = named_p = num_p = with_tls_sec = 0
+        for ing in (raw.get("items") or []):
+            ns = str((ing.get("metadata") or {}).get("namespace") or "")
+            spec = ing.get("spec") or {}
+            b = ns_map.setdefault(ns, {"ingresses": 0, "namedPorts": 0, "numericPorts": 0, "tlsWithSecretName": 0})
+            tot_ing += 1
+            b["ingresses"] += 1
+            if any(t.get("secretName") for t in (spec.get("tls") or [])):
+                with_tls_sec += 1
+                b["tlsWithSecretName"] += 1
+            for rule in (spec.get("rules") or []):
+                for path in ((rule.get("http") or {}).get("paths") or []):
+                    port = (((path.get("backend") or {}).get("service") or {}).get("port") or {})
+                    if port.get("name"):
+                        named_p += 1
+                        b["namedPorts"] += 1
+                    elif port.get("number") is not None:
+                        num_p += 1
+                        b["numericPorts"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot_ing,
+                "namedBackendPorts": named_p,
+                "numericBackendPorts": num_p,
+                "tlsWithSecretName": with_tls_sec,
+                "tlsSecretPct": round((with_tls_sec / tot_ing) * 100.0, 1) if tot_ing else 100.0,
+            },
+            "byNamespace": rows,
+        }
