@@ -18707,7 +18707,7 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
-    parser.add_argument("--rate-limit", type=int, default=600, help="Max requests per actor per minute (0 disables)")
+    parser.add_argument("--rate-limit", type=int, default=2000, help="Max requests per actor per minute (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")

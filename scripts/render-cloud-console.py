@@ -17,6 +17,7 @@ import argparse
 import gzip
 import html
 import json
+import lzma
 import pathlib
 import re
 
@@ -42,6 +43,9 @@ def _load_asset(filename: str) -> str:
         gz_candidate = candidate.with_name(candidate.name + ".gz")
         if gz_candidate.is_file():
             return gzip.decompress(gz_candidate.read_bytes()).decode("utf-8")
+        xz_candidate = candidate.with_name(candidate.name + ".xz")
+        if xz_candidate.is_file():
+            return lzma.decompress(xz_candidate.read_bytes()).decode("utf-8")
     raise FileNotFoundError(f"Console asset {filename!r} not found beside {here}")
 
 

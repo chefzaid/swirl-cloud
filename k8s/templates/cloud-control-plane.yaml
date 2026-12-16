@@ -15,7 +15,7 @@
 {{- $orgName := .Values.organizationName | default $orgSlug | toString -}}
 {{- $brandName := printf "%s Cloud" $orgName -}}
 {{- $storageSize := $cp.storageSize | default "5Gi" | toString -}}
-{{- $rateLimit := $cp.rateLimit | default 600 -}}
+{{- $rateLimit := $cp.rateLimit | default 2000 -}}
 {{- $driver := $cp.driver | default "memory" | toString -}}
 {{- if not (has $driver (list "memory" "kubectl")) }}{{ fail "cloudControlPlane.driver must be memory or kubectl" }}{{ end -}}
 {{- $defaultOrg := $cp.defaultOrg | default $orgSlug | toString -}}

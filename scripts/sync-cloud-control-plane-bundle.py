@@ -15,6 +15,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import lzma
 from pathlib import Path
 import subprocess
 import sys
@@ -348,6 +349,17 @@ def _zip_launcher(zip_name: str, entry_name: str) -> str:
     )
 
 
+def _xz_launcher(xz_name: str, entry_name: str) -> str:
+    return (
+        "#!/usr/bin/env python3\n"
+        f'"""LZMA-compressed ConfigMap launcher for {entry_name} (preserves __file__ and module globals)."""\n'
+        "import lzma\n"
+        "from pathlib import Path\n\n"
+        f'_SRC = lzma.decompress((Path(__file__).resolve().parent / {xz_name!r}).read_bytes()).decode("utf-8")\n'
+        'exec(compile(_SRC, __file__, "exec"), globals())\n'
+    )
+
+
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
     """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
     data: dict[str, str] = {}
@@ -357,6 +369,11 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
+        if src.name == "cloud-api.py":
+            xz_bytes = lzma.compress(src.read_bytes(), preset=6)
+            binary_data["cloud-api.py.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+            data[src.name] = _xz_launcher("cloud-api.py.xz", src.name)
+            continue
         zip_entries.append((src.name, src.read_bytes()))
         if src.name not in BUNDLE_ZIP_LIBS:
             data[src.name] = _zip_launcher("libs.zip", src.name)
@@ -382,7 +399,10 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
         raw_bytes = src.read_bytes()
-        if src.name in ("console.js", "console.css"):
+        if src.name == "console.js":
+            xz_bytes = lzma.compress(raw_bytes, preset=6)
+            binary_data["console.js.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+        elif src.name == "console.css":
             gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
             binary_data[f"{src.name}.gz"] = base64.b64encode(gz_bytes).decode("ascii")
         else:

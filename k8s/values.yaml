@@ -318,7 +318,7 @@ applicationData:
 cloudControlPlane:
   enabled: false
   storageSize: 5Gi
-  rateLimit: 600
+  rateLimit: 2000
   driver: memory
   defaultProject: core
 
