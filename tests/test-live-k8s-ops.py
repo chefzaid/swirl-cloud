@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(350, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 540)
+            self.assertEqual(355, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 545)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 540)
-            self.assertEqual(350, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 545)
+            self.assertEqual(355, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2780,6 +2780,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hkp)
             self.assertTrue(hkp["available"])
             self.assertIn("dimensions", hkp)
+
+            code, crg = req2("/v1/live/workloads/container-resources-gap")
+            self.assertEqual(200, code, crg)
+            self.assertTrue(crg["available"])
+            self.assertIn("all4CompletePct", crg["summary"])
+
+            code, hpv = req2("/v1/live/security/hostpath-volumes")
+            self.assertEqual(200, code, hpv)
+            self.assertTrue(hpv["available"])
+            self.assertIn("hostPathMountsTotal", hpv["summary"])
+
+            code, spm = req2("/v1/live/network/service-ports-matrix")
+            self.assertEqual(200, code, spm)
+            self.assertTrue(spm["available"])
+            self.assertIn("servicesTotal", spm["summary"])
+
+            code, ptl = req2("/v1/live/observability/prom-targets-latency")
+            self.assertEqual(200, code, ptl)
+            self.assertTrue(ptl["available"])
+            self.assertIn("jobs", ptl)
+
+            code, hne = req2("/v1/live/host/network-errors")
+            self.assertEqual(200, code, hne)
+            self.assertTrue(hne["available"])
+            self.assertIn("interfaces", hne)
         finally:
             srv2.shutdown()
             srv2.server_close()

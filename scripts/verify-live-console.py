@@ -324,6 +324,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_iba = get_json("/v1/live/network/ingress-backends-audit", auth=True)
     live_ncs = get_json("/v1/live/finops/namespace-cost-split", auth=True)
     live_hkp = get_json("/v1/live/host/kernel-pressure", auth=True)
+    live_crg = get_json("/v1/live/workloads/container-resources-gap", auth=True)
+    live_hpv = get_json("/v1/live/security/hostpath-volumes", auth=True)
+    live_spm = get_json("/v1/live/network/service-ports-matrix", auth=True)
+    live_ptl = get_json("/v1/live/observability/prom-targets-latency", auth=True)
+    live_hne = get_json("/v1/live/host/network-errors", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -639,11 +644,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ingress_backends_pct": float((live_iba.get("summary") or {}).get("routeHealthPct") or 0.0),
         "live_finops_top_ns_pct": float((live_ncs.get("summary") or {}).get("topNamespaceSharePct") or 0.0),
         "live_host_psi_io_full_pct": float((live_hkp.get("summary") or {}).get("ioFullPct") or 0.0),
+        "live_all4_resources_pct": float((live_crg.get("summary") or {}).get("all4CompletePct") or 0.0),
+        "live_app_hostpath_cnt": int((live_hpv.get("summary") or {}).get("appNamespaceHostPathCount") or 0),
+        "live_svc_unnamed_ports": int((live_spm.get("summary") or {}).get("unnamedPortsCount") or 0),
+        "live_prom_slow_jobs_1s": int((live_ptl.get("summary") or {}).get("jobsOver1000ms") or 0),
+        "live_host_nic_errs_24h": float((live_hne.get("summary") or {}).get("totalErrors24h") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 540
+    assert checks["openapi_paths"] >= 545
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

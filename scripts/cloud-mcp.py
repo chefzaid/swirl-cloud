@@ -1970,6 +1970,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux PSI (Pressure Stall Information) 5m CPU, Memory, and I/O stall watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_container_resources_gap",
+        "description": "Read-only per-namespace container CPU/Memory requests and limits completeness matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_hostpath_volumes",
+        "description": "Read-only CIS 5.2.x Pod hostPath volume, writable mount, and sensitive host path scanner (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_ports_matrix",
+        "description": "Read-only cluster Service type, headless, NodePort/LB exposure, and named vs unnamed port hygiene matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_latency",
+        "description": "Read-only Prometheus per-job max/avg scrape_duration_seconds and scrape_series_added profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_errors",
+        "description": "Read-only bare-metal physical NIC 24h RX/TX errors, packet drops, and carrier status watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2314,6 +2339,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_backends_audit": "/v1/live/network/ingress-backends-audit",
     "swirl_live_namespace_cost_split": "/v1/live/finops/namespace-cost-split",
     "swirl_live_host_kernel_pressure": "/v1/live/host/kernel-pressure",
+    "swirl_live_container_resources_gap": "/v1/live/workloads/container-resources-gap",
+    "swirl_live_hostpath_volumes": "/v1/live/security/hostpath-volumes",
+    "swirl_live_service_ports_matrix": "/v1/live/network/service-ports-matrix",
+    "swirl_live_prom_targets_latency": "/v1/live/observability/prom-targets-latency",
+    "swirl_live_host_network_errors": "/v1/live/host/network-errors",
 }
 
 

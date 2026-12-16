@@ -11699,3 +11699,181 @@ class LiveK8sClient:
             },
             "routes": routes[:80],
         }
+
+    def audit_container_resources_gap(self) -> dict[str, Any]:
+        """Audit per-namespace container CPU/Memory requests and limits completeness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = cr = cl = mr = ml = full4 = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "cpuReq": 0, "cpuLim": 0, "memReq": 0, "memLim": 0, "all4": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                res = c.get("resources") or {}
+                reqs = res.get("requests") or {}
+                lims = res.get("limits") or {}
+                h_cr = bool(reqs.get("cpu"))
+                h_cl = bool(lims.get("cpu"))
+                h_mr = bool(reqs.get("memory"))
+                h_ml = bool(lims.get("memory"))
+                if h_cr:
+                    cr += 1
+                    b["cpuReq"] += 1
+                if h_cl:
+                    cl += 1
+                    b["cpuLim"] += 1
+                if h_mr:
+                    mr += 1
+                    b["memReq"] += 1
+                if h_ml:
+                    ml += 1
+                    b["memLim"] += 1
+                if h_cr and h_cl and h_mr and h_ml:
+                    full4 += 1
+                    b["all4"] += 1
+        rows = [
+            {"namespace": k, **v, "all4Pct": round((v["all4"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["all4"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "cpuReqPct": round((cr / tot) * 100.0, 1) if tot else 100.0,
+                "cpuLimPct": round((cl / tot) * 100.0, 1) if tot else 100.0,
+                "memReqPct": round((mr / tot) * 100.0, 1) if tot else 100.0,
+                "memLimPct": round((ml / tot) * 100.0, 1) if tot else 100.0,
+                "all4CompletePct": round((full4 / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_hostpath_volumes(self) -> dict[str, Any]:
+        """CIS 5.2.x scanner for Pod hostPath volumes, readOnly mount flags, and sensitive host path exposure."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "mounts": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "mounts": []}
+        sens_prefixes = ("/etc", "/proc", "/sys", "/var/run", "/run/containerd", "/run/k3s", "/var/lib/kubelet", "/dev")
+        pods_scanned = pods_with_hp = sens_cnt = rw_cnt = app_hp = 0
+        app_ns = {"apps", "apps-int", "apps-uat", "corp"}
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            pods_scanned += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            spec = p.get("spec") or {}
+            ro_by_vol: dict[str, bool] = {}
+            for c in (spec.get("containers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    vn = str(vm.get("name") or "")
+                    if vn:
+                        ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly"))
+            found_any = False
+            for v in (spec.get("volumes") or []):
+                hp = v.get("hostPath")
+                if not hp:
+                    continue
+                found_any = True
+                vn = str(v.get("name") or "")
+                pth = str(hp.get("path") or "")
+                ro = bool(ro_by_vol.get(vn, False))
+                is_sens = pth == "/" or any(pth.startswith(sp) for sp in sens_prefixes)
+                if is_sens:
+                    sens_cnt += 1
+                if not ro:
+                    rw_cnt += 1
+                if ns in app_ns:
+                    app_hp += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "volume": vn,
+                    "hostPath": pth,
+                    "readOnly": ro,
+                    "sensitive": is_sens,
+                })
+            if found_any:
+                pods_with_hp += 1
+        rows.sort(key=lambda x: (not x["sensitive"], x["readOnly"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": pods_scanned,
+                "podsWithHostPathCount": pods_with_hp,
+                "hostPathMountsTotal": len(rows),
+                "writableMountsCount": rw_cnt,
+                "sensitivePathMountsCount": sens_cnt,
+                "appNamespaceHostPathCount": app_hp,
+            },
+            "mounts": rows[:60],
+        }
+
+    def audit_service_ports_matrix(self) -> dict[str, Any]:
+        """Audit cluster Service types, named vs unnamed ports, protocols, and headless services."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        tot = ports_tot = unnamed_ports = headless = nodeport = lb = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            meta = s.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = s.get("spec") or {}
+            stype = str(spec.get("type") or "ClusterIP")
+            cip = str(spec.get("clusterIP") or "")
+            if cip == "None":
+                headless += 1
+            if stype == "NodePort":
+                nodeport += 1
+            elif stype == "LoadBalancer":
+                lb += 1
+            ports = list(spec.get("ports") or [])
+            ports_tot += len(ports)
+            un_here = sum(1 for prt in ports if not str(prt.get("name") or "").strip())
+            unnamed_ports += un_here
+            port_desc = ", ".join(f"{prt.get('port')}/{prt.get('protocol', 'TCP')}" for prt in ports[:4])
+            rows.append({
+                "namespace": ns,
+                "service": str(meta.get("name") or ""),
+                "type": "Headless" if cip == "None" else stype,
+                "portsCount": len(ports),
+                "unnamedPorts": un_here,
+                "ports": port_desc or "—",
+            })
+        rows.sort(key=lambda x: (-x["unnamedPorts"], x["type"] == "ClusterIP", x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "portsTotal": ports_tot,
+                "unnamedPortsCount": unnamed_ports,
+                "headlessCount": headless,
+                "nodePortCount": nodeport,
+                "loadBalancerCount": lb,
+            },
+            "services": rows[:60],
+        }
