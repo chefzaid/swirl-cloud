@@ -851,6 +851,11 @@ TOOLS = [
         "description": "Read-only single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_warning_events",
+        "description": "Read-only deduplicated live Kubernetes Warning events radar categorized by triage domain (scheduling, storage, image, probe, oom, network) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -975,6 +980,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_tls_audit": "/v1/live/routing/tls-audit",
     "swirl_live_apps_parity": "/v1/live/apps/parity",
     "swirl_live_platform_scorecard": "/v1/live/platform/scorecard",
+    "swirl_live_warning_events": "/v1/live/events/warnings",
 }
 
 

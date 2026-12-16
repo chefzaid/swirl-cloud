@@ -110,7 +110,7 @@ import_vmware = _load_sibling_script("_import_vmware", "import-vmware.py")
 class RateLimiter:
     """Thread-safe per-actor sliding window rate limiter."""
 
-    def __init__(self, max_requests=120, window_seconds=60.0):
+    def __init__(self, max_requests=300, window_seconds=60.0):
         self.max_requests = max_requests
         self.window_seconds = float(window_seconds)
         self._lock = threading.Lock()
@@ -584,6 +584,7 @@ def openapi_spec():
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/events/summary": {"get": {"summary": "Aggregate live Kubernetes Warning & Normal cluster events by reason, namespace, and noisiest recurring objects"}},
+            "/v1/live/events/warnings": {"get": {"summary": "Dedicated deduplicated Kubernetes Warning events radar categorized by triage domain (scheduling, storage, image, probe, oom, network)"}},
             "/v1/live/capabilities": {"get": {"summary": "Live machine-readable platform capabilities, OpenAPI surface count, connected backends, and caller RBAC mutation permissions"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/services/audit": {"get": {"summary": "Live Service Mesh & Dead-Backend Auditor: detects Ingress routes pointing to 0-ready-endpoint Services, NotReady pods behind Services, orphan Services, and exposed NodePort/LoadBalancer Services"}},
@@ -649,7 +650,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     Optionally serves the zero-CDN static Web Console at /console/ with strict CSP.
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
-    limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=120, window_seconds=60.0)
+    limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=300, window_seconds=60.0)
     console_root = Path(console_dir).resolve() if console_dir else None
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
@@ -1759,6 +1760,65 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "k8sSecretReadsAllowed": False,
                                 "mcpLiveToolsReadOnly": True,
                             },
+                        })
+                    if parsed.path == "/v1/live/events/warnings" and method == "GET":
+                        ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
+                        if not ev_w.get("available"):
+                            return self._send(200, {"available": False, "summary": {}, "byCategory": {}, "warnings": []})
+                        dedup: dict[tuple[str, str, str], dict[str, Any]] = {}
+                        cats_w: dict[str, int] = {}
+
+                        def _ev_cat(reason_s: str, msg_s: str) -> str:
+                            s = f"{reason_s} {msg_s}".lower()
+                            if "oom" in s or "evict" in s:
+                                return "oom-eviction"
+                            if "image" in s or "pull" in s:
+                                return "image"
+                            if "unhealthy" in s or "probe" in s or "backoff" in s:
+                                return "probe-crash"
+                            if "mount" in s or "volume" in s or "pvc" in s or "storage" in s:
+                                return "storage"
+                            if "schedul" in s or "quota" in s:
+                                return "scheduling"
+                            if "dns" in s or "network" in s or "tls" in s:
+                                return "network"
+                            return "other"
+
+                        for e in (ev_w.get("events") or []):
+                            if str(e.get("type") or "") != "Warning":
+                                continue
+                            ns_w = str(e.get("namespace") or "default")
+                            obj_w = str(e.get("object") or "")
+                            rsn_w = str(e.get("reason") or "Warning")
+                            msg_w = str(e.get("message") or "")[:200]
+                            cnt_w = max(1, int(e.get("count") or 1))
+                            cat = _ev_cat(rsn_w, msg_w)
+                            cats_w[cat] = cats_w.get(cat, 0) + cnt_w
+                            key = (ns_w, obj_w, rsn_w)
+                            rec = dedup.get(key)
+                            if rec is None:
+                                dedup[key] = {
+                                    "namespace": ns_w,
+                                    "object": obj_w,
+                                    "reason": rsn_w,
+                                    "category": cat,
+                                    "occurrences": cnt_w,
+                                    "lastSeen": str(e.get("lastTimestamp") or e.get("timestamp") or ""),
+                                    "message": msg_w,
+                                }
+                            else:
+                                rec["occurrences"] += cnt_w
+                        warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "uniqueWarnings": len(warns),
+                                "totalOccurrences": sum(x["occurrences"] for x in warns),
+                                "affectedNamespaces": len({x["namespace"] for x in warns}),
+                            },
+                            "byCategory": cats_w,
+                            "warnings": warns[:100],
                         })
                     if parsed.path == "/v1/live/events/summary" and method == "GET":
                         ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
@@ -9485,7 +9545,7 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
-    parser.add_argument("--rate-limit", type=int, default=120, help="Max requests per actor per minute (0 disables)")
+    parser.add_argument("--rate-limit", type=int, default=300, help="Max requests per actor per minute (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")

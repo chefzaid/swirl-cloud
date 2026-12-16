@@ -760,7 +760,7 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
-    { label: "Live OpenAPI Explorer — Search & Test 300+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Live OpenAPI Explorer — Search & Test 320+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status, 10-Component Subsystem Health Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
@@ -14432,6 +14432,49 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Warning Events Radar",
+              onclick: async () => {
+                const wSlot = el("div", { class: "card-sub", text: "Scanning and deduplicating live Kubernetes Warning events…" });
+                openModal("Live Kubernetes Warning Events Radar", wSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/events/warnings");
+                  const sm = res.summary || {};
+                  const rows = res.warnings || [];
+                  wSlot.textContent = "";
+                  wSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Unique Warnings", String(sm.uniqueWarnings || 0), `${sm.totalOccurrences || 0} total occurrences`),
+                    kpiCard("Affected Namespaces", String(sm.affectedNamespaces || 0), "Scoped readable cluster"),
+                  ));
+                  if (rows.length) {
+                    wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export CSV",
+                        onclick: () => downloadCsv("swirl-warning-events.csv", ["Namespace", "Object", "Category", "Reason", "Occurrences", "LastSeen", "Message"], rows.map((r) => [r.namespace, r.object, r.category, r.reason, r.occurrences, r.lastSeen, r.message])),
+                      }),
+                    ));
+                    wSlot.appendChild(buildTable(["Namespace / Object", "Category", "Reason", "Count", "Message"], rows.slice(0, 60).map((r) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: `${r.namespace}/${r.object}` }),
+                      el("span", { class: "pill pill-warn", text: r.category }),
+                      el("span", { class: "mono", text: r.reason }),
+                      String(r.occurrences),
+                      el("span", { style: "font-size:11.5px;color:var(--muted)", text: r.message }),
+                    ])));
+                  } else {
+                    wSlot.appendChild(el("div", { class: "callout ok", text: "Zero active Kubernetes Warning events across all readable namespaces." }));
+                  }
+                } catch (e) {
+                  wSlot.textContent = "";
+                  wSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

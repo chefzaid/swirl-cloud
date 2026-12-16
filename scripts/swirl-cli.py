@@ -563,6 +563,7 @@ def build_parser():
     live_sub.add_parser("apps-parity", help="Compare Deployments across apps-int, apps-uat, and apps (prod) for parity and tag drift")
     lps = live_sub.add_parser("platform-scorecard", help="Generate single-number Executive Platform Scorecard (JSON or Markdown)")
     lps.add_argument("--markdown", action="store_true", help="Print Markdown scorecard instead of JSON")
+    live_sub.add_parser("warning-events", help="List deduplicated live Kubernetes Warning events grouped by triage category")
     return parser
 
 
@@ -1293,6 +1294,9 @@ def _run_remote(args):
         if args.action == "platform-scorecard":
             res = _remote_request(base, "GET", "/v1/live/platform/scorecard")
             print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "warning-events":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/events/warnings"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
