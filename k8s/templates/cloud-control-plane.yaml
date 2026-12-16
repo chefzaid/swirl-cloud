@@ -134,7 +134,7 @@ rules:
     resources: ["volumesnapshotcontents"]
     verbs: ["get", "list", "create"]
   - apiGroups: ["longhorn.io"]
-    resources: ["volumes", "backupvolumes", "backups", "snapshots"]
+    resources: ["volumes", "backupvolumes", "backups", "snapshots", "recurringjobs"]
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

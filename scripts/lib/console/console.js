@@ -770,6 +770,8 @@ function openCommandPalette() {
     { label: "Live Prometheus Alerting Rules, TSDB Cardinality & 7d Alert Fatigue", key: "rules", run: () => { state.liveTab = "alerts"; navigate("live-cluster"); } },
     { label: "Live Argo CD Fleet GitOps Drift Audit & Batch Reconcile", key: "drift", run: () => { state.liveTab = "argocd"; navigate("live-cluster"); } },
     { label: "Live Longhorn Backup RPO Freshness & DR Readiness", key: "rpo", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
+    { label: "Live Longhorn Recurring Jobs & Backup Policy Coverage", key: "recurring-jobs", run: () => openLonghornRecurringJobsModal() },
+    { label: "Live Pod Volume & Mount Topology Auditor (PVC / HostPath / EmptyDir)", key: "mounts", run: () => openPodVolumeMountsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -9772,10 +9774,164 @@ function openLiveRolloutWatchModal(namespace, deployment) {
         }
       },
     }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Env Keys & Diff",
+      onclick: () => {
+        stopPoll();
+        openLiveDeploymentEnvKeysModal(namespace, deployment);
+      },
+    }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopPoll(); closeModal(); } }),
   ]);
   refreshRollout();
   pollTimer = setInterval(refreshRollout, 2500);
+}
+
+function openLiveDeploymentEnvKeysModal(namespace, deployment) {
+  const cmpSel = el("select", { style: "max-width:200px" },
+    el("option", { value: "", text: "No cross-env comparison" }),
+    ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => el("option", { value: n, text: `Compare vs ${n}` })),
+  );
+  const holder = el("div", { class: "card-sub", text: `Inspecting zero-secret env keys for ${namespace}/${deployment}…` });
+  async function loadKeys() {
+    holder.textContent = "Inspecting environment key metadata (zero secret or literal values exposed)…";
+    try {
+      const qs = cmpSel.value ? `?compareNamespace=${encodeURIComponent(cmpSel.value)}` : "";
+      const res = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/env-keys${qs}`);
+      const sm = res.summary || {};
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Total Env Keys", String(sm.totalKeys || 0), `${sm.containers || 0} container(s) · values redacted`),
+        kpiCard("Secret Refs", String(sm.secretKeyRefs || 0), `envFrom blocks: ${sm.envFromCount || 0}`),
+        kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`),
+      ));
+      if (res.diff) {
+        const df = res.diff;
+        if (!df.found) {
+          holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).` }));
+        } else if (df.inParity) {
+          holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: `100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!` }));
+        } else {
+          holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
+            el("strong", { text: `Env Key Drift vs ${df.compareNamespace}: ` }),
+            el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
+          ));
+          const driftRows = [
+            ...(df.onlyInPrimary || []).map((k) => [el("span", { class: "mono", text: k }), el("span", { class: "pill pill-warn", text: `Only in ${namespace}` })]),
+            ...(df.onlyInCompare || []).map((k) => [el("span", { class: "mono", text: k }), el("span", { class: "pill pill-err", text: `Missing (only in ${df.compareNamespace})` })]),
+            ...(df.sourceChanged || []).map((s) => [el("span", { class: "mono", text: s.key }), el("span", { class: "pill pill-warn", text: `${s.primarySource} -> ${s.compareSource}` })]),
+          ];
+          if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
+        }
+      }
+      for (const c of (res.containers || [])) {
+        holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
+        if ((c.envFrom || []).length) {
+          holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
+            ...c.envFrom.map((ef) => el("span", { class: "pill pill-muted mono", text: `${ef.source}:${ef.refName}` })),
+          ));
+        }
+        if ((c.keys || []).length) {
+          holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
+            el("strong", { class: "mono", style: "font-size:12px", text: k.name }),
+            el("span", { class: `pill ${k.source === "secretKeyRef" ? "pill-ok" : (k.source === "configMapKeyRef" ? "pill-muted" : "pill-warn")}`, text: k.source }),
+            el("span", { class: "mono", style: "font-size:11px", text: k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)") }),
+          ])));
+        }
+      }
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(renderActionableError(e));
+    }
+  }
+  cmpSel.addEventListener("change", loadKeys);
+  openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {},
+    el("div", { style: "display:flex;gap:8px;align-items:center;margin-bottom:10px" },
+      el("span", { class: "card-sub", text: "Cross-env parity:" }),
+      cmpSel,
+    ),
+    holder,
+  ), [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  loadKeys();
+}
+
+async function openLonghornRecurringJobsModal() {
+  const slot = el("div", { class: "card-sub", text: "Loading Longhorn RecurringJob schedules and volume backup coverage…" });
+  openModal("Longhorn Recurring Jobs & Backup Policy Coverage", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/recurring-jobs");
+    const sm = res.summary || {};
+    const jobs = res.jobs || [];
+    const uncov = res.uncoveredVolumes || [];
+    slot.textContent = "";
+    if (!res.available) {
+      slot.appendChild(el("div", { class: "callout warn", text: res.error || "Longhorn RecurringJobs not readable." }));
+      return;
+    }
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Recurring Jobs", String(sm.totalJobs || 0), `${sm.backupJobs || 0} backup · ${sm.snapshotJobs || 0} snap · ${sm.trimJobs || 0} trim`),
+      kpiCard("Backup Policy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.backupCoveredVolumes || 0} / ${sm.totalVolumes || 0} volumes covered`),
+      kpiCard("Uncovered Volumes", String(sm.uncoveredVolumes || 0), sm.uncoveredVolumes ? "No matching backup job" : "All volumes protected"),
+    ));
+    slot.appendChild(jobs.length ? buildTable(["Job Name", "Task", "Cron", "Retain", "Groups", "Matched Vols"], jobs.map((j) => [
+      el("strong", { class: "mono", text: j.name }),
+      el("span", { class: `pill ${j.task.includes("backup") ? "pill-ok" : "pill-muted"}`, text: j.task }),
+      el("span", { class: "mono", text: j.cron }),
+      String(j.retain),
+      el("span", { class: "mono", style: "font-size:11px", text: (j.groups || []).join(", ") || "—" }),
+      String(j.matchedVolumes),
+    ])) : el("div", { class: "callout warn", text: "No Longhorn RecurringJob policies configured." }));
+    if (uncov.length) {
+      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: `Volumes Without Matching Backup RecurringJob (${uncov.length})` }));
+      slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
+        el("strong", { class: "mono", style: "font-size:12px", text: u.pvc }),
+        u.state,
+        String(u.sizeGiB),
+        el("span", { class: "mono", style: "font-size:11px", text: (u.groups || []).join(", ") || "none" }),
+      ])));
+    }
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPodVolumeMountsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing live Pod volume mounts across readable namespaces…" });
+  openModal("Kubernetes Pod Volume & Mount Topology Auditor", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/mounts");
+    const sm = res.summary || {};
+    const risks = res.riskFindings || [];
+    const mounts = res.mounts || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Live Mounts", String(sm.totalMounts || 0), `PVC ${sm.pvcMounts || 0} · CM ${sm.configMapMounts || 0} · Secret ${sm.secretMounts || 0}`),
+      kpiCard("Writable HostPath", String(sm.writableHostPathCount || 0), `${sm.hostPathMounts || 0} total hostPath mount(s)`),
+      kpiCard("Unbounded EmptyDir", String(sm.unboundedEmptyDirCount || 0), `${sm.emptyDirMounts || 0} total emptyDir mount(s)`),
+    ));
+    const displayRows = risks.length ? risks : mounts.slice(0, 40);
+    slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)` }));
+    slot.appendChild(buildTable(["Namespace / Pod", "Type", "Source", "Mount Path", "RO", "Risk"], displayRows.slice(0, 40).map((m) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.pod}` }),
+      el("span", { class: "pill pill-muted", text: m.type }),
+      el("span", { class: "mono", style: "font-size:11px", text: m.source }),
+      el("span", { class: "mono", style: "font-size:11px", text: m.mountPath }),
+      m.readOnly ? "RO" : "RW",
+      el("span", { class: `pill ${m.risk === "ok" ? "pill-ok" : (m.risk === "writable-hostpath" ? "pill-err" : "pill-warn")}`, text: m.risk }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
@@ -13506,6 +13662,18 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Backup Policies",
+              onclick: () => openLonghornRecurringJobsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Pod Mounts Audit",
+              onclick: () => openPodVolumeMountsModal(),
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

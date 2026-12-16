@@ -125,6 +125,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_rtb = get_json("/v1/live/workloads/runtimes", auth=True)
     live_rsli = get_json("/v1/live/routing/sli", auth=True)
     live_rsum = get_json("/v1/live/readiness/summary", auth=True)
+    live_lrj = get_json("/v1/live/storage/recurring-jobs", auth=True)
+    live_mnt = get_json("/v1/live/storage/mounts", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -241,11 +243,13 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_runtime_stacks": int((live_rtb.get("summary") or {}).get("stacksCount") or 0),
         "live_edge_sli_24h_pct": float((live_rsli.get("summary") or {}).get("globalSliPct") or 0.0),
         "live_readiness_overall": str(live_rsum.get("overallStatus") or ""),
+        "live_longhorn_recurring_jobs": int((live_lrj.get("summary") or {}).get("totalJobs") or 0),
+        "live_pod_volume_mounts": int((live_mnt.get("summary") or {}).get("totalMounts") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 340
+    assert checks["openapi_paths"] >= 343
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

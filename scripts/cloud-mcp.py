@@ -956,6 +956,29 @@ TOOLS = [
         "description": "Read-only single-call executive platform readiness summary across K3s, Argo CD, Vault ESO, Longhorn, NetPol, Image Policy, and Rollouts (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_storage_recurring_jobs",
+        "description": "Read-only Longhorn RecurringJob backup/snapshot/trim policy and live volume backup coverage inspector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_mounts",
+        "description": "Read-only Kubernetes Pod volume and mount topology auditor flagging writable hostPath and unbounded emptyDir mounts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_deployment_env_keys",
+        "description": "Read-only zero-secret Deployment environment variable key names, ConfigMap/SecretRef sources, and optional cross-environment parity diff (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace": {"type": "string"},
+                "deployment": {"type": "string"},
+                "compareNamespace": {"type": "string"},
+            },
+            "required": ["namespace", "deployment"],
+        },
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1101,6 +1124,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_workloads_runtimes": "/v1/live/workloads/runtimes",
     "swirl_live_routing_sli": "/v1/live/routing/sli",
     "swirl_live_readiness_summary": "/v1/live/readiness/summary",
+    "swirl_live_storage_recurring_jobs": "/v1/live/storage/recurring-jobs",
+    "swirl_live_storage_mounts": "/v1/live/storage/mounts",
 }
 
 
@@ -1189,6 +1214,20 @@ class McpServer:
             if not ns or not kd or not nm:
                 raise ValueError("namespace, kind, and name are required")
             return _live_api_get(self.api_url, f"/v1/live/workloads/{_quote(ns, safe='')}/{_quote(kd, safe='')}/{_quote(nm, safe='')}", token=self.api_token)
+        if name == "swirl_live_deployment_env_keys":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote
+            ns = str(args.get("namespace") or "").strip()
+            dep = str(args.get("deployment") or "").strip()
+            if not ns or not dep:
+                raise ValueError("namespace and deployment are required")
+            return _live_api_get(
+                self.api_url,
+                f"/v1/live/workloads/{_quote(ns, safe='')}/{_quote(dep, safe='')}/env-keys",
+                token=self.api_token,
+                query={"compareNamespace": str(args.get("compareNamespace") or "").strip() or None},
+            )
         if name == "swirl_live_argocd_details":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

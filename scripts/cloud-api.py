@@ -457,6 +457,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
             "/v1/live/workloads/{namespace}/{deployment}/rollout": {"get": {"summary": "Inspect live Kubernetes Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)"}},
             "/v1/live/workloads/{namespace}/{deployment}/history": {"get": {"summary": "Inspect live Kubernetes Deployment ReplicaSet revision history (revision numbers, images, active vs retired ReplicaSets, creation timestamps)"}},
+            "/v1/live/workloads/{namespace}/{deployment}/env-keys": {"get": {"summary": "Zero-secret Deployment environment variable key names, ConfigMap/SecretRef sources, and optional cross-environment key parity diff (never exposes values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/rollback": {"post": {"summary": "Audited non-production Deployment rollback (apps-int/apps-uat only) to the verified container images of a prior ReplicaSet revision; refuses prod/infra with 403"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
@@ -619,6 +620,8 @@ def openapi_spec():
             "/v1/live/storage/ephemeral": {"get": {"summary": "Top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage or cumulative disk writes from Prometheus cAdvisor"}},
             "/v1/live/storage/iops": {"get": {"summary": "Live bare-metal NVMe/SSD block device IOPS, read/write latency (ms), and I/O utilization % from Prometheus node-exporter"}},
             "/v1/live/storage/forecast": {"get": {"summary": "Per-PVC 7d linear storage growth rate (GiB/day) and estimated days until 85% full from Prometheus kubelet volume stats"}},
+            "/v1/live/storage/recurring-jobs": {"get": {"summary": "Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage across the cluster"}},
+            "/v1/live/storage/mounts": {"get": {"summary": "Audit every running Pod's mounted volumes (PVC, ConfigMap, Secret, EmptyDir, HostPath) and flag writable hostPath or unbounded emptyDir mounts"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/platform/scorecard": {"get": {"summary": "Single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) unifying Rollouts, Security Posture, GitOps Drift, Backups RPO, and Service Mesh"}},
@@ -1383,7 +1386,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 150,
+                                "liveMcpTools": 153,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -6425,6 +6428,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
                     if parsed.path == "/v1/live/apps/parity" and method == "GET":
                         return self._send(200, k8s_client.audit_apps_env_parity())
+                    if parsed.path == "/v1/live/storage/recurring-jobs" and method == "GET":
+                        return self._send(200, k8s_client.list_longhorn_recurring_jobs())
+                    if parsed.path == "/v1/live/storage/mounts" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
                     if parsed.path == "/v1/live/storage/forecast" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
@@ -6841,6 +6849,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
                         return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "env-keys" and method == "GET":
+                        cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.inspect_deployment_env_keys(parts[3], parts[4], compare_namespace=cns))
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollback" and method == "POST":
                         _require_live_dev_or_admin()
                         target_ns, target_dep = parts[3], parts[4]

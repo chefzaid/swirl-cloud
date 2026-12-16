@@ -40,6 +40,24 @@ def make_mock_k8s():
                     "allocatable": {"cpu": "16", "memory": "128Gi"},
                 },
             }]})
+        if method == "GET" and path == "/apis/apps/v1/namespaces/apps/deployments/demo-api":
+            return 200, json.dumps({
+                "metadata": {"namespace": "apps", "name": "demo-api", "generation": 5, "creationTimestamp": "2026-12-01T00:00:00Z"},
+                "spec": {
+                    "replicas": 2,
+                    "template": {"spec": {
+                        "containers": [{
+                            "name": "api",
+                            "image": "registry.example.eu/swirl/demo:v1@sha256:abcdef",
+                            "env": [
+                                {"name": "SPRING_PROFILES_ACTIVE", "valueFrom": {"configMapKeyRef": {"name": "prod-cfg", "key": "profile"}}},
+                                {"name": "PROD_ONLY_FLAG", "value": "SECRET-PROD-CANARY"},
+                            ],
+                        }],
+                    }},
+                },
+                "status": {"observedGeneration": 5, "readyReplicas": 2, "updatedReplicas": 2},
+            })
         if method == "GET" and path == "/apis/apps/v1/namespaces/apps-int/deployments/demo-api":
             return 200, json.dumps({
                 "metadata": {"namespace": "apps-int", "name": "demo-api", "generation": 4, "creationTimestamp": "2026-12-01T00:00:00Z"},
@@ -233,6 +251,11 @@ def make_mock_k8s():
             })
         if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
+        if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs":
+            return 200, json.dumps({"items": [
+                {"metadata": {"name": "daily-backup"}, "spec": {"task": "backup", "cron": "0 5 * * *", "retain": 14, "concurrency": 2, "groups": ["default"]}},
+                {"metadata": {"name": "daily-trim"}, "spec": {"task": "filesystem-trim", "cron": "30 2 * * *", "retain": 0, "concurrency": 2, "groups": ["default"]}},
+            ]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes":
             return 200, json.dumps({"items": [{"metadata": {"name": "pvc-123"}, "status": {"lastBackupName": "backup-1", "lastBackupAt": "2026-12-14T03:00:00Z", "dataStored": 10485760}}]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups":
@@ -1709,6 +1732,32 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertGreaterEqual(tri["summary"]["warning"], 1)
             self.assertTrue(any(f["category"] == "host-maintenance" for f in tri["findings"]))
             self.assertGreater(tri["healthScore"], 50)
+
+            code, rj = req2("/v1/live/storage/recurring-jobs")
+            self.assertEqual(200, code, rj)
+            self.assertTrue(rj["available"])
+            self.assertEqual(rj["summary"]["totalJobs"], 2)
+            self.assertEqual(rj["summary"]["backupJobs"], 1)
+            self.assertEqual(rj["summary"]["trimJobs"], 1)
+
+            code, ek = req2("/v1/live/workloads/apps-int/demo-api/env-keys?compareNamespace=apps")
+            self.assertEqual(200, code, ek)
+            self.assertTrue(ek["available"])
+            self.assertTrue(ek["valuesRedacted"])
+            self.assertNotIn("DO-NOT-LEAK-THIS-LITERAL-VALUE", json.dumps(ek))
+            self.assertNotIn("SECRET-PROD-CANARY", json.dumps(ek))
+            self.assertEqual(ek["summary"]["totalKeys"], 2)
+            self.assertEqual(ek["summary"]["secretKeyRefs"], 1)
+            self.assertTrue(ek["diff"]["found"])
+            self.assertFalse(ek["diff"]["inParity"])
+            self.assertIn("api:DB_PASSWORD", ek["diff"]["onlyInPrimary"])
+            self.assertIn("api:PROD_ONLY_FLAG", ek["diff"]["onlyInCompare"])
+            self.assertEqual(len(ek["diff"]["sourceChanged"]), 1)
+
+            code, mnt = req2("/v1/live/storage/mounts")
+            self.assertEqual(200, code, mnt)
+            self.assertTrue(mnt["available"])
+            self.assertIn("totalMounts", mnt["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

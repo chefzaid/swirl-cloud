@@ -169,6 +169,7 @@ class CloudMcpTests(unittest.TestCase):
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "swirl_live_compliance", "arguments": {}}},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "swirl_live_db_roles", "arguments": {}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "swirl_list_resources", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}},
             ]) + "\n"
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/cloud-mcp.py"), "--api-url", base_url],
@@ -185,6 +186,9 @@ class CloudMcpTests(unittest.TestCase):
             # Non-live tool cleanly reports that --db is required in remote-only mode
             self.assertTrue(res[3]["result"]["isError"])
             self.assertIn("--db", res[3]["result"]["content"][0]["text"])
+            live_names = {t["name"] for t in res[4]["result"]["tools"] if t["name"].startswith("swirl_live_")}
+            self.assertGreaterEqual(len(live_names), 153)
+            self.assertTrue({"swirl_live_storage_recurring_jobs", "swirl_live_storage_mounts", "swirl_live_deployment_env_keys"} <= live_names)
         finally:
             srv.shutdown()
             srv.server_close()

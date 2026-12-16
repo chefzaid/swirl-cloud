@@ -5991,3 +5991,308 @@ class LiveK8sClient:
             },
             "stacks": rows,
         }
+
+    def list_longhorn_recurring_jobs(self) -> dict[str, Any]:
+        """Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage."""
+        if not self.available:
+            return {"available": False, "summary": {}, "jobs": [], "uncoveredVolumes": []}
+        try:
+            rj_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "jobs": [], "uncoveredVolumes": []}
+        try:
+            vol_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+            vol_items = vol_raw.get("items") or []
+        except LiveK8sError:
+            vol_items = []
+
+        jobs = []
+        backup_groups: set[str] = set()
+        backup_job_names: set[str] = set()
+        for item in (rj_raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            name = str(meta.get("name") or spec.get("name") or "")
+            task = str(spec.get("task") or "")
+            groups = sorted(str(g) for g in (spec.get("groups") or []) if g)
+            if task in ("backup", "backup-force-create"):
+                backup_job_names.add(name)
+                backup_groups.update(groups)
+            jobs.append({
+                "name": name,
+                "task": task,
+                "cron": str(spec.get("cron") or ""),
+                "retain": int(spec.get("retain") or 0),
+                "concurrency": int(spec.get("concurrency") or 1),
+                "groups": groups,
+                "matchedVolumes": 0,
+            })
+
+        uncovered = []
+        covered_count = 0
+        for v in vol_items:
+            vmeta = v.get("metadata") or {}
+            vspec = v.get("spec") or {}
+            vstat = v.get("status") or {}
+            vname = str(vmeta.get("name") or "")
+            labels = vmeta.get("labels") or {}
+            kstat = vstat.get("kubernetesStatus") or {}
+            pvc_label = (
+                f"{kstat.get('namespace', '')}/{kstat.get('pvcName', '')}"
+                if kstat.get("pvcName")
+                else vname
+            )
+            vol_groups = set()
+            vol_jobs = set()
+            for lk, lv in labels.items():
+                if str(lv).lower() != "enabled":
+                    continue
+                if lk.startswith("recurring-job-group.longhorn.io/"):
+                    vol_groups.add(lk.split("/", 1)[1])
+                elif lk.startswith("recurring-job.longhorn.io/"):
+                    vol_jobs.add(lk.split("/", 1)[1])
+            # Longhorn implicitly attaches volumes with no explicit recurring-job labels to the 'default' group
+            if not vol_groups and not vol_jobs:
+                vol_groups.add("default")
+            for j in jobs:
+                if j["name"] in vol_jobs or (set(j["groups"]) & vol_groups):
+                    j["matchedVolumes"] += 1
+            has_backup = bool((vol_jobs & backup_job_names) or (vol_groups & backup_groups))
+            if has_backup:
+                covered_count += 1
+            else:
+                uncovered.append({
+                    "volume": vname,
+                    "pvc": pvc_label,
+                    "state": str(vstat.get("state") or ""),
+                    "sizeGiB": round(int(vspec.get("size") or 0) / (1024 ** 3), 2),
+                    "groups": sorted(vol_groups),
+                })
+
+        jobs.sort(key=lambda x: (x["task"], x["name"]))
+        uncovered.sort(key=lambda x: x["pvc"])
+        tot_vols = len(vol_items)
+        cov_pct = round(100.0 * covered_count / tot_vols, 1) if tot_vols else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalJobs": len(jobs),
+                "backupJobs": sum(1 for j in jobs if "backup" in j["task"]),
+                "snapshotJobs": sum(1 for j in jobs if "snapshot" in j["task"]),
+                "trimJobs": sum(1 for j in jobs if "trim" in j["task"]),
+                "totalVolumes": tot_vols,
+                "backupCoveredVolumes": covered_count,
+                "uncoveredVolumes": len(uncovered),
+                "coveragePct": cov_pct,
+            },
+            "jobs": jobs,
+            "uncoveredVolumes": uncovered[:40],
+        }
+
+    def inspect_deployment_env_keys(
+        self,
+        namespace: str,
+        deployment: str,
+        *,
+        compare_namespace: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect Deployment env key names and ConfigMap/SecretRef sources (ZERO secret or literal values)."""
+        if not self.available:
+            return {"available": False, "containers": [], "diff": None}
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns!r} is not readable by Console", status_code=403)
+
+        def _extract_keys(dep_obj: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+            tpl_spec = ((dep_obj.get("spec") or {}).get("template") or {}).get("spec") or {}
+            containers_out = []
+            flat_map: dict[str, dict[str, Any]] = {}
+            for kind_key, is_init in (("containers", False), ("initContainers", True)):
+                for c in (tpl_spec.get(kind_key) or []):
+                    cname = str(c.get("name") or "")
+                    entries = []
+                    for e in (c.get("env") or []):
+                        ename = str(e.get("name") or "")
+                        vf = e.get("valueFrom") or {}
+                        if "secretKeyRef" in vf:
+                            ref = vf["secretKeyRef"] or {}
+                            src, rname, rkey = "secretKeyRef", str(ref.get("name") or ""), str(ref.get("key") or "")
+                            opt = bool(ref.get("optional"))
+                        elif "configMapKeyRef" in vf:
+                            ref = vf["configMapKeyRef"] or {}
+                            src, rname, rkey = "configMapKeyRef", str(ref.get("name") or ""), str(ref.get("key") or "")
+                            opt = bool(ref.get("optional"))
+                        elif "fieldRef" in vf:
+                            ref = vf["fieldRef"] or {}
+                            src, rname, rkey, opt = "fieldRef", "", str(ref.get("fieldPath") or ""), False
+                        elif "resourceFieldRef" in vf:
+                            ref = vf["resourceFieldRef"] or {}
+                            src, rname, rkey, opt = "resourceFieldRef", str(ref.get("containerName") or ""), str(ref.get("resource") or ""), False
+                        else:
+                            # Never return literal values (could accidentally contain non-secret tokens)
+                            src, rname, rkey, opt = "literal", "", "", False
+                        rec = {"name": ename, "source": src, "refName": rname, "refKey": rkey, "optional": opt}
+                        entries.append(rec)
+                        flat_map[f"{cname}:{ename}"] = rec
+                    env_from = []
+                    for ef in (c.get("envFrom") or []):
+                        if "secretRef" in ef:
+                            ref = ef["secretRef"] or {}
+                            env_from.append({"source": "envFrom:secretRef", "refName": str(ref.get("name") or ""), "prefix": str(ef.get("prefix") or ""), "optional": bool(ref.get("optional"))})
+                        elif "configMapRef" in ef:
+                            ref = ef["configMapRef"] or {}
+                            env_from.append({"source": "envFrom:configMapRef", "refName": str(ref.get("name") or ""), "prefix": str(ef.get("prefix") or ""), "optional": bool(ref.get("optional"))})
+                    entries.sort(key=lambda x: x["name"])
+                    containers_out.append({
+                        "container": cname,
+                        "initContainer": is_init,
+                        "envCount": len(entries),
+                        "secretRefCount": sum(1 for x in entries if x["source"] == "secretKeyRef"),
+                        "configMapRefCount": sum(1 for x in entries if x["source"] == "configMapKeyRef"),
+                        "literalCount": sum(1 for x in entries if x["source"] == "literal"),
+                        "envFrom": env_from,
+                        "keys": entries,
+                    })
+            return containers_out, flat_map
+
+        primary_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}")
+        primary_containers, primary_map = _extract_keys(primary_raw)
+
+        diff_out = None
+        if compare_namespace:
+            cns = _valid_name(compare_namespace, "compareNamespace")
+            if cns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Compare namespace {cns!r} is not readable by Console", status_code=403)
+            try:
+                comp_raw = self._request("GET", f"/apis/apps/v1/namespaces/{cns}/deployments/{dep}")
+                _, comp_map = _extract_keys(comp_raw)
+                only_primary = sorted(k for k in primary_map if k not in comp_map)
+                only_compare = sorted(k for k in comp_map if k not in primary_map)
+                src_changed = []
+                for k in sorted(set(primary_map) & set(comp_map)):
+                    p_rec, c_rec = primary_map[k], comp_map[k]
+                    if p_rec["source"] != c_rec["source"]:
+                        src_changed.append({
+                            "key": k,
+                            "primarySource": p_rec["source"],
+                            "compareSource": c_rec["source"],
+                        })
+                diff_out = {
+                    "compareNamespace": cns,
+                    "found": True,
+                    "inParity": not (only_primary or only_compare or src_changed),
+                    "onlyInPrimary": only_primary,
+                    "onlyInCompare": only_compare,
+                    "sourceChanged": src_changed,
+                }
+            except LiveK8sError as exc:
+                diff_out = {"compareNamespace": cns, "found": False, "error": str(exc)}
+
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "namespace": ns,
+            "deployment": dep,
+            "valuesRedacted": True,
+            "summary": {
+                "containers": len(primary_containers),
+                "totalKeys": sum(c["envCount"] for c in primary_containers),
+                "secretKeyRefs": sum(c["secretRefCount"] for c in primary_containers),
+                "configMapKeyRefs": sum(c["configMapRefCount"] for c in primary_containers),
+                "literalKeys": sum(c["literalCount"] for c in primary_containers),
+                "envFromCount": sum(len(c["envFrom"]) for c in primary_containers),
+            },
+            "containers": primary_containers,
+            "diff": diff_out,
+        }
+
+    def audit_pod_volume_mounts(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit every live Pod volume and container volumeMount across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "mounts": [], "riskFindings": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        mounts = []
+        risks = []
+        counts = {"pvc": 0, "configMap": 0, "secret": 0, "emptyDir": 0, "hostPath": 0, "projected": 0, "other": 0}
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            phase = str((pod.get("status") or {}).get("phase") or "")
+            if phase in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            spec = pod.get("spec") or {}
+            vol_map: dict[str, tuple[str, str, bool]] = {}
+            for v in (spec.get("volumes") or []):
+                vname = str(v.get("name") or "")
+                if "persistentVolumeClaim" in v:
+                    vol_map[vname] = ("pvc", str((v["persistentVolumeClaim"] or {}).get("claimName") or ""), True)
+                elif "configMap" in v:
+                    vol_map[vname] = ("configMap", str((v["configMap"] or {}).get("name") or ""), True)
+                elif "secret" in v:
+                    vol_map[vname] = ("secret", str((v["secret"] or {}).get("secretName") or ""), True)
+                elif "emptyDir" in v:
+                    ed = v["emptyDir"] or {}
+                    sz = str(ed.get("sizeLimit") or "")
+                    vol_map[vname] = ("emptyDir", f"sizeLimit={sz}" if sz else "unbounded", bool(sz))
+                elif "hostPath" in v:
+                    vol_map[vname] = ("hostPath", str((v["hostPath"] or {}).get("path") or ""), True)
+                elif "projected" in v:
+                    vol_map[vname] = ("projected", "projected", True)
+                else:
+                    vol_map[vname] = ("other", "other", True)
+            for c in (spec.get("containers") or []):
+                cname = str(c.get("name") or "")
+                for vm in (c.get("volumeMounts") or []):
+                    vname = str(vm.get("name") or "")
+                    vtype, vsrc, bounded = vol_map.get(vname, ("other", vname, True))
+                    ro = bool(vm.get("readOnly"))
+                    mpath = str(vm.get("mountPath") or "")
+                    subp = str(vm.get("subPath") or "")
+                    counts[vtype] = counts.get(vtype, 0) + 1
+                    risk = "ok"
+                    if vtype == "hostPath" and not ro:
+                        risk = "writable-hostpath"
+                    elif vtype == "emptyDir" and not bounded and not ro:
+                        risk = "unbounded-emptydir"
+                    rec = {
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": cname,
+                        "volume": vname,
+                        "type": vtype,
+                        "source": vsrc,
+                        "mountPath": mpath,
+                        "subPath": subp,
+                        "readOnly": ro,
+                        "risk": risk,
+                    }
+                    mounts.append(rec)
+                    if risk != "ok":
+                        risks.append(rec)
+        risk_rank = {"writable-hostpath": 0, "unbounded-emptydir": 1, "ok": 2}
+        risks.sort(key=lambda x: (risk_rank.get(x["risk"], 9), x["namespace"], x["pod"], x["mountPath"]))
+        mounts.sort(key=lambda x: (risk_rank.get(x["risk"], 9), x["namespace"], x["pod"], x["mountPath"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalMounts": len(mounts),
+                "pvcMounts": counts["pvc"],
+                "configMapMounts": counts["configMap"],
+                "secretMounts": counts["secret"],
+                "emptyDirMounts": counts["emptyDir"],
+                "hostPathMounts": counts["hostPath"],
+                "writableHostPathCount": sum(1 for r in risks if r["risk"] == "writable-hostpath"),
+                "unboundedEmptyDirCount": sum(1 for r in risks if r["risk"] == "unbounded-emptydir"),
+            },
+            "riskFindings": risks[:80],
+            "mounts": mounts[:200],
+        }
