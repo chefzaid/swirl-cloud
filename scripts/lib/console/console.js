@@ -1450,6 +1450,11 @@ function openCommandPalette() {
     { label: "Ingress Overlapping Host + Path Duplicate Routing Conflict Detector", key: "ingress-duplicate-hosts-watch", run: () => openIngressDuplicateHostsWatchModal() },
     { label: "Prometheus TSDB On-Disk Blocks Loaded & Retention Span (Days)", key: "prom-tsdb-blocks-loaded-summary", run: () => openPromTsdbBlocksLoadedSummaryModal() },
     { label: "Bare-Metal Linux 1m/5m/15m Load Averages vs Logical CPU Cores", key: "host-cpu-load-vs-cores-watch", run: () => openHostCpuLoadVsCoresWatchModal() },
+    { label: "Exact Inventory of Running Pods With Grace Period < 10s (Abrupt Kill Risk)", key: "pod-termination-grace-zero-list", run: () => openPodTerminationGraceZeroListModal() },
+    { label: "Per-Namespace Explicit Non-Root runAsGroup (>0) vs GID 0 Audit", key: "pod-runas-group-explicit-list", run: () => openPodRunasGroupExplicitListModal() },
+    { label: "PVCs Missing Explicit StorageClassName (Static/Legacy Bindings) Watch", key: "pvc-bound-without-storageclass-watch", run: () => openPvcBoundWithoutStorageclassWatchModal() },
+    { label: "Prometheus TSDB Symbol-Table Memory Size & Series Churn Ledger", key: "prom-tsdb-symbol-table-watch", run: () => openPromTsdbSymbolTableWatchModal() },
+    { label: "Bare-Metal Linux 5m ICMP InErrors, InMsgs & OutMsgs Rate Watchdog", key: "host-network-icmp-errors-rate-watch", run: () => openHostNetworkIcmpErrorsRateWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -23334,6 +23339,88 @@ function openHostCpuLoadVsCoresWatchModal() {
   });
 }
 
+function openPodTerminationGraceZeroListModal() {
+  openLiveAuditModal("Short-Grace (<10s) Abrupt-Kill Pods", "Scanning Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk)…", "/v1/live/workloads/pod-termination-grace-zero-list", "pod-termination-grace-zero-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.shortGracePods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Short Grace (<10s) / 0s", `${sm.shortGraceUnder10s ?? 0} / ${sm.zeroGracePods ?? 0}`, `out of ${sm.runningPods ?? 0} running pods`),
+      kpiCard("Graceful Shutdown Posture", sm.zeroAbruptKills ? "CLEAN (0 abrupt)" : "REVIEW SHORT GRACE", "Prevents mid-request SIGKILL drops"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Grace Period (s)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "pill pill-warn", text: `${r.graceSeconds}s` }),
+    ])) : el("div", { class: "callout ok", text: "Zero running pods with terminationGracePeriodSeconds < 10s." }));
+  });
+}
+
+function openPodRunasGroupExplicitListModal() {
+  openLiveAuditModal("Per-Namespace Explicit Non-Root runAsGroup", "Auditing Running containers for explicit non-root runAsGroup (>0) vs GID 0 vs unset…", "/v1/live/security/pod-runas-group-explicit-list", "pod-runas-group-explicit-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit Non-Root GID %", `${sm.explicitNonRootGidPct ?? 0}%`, `${sm.nonRootGidCount ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("GID 0 / Unset", `${sm.gidZeroCount ?? 0} / ${sm.unsetCount ?? 0}`, "Explicit group-ID confinement"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Non-Root GID", "GID 0", "Unset", "Non-Root %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.nonRootGid) }),
+      el("span", { class: r.gidZero > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.gidZero) }),
+      el("span", { class: "pill pill-info", text: String(r.unset) }),
+      el("span", { class: "pill pill-info", text: `${r.explicitNonRootGidPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openPvcBoundWithoutStorageclassWatchModal() {
+  openLiveAuditModal("PVCs Missing Explicit StorageClass", "Scanning PVCs for empty storageClassName (static/legacy PV bindings)…", "/v1/live/storage/pvc-bound-without-storageclass-watch", "pvc-bound-without-storageclass-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.missingClassPvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit StorageClass %", `${sm.explicitClassPct ?? 0}%`, `${sm.explicitClassCount ?? 0} / ${sm.pvcsTotal ?? 0} PVCs`),
+      kpiCard("Missing StorageClass", String(sm.missingClassCount ?? 0), "Dynamic provisioner governance"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Phase", "Volume Name"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pvc }),
+      el("span", { class: "pill pill-info", text: r.phase }),
+      el("span", { class: "mono", text: r.volumeName || "—" }),
+    ])) : el("div", { class: "callout ok", text: "100% of cluster PVCs declare an explicit StorageClassName." }));
+  });
+}
+
+function openPromTsdbSymbolTableWatchModal() {
+  openLiveAuditModal("Prometheus TSDB Symbol-Table & Series Churn", "Querying TSDB symbol-table KiB footprint & cumulative head series created/removed…", "/v1/live/observability/prom-tsdb-symbol-table-watch", "prom-tsdb-symbol-table-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Symbol Table Size", `${sm.symbolTableKiB ?? 0} KiB`, sm.healthy ? "Compact label cardinality" : "High symbol table memory"),
+      kpiCard("Series Created / Removed", `${sm.seriesCreatedTotal ?? 0} / ${sm.seriesRemovedTotal ?? 0}`, "TSDB label-set churn ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Symbol Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB symbol-table metrics reported." }));
+  });
+}
+
+function openHostNetworkIcmpErrorsRateWatchModal() {
+  openLiveAuditModal("Bare-Metal Linux ICMP Traffic & Errors (5m)", "Querying 5m Linux kernel ICMP InErrors, InMsgs & OutMsgs packet rates…", "/v1/live/host/network-icmp-errors-rate-watch", "host-network-icmp-errors-rate-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ICMP InErrors/s", String(sm.icmpInErrorsPerSec ?? 0), sm.zeroIcmpErrors ? "Zero ICMP protocol errors" : "Investigate network MTU/ICMP errors"),
+      kpiCard("ICMP In / Out Msgs/s", `${sm.icmpInMsgsPerSec ?? 0} / ${sm.icmpOutMsgsPerSec ?? 0}`, "5m host ICMP packet rate"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["ICMP Metric", "Rate (/s)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Linux ICMP metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23997,6 +24084,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress Duplicate Host+Path Guard", desc: "Cross-namespace Ingress host+path routing collision detector", run: () => openIngressDuplicateHostsWatchModal() },
     { cat: "Observability", title: "Prom TSDB Blocks & Retention", desc: "On-disk TSDB blocks loaded & effective historical retention span (days)", run: () => openPromTsdbBlocksLoadedSummaryModal() },
     { cat: "Host", title: "Bare-Metal Load vs Logical Cores", desc: "Linux 1m/5m/15m load averages normalized by logical CPU core count", run: () => openHostCpuLoadVsCoresWatchModal() },
+    { cat: "Compute", title: "Short-Grace (<10s) Pods List", desc: "Running pods with terminationGracePeriodSeconds < 10s (abrupt kill risk)", run: () => openPodTerminationGraceZeroListModal() },
+    { cat: "Security", title: "Explicit Non-Root runAsGroup", desc: "Per-namespace Running containers explicit non-root GID vs GID 0 audit", run: () => openPodRunasGroupExplicitListModal() },
+    { cat: "Storage", title: "PVCs Missing StorageClass", desc: "Detect PVCs lacking explicit storageClassName (static/legacy bindings)", run: () => openPvcBoundWithoutStorageclassWatchModal() },
+    { cat: "Observability", title: "Prom TSDB Symbol-Table Watch", desc: "TSDB symbol-table KiB memory size & head series created/removed churn", run: () => openPromTsdbSymbolTableWatchModal() },
+    { cat: "Host", title: "Bare-Metal ICMP Errors & Rates", desc: "5m Linux kernel ICMP InErrors, InMsgs & OutMsgs packet rate watchdog", run: () => openHostNetworkIcmpErrorsRateWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29928,7 +30020,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (673)",
+              text: "Diagnostics Hub (678)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

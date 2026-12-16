@@ -24487,3 +24487,130 @@ class LiveK8sClient:
             },
             "collisions": rows,
         }
+
+    def audit_pod_termination_grace_zero_list(self) -> dict[str, Any]:
+        """Exact inventory of Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "shortGracePods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "shortGracePods": []}
+        tot = zero_c = short_c = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            gp = (p.get("spec") or {}).get("terminationGracePeriodSeconds")
+            gval = int(gp) if gp is not None else 30
+            if gval < 10:
+                short_c += 1
+                if gval == 0:
+                    zero_c += 1
+                meta = p.get("metadata") or {}
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "graceSeconds": gval,
+                })
+        rows.sort(key=lambda x: (x["graceSeconds"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "shortGraceUnder10s": short_c,
+                "zeroGracePods": zero_c,
+                "zeroAbruptKills": short_c == 0,
+            },
+            "shortGracePods": rows[:60],
+        }
+
+    def audit_pod_runas_group_explicit_list(self) -> dict[str, Any]:
+        """Per-namespace audit of explicit non-root runAsGroup (>0) vs GID 0 vs unset across Running containers."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = nonroot_g = gid0 = unset = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_gid = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsGroup")
+            b = ns_map.setdefault(ns, {"containers": 0, "nonRootGid": 0, "gidZero": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                c_gid = (c.get("securityContext") or {}).get("runAsGroup")
+                eff = c_gid if c_gid is not None else pod_gid
+                tot += 1
+                b["containers"] += 1
+                if eff is None:
+                    unset += 1
+                    b["unset"] += 1
+                elif int(eff) == 0:
+                    gid0 += 1
+                    b["gidZero"] += 1
+                else:
+                    nonroot_g += 1
+                    b["nonRootGid"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "explicitNonRootGidPct": round((v["nonRootGid"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["gidZero"], -kv[1]["unset"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "nonRootGidCount": nonroot_g,
+                "gidZeroCount": gid0,
+                "unsetCount": unset,
+                "explicitNonRootGidPct": round((nonroot_g / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_bound_without_storageclass_watch(self) -> dict[str, Any]:
+        """Detect cluster PVCs missing an explicit storageClassName (static/legacy PV bindings)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "missingClassPvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "missingClassPvcs": []}
+        tot = explicit = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (raw.get("items") or []):
+            tot += 1
+            meta = pvc.get("metadata") or {}
+            spec = pvc.get("spec") or {}
+            sc = str(spec.get("storageClassName") or "").strip()
+            if sc:
+                explicit += 1
+            else:
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pvc": str(meta.get("name") or ""),
+                    "phase": str((pvc.get("status") or {}).get("phase") or "Unknown"),
+                    "volumeName": str(spec.get("volumeName") or ""),
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "explicitClassCount": explicit,
+                "missingClassCount": len(rows),
+                "explicitClassPct": round((explicit / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "missingClassPvcs": rows,
+        }

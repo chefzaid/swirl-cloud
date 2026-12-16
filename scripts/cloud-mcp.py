@@ -4370,6 +4370,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 1m/5m/15m load averages normalized by logical CPU cores (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_grace_zero_list",
+        "description": "Read-only inventory of Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_group_explicit_list",
+        "description": "Read-only per-namespace audit of explicit non-root runAsGroup (>0) vs GID 0 vs unset (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_bound_without_storageclass_watch",
+        "description": "Read-only detector for PVCs missing an explicit storageClassName (static/legacy PV bindings) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_symbol_table_watch",
+        "description": "Read-only Prometheus TSDB symbol-table KiB size & head series created/removed churn ledger (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_icmp_errors_rate_watch",
+        "description": "Read-only bare-metal Linux 5m ICMP InErrors, InMsgs & OutMsgs packet rates watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5194,6 +5219,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_duplicate_hosts_watch": "/v1/live/network/ingress-duplicate-hosts-watch",
     "swirl_live_prom_tsdb_blocks_loaded_summary": "/v1/live/observability/prom-tsdb-blocks-loaded-summary",
     "swirl_live_host_cpu_load_vs_cores_watch": "/v1/live/host/cpu-load-vs-cores-watch",
+    "swirl_live_pod_termination_grace_zero_list": "/v1/live/workloads/pod-termination-grace-zero-list",
+    "swirl_live_pod_runas_group_explicit_list": "/v1/live/security/pod-runas-group-explicit-list",
+    "swirl_live_pvc_bound_without_storageclass_watch": "/v1/live/storage/pvc-bound-without-storageclass-watch",
+    "swirl_live_prom_tsdb_symbol_table_watch": "/v1/live/observability/prom-tsdb-symbol-table-watch",
+    "swirl_live_host_network_icmp_errors_rate_watch": "/v1/live/host/network-icmp-errors-rate-watch",
 }
 
 
