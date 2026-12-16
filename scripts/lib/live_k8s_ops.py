@@ -19329,3 +19329,87 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_ephemeral_containers_watch(self) -> dict[str, Any]:
+        """Detect live ephemeralContainers (kubectl debug) currently attached to Running pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ephemeral": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ephemeral": []}
+        tot_pods = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_pods += 1
+            m = p.get("metadata") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for ec in ((p.get("spec") or {}).get("ephemeralContainers") or []):
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "ephemeralContainer": str(ec.get("name") or ""),
+                    "image": str(ec.get("image") or "")[:64],
+                    "targetContainer": str(ec.get("targetContainerName") or "—"),
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"], x["ephemeralContainer"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_pods,
+                "activeEphemeralContainers": len(rows),
+                "cleanProductionPods": len(rows) == 0,
+            },
+            "ephemeral": rows[:50],
+        }
+
+    def audit_pod_privileged_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.2.1 matrix of Running containers with securityContext.privileged=true (system vs app)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_c = priv_tot = app_priv = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            scope = "system" if ns in sys_ns else "app"
+            b = ns_map.setdefault(ns, {"scope": scope, "containers": 0, "privileged": 0, "unprivileged": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                b["containers"] += 1
+                if (c.get("securityContext") or {}).get("privileged") is True:
+                    priv_tot += 1
+                    b["privileged"] += 1
+                    if scope == "app":
+                        app_priv += 1
+                else:
+                    b["unprivileged"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "unprivilegedPct": round((v["unprivileged"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "privilegedContainers": priv_tot,
+                "appPrivilegedContainers": app_priv,
+                "zeroAppPrivileged": app_priv == 0,
+                "unprivilegedPct": round(((tot_c - priv_tot) / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "byNamespace": rows,
+        }

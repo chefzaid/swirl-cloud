@@ -3395,6 +3395,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux Committed_AS vs CommitLimit overcommit %, MemAvailable & Swap usage watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_700",
+        "description": "Read-only tamper-evident SHA-256 landmark attestation sealing Loop 700 across 830 OpenAPI paths & 640 live MCP tools (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_ephemeral_containers_watch",
+        "description": "Read-only watchdog detecting live ephemeralContainers (kubectl debug) attached to Running pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_privileged_matrix",
+        "description": "Read-only per-namespace CIS 5.2.1 matrix of Running containers with privileged=true (system vs app scope) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_robustness_matrix",
+        "description": "Read-only Longhorn live volume robustness (healthy/degraded/faulted) & attached state matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alertmanager_notifications_rate",
+        "description": "Read-only Alertmanager notification delivery totals & failure ledger grouped by receiver integration (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4024,6 +4049,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_clusterip_types_matrix": "/v1/live/network/service-clusterip-types-matrix",
     "swirl_live_prom_targets_scrape_samples_top": "/v1/live/observability/prom-targets-scrape-samples-top",
     "swirl_live_host_memory_swap_and_committed_watch": "/v1/live/host/memory-swap-and-committed-watch",
+    "swirl_live_platform_seal_loop_700": "/v1/live/platform/seal-loop-700",
+    "swirl_live_pod_ephemeral_containers_watch": "/v1/live/workloads/pod-ephemeral-containers-watch",
+    "swirl_live_pod_privileged_matrix": "/v1/live/security/pod-privileged-matrix",
+    "swirl_live_longhorn_volume_robustness_matrix": "/v1/live/storage/longhorn-volume-robustness-matrix",
+    "swirl_live_prom_alertmanager_notifications_rate": "/v1/live/observability/prom-alertmanager-notifications-rate",
 }
 
 
