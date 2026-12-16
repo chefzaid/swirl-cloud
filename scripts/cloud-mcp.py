@@ -453,6 +453,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_configmaps_diff",
+        "description": "Read-only cross-environment ConfigMap drift diff comparing non-secret keys and values across apps-int, apps-uat, apps (prod), and corp (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alert_rules",
+        "description": "Read-only catalog of all live Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -604,6 +614,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_iam_sessions": "/v1/live/iam/sessions/summary",
     "swirl_live_audit_pack": "/v1/live/compliance/audit-pack",
     "swirl_live_drain_readiness": "/v1/live/cluster/drain-readiness",
+    "swirl_live_configmaps_diff": "/v1/live/configmaps/diff",
+    "swirl_live_alert_rules": "/v1/live/alerts/rules",
 }
 
 

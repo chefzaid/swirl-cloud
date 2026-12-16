@@ -6882,6 +6882,61 @@ async function renderConfigWebhooks(container) {
           }
           cmNsSel.addEventListener("change", paintCms);
           paintCms();
+          async function openCmDriftModal() {
+            const holder = el("div", { class: "card-sub", text: "Comparing non-secret ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp…" });
+            let cachedDiff = null;
+            openModal("Live Multi-Environment ConfigMap Drift Matrix (INT / UAT / PROD)", holder, [
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export Drift CSV",
+                onclick: () => {
+                  if (!cachedDiff) return;
+                  const rows = [];
+                  for (const f of (cachedDiff.families || [])) {
+                    for (const d of (f.diffs || [])) {
+                      rows.push([f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]);
+                    }
+                  }
+                  downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
+                },
+              }),
+              el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+            ]);
+            try {
+              const df = await apiGet("/v1/live/configmaps/diff");
+              cachedDiff = df;
+              const sm = df.summary || {};
+              const fams = df.families || [];
+              holder.textContent = "";
+              holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
+                kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
+                kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"),
+                kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
+              ));
+              holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
+                el("strong", { class: "mono", text: f.family }),
+                el("span", { class: "mono", text: (f.environments || []).join(" · ") }),
+                el("span", { class: `pill ${f.status === "drift" ? "pill-warn" : (f.status === "in-sync" ? "pill-ok" : "pill-muted")}`, text: f.status }),
+                `${f.inSyncKeys} / ${f.totalKeys}`,
+                (f.diffs || []).length ? el("details", null,
+                  el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn,#e8650f)", text: `Inspect ${f.diffs.length} diff(s)` }),
+                  el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
+                    el("strong", { class: "mono", style: "font-size:11px", text: d.key }),
+                    el("span", { class: `pill ${d.kind === "missing" ? "pill-err" : "pill-warn"}`, text: d.kind }),
+                    el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
+                      d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--danger,#ef4444)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
+                      ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
+                    ),
+                  ]))),
+                ) : el("span", { class: "pill pill-ok", text: "Clean" }),
+              ])) : el("div", { class: "card-sub", text: "No application ConfigMaps found." }));
+            } catch (e) {
+              holder.textContent = "";
+              holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to diff ConfigMaps" }));
+            }
+          }
           slot.appendChild(el("div", { class: "card" },
             el("div", { class: "card-header" },
               el("div", null,
@@ -6890,6 +6945,7 @@ async function renderConfigWebhooks(container) {
               ),
               el("div", { class: "page-actions" },
                 cmNsSel,
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Env Drift Diff", onclick: openCmDriftModal }),
                 el("button", {
                   class: "btn btn-sm",
                   type: "button",
@@ -11135,6 +11191,96 @@ async function renderLiveCluster(container) {
         ),
         pqOut,
       ));
+
+      const arCard = el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "card-sub", text: "Loading live Prometheus alerting rules catalog…" }));
+      slot.appendChild(arCard);
+      apiGet("/v1/live/alerts/rules").then((ar) => {
+        arCard.textContent = "";
+        if (!ar || !ar.available) {
+          arCard.appendChild(el("div", { class: "card-sub", text: "Live Prometheus alerting rules unavailable." }));
+          return;
+        }
+        const rs = ar.summary || {};
+        const rules = ar.rules || [];
+        const groups = ar.groups || [];
+        let stFilter = rs.firingCount > 0 ? "firing" : "all";
+        const gSel = el("select", { style: "max-width:200px" },
+          el("option", { value: "", text: `All groups (${groups.length})` }),
+          ...groups.map((g) => el("option", { value: g.group, text: `${g.group} (${g.rules})` })),
+        );
+        const rSearch = el("input", { type: "search", placeholder: "Search alert name or PromQL…", style: "max-width:220px" });
+        const stPills = el("div", { class: "filter-pills" });
+        const rSlot = el("div");
+        function paintRules() {
+          const gf = gSel.value;
+          const q = rSearch.value.trim().toLowerCase();
+          const vis = rules.filter((r) => {
+            if (stFilter !== "all" && r.state !== stFilter) return false;
+            if (gf && r.group !== gf) return false;
+            if (q && !`${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)) return false;
+            return true;
+          });
+          stPills.textContent = "";
+          for (const [fid, flbl] of [
+            ["all", `All (${rules.length})`],
+            ["firing", `Firing (${rs.firingCount || 0})`],
+            ["pending", `Pending (${rs.pendingCount || 0})`],
+            ["inactive", `Inactive (${rs.inactiveCount || 0})`],
+          ]) {
+            stPills.appendChild(el("button", {
+              class: `filter-pill${stFilter === fid ? " active" : ""}`,
+              type: "button",
+              text: flbl,
+              onclick: () => { stFilter = fid; paintRules(); },
+            }));
+          }
+          rSlot.textContent = "";
+          rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
+            el("div", null,
+              el("strong", { class: "mono", style: "font-size:12px", text: r.name }),
+              el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r.group }),
+            ),
+            el("span", { class: `pill ${r.state === "firing" ? "pill-err" : (r.state === "pending" ? "pill-warn" : "pill-ok")}`, text: r.state }),
+            el("span", { class: `pill ${r.severity === "critical" ? "pill-err" : (r.severity === "warning" ? "pill-warn" : "pill-muted")}`, text: r.severity }),
+            el("span", { class: "mono", text: r.durationSeconds ? `${r.durationSeconds}s` : "0s" }),
+            el("div", { style: "max-width:340px" },
+              el("div", { class: "mono", style: "font-size:11px;word-break:break-word", text: r.query.slice(0, 140) + (r.query.length > 140 ? "…" : "") }),
+              r.summary ? el("div", { style: "font-size:11px;color:var(--muted)", text: r.summary.slice(0, 100) }) : null,
+            ),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Test in PromQL",
+              onclick: () => {
+                pqIn.value = r.query;
+                pqIn.scrollIntoView({ behavior: "smooth", block: "center" });
+                runPromql();
+                toast(`Executed PromQL for alert rule ${r.name}`, "ok");
+              },
+            }),
+          ])) : el("div", { class: "card-sub", text: "No Prometheus alert rules match this filter." }));
+        }
+        gSel.addEventListener("change", paintRules);
+        rSearch.addEventListener("input", paintRules);
+        paintRules();
+        arCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)` }),
+            el("div", { class: "card-sub", text: "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately." }),
+          ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query])),
+            }),
+            el("span", { class: `pill ${(rs.unhealthyRules || 0) === 0 ? "pill-ok" : "pill-err"}`, text: (rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors` }),
+          ),
+        ));
+        arCard.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, stPills, gSel, rSearch));
+        arCard.appendChild(rSlot);
+      }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 
       const tgCard = el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "card-sub", text: "Loading live Prometheus scrape targets & TSDB health…" }));
       slot.appendChild(tgCard);

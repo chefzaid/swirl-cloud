@@ -474,6 +474,8 @@ def build_parser():
     lap.add_argument("--markdown", action="store_true", help="Print Markdown attestation instead of JSON")
     lap.add_argument("--output", help="Write evidence JSON or Markdown to file")
     live_sub.add_parser("drain-readiness", help="Simulate node maintenance and reboot drain readiness (PDB blockers, StatefulSets, single-replica impact)")
+    live_sub.add_parser("configmaps-diff", help="Compare non-secret application ConfigMaps across apps-int, apps-uat, apps, and corp for cross-env drift")
+    live_sub.add_parser("alert-rules", help="List all configured live Prometheus alerting rules, states, severities, and PromQL queries")
     return parser
 
 
@@ -991,6 +993,12 @@ def _run_remote(args):
             return 0
         if args.action == "drain-readiness":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/drain-readiness"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "configmaps-diff":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/configmaps/diff"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "alert-rules":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts/rules"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

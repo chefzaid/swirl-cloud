@@ -442,6 +442,7 @@ def openapi_spec():
             "/v1/live/pods/{namespace}/{pod}": {"delete": {"summary": "Safely delete (recreate) a controller-owned pod in apps/apps-int/apps-uat/corp (refuses infra and standalone pods)"}},
             "/v1/live/externalsecrets/{namespace}/{name}/sync": {"post": {"summary": "Trigger an immediate External Secrets Operator Vault sync via force-sync annotation (application namespaces only, zero Secret reads)"}},
             "/v1/live/configmaps": {"get": {"summary": "List non-secret application ConfigMaps across apps/apps-int/apps-uat/corp (never infra, zero Secret reads)"}},
+            "/v1/live/configmaps/diff": {"get": {"summary": "Compare non-secret application ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp to detect missing keys or cross-environment configuration drift"}},
             "/v1/live/configmaps/{namespace}/{name}": {"patch": {"summary": "Audited non-secret key patch on an application ConfigMap with built-in credential/secret-leak refusal (apps/apps-int/apps-uat/corp only)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
@@ -564,6 +565,7 @@ def openapi_spec():
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
+            "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
@@ -3075,6 +3077,70 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "elasticsearch": {}, "fluentbit": {}})
+                    if parsed.path == "/v1/live/alerts/rules" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": [], "rules": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=10) as r_rl:
+                                rl_payload = json.loads(r_rl.read().decode("utf-8"))
+                            groups_raw = ((rl_payload.get("data") or {}).get("groups") or [])
+                            rules_out = []
+                            groups_out = []
+                            firing_cnt = pending_cnt = inactive_cnt = err_cnt = 0
+                            for g in groups_raw:
+                                gname = str(g.get("name") or "default")
+                                g_rules = g.get("rules") or []
+                                g_firing = g_pending = 0
+                                for rl in g_rules:
+                                    if str(rl.get("type") or "alerting") != "alerting":
+                                        continue
+                                    st_s = str(rl.get("state") or "inactive").lower()
+                                    if st_s == "firing":
+                                        firing_cnt += 1
+                                        g_firing += 1
+                                    elif st_s == "pending":
+                                        pending_cnt += 1
+                                        g_pending += 1
+                                    else:
+                                        inactive_cnt += 1
+                                    hlth = str(rl.get("health") or "ok").lower()
+                                    if hlth != "ok":
+                                        err_cnt += 1
+                                    lbls = rl.get("labels") or {}
+                                    ann = rl.get("annotations") or {}
+                                    rules_out.append({
+                                        "group": gname,
+                                        "name": str(rl.get("name") or ""),
+                                        "state": st_s,
+                                        "severity": str(lbls.get("severity") or "info").lower(),
+                                        "durationSeconds": int(round(float(rl.get("duration") or 0))),
+                                        "query": str(rl.get("query") or ""),
+                                        "summary": str(ann.get("summary") or ann.get("description") or "")[:220],
+                                        "health": hlth,
+                                        "lastError": str(rl.get("lastError") or "")[:180],
+                                        "evalMs": round(float(rl.get("evaluationTime") or 0.0) * 1000.0, 2),
+                                        "activeAlerts": len(rl.get("alerts") or []),
+                                    })
+                                groups_out.append({"group": gname, "rules": len(g_rules), "firing": g_firing, "pending": g_pending})
+                            st_rank = {"firing": 0, "pending": 1, "inactive": 2}
+                            rules_out.sort(key=lambda x: (st_rank.get(x["state"], 9), x["group"], x["name"]))
+                            groups_out.sort(key=lambda x: (-x["firing"], -x["pending"], x["group"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "groupsTotal": len(groups_out),
+                                    "rulesTotal": len(rules_out),
+                                    "firingCount": firing_cnt,
+                                    "pendingCount": pending_cnt,
+                                    "inactiveCount": inactive_cnt,
+                                    "unhealthyRules": err_cnt,
+                                },
+                                "groups": groups_out,
+                                "rules": rules_out,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": [], "rules": []})
                     if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})
@@ -4410,6 +4476,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/configmaps" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
+                    if parsed.path == "/v1/live/configmaps/diff" and method == "GET":
+                        return self._send(200, k8s_client.diff_app_configmaps())
                     if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
                         cm_ns, cm_name = parts[3], parts[4]
                         if cm_ns not in ("apps", "apps-int", "apps-uat", "corp"):

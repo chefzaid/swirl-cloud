@@ -1294,6 +1294,85 @@ class LiveK8sClient:
         cms.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "count": len(cms), "configMaps": cms}
 
+    def diff_app_configmaps(self) -> dict[str, Any]:
+        """Compare non-secret application ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp."""
+        res = self.list_app_configmaps()
+        if not res.get("available"):
+            return {"available": False, "summary": {}, "families": []}
+        env_map = {"apps-int": "int", "apps-uat": "uat", "apps": "prod", "corp": "corp"}
+        secret_key_re = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
+
+        def _safe_val(k: str, v: str) -> str:
+            if secret_key_re.search(k):
+                return "***REDACTED***"
+            return v[:240]
+
+        grouped: dict[str, dict[str, dict[str, Any]]] = {}
+        for cm in res.get("configMaps") or []:
+            env = env_map.get(cm["namespace"], cm["namespace"])
+            fam = re.sub(r"-(int|uat|prod)$", "", cm["name"])
+            grouped.setdefault(fam, {})[env] = cm
+
+        families = []
+        multi_env_cnt = drifted_cnt = insync_cnt = missing_total = val_diff_total = 0
+        for fam, envs in sorted(grouped.items()):
+            env_order = [e for e in ("int", "uat", "prod", "corp") if e in envs]
+            all_keys = sorted({k for cm in envs.values() for k in (cm.get("data") or {}).keys()})
+            diffs = []
+            in_sync_keys = 0
+            for k in all_keys:
+                present_vals = {}
+                missing_in = []
+                for e in env_order:
+                    d = envs[e].get("data") or {}
+                    if k in d:
+                        present_vals[e] = _safe_val(k, str(d[k]))
+                    else:
+                        missing_in.append(e)
+                uniq = set(present_vals.values())
+                if len(env_order) == 1:
+                    in_sync_keys += 1
+                elif missing_in:
+                    missing_total += 1
+                    diffs.append({"key": k, "kind": "missing", "missingIn": missing_in, "values": present_vals})
+                elif len(uniq) > 1:
+                    val_diff_total += 1
+                    diffs.append({"key": k, "kind": "value-diff", "missingIn": [], "values": present_vals})
+                else:
+                    in_sync_keys += 1
+            if len(env_order) >= 2:
+                multi_env_cnt += 1
+                status = "drift" if diffs else "in-sync"
+                if diffs:
+                    drifted_cnt += 1
+                else:
+                    insync_cnt += 1
+            else:
+                status = "single-env"
+            families.append({
+                "family": fam,
+                "environments": env_order,
+                "status": status,
+                "totalKeys": len(all_keys),
+                "inSyncKeys": in_sync_keys,
+                "diffCount": len(diffs),
+                "diffs": diffs[:60],
+            })
+        families.sort(key=lambda x: (0 if x["status"] == "drift" else (1 if x["status"] == "in-sync" else 2), x["family"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "familiesTotal": len(families),
+                "multiEnvFamilies": multi_env_cnt,
+                "driftedFamilies": drifted_cnt,
+                "inSyncFamilies": insync_cnt,
+                "missingKeyCount": missing_total,
+                "valueDiffCount": val_diff_total,
+            },
+            "families": families,
+        }
+
     def patch_app_configmap(self, namespace: str, name: str, updates: dict[str, Any], *, actor: str) -> dict[str, Any]:
         """Patch non-secret keys on an application ConfigMap (refuses infra and rejects secret-like keys or private keys)."""
         ns = _valid_name(namespace, "namespace")

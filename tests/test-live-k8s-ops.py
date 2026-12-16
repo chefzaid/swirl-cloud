@@ -1051,6 +1051,16 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn(drain["verdict"], ("blocked-by-freeze", "maintenance-window-required", "caution-pdb-blockers", "ready-for-rolling-drain"))
         self.assertGreaterEqual(len(drain["checklist"]), 5)
 
+        # Live Multi-Environment ConfigMap Drift Matrix & Prometheus Alert Rules Catalog
+        code, cmdiff = self.req("GET", "/v1/live/configmaps/diff", token="viewer-tok")
+        self.assertEqual(200, code, cmdiff)
+        self.assertTrue(cmdiff["available"])
+        self.assertIn("families", cmdiff)
+
+        code, arules = self.req("GET", "/v1/live/alerts/rules", token="viewer-tok")
+        self.assertEqual(200, code, arules)
+        self.assertIn("rules", arules)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):
