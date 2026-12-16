@@ -50,6 +50,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_preflight = get_json("/v1/live/deploy/preflight", auth=True)
     live_audit_pack = get_json("/v1/live/compliance/audit-pack", auth=True)
     live_iam_sess = get_json("/v1/live/iam/sessions/summary", auth=True)
+    live_drain = get_json("/v1/live/cluster/drain-readiness", auth=True)
+    live_cm_diff = get_json("/v1/live/configmaps/diff", auth=True)
+    live_rules = get_json("/v1/live/alerts/rules", auth=True)
+    live_thr = get_json("/v1/live/workloads/throttling", auth=True)
+    live_dora = get_json("/v1/live/dora/metrics", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -89,11 +94,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_preflight_total": int(live_preflight.get("totalChecks") or 0),
         "live_audit_pack_sha": str(live_audit_pack.get("integritySha256") or "")[:12],
         "live_iam_active_sessions": int((live_iam_sess.get("summary") or {}).get("activeSessionsTotal") or 0),
+        "live_drain_verdict": str(live_drain.get("verdict") or ""),
+        "live_cm_families": int((live_cm_diff.get("summary") or {}).get("familiesTotal") or 0),
+        "live_alert_rules": int((live_rules.get("summary") or {}).get("rulesTotal") or 0),
+        "live_throttling_containers": int((live_thr.get("summary") or {}).get("containersObserved") or 0),
+        "live_dora_tier": str(live_dora.get("overallTier") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 250
+    assert checks["openapi_paths"] >= 260
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
@@ -103,6 +113,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     assert checks["live_topology_nodes"] >= 1
     assert checks["live_preflight_total"] >= 5
     assert len(checks["live_audit_pack_sha"]) == 12
+    assert checks["live_drain_verdict"] != ""
+    assert checks["live_dora_tier"] in ("Elite", "High", "Medium", "Low")
     return checks
 
 
@@ -143,7 +155,8 @@ def main(argv=None) -> int:
             f"{result['live_apps_360']} live apps360 ({result['live_env_families']} families), "
             f"DR={result['live_dr_score']}/100, triage={result['live_triage_score']}/100, "
             f"preflight={result['live_preflight_passed']}/{result['live_preflight_total']}, "
-            f"topo={result['live_topology_nodes']} nodes, audit={result['live_audit_pack_sha']}, "
+            f"topo={result['live_topology_nodes']} nodes, rules={result['live_alert_rules']}, "
+            f"DORA={result['live_dora_tier']}, audit={result['live_audit_pack_sha']}, "
             f"{result['help_articles']} offline docs, Argo CD apps={result['argocd_apps']}, "
             f"console.js={result['console_js_bytes']}B"
         )

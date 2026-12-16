@@ -3954,18 +3954,57 @@ async function renderAudit(container) {
     const data = await apiGet(url);
     const items = data.items || [];
     slot.textContent = "";
-    const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:260px" });
+    const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
+    const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
+    const catSel = el("select", { style: "max-width:180px" },
+      el("option", { value: "", text: `All actions (${actCategories.length})` }),
+      ...actCategories.map((c) => el("option", { value: c, text: c })),
+    );
+    let resFilter = "all";
+    const resPills = el("div", { class: "filter-pills" });
     const tblSlot = el("div");
+    let visibleRows = items;
+    const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
+    const deniedCnt = items.filter((e) => String(e.result || "").toLowerCase() !== "allowed").length;
+    const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
+
+    function openAuditDetailModal(ev) {
+      const pre = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto;font-size:11.5px", text: JSON.stringify(ev, null, 2) });
+      openModal(`Audit Event — ${ev.action || "event"}`, el("div", null,
+        el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
+        pre,
+      ), [
+        el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(JSON.stringify(ev, null, 2)) }),
+        el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+      ]);
+    }
+
     function paintAudit() {
       const q = qIn.value.trim().toLowerCase();
-      const rows = items.filter((e) => !q || `${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q));
+      const cf = catSel.value;
+      visibleRows = items.filter((e) => {
+        if (resFilter === "allowed" && String(e.result || "").toLowerCase() !== "allowed") return false;
+        if (resFilter === "denied" && String(e.result || "").toLowerCase() === "allowed") return false;
+        if (cf && !String(e.action || "").startsWith(cf)) return false;
+        if (q && !`${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      resPills.textContent = "";
+      for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
+        resPills.appendChild(el("button", {
+          class: `filter-pill${resFilter === fid ? " active" : ""}`,
+          type: "button",
+          text: flbl,
+          onclick: () => { resFilter = fid; paintAudit(); },
+        }));
+      }
       tblSlot.textContent = "";
-      if (!rows.length) {
+      if (!visibleRows.length) {
         tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
         return;
       }
-      tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason"],
-        rows.map((e) => [
+      tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"],
+        visibleRows.map((e) => [
           formatDate(e.timestamp),
           el("strong", { text: e.actor }),
           el("span", { class: "pill pill-info", text: e.role }),
@@ -3973,9 +4012,11 @@ async function renderAudit(container) {
           el("span", { class: "mono", text: e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—" }),
           statusPill(e.result),
           e.reason || "—",
+          el("button", { class: "btn btn-sm", type: "button", text: "JSON", onclick: () => openAuditDetailModal(e) }),
         ])));
     }
     qIn.addEventListener("input", paintAudit);
+    catSel.addEventListener("change", paintAudit);
     paintAudit();
     slot.appendChild(el("div", { class: "card-header" },
       el("div", null,
@@ -3983,16 +4024,22 @@ async function renderAudit(container) {
         el("div", { class: "card-sub", text: "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded." }),
       ),
       el("div", { class: "page-actions" },
-        qIn,
-        el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(items, null, 2), "application/json") }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json") }),
         el("button", {
           class: "btn btn-sm",
           type: "button",
           text: "Export CSV",
-          onclick: () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], items.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""])),
+          onclick: () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""])),
         }),
       ),
     ));
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
+      kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`),
+      kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"),
+      kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`),
+    ));
+    slot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, resPills, catSel, qIn));
     slot.appendChild(tblSlot);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
