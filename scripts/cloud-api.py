@@ -544,6 +544,10 @@ def openapi_spec():
             "/v1/live/security/networkpolicy-coverage-detail": {"get": {"summary": "Verify per-namespace Zero-Trust default-deny-ingress and default-deny-egress NetworkPolicies"}},
             "/v1/live/storage/longhorn-jobs-health": {"get": {"summary": "Audit Longhorn BackupVolume stored GiB, lastBackupAt, and backup target error flags"}},
             "/v1/live/observability/prom-targets-health-summary": {"get": {"summary": "Prometheus per-job sample relabeling drop ratio (scraped vs post_relabeling) and up/down summary"}},
+            "/v1/live/workloads/pod-termination-grace": {"get": {"summary": "Audit running Pods by terminationGracePeriodSeconds (0s SIGKILL risk, <30s short, 30s default, >30s extended drain)"}},
+            "/v1/live/workloads/deployment-replicas-audit": {"get": {"summary": "Classify cluster Deployments by replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready flags"}},
+            "/v1/live/storage/pvc-orphan-claims": {"get": {"summary": "Cross-join all PVCs against Pod mounts to detect unmounted/orphaned PVCs burning storage & backup space"}},
+            "/v1/live/observability/prom-series-churn": {"get": {"summary": "Prometheus TSDB 24h series creation/removal churn, head chunks, and symbol table MiB profiler"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -878,6 +882,7 @@ def openapi_spec():
             "/v1/live/host/memory-allocator": {"get": {"summary": "Bare-metal Linux /proc/meminfo allocator breakdown (AnonPages, Cached, Buffers, Slab, PageTables, Shmem in GiB)"}},
             "/v1/live/host/context-switches": {"get": {"summary": "Bare-metal Linux scheduler profiler (context switches/s, forks/s, running/blocked procs, load-per-core ratios)"}},
             "/v1/live/host/disk-space-trends": {"get": {"summary": "Bare-metal physical mountpoint 24h disk growth delta (GiB/day) and linear runway days to 85% full"}},
+            "/v1/live/host/uptime-boot-audit": {"get": {"summary": "Bare-metal host uptime days/hours, ISO boot timestamp, kernel release, and >90d reboot-drift audit"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7080,6 +7085,87 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_networkpolicy_coverage_detail())
                     if parsed.path == "/v1/live/storage/longhorn-jobs-health" and method == "GET":
                         return self._send(200, k8s_client.audit_longhorn_jobs_health())
+                    if parsed.path == "/v1/live/workloads/pod-termination-grace" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_termination_grace())
+                    if parsed.path == "/v1/live/workloads/deployment-replicas-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_deployment_replicas_audit())
+                    if parsed.path == "/v1/live/storage/pvc-orphan-claims" and method == "GET":
+                        return self._send(200, k8s_client.audit_pvc_orphan_claims())
+                    if parsed.path == "/v1/live/observability/prom-series-churn" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+                        try:
+                            def _qch(expr: str) -> float:
+                                r = _query_prom_instant(expr) or []
+                                return float(r[0]["value"][1]) if r else 0.0
+
+                            head_s = int(round(_qch("sum(prometheus_tsdb_head_series)")))
+                            head_c = int(round(_qch("sum(prometheus_tsdb_head_chunks)")))
+                            sym_mib = round(_qch("sum(prometheus_tsdb_symbol_table_size_bytes)") / 1048576.0, 2)
+                            cr_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_created_total[24h]))")))
+                            rm_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_removed_total[24h]))")))
+                            churn_ratio = round((cr_24h / max(1, head_s)), 2)
+                            rows_pc = [
+                                {"metric": "Active Head Series", "value": head_s},
+                                {"metric": "Active Head Chunks", "value": head_c},
+                                {"metric": "Symbol Table Size (MiB)", "value": sym_mib},
+                                {"metric": "24h Series Created", "value": cr_24h},
+                                {"metric": "24h Series Removed", "value": rm_24h},
+                                {"metric": "24h Churn Ratio (created / head)", "value": f"{churn_ratio}x"},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "headSeries": head_s,
+                                    "headChunks": head_c,
+                                    "symbolTableMiB": sym_mib,
+                                    "created24h": cr_24h,
+                                    "removed24h": rm_24h,
+                                    "churnRatio24h": churn_ratio,
+                                    "healthy": churn_ratio < 5.0,
+                                },
+                                "metrics": rows_pc,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+                    if parsed.path == "/v1/live/host/uptime-boot-audit" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "details": []})
+                        try:
+                            bt_r = _query_prom_instant("min(node_boot_time_seconds)") or []
+                            nt_r = _query_prom_instant("max(node_time_seconds)") or []
+                            un_r = _query_prom_instant("node_uname_info") or []
+                            os_r = _query_prom_instant("node_os_info") or []
+                            bt = float(bt_r[0]["value"][1]) if bt_r else 0.0
+                            nt = float(nt_r[0]["value"][1]) if nt_r else datetime.now(timezone.utc).timestamp()
+                            up_s = max(0.0, nt - bt) if bt > 0 else 0.0
+                            up_d = round(up_s / 86400.0, 2)
+                            boot_iso = datetime.fromtimestamp(bt, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if bt > 0 else "unknown"
+                            un_m = (un_r[0].get("metric") or {}) if un_r else {}
+                            os_m = (os_r[0].get("metric") or {}) if os_r else {}
+                            details = [
+                                {"field": "Hostname", "value": str(un_m.get("nodename") or "unknown")},
+                                {"field": "OS Release", "value": str(os_m.get("pretty_name") or os_m.get("name") or "Linux")},
+                                {"field": "Kernel Release", "value": str(un_m.get("release") or "unknown")},
+                                {"field": "Architecture", "value": str(un_m.get("machine") or "unknown")},
+                                {"field": "Last Boot (UTC)", "value": boot_iso},
+                                {"field": "Continuous Uptime", "value": f"{up_d} days ({round(up_s / 3600.0, 1)}h)"},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "uptimeDays": up_d,
+                                    "bootTimestamp": boot_iso,
+                                    "kernelRelease": str(un_m.get("release") or ""),
+                                    "osPrettyName": str(os_m.get("pretty_name") or ""),
+                                    "rebootDriftOver90d": up_d > 90.0,
+                                },
+                                "details": details,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "details": []})
                     if parsed.path == "/v1/live/observability/prom-targets-health-summary" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
@@ -7384,8 +7470,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 375,
-                            "diagnosticsHubAudits": 218,
+                            "liveMcpTools": 380,
+                            "diagnosticsHubAudits": 223,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8184,8 +8270,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 375,
-                            "diagnosticsHubAudits": 218,
+                            "liveMcpTools": 380,
+                            "diagnosticsHubAudits": 223,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8320,7 +8406,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 375, "diagnosticsHubAudits": 218},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 380, "diagnosticsHubAudits": 223},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

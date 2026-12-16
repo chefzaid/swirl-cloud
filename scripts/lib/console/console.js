@@ -994,6 +994,11 @@ function openCommandPalette() {
     { label: "Longhorn BackupVolume Stored GiB, Freshness & Error Watchdog", key: "longhorn-jobs-health", run: () => openLonghornJobsHealthModal() },
     { label: "Prometheus Per-Job Relabeling Drop Ratio & Target Availability", key: "prom-targets-health-summary", run: () => openPromTargetsHealthSummaryModal() },
     { label: "Bare-Metal 24h Disk Growth Delta (GiB/day) & Days-to-85% Runway", key: "host-disk-space-trends", run: () => openHostDiskSpaceTrendsModal() },
+    { label: "Pod TerminationGracePeriodSeconds & Zero-Grace SIGKILL Audit", key: "pod-termination-grace", run: () => openPodTerminationGraceModal() },
+    { label: "Deployment Replica Tiers (Dormant 0 / Single 1 / HA 2+) & Paused", key: "deployment-replicas-audit", run: () => openDeploymentReplicasAuditModal() },
+    { label: "Unmounted / Orphaned PersistentVolumeClaim FinOps Finder", key: "pvc-orphan-claims", run: () => openPvcOrphanClaimsModal() },
+    { label: "Prometheus TSDB 24h Series Churn, Head Chunks & Symbol Table MiB", key: "prom-series-churn", run: () => openPromSeriesChurnModal() },
+    { label: "Bare-Metal Host Uptime, ISO Boot Timestamp & >90d Reboot-Drift Audit", key: "host-uptime-boot-audit", run: () => openHostUptimeBootAuditModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -14952,6 +14957,86 @@ function openHostDiskSpaceTrendsModal() {
   });
 }
 
+function openPodTerminationGraceModal() {
+  openLiveAuditModal("Pod TerminationGracePeriodSeconds Audit", "Classifying running Pods by graceful drain timeout (0s SIGKILL vs default 30s vs extended)…", "/v1/live/workloads/pod-termination-grace", "pod-termination-grace", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.customPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("0s SIGKILL / <30s Short", `${sm.zeroSecondSigkillCount || 0} / ${sm.shortUnder30sCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`),
+      kpiCard("Default 30s / Extended >30s", `${sm.default30sCount || 0} / ${sm.extendedOver30sCount || 0}`, "Graceful drain configuration"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Grace (s)", "Tier"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      `${p.graceSeconds}s`,
+      el("span", { class: `pill ${p.tier === "zero-sigkill" ? "pill-err" : p.tier === "short" ? "pill-warn" : "pill-ok"}`, text: p.tier }),
+    ])) : el("div", { class: "callout ok", text: "All running pods use the standard 30s graceful termination period." }));
+  });
+}
+
+function openDeploymentReplicasAuditModal() {
+  openLiveAuditModal("Deployment Replica Tiers (Dormant / Single / HA)", "Auditing cluster Deployments by desired replicas, readiness & paused state…", "/v1/live/workloads/deployment-replicas-audit", "deployment-replicas-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.deployments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HA (>=2) / Single / Dormant", `${sm.haMultiReplicaCount || 0} / ${sm.singleReplicaCount || 0} / ${sm.dormantZeroCount || 0}`, `HA share: ${sm.haPct ?? 0}% (${sm.deploymentsTotal || 0} total)`),
+      kpiCard("Unready / Paused", `${sm.unreadyCount || 0} / ${sm.pausedCount || 0}`, "Rollout convergence check"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Deployment", "Ready / Desired", "Tier", "Paused"], rows.slice(0, 50).map((d) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.deployment}` }),
+      el("span", { class: `pill ${d.ready < d.desired ? "pill-err" : "pill-ok"} mono`, text: `${d.ready}/${d.desired}` }),
+      d.tier,
+      d.paused ? "PAUSED" : "—",
+    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+  });
+}
+
+function openPvcOrphanClaimsModal() {
+  openLiveAuditModal("Unmounted / Orphaned PVC FinOps Finder", "Cross-joining Bound PVCs against all Pod volume mounts to detect unmounted storage…", "/v1/live/storage/pvc-orphan-claims", "pvc-orphan-claims", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.unmountedPvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Mounted PVCs", `${sm.mountedPct ?? 100}%`, `${sm.mountedCount || 0}/${sm.pvcsTotal || 0} actively mounted`),
+      kpiCard("Unmounted / Orphan PVCs", String(sm.unmountedOrphanCount || 0), "Candidate storage cleanup"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "Phase", "StorageClass", "Requested"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pvc}` }),
+      p.phase,
+      el("span", { class: "mono", text: p.storageClass }),
+      p.requested,
+    ])) : el("div", { class: "callout ok", text: "100% of PersistentVolumeClaims are actively mounted by pods (zero orphaned PVCs)." }));
+  });
+}
+
+function openPromSeriesChurnModal() {
+  openLiveAuditModal("Prometheus TSDB 24h Series Churn & Chunks", "Querying TSDB active head series, chunks, symbol table MiB & 24h churn ratio…", "/v1/live/observability/prom-series-churn", "prom-series-churn", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Head Series / Chunks", `${sm.headSeries || 0} / ${sm.headChunks || 0}`, `Symbol table: ${sm.symbolTableMiB ?? 0} MiB`),
+      kpiCard("24h Churn Ratio", `${sm.churnRatio24h ?? 0}x`, sm.healthy ? "Stable TSDB cardinality" : "High 24h label churn!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Prometheus TSDB Churn Metric", "Value"], rows.map((m) => [
+      el("strong", { text: m.metric }),
+      el("span", { class: "mono", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus TSDB churn metrics reported." }));
+  });
+}
+
+function openHostUptimeBootAuditModal() {
+  openLiveAuditModal("Bare-Metal Host Uptime, Boot & Kernel Audit", "Querying host boot timestamp, continuous uptime days, kernel release & OS identity…", "/v1/live/host/uptime-boot-audit", "host-uptime-boot-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.details || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted: ${sm.bootTimestamp || "—"}`),
+      kpiCard("Kernel Reboot Drift (>90d)", sm.rebootDriftOver90d ? "DUE" : "FRESH", sm.kernelRelease || "Linux"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Bare-Metal Host Attribute", "Value"], rows.map((d) => [
+      el("strong", { text: d.field }),
+      el("span", { class: "mono", text: String(d.value) }),
+    ])) : el("div", { class: "callout info", text: "No host boot telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -15018,6 +15103,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "FinOps Reclaimable CPU Slack", desc: "Top 20 over-provisioned containers by CPU request minus 5m usage", run: () => openPodCpuHeadroomModal() },
     { cat: "Compute", title: "Probe Handler Mix & Intervals", desc: "httpGet / tcpSocket / exec / grpc mix & aggressive <=5s probes", run: () => openContainerProbesDetailModal() },
     { cat: "Compute", title: "Command & Shell-Wrapper Audit", desc: "Custom entrypoints & sh -c/bash -c PID 1 SIGTERM trap detector", run: () => openContainerArgsAuditModal() },
+    { cat: "Compute", title: "Pod TerminationGrace Audit", desc: "0s SIGKILL kill risk, short <30s vs extended graceful drain timers", run: () => openPodTerminationGraceModal() },
+    { cat: "Compute", title: "Deployment Replica Tiers", desc: "Dormant (0), single-replica (1) vs HA (>=2) & paused rollouts", run: () => openDeploymentReplicasAuditModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -15046,6 +15133,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "PVC StorageClass & AccessMode Mix", desc: "RWO/RWX/ROX, Block vs Filesystem & claimed GiB per StorageClass", run: () => openPvcAccessModesModal() },
     { cat: "Storage", title: "Pod Volume Source Types Mix", desc: "PVC, ConfigMap, Secret, Projected, EmptyDir & HostPath mount share", run: () => openPodVolumeTypesModal() },
     { cat: "Storage", title: "Longhorn BackupVolume Watchdog", desc: "Off-site BackupVolume stored GiB, lastBackupAt & target errors", run: () => openLonghornJobsHealthModal() },
+    { cat: "Storage", title: "Unmounted / Orphan PVC Finder", desc: "Cross-join PVCs against Pod mounts to catch orphaned storage claims", run: () => openPvcOrphanClaimsModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -15133,6 +15221,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Per-Job Scrape SLA", desc: "Max/avg scrape duration ms & scrape_series_added churn per job", run: () => openPromTargetsLatencyModal() },
     { cat: "Observability", title: "Prometheus TSDB Compactions & Slots", desc: "Compaction count/failures, avg duration, blocks & query concurrency", run: () => openPromWalCompactionsModal() },
     { cat: "Observability", title: "Prometheus Relabeling & Drops", desc: "Per-job scraped vs post-relabeling samples & target availability", run: () => openPromTargetsHealthSummaryModal() },
+    { cat: "Observability", title: "Prometheus 24h Series Churn", desc: "Head series/chunks, symbol table MiB & 24h series creation ratio", run: () => openPromSeriesChurnModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -15161,6 +15250,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Kernel Meminfo Map", desc: "AnonPages, PageCache, Slab Reclaimable/Unreclaimable, Shmem & PTEs", run: () => openHostMemoryAllocatorModal() },
     { cat: "Host", title: "Bare-Metal Scheduler & Load/Core", desc: "5m context switches/s, forks/s, runnable/blocked procs & load/core", run: () => openHostContextSwitchesModal() },
     { cat: "Host", title: "Bare-Metal 24h Disk Fill Runway", desc: "Physical mountpoint 24h GiB growth delta & days-to-85%-full forecast", run: () => openHostDiskSpaceTrendsModal() },
+    { cat: "Host", title: "Bare-Metal Uptime & Kernel Boot", desc: "Continuous uptime days, ISO boot timestamp & >90d reboot-drift check", run: () => openHostUptimeBootAuditModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -20900,7 +20990,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (218)",
+              text: "Diagnostics Hub (223)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

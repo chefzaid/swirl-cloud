@@ -2095,6 +2095,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint 24h disk growth delta (GiB/day) and days-to-85%-full forecaster (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_grace",
+        "description": "Read-only Pod terminationGracePeriodSeconds audit (0s SIGKILL risk, <30s short, 30s default, >30s extended drain) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_deployment_replicas_audit",
+        "description": "Read-only Deployment replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_orphan_claims",
+        "description": "Read-only unmounted/orphaned PersistentVolumeClaim FinOps detector cross-joined with running Pod mounts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_series_churn",
+        "description": "Read-only Prometheus TSDB 24h series creation/removal churn, head chunks, and symbol table MiB profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_uptime_boot_audit",
+        "description": "Read-only bare-metal host uptime days, ISO boot timestamp, kernel release, and >90d reboot-drift audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2464,6 +2489,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_jobs_health": "/v1/live/storage/longhorn-jobs-health",
     "swirl_live_prom_targets_health_summary": "/v1/live/observability/prom-targets-health-summary",
     "swirl_live_host_disk_space_trends": "/v1/live/host/disk-space-trends",
+    "swirl_live_pod_termination_grace": "/v1/live/workloads/pod-termination-grace",
+    "swirl_live_deployment_replicas_audit": "/v1/live/workloads/deployment-replicas-audit",
+    "swirl_live_pvc_orphan_claims": "/v1/live/storage/pvc-orphan-claims",
+    "swirl_live_prom_series_churn": "/v1/live/observability/prom-series-churn",
+    "swirl_live_host_uptime_boot_audit": "/v1/live/host/uptime-boot-audit",
 }
 
 

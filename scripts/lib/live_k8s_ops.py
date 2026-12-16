@@ -12477,3 +12477,161 @@ class LiveK8sClient:
             },
             "backupVolumes": rows[:60],
         }
+
+    def audit_pod_termination_grace(self) -> dict[str, Any]:
+        """Audit running Pods by terminationGracePeriodSeconds (0s SIGKILL risk, <30s short, 30s default, >30s extended drain)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "customPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "customPods": []}
+        tot = zero_g = short_g = def_g = ext_g = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            meta = p.get("metadata") or {}
+            spec = p.get("spec") or {}
+            gp = spec.get("terminationGracePeriodSeconds")
+            gp_i = 30 if gp is None else int(gp)
+            if gp_i == 0:
+                zero_g += 1
+                tier = "zero-sigkill"
+            elif gp_i < 30:
+                short_g += 1
+                tier = "short"
+            elif gp_i == 30:
+                def_g += 1
+                tier = "default"
+            else:
+                ext_g += 1
+                tier = "extended"
+            if gp_i != 30:
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "graceSeconds": gp_i,
+                    "tier": tier,
+                })
+        rows.sort(key=lambda x: (x["graceSeconds"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "zeroSecondSigkillCount": zero_g,
+                "shortUnder30sCount": short_g,
+                "default30sCount": def_g,
+                "extendedOver30sCount": ext_g,
+            },
+            "customPods": rows[:60],
+        }
+
+    def audit_deployment_replicas_audit(self) -> dict[str, Any]:
+        """Classify cluster Deployments by replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready flags."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        tot = zero_r = one_r = ha_r = paused_c = unready_c = 0
+        rows: list[dict[str, Any]] = []
+        for d in (raw.get("items") or []):
+            meta = d.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = d.get("spec") or {}
+            st = d.get("status") or {}
+            des = 1 if spec.get("replicas") is None else int(spec.get("replicas"))
+            rdy = int(st.get("readyReplicas") or 0)
+            paused = bool(spec.get("paused"))
+            if paused:
+                paused_c += 1
+            if des == 0:
+                zero_r += 1
+                tier = "dormant-0"
+            elif des == 1:
+                one_r += 1
+                tier = "single-1"
+            else:
+                ha_r += 1
+                tier = "ha-2+"
+            if rdy < des:
+                unready_c += 1
+            rows.append({
+                "namespace": ns,
+                "deployment": str(meta.get("name") or ""),
+                "desired": des,
+                "ready": rdy,
+                "tier": tier,
+                "paused": paused,
+            })
+        rows.sort(key=lambda x: (x["ready"] >= x["desired"], not x["paused"], x["desired"], x["namespace"], x["deployment"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "dormantZeroCount": zero_r,
+                "singleReplicaCount": one_r,
+                "haMultiReplicaCount": ha_r,
+                "pausedCount": paused_c,
+                "unreadyCount": unready_c,
+                "haPct": round((ha_r / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "deployments": rows[:80],
+        }
+
+    def audit_pvc_orphan_claims(self) -> dict[str, Any]:
+        """Cross-join all PVCs against running/pending Pod mounts to detect unmounted/orphaned PVCs."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "unmountedPvcs": []}
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            pod_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "unmountedPvcs": []}
+        mounted: set[tuple[str, str]] = set()
+        for p in (pod_raw.get("items") or []):
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                pc = v.get("persistentVolumeClaim") or {}
+                cn = str(pc.get("claimName") or "")
+                if cn:
+                    mounted.add((ns, cn))
+        tot = mounted_c = unmounted_c = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (pvc_raw.get("items") or []):
+            meta = pvc.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            nm = str(meta.get("name") or "")
+            tot += 1
+            if (ns, nm) in mounted:
+                mounted_c += 1
+            else:
+                unmounted_c += 1
+                spec = pvc.get("spec") or {}
+                st = pvc.get("status") or {}
+                rows.append({
+                    "namespace": ns,
+                    "pvc": nm,
+                    "phase": str(st.get("phase") or "Unknown"),
+                    "storageClass": str(spec.get("storageClassName") or "default"),
+                    "requested": str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "—"),
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "mountedCount": mounted_c,
+                "unmountedOrphanCount": unmounted_c,
+                "mountedPct": round((mounted_c / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "unmountedPvcs": rows[:50],
+        }
