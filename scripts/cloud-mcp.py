@@ -1545,6 +1545,31 @@ TOOLS = [
         "description": "Read-only live GitLab CI pipeline concurrency, pending queue depth, and recent pass-rate telemetry (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_host_namespaces",
+        "description": "Read-only CIS 5.2.2-5.2.5 audit of running Pods sharing hostNetwork, hostPID, hostIPC, or privileged containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_evictions",
+        "description": "Read-only audit of Evicted/Failed pods and BestEffort vs Burstable vs Guaranteed QoS classes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_traefik_entrypoints",
+        "description": "Read-only live Traefik entrypoint 5m request throughput and open connections breakdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_jobs_up",
+        "description": "Read-only per-job Prometheus exporter availability matrix (up vs down target counts per job) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_net_stack",
+        "description": "Read-only bare-metal Linux softnet drops, squeeze rate, ARP neighbor count, and sockets used (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1804,6 +1829,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_wal_health": "/v1/live/prometheus/wal-health",
     "swirl_live_netpol_matrix": "/v1/live/network/netpol-matrix",
     "swirl_live_gitlab_ci_queue": "/v1/live/gitlab/ci-queue",
+    "swirl_live_host_namespaces": "/v1/live/security/host-namespaces",
+    "swirl_live_evictions": "/v1/live/workloads/evictions",
+    "swirl_live_traefik_entrypoints": "/v1/live/routing/entrypoints",
+    "swirl_live_prom_jobs_up": "/v1/live/prometheus/jobs-up",
+    "swirl_live_host_net_stack": "/v1/live/host/net-stack",
 }
 
 

@@ -239,6 +239,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_wal = get_json("/v1/live/prometheus/wal-health", auth=True)
     live_npm = get_json("/v1/live/network/netpol-matrix", auth=True)
     live_gcq = get_json("/v1/live/gitlab/ci-queue", auth=True)
+    live_hns = get_json("/v1/live/security/host-namespaces", auth=True)
+    live_evc = get_json("/v1/live/workloads/evictions", auth=True)
+    live_tep = get_json("/v1/live/routing/entrypoints", auth=True)
+    live_pju = get_json("/v1/live/prometheus/jobs-up", auth=True)
+    live_nst = get_json("/v1/live/host/net-stack", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -469,11 +474,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_wal_corrupt": int((live_wal.get("summary") or {}).get("walCorruptions") or 0),
         "live_netpol_total": int((live_npm.get("summary") or {}).get("policiesTotal") or 0),
         "live_ci_running_cnt": int((live_gcq.get("summary") or {}).get("runningCount") or 0),
+        "live_host_isolated_pct": float((live_hns.get("summary") or {}).get("fullyIsolatedPct") or 0.0),
+        "live_evicted_pods_cnt": int((live_evc.get("summary") or {}).get("evictedPodsCount") or 0),
+        "live_traefik_rps_5m": float((live_tep.get("summary") or {}).get("totalRps5m") or 0.0),
+        "live_prom_degraded_jobs": int((live_pju.get("summary") or {}).get("degradedJobsCount") or 0),
+        "live_softnet_drops_s": float((live_nst.get("summary") or {}).get("softnetDroppedPerSec") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 455
+    assert checks["openapi_paths"] >= 460
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

@@ -884,6 +884,11 @@ function openCommandPalette() {
     { label: "Prometheus TSDB WAL Corruption & Compaction Health Profiler", key: "prom-wal-health", run: () => openPromWalHealthModal() },
     { label: "Zero-Trust NetworkPolicy Ingress/Egress Namespace Matrix", key: "netpol-matrix", run: () => openNetpolMatrixModal() },
     { label: "GitLab CI Pipeline Concurrency, Queue Depth & Pass-Rate", key: "gitlab-ci-queue", run: () => openGitLabCiQueueModal() },
+    { label: "CIS 5.2 HostNamespace Sharing & Privileged Pod Audit", key: "host-namespaces", run: () => openHostNamespacesModal() },
+    { label: "Pod Evictions, Failed Pods & QoS Class Breakdown", key: "evictions", run: () => openEvictionsModal() },
+    { label: "Traefik Entrypoint Throughput & Open Connections", key: "traefik-entrypoints", run: () => openTraefikEntrypointsModal() },
+    { label: "Prometheus Exporter Availability Matrix by Job (Up/Down)", key: "prom-jobs-up", run: () => openPromJobsUpModal() },
+    { label: "Bare-Metal Softnet Drops, ARP Cache & Sockets Profiler", key: "host-net-stack", run: () => openHostNetStackModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12891,6 +12896,82 @@ function openGitLabCiQueueModal() {
   });
 }
 
+function openHostNamespacesModal() {
+  openLiveAuditModal("CIS 5.2 HostNamespace Sharing & Privileged Audit", "Auditing running Pods for hostNetwork, hostPID, hostIPC, and privileged containers…", "/v1/live/security/host-namespaces", "host-namespaces", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fully Isolated Pods", `${sm.fullyIsolatedPct ?? 100}%`, `of ${sm.runningPodsScanned || 0} running pods`),
+      kpiCard("HostNet / HostPID / Priv", `${sm.hostNetworkCount || 0} / ${sm.hostPidCount || 0} / ${sm.privilegedPodsCount || 0}`, `hostIPC: ${sm.hostIpcCount || 0}`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Elevated Flags"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      el("span", { class: "pill pill-warn mono", text: (r.flags || []).join(", ") }),
+    ])) : el("div", { class: "callout ok", text: "100% of running pods are isolated from host namespaces and non-privileged." }));
+  });
+}
+
+function openEvictionsModal() {
+  openLiveAuditModal("Pod Evictions, Failed Pods & QoS Breakdown", "Checking Evicted/Failed pods and QoS class distribution across the cluster…", "/v1/live/workloads/evictions", "evictions", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.evictedPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Evicted / Failed Pods", `${sm.evictedPodsCount || 0} / ${sm.failedPodsCount || 0}`, sm.zeroEvictions ? "Zero pressure evictions" : "Check eviction reasons"),
+      kpiCard("QoS (Guar / Burst / Best)", `${sm.runningGuaranteedCount || 0} / ${sm.runningBurstableCount || 0} / ${sm.runningBestEffortCount || 0}`, "Running pod eviction priority"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Phase / Reason", "Message"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      el("span", { class: "pill pill-err", text: p.reason }),
+      el("span", { style: "font-size:11px", text: p.message || "—" }),
+    ])) : el("div", { class: "callout ok", text: "Zero evicted or failed pods in the cluster." }));
+  });
+}
+
+function openTraefikEntrypointsModal() {
+  openLiveAuditModal("Traefik Entrypoint Throughput & Open Connections", "Querying 5m Traefik entrypoint RPS and active open connections…", "/v1/live/routing/entrypoints", "traefik-entrypoints", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.entrypoints || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Edge Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `${sm.entrypointsCount || 0} active entrypoints`),
+      kpiCard("Open Edge Connections", String(sm.totalOpenConnections || 0), "Live Traefik sockets"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Entrypoint", "Protocol", "5m RPS", "Open Conns"], rows.map((e) => [
+      el("strong", { class: "mono", text: e.entrypoint }),
+      e.protocol,
+      `${e.rps5m}/s`,
+      String(e.openConnections),
+    ])) : el("div", { class: "callout info", text: "No Traefik entrypoint traffic metrics available." }));
+  });
+}
+
+function openPromJobsUpModal() {
+  openLiveAuditModal("Prometheus Exporter Availability Matrix by Job", "Computing up vs down scrape target counts across every Prometheus job…", "/v1/live/prometheus/jobs-up", "prom-jobs-up", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `Across ${sm.jobsTotal || 0} scrape jobs`),
+      kpiCard("Degraded Jobs", String(sm.degradedJobsCount || 0), sm.allUp ? "100% exporters up" : "Investigate down exporters"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Up", "Down", "Availability"], rows.map((j) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+      String(j.up),
+      String(j.down),
+      el("span", { class: `pill ${j.down > 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.upPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus scrape job targets reported." }));
+  });
+}
+
+function openHostNetStackModal() {
+  openLiveAuditModal("Bare-Metal Softnet, ARP Cache & Socket Stack", "Querying Linux softnet drop/squeeze rates, ARP cache size, and allocated sockets…", "/v1/live/host/net-stack", "host-net-stack", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Softnet Drops / Squeezed", `${sm.softnetDroppedPerSec ?? 0}/s`, `Squeezed: ${sm.softnetSqueezedPerSec ?? 0}/s`),
+      kpiCard("Sockets Used / ARP Entries", `${sm.socketsUsed || 0}`, `ARP cache: ${sm.arpEntries || 0} entries`),
+    ));
+    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "warn"}`, text: sm.healthy ? "Zero softnet packet drops on the bare-metal Linux network stack." : "Investigate non-zero softnet packet drops (tune net.core.netdev_budget)." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -12909,6 +12990,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Workload Image Version Skew", desc: "Detect mixed container image versions inside the same workload", run: () => openImageSkewModal() },
     { cat: "Compute", title: "Top 20 Pods by Cluster Share", desc: "Largest CPU & RAM request consumers (noisy-neighbor radar)", run: () => openNodeShareModal() },
     { cat: "Compute", title: "Pod Hostname Pins & Tolerations", desc: "Detect hostname nodeSelectors & custom tolerations blocking scale-out", run: () => openSchedulingPinsModal() },
+    { cat: "Compute", title: "Pod Evictions & QoS Breakdown", desc: "Evicted/Failed pod forensics + BestEffort/Burstable/Guaranteed mix", run: () => openEvictionsModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -12941,6 +13023,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: () => openTlsPostureModal() },
     { cat: "Network", title: "Traefik Edge P50/P95/P99 Latency", desc: "5m global edge percentiles & top 10 slowest backend services", run: () => openEdgeLatencyModal() },
     { cat: "Network", title: "Zero-Trust NetworkPolicy Matrix", desc: "Per-namespace Ingress & Egress NetworkPolicy enforcement counts", run: () => openNetpolMatrixModal() },
+    { cat: "Network", title: "Traefik Entrypoint RPS & Conns", desc: "5m edge request throughput & live open connections per entrypoint", run: () => openTraefikEntrypointsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
     { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
@@ -12951,6 +13034,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Pod Network Top Talkers", desc: "Live RX/TX MiB/s top network consumers across pods", run: () => openNetTopTalkersModal() },
     { cat: "Security", title: "ReadOnlyRootFS & Hardening Matrix", desc: "Per-namespace readOnlyRootFilesystem, non-root & seccomp posture", run: () => openReadOnlyRootfsModal() },
     { cat: "Security", title: "CIS 5.2 Linux Capabilities Matrix", desc: "Drop-ALL compliance & elevated capability scanner", run: () => openLinuxCapsModal() },
+    { cat: "Security", title: "CIS 5.2 HostNamespaces & Privileged", desc: "hostNetwork, hostPID, hostIPC & privileged container scanner", run: () => openHostNamespacesModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -12975,6 +13059,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus TSDB Storage Health", desc: "Head chunks, compaction health & WAL status", run: () => openPromTsdbModal() },
     { cat: "Observability", title: "Prometheus TSDB WAL & Compactions", desc: "WAL corruptions, failed compactions & storage blocks GiB", run: () => openPromWalHealthModal() },
     { cat: "Observability", title: "Prometheus Targets Triage", desc: "Down/unhealthy scrape targets & error reasons", run: () => openPromTargetsHealthModal() },
+    { cat: "Observability", title: "Prometheus Exporter Matrix (Up/Down)", desc: "Per-job exporter up/down target counts & availability %", run: () => openPromJobsUpModal() },
     { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
     { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
     { cat: "Observability", title: "Alertmanager Routing Tree", desc: "Receivers, group_by, repeat_interval & inhibit rules", run: () => openAlertRoutingModal() },
@@ -12991,6 +13076,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Filesystems & Inodes", desc: "Mountpoint space % and inode exhaustion audit", run: () => openHostFilesystemsModal() },
     { cat: "Host", title: "Bare-Metal NICs & Packet Drops", desc: "Physical interface Mbps throughput and RX/TX drop counters", run: () => openHostNicsModal() },
     { cat: "Host", title: "Bare-Metal Linux TCP Socket States", desc: "Established, TIME_WAIT, orphan sockets & 5m retransmit rate", run: () => openHostTcpStatesModal() },
+    { cat: "Host", title: "Bare-Metal Softnet & ARP Stack", desc: "Softnet packet drops, squeeze rate, ARP entries & sockets used", run: () => openHostNetStackModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -18587,7 +18673,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (108)",
+              text: "Diagnostics Hub (113)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

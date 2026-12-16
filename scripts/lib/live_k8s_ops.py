@@ -9642,3 +9642,104 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_host_namespaces(self) -> dict[str, Any]:
+        """CIS 5.2.2-5.2.5 live audit of running Pods sharing hostNetwork, hostPID, hostIPC, or privileged containers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        scanned = h_net = h_pid = h_ipc = priv = 0
+        findings: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            meta = p.get("metadata") or {}
+            spec = p.get("spec") or {}
+            fn = bool(spec.get("hostNetwork"))
+            fp = bool(spec.get("hostPID"))
+            fi = bool(spec.get("hostIPC"))
+            pv = any(bool((c.get("securityContext") or {}).get("privileged")) for c in (spec.get("containers") or []))
+            if fn:
+                h_net += 1
+            if fp:
+                h_pid += 1
+            if fi:
+                h_ipc += 1
+            if pv:
+                priv += 1
+            if fn or fp or fi or pv:
+                flags = [lbl for lbl, ok in (("hostNetwork", fn), ("hostPID", fp), ("hostIPC", fi), ("privileged", pv)) if ok]
+                findings.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "flags": flags,
+                })
+        findings.sort(key=lambda x: (-len(x["flags"]), x["namespace"], x["pod"]))
+        isolated_pct = round(((scanned - len(findings)) / scanned) * 100.0, 1) if scanned else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": scanned,
+                "hostNetworkCount": h_net,
+                "hostPidCount": h_pid,
+                "hostIpcCount": h_ipc,
+                "privilegedPodsCount": priv,
+                "fullyIsolatedPct": isolated_pct,
+            },
+            "findings": findings[:60],
+        }
+
+    def audit_evictions(self) -> dict[str, Any]:
+        """Audit Evicted/Failed pods and BestEffort QoS pods (first eviction targets under pressure)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "evictedPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "evictedPods": []}
+        items = list(raw.get("items") or [])
+        evicted_cnt = failed_cnt = best_effort_cnt = guaranteed_cnt = burstable_cnt = 0
+        evicted: list[dict[str, Any]] = []
+        for p in items:
+            meta = p.get("metadata") or {}
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            reason = str(st.get("reason") or "")
+            qos = str(st.get("qosClass") or "")
+            if phase == "Running":
+                if qos == "BestEffort":
+                    best_effort_cnt += 1
+                elif qos == "Guaranteed":
+                    guaranteed_cnt += 1
+                elif qos == "Burstable":
+                    burstable_cnt += 1
+            if reason == "Evicted" or phase == "Failed":
+                if reason == "Evicted":
+                    evicted_cnt += 1
+                if phase == "Failed":
+                    failed_cnt += 1
+                evicted.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "phase": phase,
+                    "reason": reason or phase,
+                    "message": str(st.get("message") or "")[:160],
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "evictedPodsCount": evicted_cnt,
+                "failedPodsCount": failed_cnt,
+                "runningBestEffortCount": best_effort_cnt,
+                "runningBurstableCount": burstable_cnt,
+                "runningGuaranteedCount": guaranteed_cnt,
+                "zeroEvictions": evicted_cnt == 0,
+            },
+            "evictedPods": evicted[:50],
+        }

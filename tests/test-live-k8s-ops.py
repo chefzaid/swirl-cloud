@@ -1876,8 +1876,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 455)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 265)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 460)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 270)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2122,7 +2122,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 455)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 460)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2222,8 +2222,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 455)
-            self.assertEqual(265, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 460)
+            self.assertEqual(270, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2347,6 +2347,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, gcq = req2("/v1/live/gitlab/ci-queue")
             self.assertEqual(200, code, gcq)
             self.assertIn("active", gcq)
+
+            code, hns = req2("/v1/live/security/host-namespaces")
+            self.assertEqual(200, code, hns)
+            self.assertTrue(hns["available"])
+            self.assertIn("fullyIsolatedPct", hns["summary"])
+
+            code, evc = req2("/v1/live/workloads/evictions")
+            self.assertEqual(200, code, evc)
+            self.assertTrue(evc["available"])
+            self.assertIn("zeroEvictions", evc["summary"])
+
+            code, tep = req2("/v1/live/routing/entrypoints")
+            self.assertEqual(200, code, tep)
+            self.assertTrue(tep["available"])
+            self.assertIn("entrypoints", tep)
+
+            code, pju = req2("/v1/live/prometheus/jobs-up")
+            self.assertEqual(200, code, pju)
+            self.assertTrue(pju["available"])
+            self.assertIn("jobs", pju)
+
+            code, nst = req2("/v1/live/host/net-stack")
+            self.assertEqual(200, code, nst)
+            self.assertTrue(nst["available"])
+            self.assertIn("socketsUsed", nst["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
