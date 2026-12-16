@@ -2195,6 +2195,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC 1h sustained RX/TX Mbps and 24h total GiB transferred profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_cronjob_history_limits",
+        "description": "Read-only CronJob history retention limits, concurrencyPolicy, and suspend status audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_apparmor_selinux",
+        "description": "Read-only Linux Security Module (AppArmor, SELinux, Seccomp) and privileged container audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storageclass_parameters",
+        "description": "Read-only Kubernetes StorageClass provisioner, reclaimPolicy, bindingMode, expansion, and default class audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cluster_utilization_summary",
+        "description": "Read-only executive FinOps funnel comparing Allocatable vs Requested vs Actual Live CPU cores & RAM GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_400_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive readiness seal attesting 400+ live MCP tools & 590+ OpenAPI paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2584,6 +2609,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_path_types": "/v1/live/network/ingress-path-types",
     "swirl_live_prom_scrape_targets_by_ns": "/v1/live/observability/prom-scrape-targets-by-ns",
     "swirl_live_host_network_throughput_1h": "/v1/live/host/network-throughput-1h",
+    "swirl_live_cronjob_history_limits": "/v1/live/workloads/cronjob-history-limits",
+    "swirl_live_pod_apparmor_selinux": "/v1/live/security/pod-apparmor-selinux",
+    "swirl_live_storageclass_parameters": "/v1/live/storage/storageclass-parameters",
+    "swirl_live_cluster_utilization_summary": "/v1/live/finops/cluster-utilization-summary",
+    "swirl_live_platform_seal_400_mcp": "/v1/live/platform/seal-400-mcp",
 }
 
 

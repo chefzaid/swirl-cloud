@@ -13041,3 +13041,157 @@ class LiveK8sClient:
             },
             "types": rows,
         }
+
+    def audit_cronjob_history_limits(self) -> dict[str, Any]:
+        """Audit CronJobs for successful/failed job history limits, concurrencyPolicy, startingDeadlineSeconds & suspend flags."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronjobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/cronjobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "cronjobs": []}
+        rows: list[dict[str, Any]] = []
+        tot = susp = forbid = allow_c = high_hist = 0
+        for cj in (raw.get("items") or []):
+            meta = cj.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = cj.get("spec") or {}
+            is_susp = bool(spec.get("suspend"))
+            cp = str(spec.get("concurrencyPolicy") or "Allow")
+            succ_l = 3 if spec.get("successfulJobsHistoryLimit") is None else int(spec["successfulJobsHistoryLimit"])
+            fail_l = 1 if spec.get("failedJobsHistoryLimit") is None else int(spec["failedJobsHistoryLimit"])
+            if is_susp:
+                susp += 1
+            if cp == "Forbid":
+                forbid += 1
+            elif cp == "Allow":
+                allow_c += 1
+            if succ_l > 5 or fail_l > 5:
+                high_hist += 1
+            rows.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "schedule": str(spec.get("schedule") or ""),
+                "concurrency": cp,
+                "successLimit": succ_l,
+                "failedLimit": fail_l,
+                "suspended": is_susp,
+            })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cronJobsTotal": tot,
+                "activeCount": tot - susp,
+                "suspendedCount": susp,
+                "forbidConcurrencyCount": forbid,
+                "allowConcurrencyCount": allow_c,
+                "highHistoryLimitCount": high_hist,
+            },
+            "cronjobs": rows,
+        }
+
+    def audit_pod_apparmor_selinux(self) -> dict[str, Any]:
+        """Audit running containers for Linux Security Module (AppArmor, SELinux, Seccomp) and privileged flags."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = with_aa = with_se = with_sc = priv_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            ann = meta.get("annotations") or {}
+            psc = (p.get("spec") or {}).get("securityContext") or {}
+            b = ns_map.setdefault(ns, {"containers": 0, "seccomp": 0, "appArmor": 0, "seLinux": 0, "privileged": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                cn = str(c.get("name") or "")
+                csc = c.get("securityContext") or {}
+                has_sc = bool((csc.get("seccompProfile") or {}).get("type") or (psc.get("seccompProfile") or {}).get("type"))
+                has_aa = bool(csc.get("appArmorProfile") or psc.get("appArmorProfile") or ann.get(f"container.apparmor.security.beta.kubernetes.io/{cn}"))
+                has_se = bool(csc.get("seLinuxOptions") or psc.get("seLinuxOptions"))
+                is_priv = bool(csc.get("privileged"))
+                if has_sc:
+                    with_sc += 1
+                    b["seccomp"] += 1
+                if has_aa:
+                    with_aa += 1
+                    b["appArmor"] += 1
+                if has_se:
+                    with_se += 1
+                    b["seLinux"] += 1
+                if is_priv:
+                    priv_c += 1
+                    b["privileged"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "seccompCount": with_sc,
+                "appArmorCount": with_aa,
+                "seLinuxCount": with_se,
+                "privilegedCount": priv_c,
+                "unprivilegedPct": round(((tot - priv_c) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_storageclass_parameters(self) -> dict[str, Any]:
+        """Audit Kubernetes StorageClasses for provisioner, reclaimPolicy, volumeBindingMode, expansion & default-class."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
+        try:
+            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        rows: list[dict[str, Any]] = []
+        ret_c = exp_c = wffc_c = 0
+        def_name = ""
+        for sc in (raw.get("items") or []):
+            meta = sc.get("metadata") or {}
+            ann = meta.get("annotations") or {}
+            nm = str(meta.get("name") or "")
+            is_def = ann.get("storageclass.kubernetes.io/is-default-class") == "true"
+            if is_def:
+                def_name = nm
+            rp = str(sc.get("reclaimPolicy") or "Delete")
+            bm = str(sc.get("volumeBindingMode") or "Immediate")
+            exp = bool(sc.get("allowVolumeExpansion"))
+            if rp == "Retain":
+                ret_c += 1
+            if exp:
+                exp_c += 1
+            if bm == "WaitForFirstConsumer":
+                wffc_c += 1
+            rows.append({
+                "name": nm,
+                "provisioner": str(sc.get("provisioner") or ""),
+                "reclaimPolicy": rp,
+                "bindingMode": bm,
+                "allowExpansion": exp,
+                "isDefault": is_def,
+            })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesTotal": len(rows),
+                "defaultClass": def_name or "none",
+                "retainPolicyCount": ret_c,
+                "expandableCount": exp_c,
+                "waitForFirstConsumerCount": wffc_c,
+            },
+            "storageClasses": rows,
+        }

@@ -369,6 +369,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ipt2 = get_json("/v1/live/network/ingress-path-types", auth=True)
     live_pns = get_json("/v1/live/observability/prom-scrape-targets-by-ns", auth=True)
     live_hnt = get_json("/v1/live/host/network-throughput-1h", auth=True)
+    live_chl = get_json("/v1/live/workloads/cronjob-history-limits", auth=True)
+    live_pas = get_json("/v1/live/security/pod-apparmor-selinux", auth=True)
+    live_scp = get_json("/v1/live/storage/storageclass-parameters", auth=True)
+    live_cus = get_json("/v1/live/finops/cluster-utilization-summary", auth=True)
+    live_s400 = get_json("/v1/live/platform/seal-400-mcp", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -729,11 +734,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_portable_pathtype_pct": float((live_ipt2.get("summary") or {}).get("portablePathTypesPct") or 0.0),
         "live_prom_ns_observed": int((live_pns.get("summary") or {}).get("namespacesObserved") or 0),
         "live_host_tx_gib_24h": float((live_hnt.get("summary") or {}).get("totalTxGiB24h") or 0.0),
+        "live_cron_forbid_cnt": int((live_chl.get("summary") or {}).get("forbidConcurrencyCount") or 0),
+        "live_unprivileged_pct": float((live_pas.get("summary") or {}).get("unprivilegedPct") or 0.0),
+        "live_sc_expandable_cnt": int((live_scp.get("summary") or {}).get("expandableCount") or 0),
+        "live_cluster_cpu_actual_pct": float((live_cus.get("summary") or {}).get("cpuActualPct") or 0.0),
+        "live_seal_400_mcp_sha": str(live_s400.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 585
+    assert checks["openapi_paths"] >= 590
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
