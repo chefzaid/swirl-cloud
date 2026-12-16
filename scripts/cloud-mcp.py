@@ -2620,6 +2620,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux cryptographic entropy pool % & per-core normalized 1m/5m/15m CPU load average (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_restart_velocity_by_ns",
+        "description": "Read-only per-namespace lifetime container restart ledger & zero-restart pod stability % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_pid_ipc_net_summary",
+        "description": "Read-only inventory of running pods using hostNetwork, hostPID or hostIPC with zero app-namespace leak guard (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_cert_expiry_map",
+        "description": "Read-only cert-manager.io/v1 TLS Certificate expiry countdown map ranked by soonest days remaining (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_memory_limits_slack",
+        "description": "Read-only FinOps per-namespace memory limits vs working-set headroom slack GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_io_latency_summary",
+        "description": "Read-only bare-metal physical disk 5m read/write IOPS & average I/O await latency (ms) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3094,6 +3119,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_resize_conditions": "/v1/live/storage/pvc-resize-conditions",
     "swirl_live_prom_targets_scrape_intervals": "/v1/live/observability/prom-targets-scrape-intervals",
     "swirl_live_host_kernel_entropy_and_load": "/v1/live/host/kernel-entropy-and-load",
+    "swirl_live_pod_restart_velocity_by_ns": "/v1/live/workloads/pod-restart-velocity-by-ns",
+    "swirl_live_pod_host_pid_ipc_net_summary": "/v1/live/security/pod-host-pid-ipc-net-summary",
+    "swirl_live_ingress_tls_cert_expiry_map": "/v1/live/network/ingress-tls-cert-expiry-map",
+    "swirl_live_namespace_memory_limits_slack": "/v1/live/finops/namespace-memory-limits-slack",
+    "swirl_live_host_disk_io_latency_summary": "/v1/live/host/disk-io-latency-summary",
 }
 
 

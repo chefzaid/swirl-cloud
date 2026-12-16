@@ -15442,3 +15442,140 @@ class LiveK8sClient:
             },
             "pvcs": rows[:50],
         }
+
+    def audit_pod_restart_velocity_by_ns(self) -> dict[str, Any]:
+        """Per-namespace lifetime container restart ledger & zero-restart stability %."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_p = zero_p = tot_r = 0
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            if str(st.get("phase") or "") != "Running":
+                continue
+            tot_p += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            rc = sum(int(cs.get("restartCount") or 0) for cs in (st.get("containerStatuses") or []))
+            tot_r += rc
+            b = ns_map.setdefault(ns, {"pods": 0, "zeroRestartPods": 0, "totalRestarts": 0})
+            b["pods"] += 1
+            b["totalRestarts"] += rc
+            if rc == 0:
+                zero_p += 1
+                b["zeroRestartPods"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "pods": v["pods"],
+                "zeroRestartPods": v["zeroRestartPods"],
+                "totalRestarts": v["totalRestarts"],
+                "cleanPct": round((v["zeroRestartPods"] / v["pods"]) * 100.0, 1) if v["pods"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["totalRestarts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsTotal": tot_p,
+                "totalRestarts": tot_r,
+                "zeroRestartPct": round((zero_p / tot_p) * 100.0, 1) if tot_p else 100.0,
+                "topRestartNamespace": rows[0]["namespace"] if rows and rows[0]["totalRestarts"] > 0 else "none",
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_pid_ipc_net_summary(self) -> dict[str, Any]:
+        """List every running pod with hostNetwork, hostPID, or hostIPC enabled, flagging app-namespace violations."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        rows: list[dict[str, Any]] = []
+        tot_p = app_leaks = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_p += 1
+            sp = p.get("spec") or {}
+            hn, hp, hi = bool(sp.get("hostNetwork")), bool(sp.get("hostPID")), bool(sp.get("hostIPC"))
+            if hn or hp or hi:
+                m = p.get("metadata") or {}
+                ns = str(m.get("namespace") or "")
+                is_app = ns not in sys_ns
+                if is_app:
+                    app_leaks += 1
+                flags = [f for f, v in (("hostNet", hn), ("hostPID", hp), ("hostIPC", hi)) if v]
+                rows.append({
+                    "namespace": ns,
+                    "pod": str(m.get("name") or ""),
+                    "flags": ", ".join(flags),
+                    "scope": "application" if is_app else "system",
+                })
+        rows.sort(key=lambda x: (x["scope"] != "application", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_p,
+                "hostNamespacePodsCount": len(rows),
+                "appNamespaceLeaks": app_leaks,
+                "zeroAppLeaks": app_leaks == 0,
+            },
+            "pods": rows[:40],
+        }
+
+    def audit_ingress_tls_cert_expiry_map(self) -> dict[str, Any]:
+        """Rank all cert-manager.io/v1 TLS Certificates by days remaining until notAfter expiry."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "certificates": []}
+        try:
+            raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "certificates": []}
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        rows: list[dict[str, Any]] = []
+        exp_14 = not_ready = 0
+        for c in (raw.get("items") or []):
+            m = c.get("metadata") or {}
+            st = c.get("status") or {}
+            na = str(st.get("notAfter") or "").strip()
+            days_left = -1.0
+            if na:
+                try:
+                    ts = dt.datetime.fromisoformat(na.replace("Z", "+00:00"))
+                    days_left = round((ts - now_dt).total_seconds() / 86400.0, 1)
+                except ValueError:
+                    days_left = -1.0
+            is_ready = any(cond.get("type") == "Ready" and cond.get("status") == "True" for cond in (st.get("conditions") or []))
+            if not is_ready:
+                not_ready += 1
+            if 0 <= days_left < 14.0:
+                exp_14 += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "certificate": str(m.get("name") or ""),
+                "ready": is_ready,
+                "daysLeft": days_left,
+                "notAfter": na or "—",
+            })
+        rows.sort(key=lambda x: (x["ready"], x["daysLeft"] if x["daysLeft"] >= 0 else -999, x["namespace"], x["certificate"]))
+        min_d = min((r["daysLeft"] for r in rows if r["daysLeft"] >= 0), default=0.0)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "certificatesTotal": len(rows),
+                "notReadyCount": not_ready,
+                "expiringUnder14dCount": exp_14,
+                "soonestExpiryDays": min_d,
+            },
+            "certificates": rows[:60],
+        }

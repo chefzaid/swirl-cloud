@@ -1100,6 +1100,11 @@ function openCommandPalette() {
     { label: "PVC Requested vs Actual Capacity Online Resize Convergence Check", key: "pvc-resize-conditions", run: () => openPvcResizeConditionsModal() },
     { label: "Prometheus Per-Job Max & Avg Scrape Duration (ms) Profiler", key: "prom-targets-scrape-intervals", run: () => openPromTargetsScrapeIntervalsModal() },
     { label: "Bare-Metal Kernel Entropy Pool % & Per-Core 1m/5m/15m Load", key: "host-kernel-entropy-and-load", run: () => openHostKernelEntropyAndLoadModal() },
+    { label: "Per-Namespace Lifetime Container Restart Ledger & Stability %", key: "pod-restart-velocity-by-ns", run: () => openPodRestartVelocityByNsModal() },
+    { label: "HostNetwork / HostPID / HostIPC Pod Inventory & App Leak Guard", key: "pod-host-pid-ipc-net-summary", run: () => openPodHostPidIpcNetSummaryModal() },
+    { label: "TLS Certificate Expiry Countdown Map (cert-manager.io/v1)", key: "ingress-tls-cert-expiry-map", run: () => openIngressTlsCertExpiryMapModal() },
+    { label: "FinOps Per-Namespace Memory Limits vs Working-Set Headroom GiB", key: "namespace-memory-limits-slack", run: () => openNamespaceMemoryLimitsSlackModal() },
+    { label: "Bare-Metal Physical Disk 5m Read/Write IOPS & Await Latency (ms)", key: "host-disk-io-latency-summary", run: () => openHostDiskIoLatencySummaryModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16927,6 +16932,95 @@ function openHostKernelEntropyAndLoadModal() {
   });
 }
 
+function openPodRestartVelocityByNsModal() {
+  openLiveAuditModal("Per-Namespace Container Restart Ledger & Stability %", "Aggregating lifetime container restarts & zero-restart stability per namespace…", "/v1/live/workloads/pod-restart-velocity-by-ns", "pod-restart-velocity-by-ns", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Restart Stability", `${sm.zeroRestartPct ?? 0}%`, `${sm.runningPodsTotal ?? 0} running pods`),
+      kpiCard("Total Restarts", String(sm.totalRestarts ?? 0), `Top NS: ${sm.topRestartNamespace || "none"}`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Zero-Restart", "Total Restarts", "Clean %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "mono", text: String(r.zeroRestartPods) }),
+      el("span", { class: `pill ${r.totalRestarts > 0 ? "pill-warn" : "pill-ok"}`, text: String(r.totalRestarts) }),
+      el("span", { class: "mono", text: `${r.cleanPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openPodHostPidIpcNetSummaryModal() {
+  openLiveAuditModal("HostNetwork / HostPID / HostIPC Pod Inventory", "Scanning running pods for hostNetwork, hostPID & hostIPC flags…", "/v1/live/security/pod-host-pid-ipc-net-summary", "pod-host-pid-ipc-net-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Host-NS Pods", String(sm.hostNamespacePodsCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`),
+      kpiCard("App NS Leaks", String(sm.appNamespaceLeaks ?? 0), sm.zeroAppLeaks ? "Zero application host leaks" : "Remediate app leak!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Host Flags", "Scope"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: "mono", text: p.flags }),
+      el("span", { class: `pill ${p.scope === "application" ? "pill-err" : "pill-info"}`, text: p.scope }),
+    ])) : el("div", { class: "callout ok", text: "Zero host-namespace pods detected." }));
+  });
+}
+
+function openIngressTlsCertExpiryMapModal() {
+  openLiveAuditModal("TLS Certificate Expiry Countdown Map (cert-manager)", "Ranking all live cert-manager.io/v1 Certificates by soonest days remaining…", "/v1/live/network/ingress-tls-cert-expiry-map", "ingress-tls-cert-expiry-map", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.certificates || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Soonest Expiry", `${sm.soonestExpiryDays ?? 0}d`, `${sm.certificatesTotal ?? 0} Certificates tracked`),
+      kpiCard("NotReady / <14d", `${sm.notReadyCount ?? 0} / ${sm.expiringUnder14dCount ?? 0}`, "Auto-renewal health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Certificate", "Ready", "Days Left", "NotAfter"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: c.certificate }),
+      el("span", { class: `pill ${c.ready ? "pill-ok" : "pill-err"}`, text: c.ready ? "Ready" : "NotReady" }),
+      el("span", { class: `pill ${c.daysLeft >= 0 && c.daysLeft < 14 ? "pill-warn" : "pill-info"}`, text: c.daysLeft >= 0 ? `${c.daysLeft}d` : "—" }),
+      el("span", { class: "mono", style: "font-size:11px", text: c.notAfter }),
+    ])) : el("div", { class: "callout info", text: "No cert-manager Certificates found." }));
+  });
+}
+
+function openNamespaceMemoryLimitsSlackModal() {
+  openLiveAuditModal("FinOps Per-Namespace Memory Limits Headroom Slack", "Comparing Prometheus memory limits vs working-set GiB per namespace…", "/v1/live/finops/namespace-memory-limits-slack", "namespace-memory-limits-slack", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("WorkingSet / Limits", `${sm.totalWorkingSetGiB ?? 0} / ${sm.totalLimitGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} namespaces`),
+      kpiCard("Total Limit Headroom", `${sm.totalHeadroomGiB ?? 0} GiB`, "Unconsumed memory limit buffer"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "WorkingSet GiB", "Limit GiB", "Headroom GiB", "Util %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: "mono", text: String(n.workingSetGiB) }),
+      el("span", { class: "mono", text: String(n.limitGiB) }),
+      el("strong", { class: "mono", text: String(n.headroomGiB) }),
+      el("span", { class: `pill ${n.utilPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.utilPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No memory limit telemetry reported." }));
+  });
+}
+
+function openHostDiskIoLatencySummaryModal() {
+  openLiveAuditModal("Bare-Metal Physical Disk 5m IOPS & Await Latency", "Querying 5m physical disk read/write IOPS & average I/O await ms…", "/v1/live/host/disk-io-latency-summary", "host-disk-io-latency-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Disk IOPS", `${sm.totalIops ?? 0} IOPS`, `${sm.devicesCount ?? 0} block devices`),
+      kpiCard("Peak Avg Await", `${sm.peakAwaitMs ?? 0} ms`, sm.healthy ? "Low storage latency (<50ms)" : "High disk latency!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "Read IOPS", "Write IOPS", "Total IOPS", "Avg Await (ms)"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      el("span", { class: "mono", text: String(d.readIops) }),
+      el("span", { class: "mono", text: String(d.writeIops) }),
+      el("strong", { class: "mono", text: String(d.totalIops) }),
+      el("span", { class: `pill ${d.avgAwaitMs >= 50 ? "pill-warn" : "pill-ok"}`, text: `${d.avgAwaitMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No block device IOPS telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17028,6 +17122,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod 5-Pt SecurityContext Score", desc: "Per-namespace composite nonRoot+dropALL+noPrivEsc+seccomp+fsGroup %", run: () => openPodSecurityContextCoverageModal() },
     { cat: "Compute", title: "FinOps NS PVC Used vs Cap GiB", desc: "Per-namespace live kubelet PVC used GiB vs capacity GiB & slack", run: () => openNamespacePvcEfficiencyModal() },
     { cat: "Compute", title: "Pod QoS Eviction Risk List", desc: "Inventory BestEffort pods & Guaranteed/Burstable protection %", run: () => openPodQosEvictionRiskModal() },
+    { cat: "Compute", title: "NS Container Restart Ledger", desc: "Per-namespace lifetime restart totals & zero-restart stability %", run: () => openPodRestartVelocityByNsModal() },
+    { cat: "Compute", title: "FinOps NS Mem Limit Headroom", desc: "Per-namespace memory limits vs working-set headroom slack GiB", run: () => openNamespaceMemoryLimitsSlackModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -17097,6 +17193,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Ingress Backend Service Ports", desc: "Named vs numeric Ingress backend port references & path density", run: () => openIngressBackendPortsModal() },
     { cat: "Network", title: "Service Types & TrafficPolicy", desc: "ClusterIP, Headless, NodePort, LB & externalTrafficPolicy mix", run: () => openServiceTypeDistributionModal() },
     { cat: "Network", title: "Ingress Host vs TLS Cross-Check", desc: "Verify 100% of Ingress spec.rules[].host exist in spec.tls[].hosts", run: () => openIngressTlsHostsMatrixModal() },
+    { cat: "Network", title: "TLS Cert Expiry Countdown Map", desc: "Rank all cert-manager.io/v1 Certificates by soonest days remaining", run: () => openIngressTlsCertExpiryMapModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -17136,6 +17233,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "ExternalSecret Refresh Cadences", desc: "Audit refreshInterval distributions & Owner creationPolicy hygiene", run: () => openExternalsecretsRefreshIntervalsModal() },
     { cat: "Security", title: "Projected vs Raw Secret Vols", desc: "Per-namespace projected token/config vs raw Secret volume mounts", run: () => openPodVolumesProjectedAuditModal() },
     { cat: "Security", title: "Egress NetworkPolicy Posture", desc: "Per-namespace Egress policy counts & default-deny-egress coverage", run: () => openNetworkpolicyEgressRulesModal() },
+    { cat: "Security", title: "HostNet/PID/IPC Pod Inventory", desc: "List every pod with hostNetwork/hostPID/hostIPC & app leak guard", run: () => openPodHostPidIpcNetSummaryModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17240,6 +17338,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Scheduler Ctx/Forks", desc: "5m context switches/s, process forks/s, runnable & blocked procs", run: () => openHostCpuContextSwitchRateModal() },
     { cat: "Host", title: "Bare-Metal Physical NIC Mbps", desc: "Physical NIC 5m RX/TX Mbps bandwidth & UP/DOWN carrier state", run: () => openHostNetworkInterfaceBandwidthModal() },
     { cat: "Host", title: "Bare-Metal Entropy & Load/Core", desc: "Kernel CSPRNG entropy pool % & normalized 1m/5m/15m load per core", run: () => openHostKernelEntropyAndLoadModal() },
+    { cat: "Host", title: "Bare-Metal Disk IOPS & Await", desc: "Physical block device 5m read/write IOPS & average I/O await ms", run: () => openHostDiskIoLatencySummaryModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23095,7 +23194,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (323)",
+              text: "Diagnostics Hub (328)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
