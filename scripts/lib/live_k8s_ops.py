@@ -23253,3 +23253,155 @@ class LiveK8sClient:
             },
             "blackholeServices": rows,
         }
+
+    def audit_daemonset_tolerations_coverage_audit(self) -> dict[str, Any]:
+        """Audit all DaemonSets for tolerations, control-plane coverage & ready node counts."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "daemonSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        tot = ready_all = tol_cp = 0
+        rows: list[dict[str, Any]] = []
+        for ds in (raw.get("items") or []):
+            tot += 1
+            meta = ds.get("metadata") or {}
+            tols = ((((ds.get("spec") or {}).get("template") or {}).get("spec") or {}).get("tolerations")) or []
+            st = ds.get("status") or {}
+            des = int(st.get("desiredNumberScheduled") or 0)
+            rdy = int(st.get("numberReady") or 0)
+            has_cp = any(
+                (t.get("operator") == "Exists" and not t.get("key"))
+                or "control-plane" in str(t.get("key") or "")
+                or "master" in str(t.get("key") or "")
+                for t in tols
+            )
+            if has_cp:
+                tol_cp += 1
+            if rdy >= des:
+                ready_all += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "daemonSet": str(meta.get("name") or ""),
+                "desired": des,
+                "ready": rdy,
+                "tolerationsCount": len(tols),
+                "toleratesControlPlane": has_cp,
+            })
+        rows.sort(key=lambda x: (x["ready"] >= x["desired"], x["namespace"], x["daemonSet"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonSetsTotal": tot,
+                "fullyReadyCount": ready_all,
+                "controlPlaneTolerating": tol_cp,
+                "readyPct": round((ready_all / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "daemonSets": rows,
+        }
+
+    def audit_pod_hostpath_mount_paths_audit(self) -> dict[str, Any]:
+        """Exact inventory of hostPath volume mounts across Running pods flagging sensitive host paths."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "hostPathMounts": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hostPathMounts": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        sens_prefixes = ("/etc", "/proc", "/sys", "/root", "/var/run", "/var/lib/kubelet")
+        tot_hp = sens_cnt = app_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            is_sys = ns in sys_ns
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                hp = v.get("hostPath")
+                if not hp:
+                    continue
+                path_str = str(hp.get("path") or "")
+                is_sens = path_str == "/" or any(path_str.startswith(pr) for pr in sens_prefixes)
+                tot_hp += 1
+                if is_sens:
+                    sens_cnt += 1
+                if not is_sys:
+                    app_cnt += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "volume": str(v.get("name") or ""),
+                    "hostPath": path_str,
+                    "scope": "system" if is_sys else "workload",
+                    "sensitive": is_sens,
+                })
+        rows.sort(key=lambda x: (x["scope"] == "system", not x["sensitive"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostPathMountsTotal": tot_hp,
+                "sensitiveHostPaths": sens_cnt,
+                "workloadHostPaths": app_cnt,
+                "zeroWorkloadHostPaths": app_cnt == 0,
+            },
+            "hostPathMounts": rows[:60],
+        }
+
+    def audit_pvc_pending_claims_age_watch(self) -> dict[str, Any]:
+        """Watchdog scanning all PVCs for Pending or Lost claims with creation age in hours."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "pendingClaims": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pendingClaims": []}
+        from datetime import datetime, timezone
+        now_dt = datetime.now(timezone.utc)
+        tot = bound = pending = lost = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (raw.get("items") or []):
+            tot += 1
+            meta = pvc.get("metadata") or {}
+            spec = pvc.get("spec") or {}
+            phase = str((pvc.get("status") or {}).get("phase") or "Unknown")
+            if phase == "Bound":
+                bound += 1
+                continue
+            if phase == "Pending":
+                pending += 1
+            elif phase == "Lost":
+                lost += 1
+            ts = str(meta.get("creationTimestamp") or "")
+            age_h = 0.0
+            if ts:
+                try:
+                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    age_h = round(max((now_dt - dt).total_seconds(), 0.0) / 3600.0, 1)
+                except Exception:
+                    age_h = 0.0
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "pvc": str(meta.get("name") or ""),
+                "phase": phase,
+                "storageClass": str(spec.get("storageClassName") or "(default)"),
+                "ageHours": age_h,
+            })
+        rows.sort(key=lambda x: (-x["ageHours"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "boundCount": bound,
+                "pendingCount": pending,
+                "lostCount": lost,
+                "allBound": len(rows) == 0,
+            },
+            "pendingClaims": rows,
+        }

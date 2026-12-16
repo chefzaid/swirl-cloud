@@ -4145,6 +4145,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m context switches/s, hardware interrupts/s & process fork rate/s (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_850",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing Loop 850 (980 OpenAPI / 790 Live MCP / 633-Hub) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_daemonset_tolerations_coverage_audit",
+        "description": "Read-only DaemonSet tolerations, control-plane coverage & node readiness audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostpath_mount_paths_audit",
+        "description": "Read-only inventory of Running pod hostPath mounts flagging sensitive host paths & workload scope (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_pending_claims_age_watch",
+        "description": "Read-only watchdog scanning PVCs for Pending or Lost claims with creation age in hours (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_tcp_tw_and_orphan_watch",
+        "description": "Read-only bare-metal Linux TCP TIME_WAIT, orphaned, in-use & allocated sockets watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4924,6 +4949,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_endpoint_port_mismatch_watch": "/v1/live/network/service-endpoint-port-mismatch-watch",
     "swirl_live_prom_tsdb_head_series_growth_watch": "/v1/live/observability/prom-tsdb-head-series-growth-watch",
     "swirl_live_host_cpu_context_switch_rate_watch": "/v1/live/host/cpu-context-switch-rate-watch",
+    "swirl_live_platform_seal_loop_850": "/v1/live/platform/seal-loop-850",
+    "swirl_live_daemonset_tolerations_coverage_audit": "/v1/live/workloads/daemonset-tolerations-coverage-audit",
+    "swirl_live_pod_hostpath_mount_paths_audit": "/v1/live/security/pod-hostpath-mount-paths-audit",
+    "swirl_live_pvc_pending_claims_age_watch": "/v1/live/storage/pvc-pending-claims-age-watch",
+    "swirl_live_host_network_tcp_tw_and_orphan_watch": "/v1/live/host/network-tcp-tw-and-orphan-watch",
 }
 
 

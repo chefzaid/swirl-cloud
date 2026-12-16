@@ -1405,6 +1405,11 @@ function openCommandPalette() {
     { label: "Zero-Ready-Endpoints Selector Service Blackhole Detector", key: "service-endpoint-port-mismatch-watch", run: () => openServiceEndpointPortMismatchWatchModal() },
     { label: "Prometheus TSDB Head Series, Chunks Ratio & GC Cardinality Watchdog", key: "prom-tsdb-head-series-growth-watch", run: () => openPromTsdbHeadSeriesGrowthWatchModal() },
     { label: "Bare-Metal Linux 5m Context Switches, Interrupts & Fork Rate", key: "host-cpu-context-switch-rate-watch", run: () => openHostCpuContextSwitchRateWatchModal() },
+    { label: "Historic Loop 850 SHA-256 Executive Seal (980 OpenAPI / 790 MCP / 633-Hub)", key: "seal-loop-850", run: () => openSealLoop850Modal() },
+    { label: "DaemonSet Tolerations, Control-Plane Coverage & Node Readiness Audit", key: "daemonset-tolerations-coverage-audit", run: () => openDaemonsetTolerationsCoverageAuditModal() },
+    { label: "Running Pod hostPath Mounts & Sensitive Host Directories Audit", key: "pod-hostpath-mount-paths-audit", run: () => openPodHostpathMountPathsAuditModal() },
+    { label: "Pending & Lost PersistentVolumeClaims Age Watchdog", key: "pvc-pending-claims-age-watch", run: () => openPvcPendingClaimsAgeWatchModal() },
+    { label: "Bare-Metal Linux TCP TIME_WAIT, Orphan & Allocated Sockets Watchdog", key: "host-network-tcp-tw-and-orphan-watch", run: () => openHostNetworkTcpTwAndOrphanWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13415,7 +13420,29 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       copyCurlBtn.click();
       return true;
     };
+    window._swirlActiveAuditCopyJson = () => {
+      if (!wrap.isConnected) return false;
+      copyJsonBtn.click();
+      return true;
+    };
   }
+  const copyJsonBtn = el("button", {
+    class: "btn btn-sm",
+    type: "button",
+    text: "Copy JSON (O)",
+    title: "Copy full live audit JSON to clipboard (keyboard shortcut: O)",
+    onclick: async () => {
+      if (!latestPayload) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(JSON.stringify(latestPayload, null, 2));
+          toast("Live audit JSON copied to clipboard", "ok");
+        }
+      } catch (_err) {
+        toast("Clipboard unavailable in this browser context", "warn");
+      }
+    },
+  });
   const copyCurlBtn = el("button", {
     class: "btn btn-sm",
     type: "button",
@@ -13453,22 +13480,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     rawBtn,
     copyCurlBtn,
     copyMdBtn,
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Copy JSON",
-      onclick: async () => {
-        if (!latestPayload) return;
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(JSON.stringify(latestPayload, null, 2));
-            toast("Live audit JSON copied to clipboard", "ok");
-          }
-        } catch (_err) {
-          toast("Clipboard unavailable in this browser context", "warn");
-        }
-      },
-    }),
+    copyJsonBtn,
     exportCsvBtn,
     exportJsonBtn,
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
@@ -16500,6 +16512,7 @@ function openKeyboardShortcutsModal() {
     ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
     ["U", "Copy API cURL command to clipboard inside any open SRE Audit Modal", null],
     ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
+    ["O", "Copy full live audit JSON to clipboard inside any open SRE Audit Modal", null],
     ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
     ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
     ["/", "Focus inline table filter search inside any open SRE Audit Modal", null],
@@ -22527,6 +22540,91 @@ function openHostCpuContextSwitchRateWatchModal() {
   });
 }
 
+function openSealLoop850Modal() {
+  openLiveAuditModal("Historic Loop 850 SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 850 (980 OpenAPI / 790 MCP / 633-Hub)…", "/v1/live/platform/seal-loop-850", "seal-loop-850", (slot, res) => {
+    const sm = res.summary || {};
+    const bk = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
+      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openDaemonsetTolerationsCoverageAuditModal() {
+  openLiveAuditModal("DaemonSet Tolerations & Node Coverage", "Auditing DaemonSets for control-plane tolerations & desired vs ready nodes…", "/v1/live/workloads/daemonset-tolerations-coverage-audit", "daemonset-tolerations-coverage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.daemonSets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("DaemonSets Ready", `${sm.readyPct ?? 0}%`, `${sm.fullyReadyCount ?? 0} / ${sm.daemonSetsTotal ?? 0} ready`),
+      kpiCard("Control-Plane Tolerating", String(sm.controlPlaneTolerating ?? 0), "Node agent coverage"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "DaemonSet", "Ready / Desired", "Tolerations", "Control-Plane"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.daemonSet }),
+      el("span", { class: r.ready >= r.desired ? "pill pill-ok" : "pill pill-warn", text: `${r.ready}/${r.desired}` }),
+      el("span", { class: "pill pill-info", text: String(r.tolerationsCount) }),
+      el("span", { class: r.toleratesControlPlane ? "pill pill-ok" : "pill pill-info", text: r.toleratesControlPlane ? "YES" : "no" }),
+    ])) : el("div", { class: "callout info", text: "No DaemonSets discovered." }));
+  });
+}
+
+function openPodHostpathMountPathsAuditModal() {
+  openLiveAuditModal("Running Pod hostPath Mounts Audit", "Scanning Running pod volumes for hostPath mounts & sensitive host directories…", "/v1/live/security/pod-hostpath-mount-paths-audit", "pod-hostpath-mount-paths-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hostPathMounts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Workload / Total hostPath", `${sm.workloadHostPaths ?? 0} / ${sm.hostPathMountsTotal ?? 0}`, sm.zeroWorkloadHostPaths ? "Zero app hostPath mounts" : "Review app hostPath exposure"),
+      kpiCard("Sensitive Host Paths", String(sm.sensitiveHostPaths ?? 0), "/etc, /proc, /sys, /var/run, /"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Volume", "Host Path", "Scope", "Sensitive"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.volume }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.hostPath }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      el("span", { class: r.sensitive ? "pill pill-warn" : "pill pill-info", text: r.sensitive ? "SENSITIVE" : "normal" }),
+    ])) : el("div", { class: "callout ok", text: "Zero hostPath mounts detected across running pods." }));
+  });
+}
+
+function openPvcPendingClaimsAgeWatchModal() {
+  openLiveAuditModal("Pending & Lost PVC Claims Watchdog", "Scanning PersistentVolumeClaims for stuck Pending or Lost provisioning claims…", "/v1/live/storage/pvc-pending-claims-age-watch", "pvc-pending-claims-age-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pendingClaims || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Bound / Total PVCs", `${sm.boundCount ?? 0} / ${sm.pvcsTotal ?? 0}`, sm.allBound ? "100% PVCs Bound" : "Investigate stuck storage claims"),
+      kpiCard("Pending / Lost", `${sm.pendingCount ?? 0} / ${sm.lostCount ?? 0}`, "Dynamic provisioner health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Phase", "StorageClass", "Age (h)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pvc }),
+      el("span", { class: "pill pill-warn", text: r.phase }),
+      el("span", { class: "mono", text: r.storageClass }),
+      el("span", { class: "pill pill-warn", text: `${r.ageHours}h` }),
+    ])) : el("div", { class: "callout ok", text: "Zero Pending or Lost PVCs across the entire cluster." }));
+  });
+}
+
+function openHostNetworkTcpTwAndOrphanWatchModal() {
+  openLiveAuditModal("Bare-Metal Linux TCP TIME_WAIT & Orphans", "Querying live kernel sockstat TCP TIME_WAIT, orphan, in-use & allocated sockets…", "/v1/live/host/network-tcp-tw-and-orphan-watch", "host-network-tcp-tw-and-orphan-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TIME_WAIT / Orphan Sockets", `${sm.tcpTimeWait ?? 0} / ${sm.tcpOrphan ?? 0}`, sm.healthy ? "Healthy socket table" : "Investigate socket exhaustion"),
+      kpiCard("In-Use / Allocated", `${sm.tcpInUse ?? 0} / ${sm.tcpAllocated ?? 0}`, "Linux kernel TCP sockstat"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TCP Sockstat Metric", "Sockets"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TCP sockstat metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23145,6 +23243,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service Zero-Ready Blackholes", desc: "Selector-backed Services with 0 ready Endpoints dropping traffic", run: () => openServiceEndpointPortMismatchWatchModal() },
     { cat: "Observability", title: "Prom TSDB Head Series & Chunks", desc: "Active head series, chunks/series ratio & head GC cardinality watchdog", run: () => openPromTsdbHeadSeriesGrowthWatchModal() },
     { cat: "Host", title: "Bare-Metal Context Switches & IRQs", desc: "5m Linux kernel context switches/s, hardware interrupts/s & forks/s", run: () => openHostCpuContextSwitchRateWatchModal() },
+    { cat: "Governance", title: "Loop 850 Seal (980 API / 790 MCP)", desc: "SHA-256 executive attestation sealing Loop 850 & 633-Audit Hub", run: () => openSealLoop850Modal() },
+    { cat: "Compute", title: "DaemonSet Tolerations & Coverage", desc: "Control-plane tolerations & desired vs ready node counts across DaemonSets", run: () => openDaemonsetTolerationsCoverageAuditModal() },
+    { cat: "Security", title: "Pod hostPath Mounts Inventory", desc: "Exact Running pod hostPath mounts flagging sensitive host dirs & app scope", run: () => openPodHostpathMountPathsAuditModal() },
+    { cat: "Storage", title: "Pending & Lost PVC Age Watch", desc: "Stuck Pending/Lost PersistentVolumeClaims ranked by age in hours", run: () => openPvcPendingClaimsAgeWatchModal() },
+    { cat: "Host", title: "Bare-Metal TCP TIME_WAIT & Orphans", desc: "Linux kernel TCP TIME_WAIT, orphaned, in-use & allocated socket slab", run: () => openHostNetworkTcpTwAndOrphanWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29060,7 +29163,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (628)",
+              text: "Diagnostics Hub (633)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -29875,6 +29978,8 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditToggleAuto()) e.preventDefault();
     } else if (k === "u" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditCopyCurl) {
       if (window._swirlActiveAuditCopyCurl()) e.preventDefault();
+    } else if (k === "o" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditCopyJson) {
+      if (window._swirlActiveAuditCopyJson()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
