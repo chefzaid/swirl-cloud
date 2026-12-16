@@ -1445,6 +1445,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux dirty-page writeback, swap usage, major page faults/s, and PSI memory stall profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_replicaset_debt",
+        "description": "Read-only audit of historical zero-replica ReplicaSets contributing to etcd object bloat (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_job_hygiene",
+        "description": "Read-only audit of batch/v1 Jobs for failed runs, active jobs, and missing ttlSecondsAfterFinished (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_selectors",
+        "description": "Read-only audit of cluster Services for headless configs, zero-ready backends, and notReady endpoints (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alertmanager_health",
+        "description": "Read-only Alertmanager config-reload health, active/suppressed alert counts, invalid alerts, and active silences (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_systemd",
+        "description": "Read-only bare-metal Linux failed systemd units detector, active unit count, and per-core load average profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1684,6 +1709,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_conflicts": "/v1/live/routing/ingress-conflicts",
     "swirl_live_prom_scrape_latency": "/v1/live/prometheus/scrape-latency",
     "swirl_live_host_memory_pressure": "/v1/live/host/memory-pressure",
+    "swirl_live_replicaset_debt": "/v1/live/workloads/replicaset-debt",
+    "swirl_live_job_hygiene": "/v1/live/workloads/job-hygiene",
+    "swirl_live_service_selectors": "/v1/live/routing/service-selectors",
+    "swirl_live_alertmanager_health": "/v1/live/alerts/engine-health",
+    "swirl_live_host_systemd": "/v1/live/host/systemd-health",
 }
 
 

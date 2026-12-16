@@ -9131,3 +9131,144 @@ class LiveK8sClient:
             "conflicts": conflicts[:40],
             "missingClass": sorted(missing_cls)[:40],
         }
+
+    def audit_replicaset_debt(self) -> dict[str, Any]:
+        """Audit historical zero-replica ReplicaSets contributing to etcd object bloat."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "owners": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/replicasets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "owners": []}
+        items = list(raw.get("items") or [])
+        stale_total = active_total = 0
+        by_owner: dict[str, dict[str, Any]] = {}
+        for rs in items:
+            meta = rs.get("metadata") or {}
+            spec = rs.get("spec") or {}
+            st = rs.get("status") or {}
+            ns = str(meta.get("namespace") or "")
+            reps = int(st.get("replicas") or spec.get("replicas") or 0)
+            owners = meta.get("ownerReferences") or []
+            owner_name = str(owners[0].get("name") or meta.get("name") or "") if owners else str(meta.get("name") or "")
+            key = f"{ns}/{owner_name}"
+            rec = by_owner.setdefault(key, {"namespace": ns, "owner": owner_name, "activeRs": 0, "staleRs": 0, "totalRs": 0})
+            rec["totalRs"] += 1
+            if reps > 0:
+                active_total += 1
+                rec["activeRs"] += 1
+            else:
+                stale_total += 1
+                rec["staleRs"] += 1
+        rows = sorted(by_owner.values(), key=lambda x: (-x["staleRs"], x["namespace"], x["owner"]))
+        bloated = sum(1 for r in rows if r["staleRs"] >= 8)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "replicaSetsTotal": len(items),
+                "activeReplicaSets": active_total,
+                "staleZeroReplicaSets": stale_total,
+                "bloatedOwnersOver8": bloated,
+            },
+            "owners": rows[:50],
+        }
+
+    def audit_job_hygiene(self) -> dict[str, Any]:
+        """Audit batch/v1 Jobs for failed runs, active runs, and missing ttlSecondsAfterFinished."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
+        try:
+            raw = self._request("GET", "/apis/batch/v1/jobs")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        items = list(raw.get("items") or [])
+        active = succeeded = failed = no_ttl = 0
+        rows: list[dict[str, Any]] = []
+        for j in items:
+            meta = j.get("metadata") or {}
+            spec = j.get("spec") or {}
+            st = j.get("status") or {}
+            a = int(st.get("active") or 0)
+            s = int(st.get("succeeded") or 0)
+            f = int(st.get("failed") or 0)
+            ttl = spec.get("ttlSecondsAfterFinished")
+            if a > 0:
+                active += 1
+                state = "active"
+            elif f > 0 and s == 0:
+                failed += 1
+                state = "failed"
+            else:
+                succeeded += 1
+                state = "succeeded"
+            if ttl is None:
+                no_ttl += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "state": state,
+                "failedPods": f,
+                "ttlSecondsAfterFinished": ttl,
+            })
+        rows.sort(key=lambda x: (x["state"] != "failed", x["state"] != "active", x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "jobsTotal": len(rows),
+                "activeCount": active,
+                "succeededCount": succeeded,
+                "failedCount": failed,
+                "missingTtlCount": no_ttl,
+            },
+            "jobs": rows[:60],
+        }
+
+    def audit_service_selectors(self) -> dict[str, Any]:
+        """Audit cluster Services for headless configs, zero-ready backends, and notReady endpoints."""
+        svc_res = self.list_services()
+        if not svc_res.get("available"):
+            return {"available": False, "reason": svc_res.get("reason", "unavailable"), "summary": {}, "issues": []}
+        svcs = list(svc_res.get("services") or [])
+        headless = zero_ready = with_not_ready = 0
+        issues: list[dict[str, Any]] = []
+        for s in svcs:
+            cip = str(s.get("clusterIP") or "")
+            stype = str(s.get("type") or "ClusterIP")
+            rdy = int(s.get("readyEndpoints") or 0)
+            nrdy = int(s.get("notReadyEndpoints") or 0)
+            if cip == "None":
+                headless += 1
+            if nrdy > 0:
+                with_not_ready += 1
+            if stype != "ExternalName" and rdy == 0:
+                zero_ready += 1
+                issues.append({
+                    "namespace": str(s.get("namespace") or ""),
+                    "service": str(s.get("name") or ""),
+                    "type": stype,
+                    "readyEndpoints": rdy,
+                    "notReadyEndpoints": nrdy,
+                    "issue": "Zero ready endpoints",
+                })
+            elif nrdy > 0:
+                issues.append({
+                    "namespace": str(s.get("namespace") or ""),
+                    "service": str(s.get("name") or ""),
+                    "type": stype,
+                    "readyEndpoints": rdy,
+                    "notReadyEndpoints": nrdy,
+                    "issue": f"{nrdy} notReady endpoints",
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": len(svcs),
+                "headlessCount": headless,
+                "zeroReadyCount": zero_ready,
+                "notReadyBackendsCount": with_not_ready,
+            },
+            "issues": issues[:60],
+        }

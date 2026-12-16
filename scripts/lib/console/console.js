@@ -864,6 +864,11 @@ function openCommandPalette() {
     { label: "Ingress Host/Path Conflict & IngressClass Auditor", key: "ingress-conflicts", run: () => openIngressConflictsModal() },
     { label: "Prometheus Slow Exporters & Scrape Duration Profiler", key: "prom-scrape-latency", run: () => openPromScrapeLatencyModal() },
     { label: "Bare-Metal Memory Pressure, Swap & Dirty-Page Writeback Profiler", key: "host-mem-pressure", run: () => openHostMemoryPressureModal() },
+    { label: "Historical Stale ReplicaSets & Etcd Revision Debt Audit", key: "replicaset-debt", run: () => openReplicaSetDebtModal() },
+    { label: "Kubernetes Job Failures & Missing TTL Cleanup Audit", key: "job-hygiene", run: () => openJobHygieneModal() },
+    { label: "Service Selectors, Headless & Zero-Ready Endpoints Audit", key: "service-selectors", run: () => openServiceSelectorsModal() },
+    { label: "Alertmanager Engine Config-Reload & Active Alerts Health", key: "am-engine-health", run: () => openAlertmanagerHealthModal() },
+    { label: "Bare-Metal Linux Failed Systemd Units & Per-Core Load", key: "host-systemd", run: () => openHostSystemdModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12480,6 +12485,126 @@ async function openHostMemoryPressureModal() {
   }
 }
 
+async function openReplicaSetDebtModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning ReplicaSets for historical zero-replica etcd revision bloat…" });
+  openModal("Stale ReplicaSets & Revision History Debt", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/replicaset-debt");
+    const sm = res.summary || {};
+    const rows = res.owners || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Stale ReplicaSets", `${sm.activeReplicaSets || 0} / ${sm.staleZeroReplicaSets || 0}`, `${sm.replicaSetsTotal || 0} total`),
+      kpiCard("Bloated Owners (>=8 stale)", String(sm.bloatedOwnersOver8 || 0), "Tune revisionHistoryLimit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Owner", "Active RS", "Stale (0-rep) RS", "Total"], rows.slice(0, 40).map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.owner}` }),
+      String(r.activeRs),
+      el("span", { class: `pill ${r.staleRs >= 8 ? "pill-warn" : "pill-ok"} mono`, text: String(r.staleRs) }),
+      String(r.totalRs),
+    ])) : el("div", { class: "callout info", text: "No ReplicaSets found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openJobHygieneModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing batch/v1 Jobs for failures, active runs, and missing ttlSecondsAfterFinished…" });
+  openModal("Kubernetes Job Failures & TTL Cleanup Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/job-hygiene");
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Succeeded / Failed / Active", `${sm.succeededCount || 0} / ${sm.failedCount || 0} / ${sm.activeCount || 0}`, `${sm.jobsTotal || 0} jobs total`),
+      kpiCard("Missing TTL Cleanup", String(sm.missingTtlCount || 0), "No ttlSecondsAfterFinished"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Job", "State", "Failed Pods", "TTL (s)"], rows.slice(0, 40).map((j) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${j.namespace}/${j.name}` }),
+      el("span", { class: `pill ${j.state === "failed" ? "pill-err" : j.state === "active" ? "pill-info" : "pill-ok"}`, text: j.state }),
+      String(j.failedPods),
+      j.ttlSecondsAfterFinished != null ? `${j.ttlSecondsAfterFinished}s` : "none",
+    ])) : el("div", { class: "callout ok", text: "No lingering batch Jobs found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openServiceSelectorsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing cluster Services for headless configs, zero-ready backends, and notReady endpoints…" });
+  openModal("Service Endpoints & NotReady Backends Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/service-selectors");
+    const sm = res.summary || {};
+    const rows = res.issues || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Services / Headless", `${sm.servicesTotal || 0} / ${sm.headlessCount || 0}`, "Cluster-wide services"),
+      kpiCard("Zero-Ready / NotReady", `${sm.zeroReadyCount || 0} / ${sm.notReadyBackendsCount || 0}`, "Endpoint readiness issues"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Service", "Type", "Ready / NotReady", "Finding"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.service}` }),
+      r.type,
+      `${r.readyEndpoints} / ${r.notReadyEndpoints}`,
+      el("span", { class: "pill pill-warn", text: r.issue }),
+    ])) : el("div", { class: "callout ok", text: `All ${sm.servicesTotal || 0} cluster Services have healthy ready endpoints.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openAlertmanagerHealthModal() {
+  const slot = el("div", { class: "card-sub", text: "Checking Alertmanager config-reload status, active/suppressed alerts, and invalid counts…" });
+  openModal("Alertmanager Engine & Config-Reload Health", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/alerts/engine-health");
+    const sm = res.summary || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Config Reload / Health", sm.configReloadOk ? "Reload OK" : "Reload Failed", sm.healthy ? "Alertmanager healthy" : "Inspect Alertmanager"),
+      kpiCard("Active / Suppressed / Invalid", `${sm.activeAlerts || 0} / ${sm.suppressedAlerts || 0} / ${sm.invalidAlertsTotal || 0}`, `Active silences: ${sm.activeSilences || 0}`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostSystemdModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying bare-metal failed systemd units, active unit count, and per-core load average…" });
+  openModal("Bare-Metal Systemd Health & Per-Core Load", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/systemd-health");
+    const sm = res.summary || {};
+    const failed = res.failedUnits || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Failed / Active Units", `${sm.failedUnitsCount || 0} / ${sm.activeUnitsCount || 0}`, sm.healthy ? "All systemd units healthy" : "Investigate failed units"),
+      kpiCard("Load (1m/5m/15m)", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.load5PerCore ?? 0}/core (${sm.cpuCores || 0} cores)`),
+    ));
+    slot.appendChild(failed.length ? buildTable(["Failed Systemd Unit"], failed.map((u) => [
+      el("span", { class: "pill pill-err mono", text: u }),
+    ])) : el("div", { class: "callout ok", text: `Zero failed systemd units across ${sm.activeUnitsCount || 0} active bare-metal services.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -12493,6 +12618,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Restart & Crash Velocity (1h/24h)", desc: "Active crash-loop and 24h container restart watchdog", run: () => openRestartVelocityModal() },
     { cat: "Compute", title: "Unready Pods Readiness Audit", desc: "Pods failing Ready condition & cluster-wide readiness %", run: () => openUnreadyPodsModal() },
     { cat: "Compute", title: "Unbounded Containers Audit", desc: "Detect containers missing CPU/RAM requests or memory limits", run: () => openUnboundedContainersModal() },
+    { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
+    { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
     { cat: "Compute", title: "Multi-Replica Topology Spread", desc: "Check topologySpreadConstraints & podAntiAffinity for scale-out", run: () => openTopologySpreadModal() },
     { cat: "Compute", title: "Workload HA Posture", desc: "Replica count, readiness probes & spread scoring across workloads", run: () => openHaPostureModal() },
@@ -12525,6 +12652,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
     { cat: "Network", title: "Traefik 401/403/429 Rate-Limit Radar", desc: "24h auth-denial and rate-limit hotspots per backend", run: () => openRateLimitsRadarModal() },
     { cat: "Network", title: "Service Exposure & Port Audit", desc: "NodePort/LoadBalancer exposure & non-standard port inventory", run: () => openServiceExposureModal() },
+    { cat: "Network", title: "Service Endpoints & NotReady Audit", desc: "Headless configs, zero-ready backends & notReady endpoints", run: () => openServiceSelectorsModal() },
     { cat: "Network", title: "Container Ports & HostPort Bypass", desc: "Inventory of exposed container ports & hostPort bindings", run: () => openContainerPortsModal() },
     { cat: "Network", title: "Pod Network Top Talkers", desc: "Live RX/TX MiB/s top network consumers across pods", run: () => openNetTopTalkersModal() },
     { cat: "Security", title: "ReadOnlyRootFS & Hardening Matrix", desc: "Per-namespace readOnlyRootFilesystem, non-root & seccomp posture", run: () => openReadOnlyRootfsModal() },
@@ -12555,6 +12683,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Alertmanager Delivery Profiler", desc: "24h notification sent vs failed counts by integration", run: () => openAlertsDeliveryModal() },
     { cat: "Observability", title: "Alertmanager Mute Intervals & Inhibit Rules", desc: "Inspect mute_time_intervals, inhibit_rules & repeat timers", run: () => openAlertMuteIntervalsModal() },
     { cat: "Observability", title: "Alertmanager Active Silences Audit", desc: "Review active/expired alert silences and creators", run: () => openSilencesAuditModal() },
+    { cat: "Observability", title: "Alertmanager Engine & Reload Health", desc: "Config-reload status, active/suppressed/invalid alert counters", run: () => openAlertmanagerHealthModal() },
     { cat: "Observability", title: "Prometheus Pod Scrape Annotations", desc: "Inventory of prometheus.io/scrape annotated pods", run: () => openScrapeAnnotationsModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
@@ -12566,6 +12695,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Linux TCP Socket States", desc: "Established, TIME_WAIT, orphan sockets & 5m retransmit rate", run: () => openHostTcpStatesModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
+    { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
     { cat: "Governance", title: "Cluster Namespace Lifecycle & PSS Health", desc: "Detect Terminating hangs, empty namespaces & PSS enforce labels", run: () => openNamespacesHealthModal() },
     { cat: "Governance", title: "Namespace Resource Density Matrix", desc: "Per-namespace pod density, CPU & RAM footprint", run: () => openClusterDensityModal() },
     { cat: "Governance", title: "ResourceQuota Headroom Simulator", desc: "Remaining medium-pod scheduling headroom per quota namespace", run: () => openQuotaHeadroomModal() },
@@ -12620,7 +12750,7 @@ function openDiagnosticsHubModal() {
   const wrap = el("div", {}, searchInp, chipBar, listSlot);
   renderChips();
   renderList();
-  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits)`, wrap, [
+  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   setTimeout(() => searchInp.focus(), 20);
@@ -18156,7 +18286,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (88)",
+              text: "Diagnostics Hub (93)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -18930,6 +19060,9 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "?") {
       e.preventDefault();
       openHelpDrawer(state.view);
+    } else if (e.shiftKey && e.key === "D") {
+      e.preventDefault();
+      openDiagnosticsHubModal();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

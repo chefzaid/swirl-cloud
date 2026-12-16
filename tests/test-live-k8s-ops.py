@@ -272,6 +272,11 @@ def make_mock_k8s():
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "snap-1"}, "spec": {"volume": "pvc-123"}, "status": {"size": 104857600, "userCreated": False}},
             ]})
+        if method == "GET" and path == "/apis/apps/v1/replicasets":
+            return 200, json.dumps({"items": [
+                {"metadata": {"namespace": "apps-int", "name": "demo-rs-1", "ownerReferences": [{"name": "demo-app"}]}, "spec": {"replicas": 1}, "status": {"replicas": 1}},
+                {"metadata": {"namespace": "apps-int", "name": "demo-rs-0", "ownerReferences": [{"name": "demo-app"}]}, "spec": {"replicas": 0}, "status": {"replicas": 0}},
+            ]})
         if method == "GET" and path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs":
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "daily-backup"}, "spec": {"task": "backup", "cron": "0 5 * * *", "retain": 14, "concurrency": 2, "groups": ["default"]}},
@@ -1863,8 +1868,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 435)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 245)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 440)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 250)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2109,7 +2114,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 435)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 440)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2209,8 +2214,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 435)
-            self.assertEqual(245, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 440)
+            self.assertEqual(250, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2236,6 +2241,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hmp)
             self.assertTrue(hmp["available"])
             self.assertIn("dirtyMiB", hmp["summary"])
+
+            code, rsd = req2("/v1/live/workloads/replicaset-debt")
+            self.assertEqual(200, code, rsd)
+            self.assertTrue(rsd["available"])
+            self.assertIn("staleZeroReplicaSets", rsd["summary"])
+
+            code, jhy = req2("/v1/live/workloads/job-hygiene")
+            self.assertEqual(200, code, jhy)
+            self.assertTrue(jhy["available"])
+            self.assertIn("jobsTotal", jhy["summary"])
+
+            code, ssl = req2("/v1/live/routing/service-selectors")
+            self.assertEqual(200, code, ssl)
+            self.assertTrue(ssl["available"])
+            self.assertIn("servicesTotal", ssl["summary"])
+
+            code, amh = req2("/v1/live/alerts/engine-health")
+            self.assertEqual(200, code, amh)
+            self.assertTrue(amh["available"])
+            self.assertIn("configReloadOk", amh["summary"])
+
+            code, sysd = req2("/v1/live/host/systemd-health")
+            self.assertEqual(200, code, sysd)
+            self.assertTrue(sysd["available"])
+            self.assertIn("failedUnitsCount", sysd["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

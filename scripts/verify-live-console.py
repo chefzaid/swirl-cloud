@@ -219,6 +219,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_icf = get_json("/v1/live/routing/ingress-conflicts", auth=True)
     live_psl = get_json("/v1/live/prometheus/scrape-latency", auth=True)
     live_hmp = get_json("/v1/live/host/memory-pressure", auth=True)
+    live_rsd = get_json("/v1/live/workloads/replicaset-debt", auth=True)
+    live_jhy = get_json("/v1/live/workloads/job-hygiene", auth=True)
+    live_ssl = get_json("/v1/live/routing/service-selectors", auth=True)
+    live_amh = get_json("/v1/live/alerts/engine-health", auth=True)
+    live_sys = get_json("/v1/live/host/systemd-health", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -429,11 +434,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ingress_conflicts": int((live_icf.get("summary") or {}).get("conflictsCount") or 0),
         "live_prom_max_scrape_ms": float((live_psl.get("summary") or {}).get("maxScrapeMs") or 0.0),
         "live_host_psi_mem_pct": float((live_hmp.get("summary") or {}).get("psiMemoryWaitingPct") or 0.0),
+        "live_stale_rs_cnt": int((live_rsd.get("summary") or {}).get("staleZeroReplicaSets") or 0),
+        "live_failed_jobs_cnt": int((live_jhy.get("summary") or {}).get("failedCount") or 0),
+        "live_svc_zero_ready": int((live_ssl.get("summary") or {}).get("zeroReadyCount") or 0),
+        "live_am_reload_ok": bool((live_amh.get("summary") or {}).get("configReloadOk")),
+        "live_systemd_failed": int((live_sys.get("summary") or {}).get("failedUnitsCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 435
+    assert checks["openapi_paths"] >= 440
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
