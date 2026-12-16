@@ -174,6 +174,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_cis = get_json("/v1/live/certificates/issuers", auth=True)
     live_acv = get_json("/v1/live/alerts/coverage", auth=True)
     live_ocv = get_json("/v1/live/observability/coverage", auth=True)
+    live_inc = get_json("/v1/live/workloads/init-containers", auth=True)
+    live_hnc = get_json("/v1/live/host/nics", auth=True)
+    live_unm = get_json("/v1/live/argocd/unmanaged", auth=True)
+    live_vmnt = get_json("/v1/live/vault/mounts", auth=True)
+    live_scov = get_json("/v1/live/workloads/sidecars", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -339,11 +344,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_cert_issuers_cnt": int((live_cis.get("summary") or {}).get("issuersCount") or 0),
         "live_alert_domains_cnt": int((live_acv.get("summary") or {}).get("domainsCovered") or 0),
         "live_obs_coverage_pct": float((live_ocv.get("summary") or {}).get("coveragePct") or 0.0),
+        "live_init_containers_cnt": int((live_inc.get("summary") or {}).get("initContainersTotal") or 0),
+        "live_host_nics_mbps": float((live_hnc.get("summary") or {}).get("totalThroughputMbps") or 0.0),
+        "live_gitops_coverage_pct": float((live_unm.get("summary") or {}).get("gitopsCoveragePct") or 0.0),
+        "live_vault_engine_status": str(live_vmnt.get("status") or ""),
+        "live_sidecar_pods_cnt": int((live_scov.get("summary") or {}).get("multiContainerPods") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 390
+    assert checks["openapi_paths"] >= 395
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

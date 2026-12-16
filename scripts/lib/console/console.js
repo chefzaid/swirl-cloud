@@ -818,6 +818,11 @@ function openCommandPalette() {
     { label: "Cert-Manager Certificate Issuers & Renewal Runway", key: "cert-issuers", run: () => openCertIssuersModal() },
     { label: "Prometheus Alerting Rule Coverage by Operational Domain", key: "alert-cov", run: () => openAlertCoverageModal() },
     { label: "End-to-End Observability Pipeline Health Matrix", key: "obs-cov", run: () => openObsCoverageModal() },
+    { label: "Pod InitContainer Startup Bottleneck Profiler", key: "init-containers", run: () => openInitContainersModal() },
+    { label: "Bare-Metal Host NIC Link Speed & Mbps Matrix", key: "host-nics", run: () => openHostNicsModal() },
+    { label: "Argo CD Shadow-IT / Unmanaged Workloads Detector", key: "argo-unmanaged", run: () => openArgoUnmanagedModal() },
+    { label: "Vault Engine Leases, Tokens & Barrier Telemetry", key: "vault-telemetry", run: () => openVaultMountsModal() },
+    { label: "Multi-Container Pod Sidecar Overhead Analyzer", key: "sidecars", run: () => openSidecarOverheadModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11323,6 +11328,133 @@ async function openObsCoverageModal() {
   }
 }
 
+async function openInitContainersModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling Pod initContainer execution durations and exit codes…" });
+  openModal("Pod InitContainer Startup Bottleneck Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/init-containers");
+    const sm = res.summary || {};
+    const rows = res.initContainers || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("InitContainers", String(sm.initContainersTotal || 0), `${sm.nonZeroExits || 0} non-zero exit(s)`),
+      kpiCard("Avg / Max Duration", `${sm.avgDurationSeconds ?? 0}s`, `Slowest: ${sm.maxDurationSeconds ?? 0}s`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "InitContainer", "Duration", "Exit Code", "Restarts"], rows.slice(0, 50).map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      el("span", { class: "mono", text: r.initContainer }),
+      r.durationSeconds != null ? `${r.durationSeconds}s` : "—",
+      el("span", { class: `pill ${r.exitCode === 0 ? "pill-ok" : "pill-warn"} mono`, text: r.exitCode != null ? String(r.exitCode) : "—" }),
+      String(r.restarts),
+    ])) : el("div", { class: "callout info", text: "No initContainers found across running pods." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostNicsModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying bare-metal physical/bond/wireguard NIC link speeds and 5m Mbps throughput…" });
+  openModal("Bare-Metal Host NIC Throughput & Drops Matrix", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/nics");
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Host Interfaces UP", `${sm.upCount || 0} / ${sm.interfacesCount || 0}`, `24h Drops: ${sm.totalDrops24h || 0}`),
+      kpiCard("Total Throughput (5m)", `${sm.totalThroughputMbps ?? 0} Mbps`, "Physical + Tunnel NICs"),
+    ));
+    slot.appendChild(buildTable(["Interface", "State", "Link Speed", "RX Mbps", "TX Mbps", "24h Drops"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.device }),
+      el("span", { class: `pill ${n.up ? "pill-ok" : "pill-muted"}`, text: n.up ? "UP" : "DOWN" }),
+      n.speedMbps ? `${n.speedMbps} Mbps` : "virtual",
+      String(n.rxMbps),
+      String(n.txMbps),
+      String(n.drops24h),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openArgoUnmanagedModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning workloads for missing Argo CD tracking annotations (Shadow-IT detector)…" });
+  openModal("Argo CD GitOps Coverage & Shadow-IT Detector", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/argocd/unmanaged");
+    const sm = res.summary || {};
+    const rows = res.unmanaged || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("GitOps Coverage", `${sm.gitopsCoveragePct ?? 100}%`, `${sm.gitopsManaged || 0} / ${sm.workloadsTotal || 0} workloads tracked`),
+      kpiCard("Unmanaged Workloads", String(sm.unmanagedCount || 0), sm.unmanagedCount ? "Review below" : "100% GitOps-managed"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "Managed-By Label", "Created"], rows.map((u) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: `${u.namespace}/${u.kind}/${u.name}` }),
+      u.managedBy,
+      formatDate(u.createdAt),
+    ])) : el("div", { class: "callout ok", text: "100% GitOps-Managed! Every Deployment, StatefulSet, and DaemonSet carries GitOps tracking." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openVaultMountsModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying HashiCorp Vault live engine telemetry (leases, tokens, goroutines, audit failures)…" });
+  openModal("HashiCorp Vault Engine & Lease Telemetry", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/vault/mounts");
+    const tlm = res.telemetry || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Vault Seal / Active", tlm.unsealed ? "Unsealed" : "Check", tlm.active ? "Active leader" : "Standby / unknown"),
+      kpiCard("Active Leases / Tokens", String(tlm.activeLeases ?? "—"), `Tokens: ${tlm.tokenCount ?? "—"}`),
+      kpiCard("Audit Failures / Goroutines", String(tlm.auditFailures ?? 0), `Goroutines: ${tlm.goroutines ?? "—"} · Encryptions: ${tlm.barrierEncryptions ?? "—"}`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openSidecarOverheadModal() {
+  const slot = el("div", { class: "card-sub", text: "Analyzing multi-container Pod sidecar CPU & RAM request overhead…" });
+  openModal("Multi-Container Pod Sidecar Overhead Analyzer", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/sidecars");
+    const sm = res.summary || {};
+    const rows = res.multiContainerPods || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Multi-Container Pods", String(sm.multiContainerPods || 0), `${sm.totalSidecars || 0} sidecar container(s)`),
+      kpiCard("Sidecar CPU / RAM Req", `${sm.totalSidecarCpuReqCores ?? 0}c`, `${sm.totalSidecarMemReqGiB ?? 0} GiB RAM`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Primary", "Sidecars", "CPU Req", "RAM Req"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.primaryContainer }),
+      el("span", { class: "mono", style: "font-size:11px", text: (p.sidecars || []).join(", ") }),
+      `${p.sidecarCpuReqCores}c`,
+      `${p.sidecarMemReqGiB} GiB`,
+    ])) : el("div", { class: "callout info", text: "No multi-container sidecar Pods detected." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -16849,6 +16981,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Obs Pipeline",
               onclick: () => openObsCoverageModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Init Profiler",
+              onclick: () => openInitContainersModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Host NICs",
+              onclick: () => openHostNicsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Shadow-IT",
+              onclick: () => openArgoUnmanagedModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Vault Engine",
+              onclick: () => openVaultMountsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Sidecars",
+              onclick: () => openSidecarOverheadModal(),
             }),
             el("button", {
               class: "btn btn-sm",

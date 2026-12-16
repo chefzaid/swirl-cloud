@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 390)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 200)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 395)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 205)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1993,6 +1993,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, ocv)
             self.assertTrue(ocv["available"])
             self.assertIn("pillars", ocv)
+
+            code, inc = req2("/v1/live/workloads/init-containers")
+            self.assertEqual(200, code, inc)
+            self.assertTrue(inc["available"])
+            self.assertIn("initContainers", inc)
+
+            code, hnc = req2("/v1/live/host/nics")
+            self.assertEqual(200, code, hnc)
+            self.assertTrue(hnc["available"])
+            self.assertIn("interfaces", hnc)
+
+            code, unm = req2("/v1/live/argocd/unmanaged")
+            self.assertEqual(200, code, unm)
+            self.assertTrue(unm["available"])
+            self.assertIn("gitopsCoveragePct", unm["summary"])
+
+            code, vmnt = req2("/v1/live/vault/mounts")
+            self.assertEqual(200, code, vmnt)
+            self.assertTrue(vmnt["available"])
+            self.assertIn("telemetry", vmnt)
+
+            code, scov = req2("/v1/live/workloads/sidecars")
+            self.assertEqual(200, code, scov)
+            self.assertTrue(scov["available"])
+            self.assertIn("multiContainerPods", scov)
         finally:
             srv2.shutdown()
             srv2.server_close()

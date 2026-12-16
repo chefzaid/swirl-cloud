@@ -7861,3 +7861,146 @@ class LiveK8sClient:
             "issuers": issuers,
             "certificates": certs[:80],
         }
+
+    def audit_init_containers(self) -> dict[str, Any]:
+        """Profile Pod initContainer execution durations (startedAt -> finishedAt) and exit codes across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "initContainers": []}
+        raw = self._request("GET", "/api/v1/pods")
+        rows = []
+        failed_cnt = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            pname = str(meta.get("name") or "")
+            st = pod.get("status") or {}
+            for ic in (st.get("initContainerStatuses") or []):
+                term = (ic.get("state") or {}).get("terminated") or (ic.get("lastState") or {}).get("terminated") or {}
+                s_at = str(term.get("startedAt") or "")
+                f_at = str(term.get("finishedAt") or "")
+                dur = None
+                if s_at and f_at:
+                    try:
+                        d1 = dt.datetime.fromisoformat(s_at.replace("Z", "+00:00"))
+                        d2 = dt.datetime.fromisoformat(f_at.replace("Z", "+00:00"))
+                        dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
+                    except ValueError:
+                        pass
+                ec = term.get("exitCode")
+                if ec is not None and int(ec) != 0:
+                    failed_cnt += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "initContainer": str(ic.get("name") or ""),
+                    "ready": bool(ic.get("ready")),
+                    "exitCode": int(ec) if ec is not None else None,
+                    "durationSeconds": dur,
+                    "restarts": int(ic.get("restartCount") or 0),
+                })
+        rows.sort(key=lambda x: (-(x["durationSeconds"] or -1.0), x["namespace"], x["pod"]))
+        durs = [r["durationSeconds"] for r in rows if r["durationSeconds"] is not None]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "initContainersTotal": len(rows),
+                "nonZeroExits": failed_cnt,
+                "avgDurationSeconds": round(sum(durs) / len(durs), 1) if durs else 0.0,
+                "maxDurationSeconds": max(durs) if durs else 0.0,
+            },
+            "initContainers": rows[:80],
+        }
+
+    def audit_argocd_unmanaged_workloads(self) -> dict[str, Any]:
+        """Detect Deployments, StatefulSets, and DaemonSets lacking Argo CD tracking annotations (Shadow-IT / drift detector)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "unmanaged": []}
+        unmanaged = []
+        tot = managed = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                tot += 1
+                ann = meta.get("annotations") or {}
+                lbl = meta.get("labels") or {}
+                has_argo = bool(ann.get("argocd.argoproj.io/tracking-id") or lbl.get("app.kubernetes.io/instance"))
+                if has_argo:
+                    managed += 1
+                else:
+                    unmanaged.append({
+                        "namespace": ns,
+                        "kind": kind_lbl,
+                        "name": str(meta.get("name") or ""),
+                        "managedBy": str(lbl.get("app.kubernetes.io/managed-by") or "unknown"),
+                        "createdAt": str(meta.get("creationTimestamp") or ""),
+                    })
+        unmanaged.sort(key=lambda x: (x["namespace"], x["kind"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "gitopsManaged": managed,
+                "unmanagedCount": len(unmanaged),
+                "gitopsCoveragePct": round(100.0 * managed / tot, 1) if tot else 100.0,
+            },
+            "unmanaged": unmanaged[:80],
+        }
+
+    def audit_sidecar_overhead(self) -> dict[str, Any]:
+        """Analyze multi-container Pods to quantify sidecar CPU/RAM request overhead across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "multiContainerPods": []}
+        raw = self._request("GET", "/api/v1/pods")
+        rows = []
+        tot_sidecars = 0
+        tot_sidecar_cpu = 0.0
+        tot_sidecar_mem = 0.0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            containers = ((pod.get("spec") or {}).get("containers") or [])
+            if len(containers) <= 1:
+                continue
+            primary = containers[0]
+            sidecars = containers[1:]
+            tot_sidecars += len(sidecars)
+            s_cpu = sum(self._parse_cpu_cores(((c.get("resources") or {}).get("requests") or {}).get("cpu") or "0") for c in sidecars)
+            s_mem = sum(self._parse_mem_gib(((c.get("resources") or {}).get("requests") or {}).get("memory") or "0") for c in sidecars)
+            tot_sidecar_cpu += s_cpu
+            tot_sidecar_mem += s_mem
+            rows.append({
+                "namespace": ns,
+                "pod": str(meta.get("name") or ""),
+                "primaryContainer": str(primary.get("name") or ""),
+                "sidecarCount": len(sidecars),
+                "sidecars": [str(c.get("name") or "") for c in sidecars],
+                "sidecarCpuReqCores": round(s_cpu, 3),
+                "sidecarMemReqGiB": round(s_mem, 3),
+            })
+        rows.sort(key=lambda x: (-x["sidecarMemReqGiB"], -x["sidecarCount"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "multiContainerPods": len(rows),
+                "totalSidecars": tot_sidecars,
+                "totalSidecarCpuReqCores": round(tot_sidecar_cpu, 2),
+                "totalSidecarMemReqGiB": round(tot_sidecar_mem, 2),
+            },
+            "multiContainerPods": rows[:80],
+        }

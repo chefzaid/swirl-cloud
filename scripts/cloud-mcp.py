@@ -1220,6 +1220,31 @@ TOOLS = [
         "description": "Read-only end-to-end Observability Pipeline Health Matrix verifying Metrics, Logs, Alerts, Probes, and Control Plane (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_init_containers",
+        "description": "Read-only Pod initContainer duration (startedAt -> finishedAt) and exit-code profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_nics",
+        "description": "Read-only bare-metal host NIC link speed, 5m RX/TX Mbps throughput, and 24h packet drop matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_argocd_unmanaged",
+        "description": "Read-only Shadow-IT detector listing Deployments, StatefulSets, and DaemonSets lacking Argo CD tracking annotations (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_vault_mounts",
+        "description": "Read-only HashiCorp Vault engine telemetry: active leases, token count, goroutines, audit failures, and barrier encryptions (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workloads_sidecars",
+        "description": "Read-only multi-container Pod sidecar CPU/RAM request overhead analyzer (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1414,6 +1439,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_cert_issuers": "/v1/live/certificates/issuers",
     "swirl_live_alerts_coverage": "/v1/live/alerts/coverage",
     "swirl_live_observability_coverage": "/v1/live/observability/coverage",
+    "swirl_live_init_containers": "/v1/live/workloads/init-containers",
+    "swirl_live_host_nics": "/v1/live/host/nics",
+    "swirl_live_argocd_unmanaged": "/v1/live/argocd/unmanaged",
+    "swirl_live_vault_mounts": "/v1/live/vault/mounts",
+    "swirl_live_workloads_sidecars": "/v1/live/workloads/sidecars",
 }
 
 
