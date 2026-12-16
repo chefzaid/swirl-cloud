@@ -3295,6 +3295,31 @@ TOOLS = [
         "description": "Read-only bare-metal per-CPU-core 5m utilization % & hot-core skew profiler across logical cores (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_revision_history_audit",
+        "description": "Read-only Deployment revisionHistoryLimit (<=5 vs default 10) hygiene audit preventing ReplicaSet bloat (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_digest_pinned_matrix",
+        "description": "Read-only per-namespace supply-chain immutability matrix of Running containers pinned to @sha256: digests (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_size_and_actual",
+        "description": "Read-only Longhorn live volume allocated GiB vs actual thin-provisioned GiB & storage savings % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_wal_size_and_samples",
+        "description": "Read-only Prometheus live 5m TSDB head samples appended/s, chunks created/s & symbol table MiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_iops_read_write_top",
+        "description": "Read-only bare-metal block device live 5m Read/Write IOPS & total IOPS top profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3904,6 +3929,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_session_affinity_audit": "/v1/live/network/service-session-affinity-audit",
     "swirl_live_prom_tsdb_retention_watch": "/v1/live/observability/prom-tsdb-retention-watch",
     "swirl_live_host_cpu_per_core_balance": "/v1/live/host/cpu-per-core-balance",
+    "swirl_live_deployment_revision_history_audit": "/v1/live/workloads/deployment-revision-history-audit",
+    "swirl_live_pod_image_digest_pinned_matrix": "/v1/live/security/pod-image-digest-pinned-matrix",
+    "swirl_live_longhorn_volume_size_and_actual": "/v1/live/storage/longhorn-volume-size-and-actual",
+    "swirl_live_prom_wal_size_and_samples": "/v1/live/observability/prom-wal-size-and-samples",
+    "swirl_live_host_disk_iops_read_write_top": "/v1/live/host/disk-iops-read-write-top",
 }
 
 

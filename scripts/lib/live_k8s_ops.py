@@ -18837,3 +18837,88 @@ class LiveK8sClient:
             },
             "stickyServices": rows[:50],
         }
+
+    def audit_deployment_revision_history_audit(self) -> dict[str, Any]:
+        """Audit Deployment revisionHistoryLimit to prevent unbounded old ReplicaSet buildup in etcd."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        rows: list[dict[str, Any]] = []
+        trimmed = high_hist = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            rhl = sp.get("revisionHistoryLimit")
+            eff = int(rhl) if rhl is not None else 10
+            if eff <= 5:
+                trimmed += 1
+            else:
+                high_hist += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "deployment": str(m.get("name") or ""),
+                "revisionHistoryLimit": eff,
+                "explicit": rhl is not None,
+                "trimmed": eff <= 5,
+            })
+        rows.sort(key=lambda x: (-x["revisionHistoryLimit"], x["namespace"], x["deployment"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": tot,
+                "trimmedLe5Count": trimmed,
+                "excessiveGt5Count": high_hist,
+                "hygienePct": round((trimmed / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "deployments": rows[:60],
+        }
+
+    def audit_pod_image_digest_pinned_matrix(self) -> dict[str, Any]:
+        """Per-namespace supply-chain immutability matrix of Running containers pinned to @sha256: digests."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = pinned = tag_only = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                img = str(c.get("image") or "")
+                if "@sha256:" in img:
+                    pinned += 1
+                    b["digestPinned"] += 1
+                else:
+                    tag_only += 1
+                    b["tagOnly"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "pinnedPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "digestPinnedCount": pinned,
+                "tagOnlyCount": tag_only,
+                "pinnedPct": round((pinned / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
