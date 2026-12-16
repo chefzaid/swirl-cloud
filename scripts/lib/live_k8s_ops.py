@@ -18321,3 +18321,136 @@ class LiveK8sClient:
             },
             "hosts": rows[:60],
         }
+
+    def audit_pod_liveness_readiness_matrix(self) -> dict[str, Any]:
+        """Per-namespace Running container coverage matrix across liveness, readiness & startup health probes."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = liv = rdy = stp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "liveness": 0, "readiness": 0, "startup": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if c.get("livenessProbe"):
+                    liv += 1
+                    b["liveness"] += 1
+                if c.get("readinessProbe"):
+                    rdy += 1
+                    b["readiness"] += 1
+                if c.get("startupProbe"):
+                    stp += 1
+                    b["startup"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "readinessPct": round((v["readiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "livenessPct": round((liv / tot) * 100.0, 1) if tot else 100.0,
+                "readinessPct": round((rdy / tot) * 100.0, 1) if tot else 100.0,
+                "startupPct": round((stp / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_allow_priv_esc_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.2.5 matrix of Running containers enforcing allowPrivilegeEscalation=false."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = blocked = allowed_or_unset = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "blockedFalse": 0, "unsetOrTrue": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                ape = (c.get("securityContext") or {}).get("allowPrivilegeEscalation")
+                if ape is False:
+                    blocked += 1
+                    b["blockedFalse"] += 1
+                else:
+                    allowed_or_unset += 1
+                    b["unsetOrTrue"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "enforcedPct": round((v["blockedFalse"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrTrue"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "blockedFalseCount": blocked,
+                "unsetOrTrueCount": allowed_or_unset,
+                "enforcedPct": round((blocked / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_storageclass_distribution(self) -> dict[str, Any]:
+        """Aggregate PVC counts & claimed GiB capacity grouped by StorageClass."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        sc_map: dict[str, dict[str, Any]] = {}
+        tot_pvcs = 0
+        tot_gib = 0.0
+        for c in (raw.get("items") or []):
+            sp = c.get("spec") or {}
+            st = c.get("status") or {}
+            sc = str(sp.get("storageClassName") or "(default)")
+            cap_str = str((st.get("capacity") or {}).get("storage") or ((sp.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(cap_str), 2)
+            tot_pvcs += 1
+            tot_gib += gib
+            rec = sc_map.setdefault(sc, {"storageClass": sc, "pvcs": 0, "claimedGiB": 0.0})
+            rec["pvcs"] += 1
+            rec["claimedGiB"] = round(rec["claimedGiB"] + gib, 2)
+        rows = [
+            {
+                **v,
+                "capacitySharePct": round((v["claimedGiB"] / tot_gib) * 100.0, 1) if tot_gib else 0.0,
+            }
+            for v in sorted(sc_map.values(), key=lambda x: (-x["claimedGiB"], -x["pvcs"], x["storageClass"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesActive": len(rows),
+                "pvcsTotal": tot_pvcs,
+                "totalClaimedGiB": round(tot_gib, 2),
+                "dominantClass": rows[0]["storageClass"] if rows else "none",
+            },
+            "classes": rows,
+        }

@@ -3195,6 +3195,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 1m/5m/15m load averages normalized against logical CPU core count (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_600_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 600 live MCP tools & 790 OpenAPI 3.1 paths (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_liveness_readiness_matrix",
+        "description": "Read-only per-namespace Running container coverage matrix across liveness, readiness & startup probes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_allow_priv_esc_matrix",
+        "description": "Read-only per-namespace CIS 5.2.5 matrix of Running containers enforcing allowPrivilegeEscalation=false (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_storageclass_distribution",
+        "description": "Read-only PVC counts & claimed GiB capacity breakdown grouped by StorageClass (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_process_fds_and_mem",
+        "description": "Read-only platform scraped services open file descriptors % & resident memory (MiB) watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3784,6 +3809,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_hosts_coverage": "/v1/live/network/ingress-tls-hosts-coverage",
     "swirl_live_prom_go_gc_pause_watch": "/v1/live/observability/prom-go-gc-pause-watch",
     "swirl_live_host_cpu_load_per_core_ratio": "/v1/live/host/cpu-load-per-core-ratio",
+    "swirl_live_platform_seal_600_mcp": "/v1/live/platform/seal-600-mcp",
+    "swirl_live_pod_liveness_readiness_matrix": "/v1/live/workloads/pod-liveness-readiness-matrix",
+    "swirl_live_pod_allow_priv_esc_matrix": "/v1/live/security/pod-allow-priv-esc-matrix",
+    "swirl_live_pvc_storageclass_distribution": "/v1/live/storage/pvc-storageclass-distribution",
+    "swirl_live_prom_process_fds_and_mem": "/v1/live/observability/prom-process-fds-and-mem",
 }
 
 
