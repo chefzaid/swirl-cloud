@@ -2020,6 +2020,31 @@ TOOLS = [
         "description": "Read-only SHA-256 executive readiness seal attesting 550+ OpenAPI paths, 360+ live MCP tools, and 203-audit Hub (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_restart_history",
+        "description": "Read-only forensic ledger of lifetime container restart counts and lastState.terminated reasons/exitCodes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_volume_types",
+        "description": "Read-only cluster-wide Pod volume source type distribution (PVC, ConfigMap, Secret, Projected, EmptyDir, HostPath, CSI) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readiness_gates",
+        "description": "Read-only Pod lifecycle conditions (PodScheduled, Initialized, ContainersReady, Ready) and custom readinessGates triage (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_memory_headroom",
+        "description": "Read-only FinOps top 20 over-provisioned containers by reclaimable RAM slack (request minus working-set MiB) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_allocator",
+        "description": "Read-only bare-metal Linux /proc/meminfo allocator breakdown (AnonPages, Cached, Buffers, Slab, PageTables, Shmem GiB) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2374,6 +2399,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_access_modes": "/v1/live/storage/pvc-access-modes",
     "swirl_live_prom_wal_compactions": "/v1/live/observability/prom-wal-compactions",
     "swirl_live_platform_seal_550": "/v1/live/platform/seal-550",
+    "swirl_live_pod_restart_history": "/v1/live/workloads/pod-restart-history",
+    "swirl_live_pod_volume_types": "/v1/live/workloads/pod-volume-types",
+    "swirl_live_pod_readiness_gates": "/v1/live/security/pod-readiness-gates",
+    "swirl_live_pod_memory_headroom": "/v1/live/finops/pod-memory-headroom",
+    "swirl_live_host_memory_allocator": "/v1/live/host/memory-allocator",
 }
 
 

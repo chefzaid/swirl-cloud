@@ -12039,3 +12039,144 @@ class LiveK8sClient:
             },
             "groups": rows,
         }
+
+    def audit_pod_restart_history(self) -> dict[str, Any]:
+        """Forensic ledger of lifetime container restartCounts and lastState.terminated reasons/exitCodes across running Pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "containers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        tot_ctrs = with_restarts = sum_restarts = oom_last = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            for cs in ((p.get("status") or {}).get("containerStatuses") or []):
+                tot_ctrs += 1
+                rc = int(cs.get("restartCount") or 0)
+                sum_restarts += rc
+                last_term = ((cs.get("lastState") or {}).get("terminated") or {})
+                reason = str(last_term.get("reason") or "")
+                exit_code = last_term.get("exitCode")
+                if reason == "OOMKilled" or exit_code == 137:
+                    oom_last += 1
+                if rc > 0 or reason:
+                    with_restarts += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pod,
+                        "container": str(cs.get("name") or ""),
+                        "restarts": rc,
+                        "lastReason": reason or "—",
+                        "exitCode": exit_code if exit_code is not None else "—",
+                        "finishedAt": str(last_term.get("finishedAt") or ""),
+                    })
+        rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_ctrs,
+                "containersWithRestarts": with_restarts,
+                "totalLifetimeRestarts": sum_restarts,
+                "lastTerminatedOomCount": oom_last,
+                "cleanZeroRestartPct": round(((tot_ctrs - with_restarts) / tot_ctrs) * 100.0, 1) if tot_ctrs else 100.0,
+            },
+            "containers": rows[:60],
+        }
+
+    def audit_pod_volume_types(self) -> dict[str, Any]:
+        """Classify all volumes declared on running Pods by volume source type (PVC, ConfigMap, Secret, Projected, EmptyDir, HostPath, CSI)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "types": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "types": []}
+        type_counts: dict[str, int] = {}
+        type_ns: dict[str, set[str]] = {}
+        known_keys = ("persistentVolumeClaim", "configMap", "secret", "projected", "emptyDir", "hostPath", "downwardAPI", "csi", "nfs")
+        tot_vols = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                tot_vols += 1
+                vtype = "other"
+                for k in known_keys:
+                    if v.get(k) is not None:
+                        vtype = k
+                        break
+                type_counts[vtype] = type_counts.get(vtype, 0) + 1
+                type_ns.setdefault(vtype, set()).add(ns)
+        rows = [
+            {
+                "volumeType": k,
+                "count": c,
+                "sharePct": round((c / tot_vols) * 100.0, 1) if tot_vols else 0.0,
+                "namespacesCount": len(type_ns.get(k, set())),
+            }
+            for k, c in sorted(type_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": tot_vols,
+                "distinctTypesCount": len(rows),
+                "pvcVolumesCount": type_counts.get("persistentVolumeClaim", 0),
+                "emptyDirVolumesCount": type_counts.get("emptyDir", 0),
+                "hostPathVolumesCount": type_counts.get("hostPath", 0),
+            },
+            "types": rows,
+        }
+
+    def audit_pod_readiness_gates(self) -> dict[str, Any]:
+        """Audit Pod lifecycle conditions (PodScheduled, Initialized, ContainersReady, Ready) and custom readinessGates."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "failingPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "failingPods": []}
+        tot = all_ready = custom_gates = failing_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            if phase in ("Succeeded",):
+                continue
+            tot += 1
+            meta = p.get("metadata") or {}
+            gates = list((p.get("spec") or {}).get("readinessGates") or [])
+            if gates:
+                custom_gates += 1
+            conds = {str(c.get("type") or ""): str(c.get("status") or "") for c in (st.get("conditions") or [])}
+            not_ok = [k for k in ("PodScheduled", "Initialized", "ContainersReady", "Ready") if conds.get(k) != "True"]
+            if not not_ok:
+                all_ready += 1
+            else:
+                failing_cnt += 1
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "phase": phase,
+                    "failingConditions": ", ".join(not_ok),
+                    "customGates": len(gates),
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "activePodsScanned": tot,
+                "allConditionsTrueCount": all_ready,
+                "failingConditionsCount": failing_cnt,
+                "customReadinessGatesPods": custom_gates,
+                "lifecycleReadinessPct": round((all_ready / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "failingPods": rows[:50],
+        }

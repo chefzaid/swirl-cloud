@@ -334,6 +334,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pam = get_json("/v1/live/storage/pvc-access-modes", auth=True)
     live_pwc = get_json("/v1/live/observability/prom-wal-compactions", auth=True)
     live_s550 = get_json("/v1/live/platform/seal-550", auth=True)
+    live_prh = get_json("/v1/live/workloads/pod-restart-history", auth=True)
+    live_pvt = get_json("/v1/live/workloads/pod-volume-types", auth=True)
+    live_prg = get_json("/v1/live/security/pod-readiness-gates", auth=True)
+    live_pmh = get_json("/v1/live/finops/pod-memory-headroom", auth=True)
+    live_hma = get_json("/v1/live/host/memory-allocator", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -659,11 +664,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pvc_claimed_gib": float((live_pam.get("summary") or {}).get("totalClaimedGiB") or 0.0),
         "live_prom_compactions_failed": int((live_pwc.get("summary") or {}).get("compactionsFailed") or 0),
         "live_seal_550_sha": str(live_s550.get("sha256") or "")[:12],
+        "live_zero_restart_pct": float((live_prh.get("summary") or {}).get("cleanZeroRestartPct") or 0.0),
+        "live_pod_volumes_total": int((live_pvt.get("summary") or {}).get("volumesTotal") or 0),
+        "live_lifecycle_ready_pct": float((live_prg.get("summary") or {}).get("lifecycleReadinessPct") or 0.0),
+        "live_reclaimable_ram_gib": float((live_pmh.get("summary") or {}).get("totalReclaimableGiB") or 0.0),
+        "live_host_slab_gib": float((live_hma.get("summary") or {}).get("slabTotalGiB") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 550
+    assert checks["openapi_paths"] >= 555
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

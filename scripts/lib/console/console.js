@@ -979,6 +979,11 @@ function openCommandPalette() {
     { label: "PVC StorageClass, AccessMode (RWO/RWX) & VolumeMode Matrix", key: "pvc-access-modes", run: () => openPvcAccessModesModal() },
     { label: "Prometheus TSDB Compactions, Loaded Blocks & Query Concurrency", key: "prom-wal-compactions", run: () => openPromWalCompactionsModal() },
     { label: "550-OpenAPI / 360-MCP / 203-Hub SHA-256 Executive Readiness Seal", key: "platform-seal-550", run: () => openPlatformSeal550Modal() },
+    { label: "Fleet Container Restart & Last-Termination Forensic Ledger", key: "pod-restart-history", run: () => openPodRestartHistoryModal() },
+    { label: "Cluster-Wide Pod Volume Source Type Distribution Audit", key: "pod-volume-types", run: () => openPodVolumeTypesModal() },
+    { label: "Pod Lifecycle Conditions & Custom ReadinessGates Triage", key: "pod-readiness-gates", run: () => openPodReadinessGatesModal() },
+    { label: "FinOps Top 20 Over-Provisioned Containers (Reclaimable RAM Slack)", key: "pod-memory-headroom", run: () => openPodMemoryHeadroomModal() },
+    { label: "Bare-Metal Linux /proc/meminfo Allocator Map (Slab/PageTables/Shmem)", key: "host-memory-allocator", run: () => openHostMemoryAllocatorModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12705,12 +12710,14 @@ async function openHostSystemdModal() {
 
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
-  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;color:var(--muted)" },
+  let prevSummary = null;
+  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
     el("span", { class: "mono", text: `GET ${apiPath}` }),
     el("span", { class: "mono", text: "fetching…" }),
   );
+  const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
   const bodySlot = el("div", { class: "card-sub", text: loadingText });
-  const wrap = el("div", {}, metaBar, bodySlot);
+  const wrap = el("div", {}, metaBar, deltaBar, bodySlot);
   const load = async () => {
     const t0 = Date.now();
     bodySlot.textContent = loadingText;
@@ -12718,6 +12725,17 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     try {
       const res = await apiGet(apiPath);
       const rttMs = Date.now() - t0;
+      const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
+      if (prevSummary && nextSummary) {
+        const diffs = [];
+        Object.keys(nextSummary).forEach((k) => {
+          if (typeof nextSummary[k] === "object") return;
+          if (prevSummary[k] !== nextSummary[k]) diffs.push(`${k}: ${prevSummary[k]} → ${nextSummary[k]}`);
+        });
+        deltaBar.style.display = "block";
+        deltaBar.textContent = diffs.length ? `Δ Since last refresh (${diffs.length}): ${diffs.slice(0, 4).join(" · ")}` : "Δ Since last refresh: zero summary changes";
+      }
+      if (nextSummary) prevSummary = Object.assign({}, nextSummary);
       latestPayload = res;
       if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
       bodySlot.textContent = "";
@@ -14657,6 +14675,89 @@ function openPlatformSeal550Modal() {
   });
 }
 
+function openPodRestartHistoryModal() {
+  openLiveAuditModal("Fleet Container Restart & Termination Ledger", "Scanning container restartCounts and lastState.terminated exit reasons…", "/v1/live/workloads/pod-restart-history", "pod-restart-history", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Restart Containers", `${sm.cleanZeroRestartPct ?? 100}%`, `${sm.containersWithRestarts || 0}/${sm.containersScanned || 0} restarted`),
+      kpiCard("Total Restarts / OOMs", `${sm.totalLifetimeRestarts || 0} / ${sm.lastTerminatedOomCount || 0}`, "Lifetime pod restarts & OOMKilled"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Restarts", "Last Reason", "Exit"], rows.slice(0, 45).map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      el("span", { class: `pill ${c.restarts >= 5 ? "pill-err" : "pill-warn"} mono`, text: String(c.restarts) }),
+      el("span", { class: "mono", text: c.lastReason }),
+      String(c.exitCode),
+    ])) : el("div", { class: "callout ok", text: "100% of running containers have zero lifetime restarts." }));
+  });
+}
+
+function openPodVolumeTypesModal() {
+  openLiveAuditModal("Cluster-Wide Pod Volume Source Type Distribution", "Classifying every volume mount across running Pods by volume source type…", "/v1/live/workloads/pod-volume-types", "pod-volume-types", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.types || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Pod Volumes", String(sm.volumesTotal || 0), `${sm.distinctTypesCount || 0} distinct volume types`),
+      kpiCard("PVC / EmptyDir / HostPath", `${sm.pvcVolumesCount || 0} / ${sm.emptyDirVolumesCount || 0} / ${sm.hostPathVolumesCount || 0}`, "Storage mount surface"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume Source Type", "Mounts", "Share %", "Namespaces"], rows.map((v) => [
+      el("strong", { class: "mono", text: v.volumeType }),
+      String(v.count),
+      `${v.sharePct}%`,
+      String(v.namespacesCount),
+    ])) : el("div", { class: "callout info", text: "No pod volumes found." }));
+  });
+}
+
+function openPodReadinessGatesModal() {
+  openLiveAuditModal("Pod Lifecycle Conditions & ReadinessGates Triage", "Inspecting PodScheduled, Initialized, ContainersReady & Ready conditions…", "/v1/live/security/pod-readiness-gates", "pod-readiness-gates", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.failingPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Full Lifecycle Ready", `${sm.lifecycleReadinessPct ?? 100}%`, `${sm.allConditionsTrueCount || 0}/${sm.activePodsScanned || 0} pods passing all 4`),
+      kpiCard("Failing / Custom Gates", `${sm.failingConditionsCount || 0} / ${sm.customReadinessGatesPods || 0}`, "Pod condition bottlenecks"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Phase", "Failing Conditions", "Gates"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      p.phase,
+      el("span", { class: "pill pill-warn mono", text: p.failingConditions }),
+      String(p.customGates),
+    ])) : el("div", { class: "callout ok", text: "100% of active pods satisfy PodScheduled, Initialized, ContainersReady, and Ready." }));
+  });
+}
+
+function openPodMemoryHeadroomModal() {
+  openLiveAuditModal("FinOps Top 20 Over-Provisioned RAM Slack Containers", "Finding containers with the largest reclaimable memory request minus working-set slack…", "/v1/live/finops/pod-memory-headroom", "pod-memory-headroom", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Reclaimable RAM", `${sm.totalReclaimableGiB ?? 0} GiB`, `${sm.under30PctUtilCount || 0} containers <30% utilized`),
+      kpiCard("Largest Single Slack", `${sm.topContainerSlackMiB ?? 0} MiB`, `${sm.containersEvaluated || 0} containers evaluated`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Req / WS (MiB)", "Slack MiB", "Util %"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      `${c.requestMiB} / ${c.workingSetMiB}`,
+      el("span", { class: "pill pill-info mono", text: `${c.slackMiB} MiB` }),
+      `${c.utilPct}%`,
+    ])) : el("div", { class: "callout info", text: "No memory request headroom data reported." }));
+  });
+}
+
+function openHostMemoryAllocatorModal() {
+  openLiveAuditModal("Bare-Metal Linux /proc/meminfo Allocator Map", "Querying AnonPages, PageCache, Buffers, Slab (Reclaimable/Unreclaimable), Shmem & PageTables…", "/v1/live/host/memory-allocator", "host-memory-allocator", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.buckets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("AnonPages / PageCache", `${sm.anonPagesGiB ?? 0} / ${sm.pageCacheGiB ?? 0} GiB`, `Shmem: ${sm.shmemGiB ?? 0} GiB`),
+      kpiCard("Kernel Slab / PageTables", `${sm.slabTotalGiB ?? 0} / ${sm.pageTablesGiB ?? 0} GiB`, sm.healthy ? "Slab & page tables healthy" : "Inspect slab unreclaimable"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Linux Kernel Memory Bucket", "Allocated (GiB)"], rows.map((b) => [
+      el("strong", { text: b.bucket }),
+      el("span", { class: "mono", text: `${b.gib} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No host memory allocator metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -14717,6 +14818,9 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Fleet Container Image SBOM", desc: "Deduplicated running images, registries, pod counts & digest flags", run: () => openContainerImagesInventoryModal() },
     { cat: "Compute", title: "CPU/RAM Requests & Limits Gap", desc: "Per-namespace 4-point CPU/RAM request & limit completeness matrix", run: () => openContainerResourcesGapModal() },
     { cat: "Compute", title: "Pod DNS & ndots Tuning Matrix", desc: "Per-namespace dnsPolicy, ndots optimization & custom dnsConfig audit", run: () => openPodDnsConfigModal() },
+    { cat: "Compute", title: "Container Restart Forensic Ledger", desc: "Lifetime container restart counts & lastState.terminated exit codes", run: () => openPodRestartHistoryModal() },
+    { cat: "Compute", title: "Pod Lifecycle Conditions Triage", desc: "PodScheduled, Initialized, ContainersReady, Ready & readinessGates", run: () => openPodReadinessGatesModal() },
+    { cat: "Compute", title: "FinOps Reclaimable RAM Slack", desc: "Top 20 over-provisioned containers by memory request minus usage", run: () => openPodMemoryHeadroomModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -14743,6 +14847,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Live PVC Disk & Inode Usage", desc: "Kubelet live used GiB, % full & inode saturation per mounted PVC", run: () => openPvcUtilizationModal() },
     { cat: "Storage", title: "Longhorn Replica & Orphan Audit", desc: "Replica redundancy, robustness health & detached volume detector", run: () => openPvReclaimAuditModal() },
     { cat: "Storage", title: "PVC StorageClass & AccessMode Mix", desc: "RWO/RWX/ROX, Block vs Filesystem & claimed GiB per StorageClass", run: () => openPvcAccessModesModal() },
+    { cat: "Storage", title: "Pod Volume Source Types Mix", desc: "PVC, ConfigMap, Secret, Projected, EmptyDir & HostPath mount share", run: () => openPodVolumeTypesModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -14851,6 +14956,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Per-Core CPU Balance", desc: "Per-CPU-thread 5m busy % & hot-core scheduling skew profiler", run: () => openHostCpuLoadBalanceModal() },
     { cat: "Host", title: "Bare-Metal Linux PSI Pressure", desc: "Kernel Pressure Stall Information (CPU, Memory & I/O waiting/full %)", run: () => openHostKernelPressureModal() },
     { cat: "Host", title: "Bare-Metal NIC 24h Errors/Drops", desc: "Physical NIC RX/TX hardware errors, drops & link carrier watchdog", run: () => openHostNetworkErrorsModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Meminfo Map", desc: "AnonPages, PageCache, Slab Reclaimable/Unreclaimable, Shmem & PTEs", run: () => openHostMemoryAllocatorModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -20560,7 +20666,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (203)",
+              text: "Diagnostics Hub (208)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
