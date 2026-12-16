@@ -19933,3 +19933,158 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_dns_policy_matrix(self) -> dict[str, Any]:
+        """Audit Running pods spec.dnsPolicy distribution across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = cf = cf_hn = df = none_p = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pol = str((p.get("spec") or {}).get("dnsPolicy") or "ClusterFirst")
+            b = ns_map.setdefault(ns, {"pods": 0, "clusterFirst": 0, "clusterFirstHostNet": 0, "defaultPolicy": 0, "nonePolicy": 0})
+            tot += 1
+            b["pods"] += 1
+            if pol == "ClusterFirstWithHostNet":
+                cf_hn += 1
+                b["clusterFirstHostNet"] += 1
+            elif pol == "Default":
+                df += 1
+                b["defaultPolicy"] += 1
+            elif pol == "None":
+                none_p += 1
+                b["nonePolicy"] += 1
+            else:
+                cf += 1
+                b["clusterFirst"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "clusterFirstCount": cf,
+                "clusterFirstHostNetCount": cf_hn,
+                "defaultCount": df,
+                "noneCount": none_p,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_apparmor_profile_matrix(self) -> dict[str, Any]:
+        """Audit Running pods AppArmor confinement (securityContext.appArmorProfile & annotations)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = explicit = unconfined = default_impl = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            ann = meta.get("annotations") or {}
+            spec = p.get("spec") or {}
+            psc_aa = ((spec.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
+            c_types = []
+            if psc_aa:
+                c_types.append(str(psc_aa))
+            for c in (spec.get("containers") or []):
+                caa = ((c.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
+                if caa:
+                    c_types.append(str(caa))
+            for k, v in ann.items():
+                if str(k).startswith("container.apparmor.security.beta.kubernetes.io/"):
+                    c_types.append(str(v))
+            b = ns_map.setdefault(ns, {"pods": 0, "explicitProfile": 0, "unconfined": 0, "runtimeDefaultImplicit": 0})
+            tot += 1
+            b["pods"] += 1
+            if any("unconfined" in t.lower() for t in c_types):
+                unconfined += 1
+                b["unconfined"] += 1
+            elif c_types:
+                explicit += 1
+                b["explicitProfile"] += 1
+            else:
+                default_impl += 1
+                b["runtimeDefaultImplicit"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unconfined"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "explicitProfilePods": explicit,
+                "unconfinedPods": unconfined,
+                "runtimeDefaultImplicitPods": default_impl,
+                "zeroUnconfined": unconfined == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_port_protocols_matrix(self) -> dict[str, Any]:
+        """Audit Kubernetes Service ports, protocols (TCP/UDP/SCTP) and port naming hygiene."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        svcs = tcp = udp = sctp = unnamed = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            ports = (s.get("spec") or {}).get("ports") or []
+            b = ns_map.setdefault(ns, {"services": 0, "ports": 0, "tcp": 0, "udp": 0, "sctp": 0, "unnamedPorts": 0})
+            svcs += 1
+            b["services"] += 1
+            for pr in ports:
+                b["ports"] += 1
+                proto = str(pr.get("protocol") or "TCP").upper()
+                if proto == "UDP":
+                    udp += 1
+                    b["udp"] += 1
+                elif proto == "SCTP":
+                    sctp += 1
+                    b["sctp"] += 1
+                else:
+                    tcp += 1
+                    b["tcp"] += 1
+                if not str(pr.get("name") or "").strip():
+                    unnamed += 1
+                    b["unnamedPorts"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ports"], kv[0]))
+        ]
+        tot_ports = tcp + udp + sctp
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": svcs,
+                "portsTotal": tot_ports,
+                "tcpPorts": tcp,
+                "udpPorts": udp,
+                "sctpPorts": sctp,
+                "unnamedPorts": unnamed,
+                "namedPct": round(((tot_ports - unnamed) / tot_ports) * 100.0, 1) if tot_ports else 100.0,
+            },
+            "byNamespace": rows,
+        }

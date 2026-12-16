@@ -1280,6 +1280,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Pod spec.hostNetwork Isolation Matrix (System vs App)", key: "pod-host-network-matrix", run: () => openPodHostNetworkMatrixModal() },
     { label: "Per-Namespace PVC volumeMode (Filesystem vs Block) & GiB Matrix", key: "pvc-volume-mode-matrix", run: () => openPvcVolumeModeMatrixModal() },
     { label: "Bare-Metal Kernel CPU Context Switches/s, Procs & File Descriptors", key: "host-cpu-context-switches-and-procs", run: () => openHostCpuContextSwitchesAndProcsModal() },
+    { label: "Per-Namespace Pod spec.dnsPolicy Distribution Matrix", key: "pod-dns-policy-matrix", run: () => openPodDnsPolicyMatrixModal() },
+    { label: "Per-Namespace Pod AppArmor Confinement & Unconfined Detector", key: "pod-apparmor-profile-matrix", run: () => openPodApparmorProfileMatrixModal() },
+    { label: "Per-Namespace Service Ports, TCP/UDP/SCTP & Naming Hygiene Matrix", key: "service-port-protocols-matrix", run: () => openServicePortProtocolsMatrixModal() },
+    { label: "Top 25 Slowest Prometheus Scrape Targets by Duration (ms)", key: "prom-targets-scrape-duration-top", run: () => openPromTargetsScrapeDurationTopModal() },
+    { label: "Bare-Metal Linux Kernel Sockstat Socket States Summary", key: "host-network-socket-states-summary", run: () => openHostNetworkSocketStatesSummaryModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20223,6 +20228,95 @@ function openHostCpuContextSwitchesAndProcsModal() {
   });
 }
 
+function openPodDnsPolicyMatrixModal() {
+  openLiveAuditModal("Pod spec.dnsPolicy Distribution Matrix", "Auditing Running pod dnsPolicy modes across namespaces…", "/v1/live/workloads/pod-dns-policy-matrix", "pod-dns-policy-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ClusterFirst / HostNet", `${sm.clusterFirstCount ?? 0} / ${sm.clusterFirstHostNetCount ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Default / None Policy", `${sm.defaultCount ?? 0} / ${sm.noneCount ?? 0}`, "Custom or node-inherited DNS"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "ClusterFirst", "HostNet", "Default", "None"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-ok", text: String(r.clusterFirst) }),
+      el("span", { class: "mono", text: String(r.clusterFirstHostNet) }),
+      el("span", { class: "mono", text: String(r.defaultPolicy) }),
+      el("span", { class: "mono", text: String(r.nonePolicy) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodApparmorProfileMatrixModal() {
+  openLiveAuditModal("Pod AppArmor Confinement Matrix", "Auditing Running pod AppArmor profiles & Unconfined escapes across namespaces…", "/v1/live/security/pod-apparmor-profile-matrix", "pod-apparmor-profile-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Unconfined Pods", String(sm.unconfinedPods ?? 0), sm.zeroUnconfined ? "Zero unconfined escapes" : "Review unconfined pods"),
+      kpiCard("Explicit / RuntimeDefault", `${sm.explicitProfilePods ?? 0} / ${sm.runtimeDefaultImplicitPods ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Explicit", "RuntimeDefault", "Unconfined"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-info", text: String(r.explicitProfile) }),
+      el("span", { class: "mono", text: String(r.runtimeDefaultImplicit) }),
+      el("span", { class: r.unconfined ? "pill pill-warn" : "pill pill-ok", text: String(r.unconfined) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openServicePortProtocolsMatrixModal() {
+  openLiveAuditModal("Service Ports & Protocols Matrix", "Auditing Kubernetes Service TCP/UDP/SCTP ports & port naming hygiene…", "/v1/live/network/service-port-protocols-matrix", "service-port-protocols-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Services / Ports", `${sm.servicesTotal ?? 0} / ${sm.portsTotal ?? 0}`, `TCP ${sm.tcpPorts ?? 0} · UDP ${sm.udpPorts ?? 0} · SCTP ${sm.sctpPorts ?? 0}`),
+      kpiCard("Named Port Hygiene", `${sm.namedPct ?? 100}%`, `${sm.unnamedPorts ?? 0} unnamed ports`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "Ports", "TCP", "UDP", "Unnamed"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: "pill pill-info", text: String(r.ports) }),
+      el("span", { class: "mono", text: String(r.tcp) }),
+      el("span", { class: "mono", text: String(r.udp) }),
+      el("span", { class: r.unnamedPorts ? "pill pill-warn" : "pill pill-ok", text: String(r.unnamedPorts) }),
+    ])) : el("div", { class: "callout info", text: "No services found." }));
+  });
+}
+
+function openPromTargetsScrapeDurationTopModal() {
+  openLiveAuditModal("Top 25 Slowest Prometheus Scrape Targets", "Querying topk(25, scrape_duration_seconds) across live scrape jobs…", "/v1/live/observability/prom-targets-scrape-duration-top", "prom-targets-scrape-duration-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.targets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Slowest Scrape / Top-25 Avg", `${sm.slowestDurationMs ?? 0} ms / ${sm.top25AvgMs ?? 0} ms`, `${sm.targetsReturned ?? 0} targets`),
+      kpiCard("Slowest Job", String(sm.slowestJob ?? "—"), "Identify slow exporters before timeout"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Instance", "Namespace", "Duration (ms)"], rows.map((t) => [
+      el("strong", { class: "mono", text: t.job }),
+      el("span", { class: "mono", text: t.instance }),
+      el("span", { class: "mono", text: t.namespace || "—" }),
+      el("span", { class: t.durationMs > 1000 ? "pill pill-warn" : "pill pill-info", text: `${t.durationMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No scrape duration metrics reported." }));
+  });
+}
+
+function openHostNetworkSocketStatesSummaryModal() {
+  openLiveAuditModal("Bare-Metal Kernel Sockstat Socket States", "Querying Linux kernel node_sockstat TCP/UDP socket counters…", "/v1/live/host/network-socket-states-summary", "host-network-socket-states-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.sockets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Sockets Used / TCP Alloc", `${sm.socketsUsedTotal ?? 0} / ${sm.tcpAllocated ?? 0}`, String(sm.node || "swirl-node-01")),
+      kpiCard("TCP InUse / TW / UDP", `${sm.tcpInuse ?? 0} / ${sm.tcpTimeWait ?? 0} / ${sm.udpInuse ?? 0}`, "Live kernel sockstat counters"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Socket State", "Count"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.node }),
+      el("span", { class: "mono", text: s.socketState }),
+      el("span", { class: "pill pill-info", text: String(s.count) }),
+    ])) : el("div", { class: "callout info", text: "No kernel sockstat metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -20716,6 +20810,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Pod hostNetwork Isolation Matrix", desc: "Per-namespace Running pod spec.hostNetwork audit (system vs app)", run: () => openPodHostNetworkMatrixModal() },
     { cat: "Storage", title: "PVC VolumeMode (FS vs Block) Matrix", desc: "Per-namespace Filesystem vs Block PVC volumeMode & requested GiB", run: () => openPvcVolumeModeMatrixModal() },
     { cat: "Host", title: "Bare-Metal Context Switches & Procs", desc: "5m kernel context switches/s, runnable/blocked procs & open FDs", run: () => openHostCpuContextSwitchesAndProcsModal() },
+    { cat: "Workloads", title: "Pod DNS Policy Matrix", desc: "Per-namespace ClusterFirst, HostNet, Default & None dnsPolicy audit", run: () => openPodDnsPolicyMatrixModal() },
+    { cat: "Security", title: "Pod AppArmor Confinement Matrix", desc: "Per-namespace AppArmor profile coverage & Unconfined detector", run: () => openPodApparmorProfileMatrixModal() },
+    { cat: "Network", title: "Service Ports & Protocols Matrix", desc: "Per-namespace Service TCP/UDP/SCTP ports & port naming hygiene", run: () => openServicePortProtocolsMatrixModal() },
+    { cat: "Observability", title: "Top 25 Slowest Scrape Targets", desc: "Prometheus targets ranked by scrape_duration_seconds (ms)", run: () => openPromTargetsScrapeDurationTopModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Sockstat Summary", desc: "Linux kernel TCP inuse/tw/alloc, UDP inuse & total sockets used", run: () => openHostNetworkSocketStatesSummaryModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26623,7 +26722,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (503)",
+              text: "Diagnostics Hub (508)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

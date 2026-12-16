@@ -3520,6 +3520,31 @@ TOOLS = [
         "description": "Read-only bare-metal kernel CPU context switches/sec, runnable/blocked processes & open file descriptors (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_dns_policy_matrix",
+        "description": "Read-only per-namespace Running pod spec.dnsPolicy (ClusterFirst / HostNet / Default / None) distribution (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_apparmor_profile_matrix",
+        "description": "Read-only per-namespace Running pod AppArmor confinement & Unconfined escape detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_port_protocols_matrix",
+        "description": "Read-only per-namespace Service ports, TCP/UDP/SCTP protocol mix & port-naming hygiene matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_duration_top",
+        "description": "Read-only top 25 slowest Prometheus scrape targets ranked by scrape_duration_seconds (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_socket_states_summary",
+        "description": "Read-only bare-metal Linux kernel sockstat socket usage (TCP inuse/tw/alloc, UDP inuse, total) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4174,6 +4199,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_host_network_matrix": "/v1/live/security/pod-host-network-matrix",
     "swirl_live_pvc_volume_mode_matrix": "/v1/live/storage/pvc-volume-mode-matrix",
     "swirl_live_host_cpu_context_switches_and_procs": "/v1/live/host/cpu-context-switches-and-procs",
+    "swirl_live_pod_dns_policy_matrix": "/v1/live/workloads/pod-dns-policy-matrix",
+    "swirl_live_pod_apparmor_profile_matrix": "/v1/live/security/pod-apparmor-profile-matrix",
+    "swirl_live_service_port_protocols_matrix": "/v1/live/network/service-port-protocols-matrix",
+    "swirl_live_prom_targets_scrape_duration_top": "/v1/live/observability/prom-targets-scrape-duration-top",
+    "swirl_live_host_network_socket_states_summary": "/v1/live/host/network-socket-states-summary",
 }
 
 
