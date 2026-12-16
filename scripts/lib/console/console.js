@@ -1175,6 +1175,11 @@ function openCommandPalette() {
     { label: "Ingress-to-Service Live Backend Reference Integrity Guard (503 Check)", key: "ingress-backend-services-verify", run: () => openIngressBackendServicesVerifyModal() },
     { label: "Prometheus Zero-Blindspot Scrape Targets DOWN Watchdog", key: "prom-targets-down-watch", run: () => openPromTargetsDownWatchModal() },
     { label: "Bare-Metal NVMe/SATA/MD Block Device In-Flight Queue & Busy Util %", key: "host-disk-queue-in-flight-watch", run: () => openHostDiskQueueInFlightWatchModal() },
+    { label: "750-OpenAPI / 560-Live-MCP / 403-Hub Executive Landmark Seal", key: "seal-750", run: () => openPlatformSeal750Modal() },
+    { label: "DaemonSet Rollout Strategy (RollingUpdate vs OnDelete) & Node Readiness", key: "daemonset-update-strategy", run: () => openDaemonsetUpdateStrategyModal() },
+    { label: "Per-Namespace Pod hostNetwork / hostPID / hostIPC Isolation Matrix", key: "pod-ipc-pid-net-matrix", run: () => openPodIpcPidNetMatrixModal() },
+    { label: "FinOps Per-Namespace Live Container Working-Set RAM (GiB & Share %)", key: "namespace-memory-usage-share", run: () => openNamespaceMemoryUsageShareModal() },
+    { label: "Bare-Metal Physical NIC Carrier State & 24h RX/TX Hardware Errors", key: "host-network-interface-errors-watch", run: () => openHostNetworkInterfaceErrorsWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -18291,6 +18296,92 @@ function openHostDiskQueueInFlightWatchModal() {
   });
 }
 
+function openPlatformSeal750Modal() {
+  openLiveAuditModal("750-OpenAPI / 560-Live-MCP / 403-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-750", "seal-750", (slot, res) => {
+    const bl = res.backendsLive || {};
+    const liveCnt = Object.values(bl).filter(Boolean).length;
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Enterprise Live Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
+      kpiCard("SHA-256 Executive Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
+    ])));
+  });
+}
+
+function openDaemonsetUpdateStrategyModal() {
+  openLiveAuditModal("DaemonSet Rollout Strategy & Node Readiness", "Auditing DaemonSet updateStrategy, maxUnavailable & desired vs ready nodes…", "/v1/live/workloads/daemonset-update-strategy", "daemonset-update-strategy", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.daemonsets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Automated Rollout", `${sm.automatedRolloutPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} RollingUpdate / ${sm.daemonsetsTotal ?? 0} DaemonSets`),
+      kpiCard("OnDelete Strategy", String(sm.onDeleteCount ?? 0), sm.onDeleteCount ? "Manual node pod deletion needed to update" : "All DaemonSets auto-roll cleanly"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "DaemonSet", "Strategy", "maxUnavailable", "Ready / Desired"], rows.map((d) => [
+      el("span", { class: "mono", text: d.namespace }),
+      el("strong", { class: "mono", text: d.daemonset }),
+      el("span", { class: `pill ${d.updateStrategy === "RollingUpdate" ? "pill-ok" : "pill-warn"}`, text: d.updateStrategy }),
+      el("span", { class: "mono", text: d.maxUnavailable }),
+      el("span", { class: `pill ${d.ready === d.desired ? "pill-ok" : "pill-warn"}`, text: `${d.ready} / ${d.desired}` }),
+    ])) : el("div", { class: "callout info", text: "No DaemonSets found." }));
+  });
+}
+
+function openPodIpcPidNetMatrixModal() {
+  openLiveAuditModal("Per-Namespace Pod hostNetwork / hostPID / hostIPC Matrix", "Scanning Running pod Linux namespace isolation boundaries per namespace…", "/v1/live/security/pod-ipc-pid-net-matrix", "pod-ipc-pid-net-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App Host-NS Violations", String(sm.appHostNamespaceViolations ?? 0), sm.zeroAppHostNamespaces ? "Zero app host-namespace escapes" : "Review app hostNetwork/PID/IPC!"),
+      kpiCard("Host Net / PID / IPC", `${sm.hostNetworkPods ?? 0} / ${sm.hostPidPods ?? 0} / ${sm.hostIpcPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Pods", "hostNet", "hostPID", "hostIPC", "shareProc"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: `pill ${r.hostNetwork && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostNetwork) }),
+      el("span", { class: `pill ${r.hostPID && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostPID) }),
+      el("span", { class: `pill ${r.hostIPC && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostIPC) }),
+      el("span", { class: "mono", text: String(r.shareProcNs) }),
+    ])) : el("div", { class: "callout info", text: "No Running pods found." }));
+  });
+}
+
+function openNamespaceMemoryUsageShareModal() {
+  openLiveAuditModal("FinOps Per-Namespace Live Working-Set RAM Share", "Querying container_memory_working_set_bytes grouped by namespace…", "/v1/live/finops/namespace-memory-usage-share", "namespace-memory-usage-share", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Working-Set RAM", `${sm.totalWorkingSetGiB ?? 0} GiB`, `${sm.namespacesActive ?? 0} active namespaces`),
+      kpiCard("Top RAM Namespace", String(sm.topNamespace ?? "—"), `${sm.topSharePct ?? 0}% of cluster container RAM`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Working-Set GiB", "Cluster Share %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: "mono", text: `${n.memoryGiB} GiB` }),
+      el("span", { class: `pill ${n.sharePct >= 50 ? "pill-warn" : "pill-info"}`, text: `${n.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No container memory metrics reported." }));
+  });
+}
+
+function openHostNetworkInterfaceErrorsWatchModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC Carrier & 24h Hardware Errors", "Querying node_network_up & 24h RX/TX hardware error counters on physical NICs…", "/v1/live/host/network-interface-errors-watch", "host-network-interface-errors-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Physical Links UP", `${sm.linksUp ?? 0} / ${sm.physicalNics ?? 0}`, sm.healthy ? "Clean physical Ethernet layer" : "Inspect link or packet errors!"),
+      kpiCard("24h Hardware Errors", String(sm.totalErrors24h ?? 0), "RX + TX hardware frame/CRC errors"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "Carrier", "24h RX Errors", "24h TX Errors"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.device }),
+      el("span", { class: `pill ${i.linkUp ? "pill-ok" : "pill-muted"}`, text: i.linkUp ? "UP" : "DOWN" }),
+      el("span", { class: `pill ${i.rxErrors24h ? "pill-danger" : "pill-ok"}`, text: String(i.rxErrors24h) }),
+      el("span", { class: `pill ${i.txErrors24h ? "pill-danger" : "pill-ok"}`, text: String(i.txErrors24h) }),
+    ])) : el("div", { class: "callout info", text: "No physical network interfaces reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -18308,6 +18399,7 @@ function openDiagnosticsHubModal() {
     { cat: "Executive", title: "700-OpenAPI / 510-MCP / 353-Hub Seal", desc: "Tamper-evident SHA-256 historic attestation sealing 700+ OpenAPI 3.1 paths", run: () => openPlatformSeal700Modal() },
     { cat: "Executive", title: "Loop 600 Seal (730 API / 540 MCP)", desc: "Tamper-evident SHA-256 landmark attestation sealing Loop 600 & 383-Hub", run: () => openPlatformSealLoop600Modal() },
     { cat: "Executive", title: "550-MCP Seal (740 API / 393 Hub)", desc: "Tamper-evident SHA-256 landmark attestation sealing 550 live MCP tools", run: () => openPlatformSeal550McpModal() },
+    { cat: "Executive", title: "750-API / 560-MCP / 403-Hub Seal", desc: "Tamper-evident SHA-256 landmark attestation crossing 750 API & 400+ Hub", run: () => openPlatformSeal750Modal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -18417,6 +18509,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy, maxSurge & maxUnavailable matrix", run: () => openDeploymentUpdateStrategyAuditModal() },
     { cat: "Compute", title: "Batch Job TTL & Completions", desc: "Audit ttlSecondsAfterFinished, backoffLimit & stale finished/failed Jobs", run: () => openJobTtlAndCompletionsModal() },
     { cat: "Compute", title: "StatefulSet Rollout Strategies", desc: "RollingUpdate vs OnDelete strategy, podManagementPolicy & VCT matrix", run: () => openStatefulsetUpdateStrategyModal() },
+    { cat: "Compute", title: "DaemonSet Rollout Strategies", desc: "RollingUpdate vs OnDelete strategy, maxUnavailable & node readiness", run: () => openDaemonsetUpdateStrategyModal() },
+    { cat: "Compute", title: "FinOps NS Live RAM Usage Share", desc: "Per-namespace live container working-set RAM GiB & cluster share %", run: () => openNamespaceMemoryUsageShareModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -18554,6 +18648,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Container UID=0 vs Non-Root", desc: "Per-namespace explicit runAsUser root vs non-root container posture", run: () => openPodUidGidSummaryModal() },
     { cat: "Security", title: "Pod hostAliases & DNS Policy", desc: "Detect custom /etc/hosts hostAliases & non-ClusterFirst DNS bypasses", run: () => openPodHostAliasesAndDnsModal() },
     { cat: "Security", title: "AppArmor Profile Coverage", desc: "Per-namespace securityContext.appArmorProfile & unconfined posture", run: () => openPodApparmorAnnotationsAuditModal() },
+    { cat: "Security", title: "Pod hostNet/PID/IPC Isolation", desc: "Per-namespace matrix of hostNetwork, hostPID, hostIPC & shareProcNs", run: () => openPodIpcPidNetMatrixModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -18679,6 +18774,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Mem Active/File Split", desc: "Active/Inactive anonymous heap vs file-backed page cache & Dirty MiB", run: () => openHostMemoryActiveInactiveSplitModal() },
     { cat: "Host", title: "Bare-Metal CPU SoftIRQ & Steal", desc: "5m kernel IOWait, SoftIRQ, IRQ & hypervisor CPU steal watchdog", run: () => openHostCpuSoftirqStealWatchModal() },
     { cat: "Host", title: "Bare-Metal Disk Queue & Util %", desc: "Whole-disk NVMe/SATA/MD in-flight I/O queue depth & 5m busy util %", run: () => openHostDiskQueueInFlightWatchModal() },
+    { cat: "Host", title: "Bare-Metal NIC Carrier & Errors", desc: "Physical Ethernet link carrier state & 24h RX/TX hardware error watch", run: () => openHostNetworkInterfaceErrorsWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -24586,7 +24682,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (398)",
+              text: "Diagnostics Hub (403)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

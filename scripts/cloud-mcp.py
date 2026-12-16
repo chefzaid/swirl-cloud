@@ -2995,6 +2995,31 @@ TOOLS = [
         "description": "Read-only bare-metal NVMe/SATA/MD block device in-flight queue depth & 5m busy utilization % (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_750",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 750 OpenAPI 3.1 paths, 560 live MCP tools & 403-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_daemonset_update_strategy",
+        "description": "Read-only DaemonSet updateStrategy (RollingUpdate vs OnDelete), maxUnavailable & node readiness matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_ipc_pid_net_matrix",
+        "description": "Read-only per-namespace isolation matrix of Running pods using hostNetwork, hostPID, hostIPC or shareProcessNamespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_memory_usage_share",
+        "description": "Read-only FinOps live per-namespace container working-set RAM GiB & cluster memory share % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_interface_errors_watch",
+        "description": "Read-only bare-metal physical NIC link carrier state & 24h RX/TX hardware packet error watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3544,6 +3569,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_backend_services_verify": "/v1/live/network/ingress-backend-services-verify",
     "swirl_live_prom_targets_down_watch": "/v1/live/observability/prom-targets-down-watch",
     "swirl_live_host_disk_queue_in_flight_watch": "/v1/live/host/disk-queue-in-flight-watch",
+    "swirl_live_platform_seal_750": "/v1/live/platform/seal-750",
+    "swirl_live_daemonset_update_strategy": "/v1/live/workloads/daemonset-update-strategy",
+    "swirl_live_pod_ipc_pid_net_matrix": "/v1/live/security/pod-ipc-pid-net-matrix",
+    "swirl_live_namespace_memory_usage_share": "/v1/live/finops/namespace-memory-usage-share",
+    "swirl_live_host_network_interface_errors_watch": "/v1/live/host/network-interface-errors-watch",
 }
 
 

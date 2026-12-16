@@ -17387,3 +17387,100 @@ class LiveK8sClient:
             },
             "dangling": dangling[:50],
         }
+
+    def audit_daemonset_update_strategy(self) -> dict[str, Any]:
+        """Audit DaemonSet updateStrategy (RollingUpdate vs OnDelete), maxUnavailable & node readiness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonsets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "daemonsets": []}
+        rows: list[dict[str, Any]] = []
+        rolling = ondelete = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            st = d.get("status") or {}
+            us = sp.get("updateStrategy") or {}
+            utype = str(us.get("type") or "RollingUpdate")
+            ru = us.get("rollingUpdate") or {}
+            if utype == "OnDelete":
+                ondelete += 1
+            else:
+                rolling += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "daemonset": str(m.get("name") or ""),
+                "updateStrategy": utype,
+                "maxUnavailable": str(ru.get("maxUnavailable") if utype == "RollingUpdate" and ru.get("maxUnavailable") is not None else "—"),
+                "desired": int(st.get("desiredNumberScheduled") or 0),
+                "ready": int(st.get("numberReady") or 0),
+            })
+        rows.sort(key=lambda x: (x["updateStrategy"] != "OnDelete", x["namespace"], x["daemonset"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonsetsTotal": tot,
+                "rollingUpdateCount": rolling,
+                "onDeleteCount": ondelete,
+                "automatedRolloutPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "daemonsets": rows[:50],
+        }
+
+    def audit_pod_ipc_pid_net_matrix(self) -> dict[str, Any]:
+        """Per-namespace isolation matrix of Running pods using hostNetwork, hostPID, hostIPC or shareProcessNamespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        ns_map: dict[str, dict[str, int]] = {}
+        app_host_ns = tot_pods = host_net_tot = host_pid_tot = host_ipc_tot = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_pods += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sp = p.get("spec") or {}
+            hn = bool(sp.get("hostNetwork"))
+            hp = bool(sp.get("hostPID"))
+            hi = bool(sp.get("hostIPC"))
+            spn = bool(sp.get("shareProcessNamespace"))
+            b = ns_map.setdefault(ns, {"pods": 0, "hostNetwork": 0, "hostPID": 0, "hostIPC": 0, "shareProcNs": 0})
+            b["pods"] += 1
+            if hn:
+                b["hostNetwork"] += 1
+                host_net_tot += 1
+            if hp:
+                b["hostPID"] += 1
+                host_pid_tot += 1
+            if hi:
+                b["hostIPC"] += 1
+                host_ipc_tot += 1
+            if spn:
+                b["shareProcNs"] += 1
+            if (hn or hp or hi) and ns not in sys_ns:
+                app_host_ns += 1
+        rows = [
+            {"namespace": k, "scope": "system" if k in sys_ns else "app", **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["hostNetwork"] + kv[1]["hostPID"] + kv[1]["hostIPC"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_pods,
+                "hostNetworkPods": host_net_tot,
+                "hostPidPods": host_pid_tot,
+                "hostIpcPods": host_ipc_tot,
+                "appHostNamespaceViolations": app_host_ns,
+                "zeroAppHostNamespaces": app_host_ns == 0,
+            },
+            "byNamespace": rows,
+        }
