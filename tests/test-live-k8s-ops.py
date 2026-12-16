@@ -1044,6 +1044,13 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(len(apack["evidence"]["pillars"]), 7)
         self.assertIn("# Swirl Cloud", apack["markdown"])
 
+        # Live Node Maintenance & Reboot Drain-Readiness Simulator
+        code, drain = self.req("GET", "/v1/live/cluster/drain-readiness", token="viewer-tok")
+        self.assertEqual(200, code, drain)
+        self.assertTrue(drain["available"])
+        self.assertIn(drain["verdict"], ("blocked-by-freeze", "maintenance-window-required", "caution-pdb-blockers", "ready-for-rolling-drain"))
+        self.assertGreaterEqual(len(drain["checklist"]), 5)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

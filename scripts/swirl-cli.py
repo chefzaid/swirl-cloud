@@ -473,6 +473,7 @@ def build_parser():
     lap = live_sub.add_parser("audit-pack", help="Generate a SHA-256 checksummed Live Compliance and Sovereignty Audit Evidence Package")
     lap.add_argument("--markdown", action="store_true", help="Print Markdown attestation instead of JSON")
     lap.add_argument("--output", help="Write evidence JSON or Markdown to file")
+    live_sub.add_parser("drain-readiness", help="Simulate node maintenance and reboot drain readiness (PDB blockers, StatefulSets, single-replica impact)")
     return parser
 
 
@@ -987,6 +988,9 @@ def _run_remote(args):
                 print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
             else:
                 sys.stdout.write(out_txt)
+            return 0
+        if args.action == "drain-readiness":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/drain-readiness"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

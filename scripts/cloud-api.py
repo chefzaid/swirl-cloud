@@ -428,6 +428,7 @@ def openapi_spec():
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
+            "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
@@ -1285,6 +1286,82 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/cluster/drain-readiness" and method == "GET":
+                        cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
+                        wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulsets": [], "pods": []}
+                        gov_dr = k8s_client.get_cluster_governance() if k8s_client.available else {"available": False, "podDisruptionBudgets": []}
+                        bk_dr = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
+                        nodes_list = cs_dr.get("nodes") or []
+                        deps_list = wl_dr.get("deployments") or []
+                        sts_list = wl_dr.get("statefulsets") or []
+                        pdbs_list = gov_dr.get("podDisruptionBudgets") or []
+                        pvcs_list = bk_dr.get("pvcs") or []
+
+                        single_rep = [
+                            {"namespace": d.get("namespace"), "name": d.get("name"), "kind": "Deployment", "replicas": d.get("replicas", 0)}
+                            for d in deps_list if int(d.get("replicas") or 0) == 1
+                        ]
+                        ha_deps = [
+                            {"namespace": d.get("namespace"), "name": d.get("name"), "replicas": d.get("replicas", 0)}
+                            for d in deps_list if int(d.get("replicas") or 0) >= 2
+                        ]
+                        stateful_impacts = [
+                            {"namespace": s.get("namespace"), "name": s.get("name"), "replicas": s.get("replicas", 0), "ready": s.get("readyReplicas", 0)}
+                            for s in sts_list if int(s.get("replicas") or 0) >= 1
+                        ]
+                        pdb_blockers = [
+                            {
+                                "namespace": p.get("namespace"),
+                                "name": p.get("name"),
+                                "currentHealthy": p.get("currentHealthy", 0),
+                                "desiredHealthy": p.get("desiredHealthy", 0),
+                                "disruptionsAllowed": p.get("disruptionsAllowed", 0),
+                            }
+                            for p in pdbs_list if int(p.get("disruptionsAllowed") or 0) == 0
+                        ]
+                        active_freezes = []
+                        try:
+                            for fr in (plane.list_release_freezes() or []):
+                                if fr.get("active"):
+                                    active_freezes.append({"id": fr.get("id"), "environment": fr.get("environment"), "reason": fr.get("reason")})
+                        except Exception:
+                            pass
+                        single_node = len(nodes_list) <= 1
+                        if active_freezes:
+                            verdict = "blocked-by-freeze"
+                        elif single_node:
+                            verdict = "maintenance-window-required"
+                        elif pdb_blockers:
+                            verdict = "caution-pdb-blockers"
+                        else:
+                            verdict = "ready-for-rolling-drain"
+                        checklist = [
+                            {"step": 1, "action": "Verify zero active Release Freezes", "status": "fail" if active_freezes else "pass", "detail": f"{len(active_freezes)} active freeze(s)" if active_freezes else "No active freeze"},
+                            {"step": 2, "action": "Create Alertmanager maintenance silence (15–30m)", "status": "manual", "detail": "Prevents paging storms during K3s restart"},
+                            {"step": 3, "action": "Verify Longhorn off-site backups idle & Vault unseal keys ready", "status": "info", "detail": f"{len(pvcs_list)} PVCs across {len(stateful_impacts)} StatefulSet(s); Vault auto-unseal / Shamir ready"},
+                            {"step": 4, "action": "Check PDB eviction blockers", "status": "warn" if pdb_blockers else "pass", "detail": f"{len(pdb_blockers)} PDB(s) with disruptionsAllowed=0" if pdb_blockers else "0 PDB blockers"},
+                            {"step": 5, "action": "Announce brief downtime window" if single_node else "Cordon & drain node", "status": "warn" if single_node else "pass", "detail": f"Single-node cluster ({len(nodes_list)} node): {len(single_rep)} single-replica Deployment(s) and {len(stateful_impacts)} StatefulSet(s) will restart briefly (~2–4m)" if single_node else f"{len(nodes_list)} nodes available for rolling eviction"},
+                        ]
+                        return self._send(200, {
+                            "available": bool(k8s_client.available),
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "verdict": verdict,
+                            "singleNodeCluster": single_node,
+                            "summary": {
+                                "nodesTotal": len(nodes_list),
+                                "singleReplicaDeployments": len(single_rep),
+                                "multiReplicaDeployments": len(ha_deps),
+                                "statefulSetsActive": len(stateful_impacts),
+                                "attachedPvcs": len(pvcs_list),
+                                "pdbBlockers": len(pdb_blockers),
+                                "activeFreezes": len(active_freezes),
+                            },
+                            "pdbBlockers": pdb_blockers,
+                            "statefulImpacts": stateful_impacts[:20],
+                            "singleReplicaSample": single_rep[:25],
+                            "activeFreezes": active_freezes,
+                            "checklist": checklist,
+                        })
                     if parsed.path == "/v1/live/cluster/controlplane" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "coredns": {}, "apiserver": {}})

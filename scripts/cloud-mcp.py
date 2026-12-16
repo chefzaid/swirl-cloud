@@ -448,6 +448,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_drain_readiness",
+        "description": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator (single-replica impact, StatefulSets, PDB blockers, release freezes, ordered checklist) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -598,6 +603,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_preflight": "/v1/live/deploy/preflight",
     "swirl_live_iam_sessions": "/v1/live/iam/sessions/summary",
     "swirl_live_audit_pack": "/v1/live/compliance/audit-pack",
+    "swirl_live_drain_readiness": "/v1/live/cluster/drain-readiness",
 }
 
 

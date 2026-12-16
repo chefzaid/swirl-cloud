@@ -12292,13 +12292,71 @@ async function renderLiveCluster(container) {
       const dns = cpTel.coredns || {};
       const api = cpTel.apiserver || {};
       const rcodes = dns.rcodes1h || {};
+      async function openLiveDrainReadinessModal() {
+        const holder = el("div", { class: "card-sub", text: "Simulating node maintenance & reboot drain readiness across PDBs, StatefulSets, single-replica Deployments, PVCs, and release freezes…" });
+        let cachedDr = null;
+        openModal("Node Maintenance & Reboot Drain-Readiness Simulator", holder, [
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Download Plan JSON",
+            onclick: () => { if (cachedDr) downloadFile("swirl-drain-readiness.json", JSON.stringify(cachedDr, null, 2), "application/json"); },
+          }),
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        try {
+          const dr = await apiGet("/v1/live/cluster/drain-readiness");
+          cachedDr = dr;
+          const sm = dr.summary || {};
+          const vCls = dr.verdict === "ready-for-rolling-drain" ? "ok" : (dr.verdict === "blocked-by-freeze" ? "err" : "warn");
+          holder.textContent = "";
+          holder.appendChild(el("div", { class: `callout ${vCls}`, style: "margin-bottom:12px", text: `Verdict: ${dr.verdict} · ${sm.nodesTotal || 0} node(s) · ${sm.singleReplicaDeployments || 0} single-replica Deployments · ${sm.statefulSetsActive || 0} StatefulSets · ${sm.pdbBlockers || 0} PDB blockers · ${sm.activeFreezes || 0} active freezes` }));
+          holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Single-Replica Deps", String(sm.singleReplicaDeployments || 0), `${sm.multiReplicaDeployments || 0} HA (>=2 rep)`),
+            kpiCard("Active StatefulSets", String(sm.statefulSetsActive || 0), `${sm.attachedPvcs || 0} PVCs`),
+            kpiCard("PDB Blockers", String(sm.pdbBlockers || 0), "disruptionsAllowed = 0"),
+            kpiCard("Release Freezes", String(sm.activeFreezes || 0), dr.singleNodeCluster ? "Single-node K3s" : "Multi-node K3s"),
+          ));
+          holder.appendChild(buildTable(["#", "Maintenance Step", "Status", "Detail"], (dr.checklist || []).map((st) => [
+            String(st.step),
+            el("strong", { text: st.action }),
+            el("span", { class: `pill ${st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))}`, text: st.status }),
+            st.detail || "—",
+          ])));
+          if ((dr.pdbBlockers || []).length) {
+            holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `PodDisruptionBudget Blockers (${dr.pdbBlockers.length})` }));
+            holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
+              el("span", { class: "mono", text: p.namespace }),
+              el("strong", { class: "mono", text: p.name }),
+              `${p.currentHealthy} / ${p.desiredHealthy}`,
+              el("span", { class: "pill pill-warn mono", text: String(p.disruptionsAllowed) }),
+            ])));
+          }
+          if ((dr.statefulImpacts || []).length) {
+            holder.appendChild(el("details", { style: "margin-top:10px" },
+              el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
+              el("div", { style: "margin-top:6px" }, buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [
+                el("span", { class: "mono", text: s.namespace }),
+                el("strong", { class: "mono", text: s.name }),
+                `${s.ready} / ${s.replicas}`,
+              ]))),
+            ));
+          }
+        } catch (e) {
+          holder.textContent = "";
+          holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to simulate drain readiness" }));
+        }
+      }
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: "Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry" }),
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
-          el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
+          el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm", type: "button", text: "Reboot / Drain Readiness", onclick: openLiveDrainReadinessModal }),
+            el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
+          ),
         ),
         el("div", { class: "kpi-grid" },
           kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
