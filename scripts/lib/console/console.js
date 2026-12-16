@@ -828,6 +828,10 @@ function openCommandPalette() {
     { label: "Workload Graceful Shutdown & PreStop Hook Audit", key: "shutdown-safety", run: () => openShutdownSafetyModal() },
     { label: "GitLab Repository Visibility & Privacy Hygiene", key: "gl-hygiene", run: () => openGitLabHygieneModal() },
     { label: "Issue Live Platform Readiness Certificate (SHA-256 · 400 APIs)", key: "platform-cert", run: () => openPlatformCertModal() },
+    { label: "Deep Kubernetes Node Conditions, Taints & Allocatable Inspector", key: "nodes-detail", run: () => openNodesDetailModal() },
+    { label: "Container Image Tag Immutability & Floating Tag Audit", key: "image-tags", run: () => openImageTagsModal() },
+    { label: "Alertmanager 24h Notification Delivery Reliability Profiler", key: "alerts-delivery", run: () => openAlertsDeliveryModal() },
+    { label: "Workload High-Availability (HA) & Anti-Affinity Posture Audit", key: "ha-posture", run: () => openHaPostureModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11574,10 +11578,118 @@ async function openPlatformCertModal() {
     const sf = res.surface || {};
     slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Control Plane Surface", `${sf.openapiPaths || 400} OpenAPI`, `${sf.liveMcpTools || 210} read-only live MCP tools`),
+      kpiCard("Control Plane Surface", `${sf.openapiPaths || 404} OpenAPI`, `${sf.liveMcpTools || 214} read-only live MCP tools`),
       kpiCard("SHA-256 Digest", String(res.integritySha256 || "").slice(0, 14) + "…", formatDate(res.checkedAt)),
     ));
     slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openNodesDetailModal() {
+  const slot = el("div", { class: "card-sub", text: "Inspecting Kubernetes Node conditions, taints, kernel, runtime, and allocatable capacity…" });
+  openModal("Deep Kubernetes Node Conditions & Hardware Inspector", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/cluster/nodes/detail");
+    const sm = res.summary || {};
+    const rows = res.nodes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Nodes Ready", `${sm.nodesReady || 0} / ${sm.nodesTotal || 0}`, `${sm.nodesWithPressure || 0} with pressure`),
+      kpiCard("Tainted Nodes", String(sm.taintedNodes || 0), "Scheduling governance"),
+    ));
+    slot.appendChild(buildTable(["Node", "Kubelet / Kernel", "Runtime / OS", "Alloc / Cap CPU", "Alloc / Cap RAM", "Max Pods", "Taints"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.name }),
+      el("span", { class: "mono", style: "font-size:11px", text: `${n.kubeletVersion} · ${n.kernelVersion}` }),
+      el("span", { style: "font-size:11px", text: `${n.containerRuntime} · ${n.osImage}` }),
+      `${n.allocatableCpu} / ${n.capacityCpu}c`,
+      `${n.allocatableMemGiB} / ${n.capacityMemGiB} GiB`,
+      String(n.maxPods),
+      (n.taints || []).join(", ") || "none",
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openImageTagsModal() {
+  const slot = el("div", { class: "card-sub", text: "Classifying running container image tags for immutability…" });
+  openModal("Container Image Tag Immutability & Floating Tag Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/image-tags");
+    const sm = res.summary || {};
+    const rows = res.images || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Digest-Pinned Immutable", `${sm.immutablePct ?? 100}%`, `${sm.digestPinnedCount || 0} / ${sm.uniqueImagesTotal || 0} images`),
+      kpiCard("Floating Risk Tags", String(sm.floatingRiskCount || 0), `${sm.semverUnpinnedCount || 0} semver unpinned`),
+    ));
+    slot.appendChild(buildTable(["Image", "Tag", "Classification", "Containers"], rows.slice(0, 60).map((i) => [
+      el("span", { class: "mono", style: "font-size:11px", text: i.image }),
+      el("span", { class: "mono", text: i.tag }),
+      el("span", { class: `pill ${i.classification === "digest-pinned" ? "pill-ok" : (i.classification === "floating" ? "pill-err" : "pill-warn")}`, text: i.classification }),
+      String(i.containers),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openAlertsDeliveryModal() {
+  const slot = el("div", { class: "card-sub", text: "Profiling 24h Alertmanager notification delivery and failure rates…" });
+  openModal("Alertmanager 24h Notification Delivery Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/alerts/delivery");
+    const sm = res.summary || {};
+    const rows = res.integrations || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h Delivery Success", `${sm.deliverySuccessPct ?? 100}%`, `${sm.totalSent24h || 0} sent · ${sm.totalFailed24h || 0} failed`),
+      kpiCard("Active Channels", String(sm.integrationsCount || 0), "Alertmanager integrations"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Integration", "Sent 24h", "Failed 24h", "Success %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.integration }),
+      String(r.sent24h),
+      String(r.failed24h),
+      el("span", { class: `pill ${r.failed24h === 0 ? "pill-ok" : "pill-err"}`, text: `${r.successRatePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No notification deliveries recorded in the last 24h." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHaPostureModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Deployment & StatefulSet High-Availability posture…" });
+  openModal("Workload High-Availability (HA) & Anti-Affinity Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/ha-posture");
+    const sm = res.summary || {};
+    const rows = res.workloads || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg HA Score", `${sm.avgHaScore ?? 0}/100`, `${sm.multiReplicaCount || 0} / ${sm.workloadsTotal || 0} multi-replica`),
+      kpiCard("Readiness / Spread", `${sm.withReadinessProbe || 0} probe`, `${sm.withSpreadOrAntiAffinity || 0} spread/anti-affinity`),
+    ));
+    slot.appendChild(buildTable(["Namespace / Workload", "Replicas", "ReadinessProbe", "Spread/AntiAff", "HA Score"], rows.slice(0, 60).map((w) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      String(w.replicas),
+      w.hasReadinessProbe ? "Yes" : "No",
+      w.hasAntiAffinityOrSpread ? "Yes" : "No",
+      el("span", { class: `pill ${w.haScore >= 70 ? "pill-ok" : "pill-muted"} mono`, text: String(w.haScore) }),
+    ])));
   } catch (e) {
     slot.textContent = "";
     slot.appendChild(renderActionableError(e));
@@ -17170,6 +17282,30 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Readiness Cert",
               onclick: () => openPlatformCertModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Node Detail",
+              onclick: () => openNodesDetailModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Image Tags",
+              onclick: () => openImageTagsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Alert Delivery",
+              onclick: () => openAlertsDeliveryModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "HA Posture",
+              onclick: () => openHaPostureModal(),
             }),
             el("button", {
               class: "btn btn-sm",

@@ -184,6 +184,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_shd = get_json("/v1/live/workloads/shutdown-safety", auth=True)
     live_glh = get_json("/v1/live/gitlab/hygiene", auth=True)
     live_pcrt = get_json("/v1/live/platform/certificate", auth=True)
+    live_ndt = get_json("/v1/live/cluster/nodes/detail", auth=True)
+    live_imt = get_json("/v1/live/security/image-tags", auth=True)
+    live_adl = get_json("/v1/live/alerts/delivery", auth=True)
+    live_hap = get_json("/v1/live/workloads/ha-posture", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -359,11 +363,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prestop_cov_pct": float((live_shd.get("summary") or {}).get("preStopCoveragePct") or 0.0),
         "live_gitlab_public_leaks": int((live_glh.get("summary") or {}).get("publicExposureCount") or 0),
         "live_platform_cert_sha": str(live_pcrt.get("integritySha256") or "")[:12],
+        "live_nodes_ready_detail": int((live_ndt.get("summary") or {}).get("nodesReady") or 0),
+        "live_images_immutable_pct": float((live_imt.get("summary") or {}).get("immutablePct") or 0.0),
+        "live_alerts_delivery_pct": float((live_adl.get("summary") or {}).get("deliverySuccessPct") or 0.0),
+        "live_ha_posture_avg": float((live_hap.get("summary") or {}).get("avgHaScore") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 400
+    assert checks["openapi_paths"] >= 404
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

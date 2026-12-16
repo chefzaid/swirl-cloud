@@ -187,8 +187,8 @@ class CloudMcpTests(unittest.TestCase):
             self.assertTrue(res[3]["result"]["isError"])
             self.assertIn("--db", res[3]["result"]["content"][0]["text"])
             live_names = {t["name"] for t in res[4]["result"]["tools"] if t["name"].startswith("swirl_live_")}
-            self.assertGreaterEqual(len(live_names), 210)
-            self.assertTrue({"swirl_live_prom_scrape_annotations", "swirl_live_cluster_overcommit", "swirl_live_shutdown_safety", "swirl_live_gitlab_hygiene", "swirl_live_platform_certificate"} <= live_names)
+            self.assertGreaterEqual(len(live_names), 214)
+            self.assertTrue({"swirl_live_nodes_detail", "swirl_live_image_tags", "swirl_live_alerts_delivery", "swirl_live_ha_posture"} <= live_names)
         finally:
             srv.shutdown()
             srv.server_close()

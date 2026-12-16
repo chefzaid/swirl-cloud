@@ -1270,6 +1270,26 @@ TOOLS = [
         "description": "Read-only SHA-256 tamper-evident Swirl Sovereign Cloud Readiness Certificate (JSON + Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_nodes_detail",
+        "description": "Read-only deep Kubernetes Node inspector: conditions, taints, kernel/runtime/kubelet versions, and capacity vs allocatable (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_image_tags",
+        "description": "Read-only classification of running container image tags into digest-pinned, semver, or mutable floating tags (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alerts_delivery",
+        "description": "Read-only 24h Alertmanager notification delivery and failure rate profiler per integration channel (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ha_posture",
+        "description": "Read-only Deployment/StatefulSet HA readiness audit: replicas>=2, antiAffinity/topologySpread, and readinessProbe (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1474,6 +1494,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_shutdown_safety": "/v1/live/workloads/shutdown-safety",
     "swirl_live_gitlab_hygiene": "/v1/live/gitlab/hygiene",
     "swirl_live_platform_certificate": "/v1/live/platform/certificate",
+    "swirl_live_nodes_detail": "/v1/live/cluster/nodes/detail",
+    "swirl_live_image_tags": "/v1/live/security/image-tags",
+    "swirl_live_alerts_delivery": "/v1/live/alerts/delivery",
+    "swirl_live_ha_posture": "/v1/live/workloads/ha-posture",
 }
 
 

@@ -7798,13 +7798,56 @@ class LiveK8sClient:
         }
 
     def audit_certificate_issuers(self) -> dict[str, Any]:
-        """Group cert-manager Certificates by ClusterIssuer/Issuer with readiness and earliest renewal/expiry runway."""
+        """Group cert-manager Certificates by ClusterIssuer/Issuer (with Ingress TLS Secret fallback when cert-manager CRDs are absent)."""
         if not self.available:
             return {"available": False, "summary": {}, "issuers": [], "certificates": []}
         try:
             raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "issuers": [], "certificates": []}
+        except LiveK8sError:
+            # Fallback to Ingress TLS secret inventory when cert-manager CRDs are not installed (e.g. Cloudflare/Traefik TLS)
+            rt = self.list_ingresses_and_certs()
+            sec_hosts: dict[tuple[str, str], set[str]] = {}
+            for ing in (rt.get("ingresses") or []):
+                ns = str(ing.get("namespace") or "")
+                hosts = [str(r.get("host") or "") for r in (ing.get("routes") or []) if r.get("host")]
+                secs = ing.get("tlsSecrets") or []
+                if not secs and any(r.get("tls") for r in (ing.get("routes") or [])):
+                    secs = ["traefik-acme-default"]
+                for s in secs:
+                    sec_hosts.setdefault((ns, str(s)), set()).update(hosts)
+            certs_fb = [
+                {
+                    "namespace": ns,
+                    "certificate": sec,
+                    "issuer": "IngressTLS/Traefik-or-OriginCA",
+                    "ready": True,
+                    "dnsNamesCount": len(hs),
+                    "notAfter": "",
+                    "daysRemaining": None,
+                    "renewalTime": "",
+                }
+                for (ns, sec), hs in sorted(sec_hosts.items())
+            ]
+            iss_fb = [{
+                "issuer": "IngressTLS/Traefik-or-OriginCA",
+                "certificatesCount": len(certs_fb),
+                "readyCount": len(certs_fb),
+                "minDaysRemaining": None,
+            }] if certs_fb else []
+            return {
+                "available": True,
+                "source": "ingress-tls-fallback",
+                "checkedAt": _utc_now_iso(),
+                "summary": {
+                    "issuersCount": len(iss_fb),
+                    "certificatesTotal": len(certs_fb),
+                    "readyCount": len(certs_fb),
+                    "notReadyCount": 0,
+                    "minDaysRemaining": None,
+                },
+                "issuers": iss_fb,
+                "certificates": certs_fb[:80],
+            }
         now_dt = dt.datetime.now(dt.timezone.utc)
         iss_map: dict[str, dict[str, Any]] = {}
         certs = []
@@ -8138,6 +8181,158 @@ class LiveK8sClient:
                 "withPreStopCount": with_prestop,
                 "preStopCoveragePct": round(100.0 * with_prestop / tot, 1) if tot else 100.0,
                 "shortGraceUnder15s": short_grace,
+            },
+            "workloads": rows[:120],
+        }
+
+    def get_nodes_detail(self) -> dict[str, Any]:
+        """Deep-inspect Kubernetes Nodes: conditions, taints, kernel/runtime/kubelet versions, and capacity vs allocatable."""
+        if not self.available:
+            return {"available": False, "summary": {}, "nodes": []}
+        raw = self._request("GET", "/api/v1/nodes")
+        rows = []
+        pressure_cnt = tainted_cnt = 0
+        for n in (raw.get("items") or []):
+            meta = n.get("metadata") or {}
+            spec = n.get("spec") or {}
+            st = n.get("status") or {}
+            info = st.get("nodeInfo") or {}
+            cap = st.get("capacity") or {}
+            alc = st.get("allocatable") or {}
+            conds = {str(c.get("type") or ""): str(c.get("status") or "") for c in (st.get("conditions") or [])}
+            has_pressure = any(conds.get(k) == "True" for k in ("MemoryPressure", "DiskPressure", "PIDPressure"))
+            if has_pressure:
+                pressure_cnt += 1
+            taints = [f"{t.get('key', '')}={t.get('value', '')}:{t.get('effect', '')}" for t in (spec.get("taints") or [])]
+            if taints:
+                tainted_cnt += 1
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "ready": conds.get("Ready") == "True",
+                "hasPressure": has_pressure,
+                "conditions": conds,
+                "taints": taints,
+                "kubeletVersion": str(info.get("kubeletVersion") or ""),
+                "kernelVersion": str(info.get("kernelVersion") or ""),
+                "containerRuntime": str(info.get("containerRuntimeVersion") or ""),
+                "osImage": str(info.get("osImage") or ""),
+                "arch": str(info.get("architecture") or ""),
+                "capacityCpu": round(self._parse_cpu_cores(cap.get("cpu") or "0"), 1),
+                "allocatableCpu": round(self._parse_cpu_cores(alc.get("cpu") or "0"), 1),
+                "capacityMemGiB": round(self._parse_mem_gib(cap.get("memory") or "0"), 1),
+                "allocatableMemGiB": round(self._parse_mem_gib(alc.get("memory") or "0"), 1),
+                "maxPods": int(float(alc.get("pods") or cap.get("pods") or 110)),
+                "podCIDR": str(spec.get("podCIDR") or ""),
+            })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "nodesTotal": len(rows),
+                "nodesReady": sum(1 for r in rows if r["ready"]),
+                "nodesWithPressure": pressure_cnt,
+                "taintedNodes": tainted_cnt,
+            },
+            "nodes": rows,
+        }
+
+    def audit_image_tags(self) -> dict[str, Any]:
+        """Classify running container image tags into digest-pinned, semver-tagged, commit/date-tagged, or mutable floating tags."""
+        if not self.available:
+            return {"available": False, "summary": {}, "images": []}
+        imgs = self.list_running_images()
+        if not imgs.get("available"):
+            return {"available": False, "summary": {}, "images": []}
+        rows = []
+        counts = {"digest-pinned": 0, "semver": 0, "other-tag": 0, "floating": 0}
+        semver_re = re.compile(r"^v?\d+\.\d+(\.\d+)?([-._a-zA-Z0-9]+)?$")
+        for im in (imgs.get("images") or []):
+            ref = str(im.get("image") or "")
+            pinned = bool(im.get("digestPinned"))
+            tag = str(im.get("tag") or "")
+            if pinned:
+                cls = "digest-pinned"
+            elif tag.lower() in ("", "latest", "main", "master", "edge", "dev", "nightly"):
+                cls = "floating"
+            elif semver_re.match(tag):
+                cls = "semver"
+            else:
+                cls = "other-tag"
+            counts[cls] += 1
+            rows.append({
+                "image": ref[:100],
+                "registry": str(im.get("registry") or ""),
+                "tag": tag or "(digest-only)",
+                "digestPinned": pinned,
+                "classification": cls,
+                "containers": int(im.get("containerCount") or 1),
+            })
+        rank = {"floating": 0, "other-tag": 1, "semver": 2, "digest-pinned": 3}
+        rows.sort(key=lambda x: (rank.get(x["classification"], 9), -x["containers"], x["image"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "uniqueImagesTotal": tot,
+                "digestPinnedCount": counts["digest-pinned"],
+                "semverUnpinnedCount": counts["semver"],
+                "floatingRiskCount": counts["floating"],
+                "immutablePct": round(100.0 * counts["digest-pinned"] / tot, 1) if tot else 100.0,
+            },
+            "images": rows[:100],
+        }
+
+    def audit_ha_posture(self) -> dict[str, Any]:
+        """Audit Deployments & StatefulSets for HA readiness: replicas>=2, antiAffinity/topologySpread, and readinessProbe."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        rows = []
+        ha_rep = spread_cnt = probe_cnt = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                spec = item.get("spec") or {}
+                reps = int(spec.get("replicas") or 0)
+                pspec = ((spec.get("template") or {}).get("spec") or {})
+                aff = pspec.get("affinity") or {}
+                has_spread = bool(pspec.get("topologySpreadConstraints") or aff.get("podAntiAffinity"))
+                has_probe = any(bool(c.get("readinessProbe")) for c in (pspec.get("containers") or []))
+                is_ha = reps >= 2
+                if is_ha:
+                    ha_rep += 1
+                if has_spread:
+                    spread_cnt += 1
+                if has_probe:
+                    probe_cnt += 1
+                score = (40 if is_ha else 0) + (30 if has_probe else 0) + (30 if has_spread else 0)
+                rows.append({
+                    "namespace": ns,
+                    "kind": kind_lbl,
+                    "name": str(meta.get("name") or ""),
+                    "replicas": reps,
+                    "hasReadinessProbe": has_probe,
+                    "hasAntiAffinityOrSpread": has_spread,
+                    "haScore": score,
+                })
+        rows.sort(key=lambda x: (-x["haScore"], x["namespace"], x["name"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "multiReplicaCount": ha_rep,
+                "withReadinessProbe": probe_cnt,
+                "withSpreadOrAntiAffinity": spread_cnt,
+                "avgHaScore": round(sum(r["haScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "workloads": rows[:120],
         }

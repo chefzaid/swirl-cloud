@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 400)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 210)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 404)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 214)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2042,7 +2042,27 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, pcert)
             self.assertTrue(pcert["available"])
             self.assertEqual(len(pcert["integritySha256"]), 64)
-            self.assertGreaterEqual(pcert["surface"]["openapiPaths"], 400)
+            self.assertGreaterEqual(pcert["surface"]["openapiPaths"], 404)
+
+            code, ndt = req2("/v1/live/cluster/nodes/detail")
+            self.assertEqual(200, code, ndt)
+            self.assertTrue(ndt["available"])
+            self.assertGreaterEqual(ndt["summary"]["nodesTotal"], 1)
+
+            code, imt = req2("/v1/live/security/image-tags")
+            self.assertEqual(200, code, imt)
+            self.assertTrue(imt["available"])
+            self.assertIn("immutablePct", imt["summary"])
+
+            code, adl = req2("/v1/live/alerts/delivery")
+            self.assertEqual(200, code, adl)
+            self.assertTrue(adl["available"])
+            self.assertIn("integrations", adl)
+
+            code, hap = req2("/v1/live/workloads/ha-posture")
+            self.assertEqual(200, code, hap)
+            self.assertTrue(hap["available"])
+            self.assertIn("avgHaScore", hap["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
