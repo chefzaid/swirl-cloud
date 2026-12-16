@@ -21798,3 +21798,136 @@ class LiveK8sClient:
             },
             "pvcs": alerts,
         }
+
+    def audit_pod_image_pull_secrets_coverage(self) -> dict[str, Any]:
+        """Audit Running pods referencing spec.imagePullSecrets across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_ips = 0
+        distinct_secs: set[str] = set()
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            ips = (p.get("spec") or {}).get("imagePullSecrets") or []
+            b = ns_map.setdefault(ns, {"pods": 0, "withPullSecrets": 0, "publicOnly": 0})
+            tot += 1
+            b["pods"] += 1
+            if ips:
+                with_ips += 1
+                b["withPullSecrets"] += 1
+                for s in ips:
+                    nm = str(s.get("name") or "")
+                    if nm:
+                        distinct_secs.add(f"{ns}/{nm}")
+            else:
+                b["publicOnly"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withPullSecrets"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "withPullSecretsPods": with_ips,
+                "distinctPullSecrets": len(distinct_secs),
+                "coveragePct": round((with_ips / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_readonly_configmap_mounts(self) -> dict[str, Any]:
+        """Audit Running pod configMap volumeMounts for explicit readOnly: true."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_m = ro_m = rw_m = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            cm_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("configMap")}
+            if not cm_vols:
+                continue
+            b = ns_map.setdefault(ns, {"cmMounts": 0, "readOnly": 0, "writableFlag": 0})
+            for c in list(spec.get("containers") or []) + list(spec.get("initContainers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    if str(vm.get("name") or "") in cm_vols:
+                        tot_m += 1
+                        b["cmMounts"] += 1
+                        if vm.get("readOnly"):
+                            ro_m += 1
+                            b["readOnly"] += 1
+                        else:
+                            rw_m += 1
+                            b["writableFlag"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["cmMounts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "cmMountsTotal": tot_m,
+                "readOnlyMounts": ro_m,
+                "writableFlagMounts": rw_m,
+                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_internal_traffic_policy(self) -> dict[str, Any]:
+        """Audit Kubernetes Service internalTrafficPolicy (Local vs Cluster) & ipFamilyPolicy."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = loc = clus = dual = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            spec = s.get("spec") or {}
+            itp = str(spec.get("internalTrafficPolicy") or "Cluster")
+            ifp = str(spec.get("ipFamilyPolicy") or "SingleStack")
+            b = ns_map.setdefault(ns, {"services": 0, "localPolicy": 0, "clusterPolicy": 0, "dualStack": 0})
+            tot += 1
+            b["services"] += 1
+            if itp == "Local":
+                loc += 1
+                b["localPolicy"] += 1
+            else:
+                clus += 1
+                b["clusterPolicy"] += 1
+            if "DualStack" in ifp:
+                dual += 1
+                b["dualStack"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "localPolicyCount": loc,
+                "clusterPolicyCount": clus,
+                "dualStackCount": dual,
+            },
+            "byNamespace": rows,
+        }

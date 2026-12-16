@@ -3870,6 +3870,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel entropy pool bits & continuous boot uptime days (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_image_pull_secrets_coverage",
+        "description": "Read-only per-namespace Running pod spec.imagePullSecrets private registry authentication coverage (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_configmap_mounts",
+        "description": "Read-only per-namespace Running pod configMap volumeMounts explicit readOnly: true hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_internal_traffic_policy",
+        "description": "Read-only per-namespace Service internalTrafficPolicy (Local vs Cluster) & ipFamilyPolicy matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_eval_failures_watch",
+        "description": "Read-only Prometheus per-rule-group evaluation failures & missed iteration watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_hugepages_and_vmalloc_watch",
+        "description": "Read-only bare-metal Linux kernel HardwareCorrupted RAM, VmallocUsed & DirectMap2M/1G GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4594,6 +4619,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_unbound_and_terminating_watch": "/v1/live/storage/pvc-unbound-and-terminating-watch",
     "swirl_live_prom_targets_scrape_body_and_meta": "/v1/live/observability/prom-targets-scrape-body-and-meta",
     "swirl_live_host_cpu_entropy_and_boot_uptime": "/v1/live/host/cpu-entropy-and-boot-uptime",
+    "swirl_live_pod_image_pull_secrets_coverage": "/v1/live/workloads/pod-image-pull-secrets-coverage",
+    "swirl_live_pod_readonly_configmap_mounts": "/v1/live/security/pod-readonly-configmap-mounts",
+    "swirl_live_service_internal_traffic_policy": "/v1/live/network/service-internal-traffic-policy",
+    "swirl_live_prom_rule_eval_failures_watch": "/v1/live/observability/prom-rule-eval-failures-watch",
+    "swirl_live_host_memory_hugepages_and_vmalloc_watch": "/v1/live/host/memory-hugepages-and-vmalloc-watch",
 }
 
 

@@ -1350,6 +1350,11 @@ function openCommandPalette() {
     { label: "PVC Unbound (Pending/Lost) & Stuck Terminating Finalizer Watchdog", key: "pvc-unbound-and-terminating-watch", run: () => openPvcUnboundAndTerminatingWatchModal() },
     { label: "Per-Job Prometheus Series Added vs Scraped Samples Churn Ratio (%)", key: "prom-targets-scrape-body-and-meta", run: () => openPromTargetsScrapeBodyAndMetaModal() },
     { label: "Bare-Metal Kernel Entropy Pool Bits & Continuous Boot Uptime Days", key: "host-cpu-entropy-and-boot-uptime", run: () => openHostCpuEntropyAndBootUptimeModal() },
+    { label: "Per-Namespace Pod imagePullSecrets Private Registry Auth Coverage", key: "pod-image-pull-secrets-coverage", run: () => openPodImagePullSecretsCoverageModal() },
+    { label: "Per-Namespace Pod ConfigMap VolumeMounts Explicit ReadOnly Audit", key: "pod-readonly-configmap-mounts", run: () => openPodReadonlyConfigmapMountsModal() },
+    { label: "Per-Namespace Service internalTrafficPolicy (Local vs Cluster) Matrix", key: "service-internal-traffic-policy", run: () => openServiceInternalTrafficPolicyModal() },
+    { label: "Prometheus Rule Group Evaluation Failures & Missed Iterations Watchdog", key: "prom-rule-eval-failures-watch", run: () => openPromRuleEvalFailuresWatchModal() },
+    { label: "Bare-Metal Kernel HardwareCorrupted RAM, VmallocUsed & DirectMap GiB", key: "host-memory-hugepages-and-vmalloc-watch", run: () => openHostMemoryHugepagesAndVmallocWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21518,6 +21523,90 @@ function openHostCpuEntropyAndBootUptimeModal() {
   });
 }
 
+function openPodImagePullSecretsCoverageModal() {
+  openLiveAuditModal("Pod imagePullSecrets Private Registry Coverage", "Auditing Running pods referencing spec.imagePullSecrets across namespaces…", "/v1/live/workloads/pod-image-pull-secrets-coverage", "pod-image-pull-secrets-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pods with imagePullSecrets", `${sm.withPullSecretsPods ?? 0} (${sm.coveragePct ?? 0}%)`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Distinct Pull Secrets", String(sm.distinctPullSecrets ?? 0), "Private registry credential footprint"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "With PullSecrets", "Public Only"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-info", text: String(r.withPullSecrets) }),
+      el("span", { class: "mono", text: String(r.publicOnly) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodReadonlyConfigmapMountsModal() {
+  openLiveAuditModal("Pod ConfigMap Mounts ReadOnly Audit", "Auditing Running pod configMap volumeMounts for explicit readOnly: true…", "/v1/live/security/pod-readonly-configmap-mounts", "pod-readonly-configmap-mounts", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit ReadOnly Rate", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} / ${sm.cmMountsTotal ?? 0} CM mounts`),
+      kpiCard("Without explicit readOnly", String(sm.writableFlagMounts ?? 0), "Immutable config volume posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CM Mounts", "ReadOnly", "Writable Flag"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.cmMounts) }),
+      el("span", { class: "pill pill-ok", text: String(r.readOnly) }),
+      el("span", { class: "mono", text: String(r.writableFlag) }),
+    ])) : el("div", { class: "callout info", text: "No ConfigMap volume mounts found." }));
+  });
+}
+
+function openServiceInternalTrafficPolicyModal() {
+  openLiveAuditModal("Service InternalTrafficPolicy & DualStack Matrix", "Auditing Kubernetes Service internalTrafficPolicy & ipFamilyPolicy…", "/v1/live/network/service-internal-traffic-policy", "service-internal-traffic-policy", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Local / Cluster Policy", `${sm.localPolicyCount ?? 0} / ${sm.clusterPolicyCount ?? 0}`, `${sm.servicesTotal ?? 0} services total`),
+      kpiCard("DualStack Services", String(sm.dualStackCount ?? 0), "IPv4/IPv6 family topology"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "Local", "Cluster", "DualStack"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: "pill pill-info", text: String(r.localPolicy) }),
+      el("span", { class: "mono", text: String(r.clusterPolicy) }),
+      el("span", { class: "mono", text: String(r.dualStack) }),
+    ])) : el("div", { class: "callout info", text: "No services found." }));
+  });
+}
+
+function openPromRuleEvalFailuresWatchModal() {
+  openLiveAuditModal("Prometheus Rule Eval Failures & Missed Watch", "Querying prometheus_rule_evaluation_failures_total & iterations_missed…", "/v1/live/observability/prom-rule-eval-failures-watch", "prom-rule-eval-failures-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.groups || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Rule Eval Failures / Missed", `${sm.evalFailuresTotal ?? 0} / ${sm.missedIterationsTotal ?? 0}`, sm.allHealthy ? "Zero alert/recording rule errors" : "Investigate PromQL rules"),
+      kpiCard("Rule Groups Monitored", String(sm.ruleGroups ?? 0), "Alerting & SLO recording reliability"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Rule Group", "Eval Failures", "Missed Iterations"], rows.map((g) => [
+      el("strong", { class: "mono", text: g.ruleGroup }),
+      el("span", { class: g.evalFailures ? "pill pill-warn" : "pill pill-ok", text: String(g.evalFailures) }),
+      el("span", { class: g.missedIterations ? "pill pill-warn" : "mono", text: String(g.missedIterations) }),
+    ])) : el("div", { class: "callout info", text: "No rule group metrics reported." }));
+  });
+}
+
+function openHostMemoryHugepagesAndVmallocWatchModal() {
+  openLiveAuditModal("Bare-Metal ECC Corruption, Vmalloc & DirectMap", "Querying HardwareCorrupted, VmallocUsed, DirectMap2M & DirectMap1G…", "/v1/live/host/memory-hugepages-and-vmalloc-watch", "host-memory-hugepages-and-vmalloc-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.segments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HardwareCorrupted RAM", `${sm.hardwareCorruptedGiB ?? 0} GiB`, sm.zeroEccCorruption ? "Zero ECC memory corruption" : "Hardware ECC alert"),
+      kpiCard("Vmalloc / DirectMap 1G+2M", `${sm.vmallocUsedGiB ?? 0} GiB`, `1G: ${sm.directMap1GGiB ?? 0} · 2M: ${sm.directMap2MGiB ?? 0} GiB`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Kernel Segment", "GiB"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.segment }),
+      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No kernel hardware memory metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22081,6 +22170,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "PVC Unbound & Terminating", desc: "Watchdog for Pending/Lost PVCs & stuck deletion finalizers", run: () => openPvcUnboundAndTerminatingWatchModal() },
     { cat: "Observability", title: "Prom Series Churn Ratio %", desc: "Per-job scrape_series_added vs scraped samples churn ratio", run: () => openPromTargetsScrapeBodyAndMetaModal() },
     { cat: "Host", title: "Bare-Metal Entropy & Uptime", desc: "Kernel CSPRNG entropy pool bits & continuous boot uptime days", run: () => openHostCpuEntropyAndBootUptimeModal() },
+    { cat: "Workloads", title: "Pod imagePullSecrets Coverage", desc: "Per-namespace private registry imagePullSecrets adoption audit", run: () => openPodImagePullSecretsCoverageModal() },
+    { cat: "Security", title: "Pod ConfigMap Mounts ReadOnly", desc: "Per-namespace configMap volumeMounts readOnly: true audit", run: () => openPodReadonlyConfigmapMountsModal() },
+    { cat: "Network", title: "Service InternalTrafficPolicy", desc: "Per-namespace Local vs Cluster internalTrafficPolicy & DualStack", run: () => openServiceInternalTrafficPolicyModal() },
+    { cat: "Observability", title: "Prom Rule Eval Failures Watch", desc: "Per-rule-group evaluation failures & missed iterations watchdog", run: () => openPromRuleEvalFailuresWatchModal() },
+    { cat: "Host", title: "Bare-Metal ECC, Vmalloc & DirectMap", desc: "Kernel HardwareCorrupted ECC RAM, VmallocUsed & DirectMap GiB", run: () => openHostMemoryHugepagesAndVmallocWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27996,7 +28090,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (573)",
+              text: "Diagnostics Hub (578)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
