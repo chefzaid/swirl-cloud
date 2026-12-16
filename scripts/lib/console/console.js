@@ -1390,6 +1390,11 @@ function openCommandPalette() {
     { label: "LoadBalancer & NodePort Services External Ingress Watch", key: "service-loadbalancer-ingress-watch", run: () => openServiceLoadbalancerIngressWatchModal() },
     { label: "Prometheus TSDB Compactions & Failure Durability Ledger", key: "prom-tsdb-compactions-summary", run: () => openPromTsdbCompactionsSummaryModal() },
     { label: "Bare-Metal Linux VM Major/Minor Page-Fault & Paging Rate Watchdog", key: "host-memory-page-faults-rate-watch", run: () => openHostMemoryPageFaultsRateWatchModal() },
+    { label: "StatefulSet OrderedReady vs Parallel Policy & Readiness Audit", key: "statefulset-ordered-vs-parallel-audit", run: () => openStatefulsetOrderedVsParallelAuditModal() },
+    { label: "CIS 5.1.6 Per-Namespace Explicit automountServiceAccountToken=false Audit", key: "pod-automount-token-explicit-audit", run: () => openPodAutomountTokenExplicitAuditModal() },
+    { label: "Ingress TLS Secret Presence & Plaintext Route Watchdog", key: "ingress-tls-secret-presence-audit", run: () => openIngressTlsSecretPresenceAuditModal() },
+    { label: "Prometheus Rule Groups Missed Evaluation Iterations Watchdog", key: "prom-rule-group-missed-iterations", run: () => openPromRuleGroupMissedIterationsModal() },
+    { label: "Bare-Metal Linux Kernel PageTables, KernelStack & SUnreclaim Overhead", key: "host-memory-kernel-pagetables-overhead", run: () => openHostMemoryKernelPagetablesOverheadModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22259,6 +22264,91 @@ function openHostMemoryPageFaultsRateWatchModal() {
   });
 }
 
+function openStatefulsetOrderedVsParallelAuditModal() {
+  openLiveAuditModal("StatefulSet PodManagementPolicy & Readiness", "Auditing StatefulSet podManagementPolicy (OrderedReady vs Parallel) & updateStrategy…", "/v1/live/workloads/statefulset-ordered-vs-parallel-audit", "statefulset-ordered-vs-parallel-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.statefulSets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StatefulSets Ready", `${sm.readyPct ?? 0}%`, `${sm.fullyReadyCount ?? 0} / ${sm.statefulSetsTotal ?? 0} ready`),
+      kpiCard("OrderedReady / Parallel", `${sm.orderedReadyCount ?? 0} / ${sm.parallelCount ?? 0}`, "Pod startup ordering policy"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "StatefulSet", "Management Policy", "Update Strategy", "Ready / Desired"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.statefulSet }),
+      el("span", { class: "pill pill-info", text: r.podManagementPolicy }),
+      el("span", { class: "mono", text: r.updateStrategy }),
+      el("span", { class: r.readyReplicas >= r.desiredReplicas ? "pill pill-ok" : "pill pill-warn", text: `${r.readyReplicas}/${r.desiredReplicas}` }),
+    ])) : el("div", { class: "callout info", text: "No StatefulSets discovered." }));
+  });
+}
+
+function openPodAutomountTokenExplicitAuditModal() {
+  openLiveAuditModal("CIS 5.1.6 Explicit SA Token Automount Audit", "Checking explicit automountServiceAccountToken=false hardening across Running pods…", "/v1/live/security/pod-automount-token-explicit-audit", "pod-automount-token-explicit-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicitly Disabled (%)", `${sm.disabledPct ?? 0}%`, `${sm.disabledFalseCount ?? 0} / ${sm.runningPods ?? 0} Running pods`),
+      kpiCard("Explicit True / Implicit", `${sm.explicitTrueCount ?? 0} / ${sm.implicitDefaultCount ?? 0}`, "CIS K8s 5.1.6 token exposure"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Disabled (false)", "Explicit true", "Implicit", "Disabled %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.pods) }),
+      el("span", { class: "pill pill-ok", text: String(r.disabledFalse) }),
+      el("span", { class: "pill pill-info", text: String(r.explicitTrue) }),
+      el("span", { class: r.implicitDefault > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.implicitDefault) }),
+      el("span", { class: r.disabledPct >= 60 ? "pill pill-ok" : "pill pill-info", text: `${r.disabledPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running pods discovered." }));
+  });
+}
+
+function openIngressTlsSecretPresenceAuditModal() {
+  openLiveAuditModal("Ingress TLS Secret Presence Audit", "Auditing all Kubernetes Ingresses for spec.tls secretName coverage…", "/v1/live/network/ingress-tls-secret-presence-audit", "ingress-tls-secret-presence-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ingresses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Secret Coverage", `${sm.tlsCoveragePct ?? 0}%`, `${sm.tlsCoveredCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`),
+      kpiCard("Missing spec.tls", String(sm.missingTlsCount ?? 0), "Verify wildcard/entrypoint TLS if 0"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingress", "Hosts", "TLS Secrets", "Status"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.ingress }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.hosts }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.tlsSecrets }),
+      el("span", { class: r.tlsCovered ? "pill pill-ok" : "pill pill-info", text: r.tlsCovered ? "TLS-SET" : "NO-SPEC-TLS" }),
+    ])) : el("div", { class: "callout info", text: "No Ingress resources discovered." }));
+  });
+}
+
+function openPromRuleGroupMissedIterationsModal() {
+  openLiveAuditModal("Prometheus Rule Groups Missed Iterations", "Querying prometheus_rule_group_iterations_missed_total across all rule groups…", "/v1/live/observability/prom-rule-group-missed-iterations", "prom-rule-group-missed-iterations", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ruleGroups || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Rule Groups / Missed Total", `${sm.ruleGroupsTotal ?? 0} / ${sm.totalMissedIterations ?? 0}`, sm.zeroMissed ? "100% on-schedule evaluation" : "Investigate slow PromQL rules"),
+      kpiCard("Groups With Misses", String(sm.groupsWithMisses ?? 0), "Alerting & recording rule SLA"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Rule Group", "Missed Iterations"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: r.ruleGroup }),
+      el("span", { class: r.missedIterations > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.missedIterations) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus rule group metrics reported." }));
+  });
+}
+
+function openHostMemoryKernelPagetablesOverheadModal() {
+  openLiveAuditModal("Bare-Metal Linux Kernel Memory Overhead", "Querying Linux PageTables, KernelStack & Slab Unreclaimable overhead (MiB)…", "/v1/live/host/memory-kernel-pagetables-overhead", "host-memory-kernel-pagetables-overhead", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Kernel Overhead", `${sm.totalKernelOverheadMiB ?? 0} MiB (${sm.kernelOverheadPct ?? 0}%)`, sm.healthy ? "Nominal (<15% RAM)" : "Investigate kernel slab/pagetable growth"),
+      kpiCard("PageTables / Stack / Slab", `${sm.pageTablesMiB ?? 0} / ${sm.kernelStackMiB ?? 0} / ${sm.slabUnreclaimMiB ?? 0} MiB`, "Non-evictable kernel RAM"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel Memory Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Linux kernel overhead metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22862,6 +22952,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "LoadBalancer & NodePort Watch", desc: "External IP assignment readiness across LoadBalancer & NodePort Services", run: () => openServiceLoadbalancerIngressWatchModal() },
     { cat: "Observability", title: "Prometheus TSDB Compactions", desc: "TSDB compaction totals, failures & block maintenance durability ledger", run: () => openPromTsdbCompactionsSummaryModal() },
     { cat: "Host", title: "Bare-Metal Linux VM Page-Faults", desc: "5m major/minor page-fault rates & page-in/page-out thrashing watchdog", run: () => openHostMemoryPageFaultsRateWatchModal() },
+    { cat: "Compute", title: "StatefulSet Ordering & Strategy", desc: "StatefulSet OrderedReady vs Parallel policy, updateStrategy & readiness", run: () => openStatefulsetOrderedVsParallelAuditModal() },
+    { cat: "Security", title: "CIS 5.1.6 SA Token Automount Audit", desc: "Per-namespace explicit automountServiceAccountToken=false hardening", run: () => openPodAutomountTokenExplicitAuditModal() },
+    { cat: "Network", title: "Ingress TLS Secret Presence", desc: "Audit spec.tls secretName coverage across all Kubernetes Ingresses", run: () => openIngressTlsSecretPresenceAuditModal() },
+    { cat: "Observability", title: "Prom Rule Missed Iterations", desc: "Prometheus alerting/recording rule groups missed evaluation watchdog", run: () => openPromRuleGroupMissedIterationsModal() },
+    { cat: "Host", title: "Bare-Metal Kernel PageTables & Slab", desc: "Linux kernel PageTables, KernelStack & SUnreclaim non-evictable RAM overhead", run: () => openHostMemoryKernelPagetablesOverheadModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28777,7 +28872,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (613)",
+              text: "Diagnostics Hub (618)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

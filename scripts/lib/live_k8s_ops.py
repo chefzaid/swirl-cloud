@@ -22847,3 +22847,140 @@ class LiveK8sClient:
             },
             "services": rows,
         }
+
+    def audit_statefulset_ordered_vs_parallel_audit(self) -> dict[str, Any]:
+        """Audit StatefulSets for podManagementPolicy (OrderedReady vs Parallel), updateStrategy & readiness."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "statefulSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        tot = ordered = parallel = ready_all = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            tot += 1
+            meta = s.get("metadata") or {}
+            spec = s.get("spec") or {}
+            st = s.get("status") or {}
+            pmp = str(spec.get("podManagementPolicy") or "OrderedReady")
+            ust = str((spec.get("updateStrategy") or {}).get("type") or "RollingUpdate")
+            des = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+            rdy = int(st.get("readyReplicas") or 0)
+            if pmp == "Parallel":
+                parallel += 1
+            else:
+                ordered += 1
+            if rdy >= des:
+                ready_all += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "statefulSet": str(meta.get("name") or ""),
+                "podManagementPolicy": pmp,
+                "updateStrategy": ust,
+                "readyReplicas": rdy,
+                "desiredReplicas": des,
+            })
+        rows.sort(key=lambda x: (x["readyReplicas"] >= x["desiredReplicas"], x["namespace"], x["statefulSet"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulSetsTotal": tot,
+                "orderedReadyCount": ordered,
+                "parallelCount": parallel,
+                "fullyReadyCount": ready_all,
+                "readyPct": round((ready_all / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "statefulSets": rows,
+        }
+
+    def audit_pod_automount_token_explicit_audit(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.1.6 audit of Running pods automountServiceAccountToken explicit false vs true/unset."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = exp_false = exp_true = unset = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            val = (p.get("spec") or {}).get("automountServiceAccountToken")
+            b = ns_map.setdefault(ns, {"pods": 0, "disabledFalse": 0, "explicitTrue": 0, "implicitDefault": 0})
+            tot += 1
+            b["pods"] += 1
+            if val is False:
+                exp_false += 1
+                b["disabledFalse"] += 1
+            elif val is True:
+                exp_true += 1
+                b["explicitTrue"] += 1
+            else:
+                unset += 1
+                b["implicitDefault"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "disabledPct": round((v["disabledFalse"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["explicitTrue"] + kv[1]["implicitDefault"]), -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "disabledFalseCount": exp_false,
+                "explicitTrueCount": exp_true,
+                "implicitDefaultCount": unset,
+                "disabledPct": round((exp_false / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_secret_presence_audit(self) -> dict[str, Any]:
+        """Audit all Ingresses verifying spec.tls secretName coverage across host rules."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        tot = tls_ok = missing_tls = 0
+        rows: list[dict[str, Any]] = []
+        for ing in (raw.get("items") or []):
+            tot += 1
+            meta = ing.get("metadata") or {}
+            spec = ing.get("spec") or {}
+            hosts = sorted({str(r.get("host") or "*") for r in (spec.get("rules") or [])})
+            tls_entries = spec.get("tls") or []
+            secrets = [str(t.get("secretName") or "") for t in tls_entries if t.get("secretName")]
+            has_tls = len(secrets) > 0
+            if has_tls:
+                tls_ok += 1
+            else:
+                missing_tls += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "ingress": str(meta.get("name") or ""),
+                "hosts": ", ".join(hosts) if hosts else "*",
+                "tlsSecrets": ", ".join(secrets) if secrets else "NONE",
+                "tlsCovered": has_tls,
+            })
+        rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["ingress"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "tlsCoveredCount": tls_ok,
+                "missingTlsCount": missing_tls,
+                "tlsCoveragePct": round((tls_ok / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "ingresses": rows,
+        }

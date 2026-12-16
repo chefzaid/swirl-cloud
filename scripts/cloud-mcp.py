@@ -4070,6 +4070,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m major/minor page-fault & page-in/page-out rate watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_statefulset_ordered_vs_parallel_audit",
+        "description": "Read-only StatefulSet podManagementPolicy (OrderedReady vs Parallel), updateStrategy & readiness audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_automount_token_explicit_audit",
+        "description": "Read-only CIS 5.1.6 per-namespace audit of explicit automountServiceAccountToken=false hardening (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_secret_presence_audit",
+        "description": "Read-only Ingress spec.tls secretName coverage audit across all host routes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_group_missed_iterations",
+        "description": "Read-only Prometheus rule group missed evaluation iterations reliability watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_kernel_pagetables_overhead",
+        "description": "Read-only bare-metal Linux kernel PageTables, KernelStack & SUnreclaim memory overhead audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4834,6 +4859,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_loadbalancer_ingress_watch": "/v1/live/network/service-loadbalancer-ingress-watch",
     "swirl_live_prom_tsdb_compactions_summary": "/v1/live/observability/prom-tsdb-compactions-summary",
     "swirl_live_host_memory_page_faults_rate_watch": "/v1/live/host/memory-page-faults-rate-watch",
+    "swirl_live_statefulset_ordered_vs_parallel_audit": "/v1/live/workloads/statefulset-ordered-vs-parallel-audit",
+    "swirl_live_pod_automount_token_explicit_audit": "/v1/live/security/pod-automount-token-explicit-audit",
+    "swirl_live_ingress_tls_secret_presence_audit": "/v1/live/network/ingress-tls-secret-presence-audit",
+    "swirl_live_prom_rule_group_missed_iterations": "/v1/live/observability/prom-rule-group-missed-iterations",
+    "swirl_live_host_memory_kernel_pagetables_overhead": "/v1/live/host/memory-kernel-pagetables-overhead",
 }
 
 
