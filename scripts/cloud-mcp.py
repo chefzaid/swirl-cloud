@@ -3420,6 +3420,31 @@ TOOLS = [
         "description": "Read-only Alertmanager notification delivery totals & failure ledger grouped by receiver integration (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_log_paths",
+        "description": "Read-only Running container terminationMessagePath & terminationMessagePolicy crash-diagnostics audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_selinux_and_sysctls_audit",
+        "description": "Read-only Running pod custom Linux kernel sysctls & seLinuxOptions security context audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_endpoints_notready_watch",
+        "description": "Read-only watchdog pinpointing Kubernetes Endpoints carrying unready (notReadyAddresses) pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_series_added",
+        "description": "Read-only Prometheus per-job newly added time-series churn (scrape_series_added) watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_await_latency_top",
+        "description": "Read-only bare-metal block device live 5m Read & Write average I/O await latency (ms) top profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4054,6 +4079,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_privileged_matrix": "/v1/live/security/pod-privileged-matrix",
     "swirl_live_longhorn_volume_robustness_matrix": "/v1/live/storage/longhorn-volume-robustness-matrix",
     "swirl_live_prom_alertmanager_notifications_rate": "/v1/live/observability/prom-alertmanager-notifications-rate",
+    "swirl_live_pod_termination_log_paths": "/v1/live/workloads/pod-termination-log-paths",
+    "swirl_live_pod_selinux_and_sysctls_audit": "/v1/live/security/pod-selinux-and-sysctls-audit",
+    "swirl_live_endpoints_notready_watch": "/v1/live/network/endpoints-notready-watch",
+    "swirl_live_prom_targets_scrape_series_added": "/v1/live/observability/prom-targets-scrape-series-added",
+    "swirl_live_host_disk_await_latency_top": "/v1/live/host/disk-await-latency-top",
 }
 
 

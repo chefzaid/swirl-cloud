@@ -19413,3 +19413,122 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_termination_log_paths(self) -> dict[str, Any]:
+        """Audit Running container terminationMessagePath & terminationMessagePolicy settings."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "paths": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "paths": []}
+        path_map: dict[tuple[str, str], int] = {}
+        tot_c = custom_p = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                tp = str(c.get("terminationMessagePath") or "/dev/termination-log")
+                pol = str(c.get("terminationMessagePolicy") or "File")
+                if tp != "/dev/termination-log":
+                    custom_p += 1
+                path_map[(tp, pol)] = path_map.get((tp, pol), 0) + 1
+        rows = [
+            {"path": k[0], "policy": k[1], "containers": v, "sharePct": round((v / tot_c) * 100.0, 1) if tot_c else 0.0}
+            for k, v in sorted(path_map.items(), key=lambda kv: (-kv[1], kv[0][0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "distinctConfigs": len(rows),
+                "customPathCount": custom_p,
+                "standardPathPct": round(((tot_c - custom_p) / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "paths": rows,
+        }
+
+    def audit_pod_selinux_and_sysctls_audit(self) -> dict[str, Any]:
+        """Audit Running pods for custom Linux kernel sysctls or seLinuxOptions overrides."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "overrides": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "overrides": []}
+        tot = sysctl_pods = selinux_pods = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            m = p.get("metadata") or {}
+            psc = ((p.get("spec") or {}).get("securityContext") or {})
+            sysctls = psc.get("sysctls") or []
+            sel = psc.get("seLinuxOptions") or {}
+            if sysctls:
+                sysctl_pods += 1
+            if sel:
+                selinux_pods += 1
+            if sysctls or sel:
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "pod": str(m.get("name") or ""),
+                    "sysctls": ", ".join(f"{x.get('name')}={x.get('value')}" for x in sysctls)[:60] or "—",
+                    "seLinux": ",".join(f"{k}={v}" for k, v in sorted(sel.items()))[:40] or "—",
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "customSysctlPods": sysctl_pods,
+                "customSeLinuxPods": selinux_pods,
+                "cleanKernelDefaults": sysctl_pods == 0 and selinux_pods == 0,
+            },
+            "overrides": rows[:50],
+        }
+
+    def audit_endpoints_notready_watch(self) -> dict[str, Any]:
+        """Pinpoint Services whose Kubernetes Endpoints currently carry unready (notReadyAddresses) pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "degraded": []}
+        try:
+            raw = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "degraded": []}
+        tot_eps = ready_tot = not_ready_tot = 0
+        rows: list[dict[str, Any]] = []
+        for ep in (raw.get("items") or []):
+            tot_eps += 1
+            m = ep.get("metadata") or {}
+            r_cnt = nr_cnt = 0
+            for sub in (ep.get("subsets") or []):
+                r_cnt += len(sub.get("addresses") or [])
+                nr_cnt += len(sub.get("notReadyAddresses") or [])
+            ready_tot += r_cnt
+            not_ready_tot += nr_cnt
+            if nr_cnt > 0:
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "service": str(m.get("name") or ""),
+                    "readyAddresses": r_cnt,
+                    "notReadyAddresses": nr_cnt,
+                })
+        rows.sort(key=lambda x: (-x["notReadyAddresses"], x["namespace"], x["service"]))
+        tot_addr = ready_tot + not_ready_tot
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "endpointsScanned": tot_eps,
+                "readyAddressesTotal": ready_tot,
+                "notReadyAddressesTotal": not_ready_tot,
+                "degradedServicesCount": len(rows),
+                "readyPct": round((ready_tot / tot_addr) * 100.0, 1) if tot_addr else 100.0,
+            },
+            "degraded": rows[:50],
+        }
