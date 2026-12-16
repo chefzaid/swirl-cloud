@@ -599,6 +599,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_icds = get_json("/v1/live/network/ingress-class-distribution", auth=True)
     live_ptth = get_json("/v1/live/observability/prom-targets-scrape-timeout-headroom", auth=True)
     live_hmdw = get_json("/v1/live/host/memory-dirty-writeback-watch", auth=True)
+    live_pcpi = get_json("/v1/live/workloads/pod-container-ports-inventory", auth=True)
+    live_patm = get_json("/v1/live/security/pod-automount-token-matrix", auth=True)
+    live_pvbm = get_json("/v1/live/storage/pvc-volume-binding-modes", auth=True)
+    live_ptbn = get_json("/v1/live/observability/prom-targets-by-namespace", auth=True)
+    live_hntr = get_json("/v1/live/host/network-tcp-retransmits-rate", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1189,11 +1194,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ing_class_exp_pct": float((live_icds.get("summary") or {}).get("explicitPct") or 0.0),
         "live_prom_peak_scrape_ms": float((live_ptth.get("summary") or {}).get("peakScrapeMs") or 0.0),
         "live_host_dirty_mib": float((live_hmdw.get("summary") or {}).get("dirtyMiB") or 0.0),
+        "live_cports_unpriv_pct": float((live_pcpi.get("summary") or {}).get("unprivilegedPortPct") or 0.0),
+        "live_automount_matrix_pct": float((live_patm.get("summary") or {}).get("hardenedPct") or 0.0),
+        "live_sc_expandable_pct": float((live_pvbm.get("summary") or {}).get("expandablePct") or 0.0),
+        "live_prom_ns_avail_pct": float((live_ptbn.get("summary") or {}).get("availabilityPct") or 0.0),
+        "live_host_tcp_retrans_pct": float((live_hntr.get("summary") or {}).get("retransRatioPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 815
+    assert checks["openapi_paths"] >= 820
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

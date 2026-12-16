@@ -19050,3 +19050,133 @@ class LiveK8sClient:
             },
             "classes": rows,
         }
+
+    def audit_pod_container_ports_inventory(self) -> dict[str, Any]:
+        """Cluster-wide inventory of declared containerPort specs across Running containers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ports": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ports": []}
+        port_map: dict[tuple[int, str], dict[str, Any]] = {}
+        tot_ports = priv_ports = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for pt in (c.get("ports") or []):
+                    pnum = int(pt.get("containerPort") or 0)
+                    proto = str(pt.get("protocol") or "TCP").upper()
+                    if pnum <= 0:
+                        continue
+                    tot_ports += 1
+                    if pnum < 1024:
+                        priv_ports += 1
+                    rec = port_map.setdefault((pnum, proto), {"port": pnum, "protocol": proto, "containers": 0, "namespaces": set()})
+                    rec["containers"] += 1
+                    rec["namespaces"].add(ns)
+        rows = [
+            {
+                "port": v["port"],
+                "protocol": v["protocol"],
+                "containers": v["containers"],
+                "privilegedPort": v["port"] < 1024,
+                "namespaces": ", ".join(sorted(v["namespaces"])[:5]),
+            }
+            for v in sorted(port_map.values(), key=lambda x: (-x["containers"], x["port"], x["protocol"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "declaredPortsTotal": tot_ports,
+                "distinctPortsCount": len(rows),
+                "privilegedPortsLt1024": priv_ports,
+                "unprivilegedPortPct": round(((tot_ports - priv_ports) / tot_ports) * 100.0, 1) if tot_ports else 100.0,
+            },
+            "ports": rows[:60],
+        }
+
+    def audit_pod_automount_token_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.1.6 matrix of Running pods disabling automountServiceAccountToken."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = disabled = enabled_or_default = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"pods": 0, "automountFalse": 0, "automountDefaultOrTrue": 0})
+            tot += 1
+            b["pods"] += 1
+            if (p.get("spec") or {}).get("automountServiceAccountToken") is False:
+                disabled += 1
+                b["automountFalse"] += 1
+            else:
+                enabled_or_default += 1
+                b["automountDefaultOrTrue"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "hardenedPct": round((v["automountFalse"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["automountDefaultOrTrue"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "automountDisabledPods": disabled,
+                "automountEnabledOrDefault": enabled_or_default,
+                "hardenedPct": round((disabled / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_volume_binding_modes(self) -> dict[str, Any]:
+        """Audit StorageClass volumeBindingMode (WaitForFirstConsumer vs Immediate) & allowVolumeExpansion readiness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
+        try:
+            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        rows: list[dict[str, Any]] = []
+        wffc = exp = 0
+        for sc in (raw.get("items") or []):
+            m = sc.get("metadata") or {}
+            bm = str(sc.get("volumeBindingMode") or "Immediate")
+            ae = bool(sc.get("allowVolumeExpansion"))
+            if bm == "WaitForFirstConsumer":
+                wffc += 1
+            if ae:
+                exp += 1
+            rows.append({
+                "storageClass": str(m.get("name") or ""),
+                "provisioner": str(sc.get("provisioner") or ""),
+                "bindingMode": bm,
+                "reclaimPolicy": str(sc.get("reclaimPolicy") or "Delete"),
+                "allowExpansion": ae,
+            })
+        rows.sort(key=lambda x: x["storageClass"])
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesTotal": tot,
+                "waitForFirstConsumerCount": wffc,
+                "expandableCount": exp,
+                "expandablePct": round((exp / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "storageClasses": rows,
+        }

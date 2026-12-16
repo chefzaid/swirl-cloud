@@ -3345,6 +3345,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel Dirty pages, Writeback, Mapped, Unevictable & Mlocked MiB watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_container_ports_inventory",
+        "description": "Read-only cluster-wide inventory of declared containerPort specs, protocol mix & privileged (<1024) ports (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_automount_token_matrix",
+        "description": "Read-only per-namespace CIS 5.1.6 matrix of Running pods disabling automountServiceAccountToken (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_volume_binding_modes",
+        "description": "Read-only StorageClass volumeBindingMode (WaitForFirstConsumer vs Immediate) & allowVolumeExpansion matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_by_namespace",
+        "description": "Read-only Prometheus live scraped targets count & UP availability % grouped by Kubernetes namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_tcp_retransmits_rate",
+        "description": "Read-only bare-metal Linux 5m TCP OutSegs, RetransSegs ratio %, InErrs & ListenDrops watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3964,6 +3989,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_class_distribution": "/v1/live/network/ingress-class-distribution",
     "swirl_live_prom_targets_scrape_timeout_headroom": "/v1/live/observability/prom-targets-scrape-timeout-headroom",
     "swirl_live_host_memory_dirty_writeback_watch": "/v1/live/host/memory-dirty-writeback-watch",
+    "swirl_live_pod_container_ports_inventory": "/v1/live/workloads/pod-container-ports-inventory",
+    "swirl_live_pod_automount_token_matrix": "/v1/live/security/pod-automount-token-matrix",
+    "swirl_live_pvc_volume_binding_modes": "/v1/live/storage/pvc-volume-binding-modes",
+    "swirl_live_prom_targets_by_namespace": "/v1/live/observability/prom-targets-by-namespace",
+    "swirl_live_host_network_tcp_retransmits_rate": "/v1/live/host/network-tcp-retransmits-rate",
 }
 
 
