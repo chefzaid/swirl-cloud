@@ -16458,3 +16458,127 @@ class LiveK8sClient:
             },
             "pvcs": rows[:50],
         }
+
+    def audit_pod_configmap_refs_audit(self) -> dict[str, Any]:
+        """Inventory ConfigMap references across running pods (volume mounts, envFrom & configMapKeyRef) per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_vol = tot_env = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sp = p.get("spec") or {}
+            b = ns_map.setdefault(ns, {"namespace": ns, "volumeRefs": 0, "envRefs": 0, "uniqueCms": set()})
+            for v in (sp.get("volumes") or []):
+                cm = v.get("configMap") or {}
+                if cm.get("name"):
+                    tot_vol += 1
+                    b["volumeRefs"] += 1
+                    b["uniqueCms"].add(str(cm["name"]))
+            for c in (sp.get("containers") or []):
+                for ef in (c.get("envFrom") or []):
+                    cmr = ef.get("configMapRef") or {}
+                    if cmr.get("name"):
+                        tot_env += 1
+                        b["envRefs"] += 1
+                        b["uniqueCms"].add(str(cmr["name"]))
+                for ev in (c.get("env") or []):
+                    ckr = ((ev.get("valueFrom") or {}).get("configMapKeyRef") or {})
+                    if ckr.get("name"):
+                        tot_env += 1
+                        b["envRefs"] += 1
+                        b["uniqueCms"].add(str(ckr["name"]))
+        rows = [
+            {"namespace": v["namespace"], "volumeRefs": v["volumeRefs"], "envRefs": v["envRefs"], "uniqueConfigMaps": len(v["uniqueCms"])}
+            for v in sorted(ns_map.values(), key=lambda x: (-(x["volumeRefs"] + x["envRefs"]), x["namespace"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesCount": len(rows),
+                "totalVolumeRefs": tot_vol,
+                "totalEnvRefs": tot_env,
+                "uniqueConfigMapsTotal": sum(r["uniqueConfigMaps"] for r in rows),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_privilege_escalation_gaps(self) -> dict[str, Any]:
+        """CIS 5.2.5 punch-list: exact running containers still missing allowPrivilegeEscalation=false."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                ape = (c.get("securityContext") or {}).get("allowPrivilegeEscalation")
+                if ape is not False:
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "setting": "true" if ape is True else "unset",
+                    })
+        gaps.sort(key=lambda x: (x["setting"] != "true", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "gapsCount": len(gaps),
+                "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_service_headless_inventory(self) -> dict[str, Any]:
+        """Inventory Headless Services (clusterIP=None) & publishNotReadyAddresses for StatefulSet peer discovery."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        rows: list[dict[str, Any]] = []
+        pub_nr = 0
+        for s in (raw.get("items") or []):
+            sp = s.get("spec") or {}
+            if str(sp.get("clusterIP") or "") != "None":
+                continue
+            m = s.get("metadata") or {}
+            pnr = bool(sp.get("publishNotReadyAddresses") is True)
+            if pnr:
+                pub_nr += 1
+            ports = [f"{p.get('port')}/{p.get('protocol', 'TCP')}" for p in (sp.get("ports") or [])]
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "service": str(m.get("name") or ""),
+                "publishNotReady": pnr,
+                "ports": ", ".join(ports[:4]) or "—",
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "headlessServicesTotal": len(rows),
+                "publishNotReadyCount": pub_nr,
+            },
+            "services": rows[:50],
+        }

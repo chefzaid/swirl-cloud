@@ -494,6 +494,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pplg = get_json("/v1/live/storage/pvc-pending-or-lost-guard", auth=True)
     live_pmut = get_json("/v1/live/finops/pod-memory-usage-top", auth=True)
     live_hnss = get_json("/v1/live/host/network-socket-states", auth=True)
+    live_pcra = get_json("/v1/live/workloads/pod-configmap-refs-audit", auth=True)
+    live_ppeg = get_json("/v1/live/security/pod-privilege-escalation-gaps", auth=True)
+    live_shi = get_json("/v1/live/network/service-headless-inventory", auth=True)
+    live_pwrh = get_json("/v1/live/observability/prom-wal-replay-and-head", auth=True)
+    live_hcur = get_json("/v1/live/host/cpu-user-sys-iowait-ratio", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -979,11 +984,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pvcs_all_bound": bool((live_pplg.get("summary") or {}).get("allBound")),
         "live_top_pod_mem_mib": float((live_pmut.get("summary") or {}).get("topPodMiB") or 0.0),
         "live_host_tcp_orphans": int((live_hnss.get("summary") or {}).get("tcpOrphan") or 0),
+        "live_unique_cms_ref": int((live_pcra.get("summary") or {}).get("uniqueConfigMapsTotal") or 0),
+        "live_privesc_gap_cnt": int((live_ppeg.get("summary") or {}).get("gapsCount") or 0),
+        "live_headless_svcs_cnt": int((live_shi.get("summary") or {}).get("headlessServicesTotal") or 0),
+        "live_prom_wal_trunc_fail": int((live_pwrh.get("summary") or {}).get("walTruncationsFailed") or 0),
+        "live_host_cpu_iowait_pct": float((live_hcur.get("summary") or {}).get("iowaitPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 710
+    assert checks["openapi_paths"] >= 715
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

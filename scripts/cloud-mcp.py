@@ -2820,6 +2820,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel socket pool states (sockets_used, TCP_inuse, TIME_WAIT, orphan & UDP) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_configmap_refs_audit",
+        "description": "Read-only inventory of ConfigMap references (volume mounts, envFrom & configMapKeyRef) per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_privilege_escalation_gaps",
+        "description": "Read-only CIS 5.2.5 punch-list of exact running containers still missing allowPrivilegeEscalation=false (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_headless_inventory",
+        "description": "Read-only inventory of Headless Services (clusterIP=None) & publishNotReadyAddresses (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_wal_replay_and_head",
+        "description": "Read-only live Prometheus TSDB WAL truncations, compactions, failures & head GC cycle counters (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_user_sys_iowait_ratio",
+        "description": "Read-only bare-metal Linux 5m CPU time mode distribution (user, system, iowait, irq, softirq, steal & idle %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3334,6 +3359,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_pending_or_lost_guard": "/v1/live/storage/pvc-pending-or-lost-guard",
     "swirl_live_pod_memory_usage_top": "/v1/live/finops/pod-memory-usage-top",
     "swirl_live_host_network_socket_states": "/v1/live/host/network-socket-states",
+    "swirl_live_pod_configmap_refs_audit": "/v1/live/workloads/pod-configmap-refs-audit",
+    "swirl_live_pod_privilege_escalation_gaps": "/v1/live/security/pod-privilege-escalation-gaps",
+    "swirl_live_service_headless_inventory": "/v1/live/network/service-headless-inventory",
+    "swirl_live_prom_wal_replay_and_head": "/v1/live/observability/prom-wal-replay-and-head",
+    "swirl_live_host_cpu_user_sys_iowait_ratio": "/v1/live/host/cpu-user-sys-iowait-ratio",
 }
 
 
