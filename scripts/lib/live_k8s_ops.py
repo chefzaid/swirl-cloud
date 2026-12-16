@@ -12777,3 +12777,145 @@ class LiveK8sClient:
             },
             "hosts": rows[:80],
         }
+
+    def audit_pod_annotations_audit(self) -> dict[str, Any]:
+        """Audit running Pod observability, restart-trigger, checksum, and deprecated alpha seccomp annotations."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = prom_sc = restarted = checksum = alpha_sec = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            ann = meta.get("annotations") or {}
+            b = ns_map.setdefault(ns, {"pods": 0, "promScrape": 0, "restartedAt": 0, "checksum": 0, "alphaSeccomp": 0})
+            b["pods"] += 1
+            if str(ann.get("prometheus.io/scrape") or "").lower() == "true":
+                prom_sc += 1
+                b["promScrape"] += 1
+            if ann.get("kubectl.kubernetes.io/restartedAt"):
+                restarted += 1
+                b["restartedAt"] += 1
+            if any(k.startswith("checksum/") for k in ann):
+                checksum += 1
+                b["checksum"] += 1
+            if any(k.startswith("seccomp.security.alpha.kubernetes.io/") for k in ann):
+                alpha_sec += 1
+                b["alphaSeccomp"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "promScrapeAnnotated": prom_sc,
+                "rolloutRestartedAnnotated": restarted,
+                "checksumAnnotated": checksum,
+                "deprecatedAlphaSeccompCount": alpha_sec,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_statefulset_storage_audit(self) -> dict[str, Any]:
+        """Audit StatefulSets for podManagementPolicy, updateStrategy, headless serviceName, and volumeClaimTemplates."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulsets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "statefulsets": []}
+        rows: list[dict[str, Any]] = []
+        ordered = parallel = on_del = with_vct = 0
+        for sts in (raw.get("items") or []):
+            meta = sts.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            spec = sts.get("spec") or {}
+            st = sts.get("status") or {}
+            pmp = str(spec.get("podManagementPolicy") or "OrderedReady")
+            ustr = str(((spec.get("updateStrategy") or {}).get("type")) or "RollingUpdate")
+            vcts = list(spec.get("volumeClaimTemplates") or [])
+            if pmp == "Parallel":
+                parallel += 1
+            else:
+                ordered += 1
+            if ustr == "OnDelete":
+                on_del += 1
+            if vcts:
+                with_vct += 1
+            rows.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "ready": f"{int(st.get('readyReplicas') or 0)}/{int(spec.get('replicas') if spec.get('replicas') is not None else 1)}",
+                "serviceName": str(spec.get("serviceName") or "—"),
+                "podManagement": pmp,
+                "updateStrategy": ustr,
+                "volumeTemplates": len(vcts),
+            })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulSetsTotal": len(rows),
+                "orderedReadyCount": ordered,
+                "parallelCount": parallel,
+                "onDeleteStrategyCount": on_del,
+                "withVolumeClaimTemplatesCount": with_vct,
+            },
+            "statefulsets": rows,
+        }
+
+    def audit_externalsecrets_stores(self) -> dict[str, Any]:
+        """Group ExternalSecrets by SecretStore/ClusterSecretStore reference, refreshInterval, and creationPolicy."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stores": []}
+        raw = None
+        for ep in ("/apis/external-secrets.io/v1/externalsecrets", "/apis/external-secrets.io/v1beta1/externalsecrets"):
+            try:
+                raw = self._request("GET", ep)
+                break
+            except Exception:
+                continue
+        if raw is None:
+            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "stores": []}
+        st_map: dict[tuple[str, str], dict[str, Any]] = {}
+        tot = synced_c = 0
+        for es in (raw.get("items") or []):
+            tot += 1
+            spec = es.get("spec") or {}
+            ref = spec.get("secretStoreRef") or {}
+            skind = str(ref.get("kind") or "SecretStore")
+            sname = str(ref.get("name") or "unknown")
+            r_int = str(spec.get("refreshInterval") or "1h")
+            conds = (es.get("status") or {}).get("conditions") or []
+            ok = any(str(c.get("type") or "") == "Ready" and str(c.get("status") or "") == "True" for c in conds)
+            if ok:
+                synced_c += 1
+            b = st_map.setdefault((skind, sname), {"storeKind": skind, "storeName": sname, "count": 0, "synced": 0, "intervals": set()})
+            b["count"] += 1
+            if ok:
+                b["synced"] += 1
+            b["intervals"].add(r_int)
+        rows = [
+            {"storeKind": v["storeKind"], "storeName": v["storeName"], "count": v["count"], "synced": v["synced"], "intervals": ", ".join(sorted(v["intervals"]))}
+            for v in sorted(st_map.values(), key=lambda x: (-x["count"], x["storeName"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalSecretsTotal": tot,
+                "syncedCount": synced_c,
+                "storesReferencedCount": len(rows),
+                "syncPct": round((synced_c / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "stores": rows,
+        }

@@ -2145,6 +2145,31 @@ TOOLS = [
         "description": "Read-only bare-metal 1h sustained CPU mode breakdown (user, system, iowait, steal, irq, softirq, idle %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_annotations_audit",
+        "description": "Read-only Pod observability, restart-trigger, checksum, and deprecated alpha seccomp annotations audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_statefulset_storage_audit",
+        "description": "Read-only StatefulSet podManagementPolicy, updateStrategy, headless serviceName, and volumeClaimTemplates audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_externalsecrets_stores",
+        "description": "Read-only ExternalSecret SecretStore/ClusterSecretStore binding, sync health, and refreshInterval matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_requests_vs_limits",
+        "description": "Read-only FinOps per-namespace CPU and Memory Limits-to-Requests burst overcommit multiplier matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_inodes_detail",
+        "description": "Read-only bare-metal physical mountpoint inode capacity, used/free counts, and exhaustion guard (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2524,6 +2549,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_hosts_inventory": "/v1/live/network/ingress-hosts-inventory",
     "swirl_live_prom_alert_rules_summary": "/v1/live/observability/prom-alert-rules-summary",
     "swirl_live_host_cpu_steal_iowait": "/v1/live/host/cpu-steal-iowait",
+    "swirl_live_pod_annotations_audit": "/v1/live/workloads/pod-annotations-audit",
+    "swirl_live_statefulset_storage_audit": "/v1/live/workloads/statefulset-storage-audit",
+    "swirl_live_externalsecrets_stores": "/v1/live/security/externalsecrets-stores",
+    "swirl_live_namespace_requests_vs_limits": "/v1/live/finops/namespace-requests-vs-limits",
+    "swirl_live_host_disk_inodes_detail": "/v1/live/host/disk-inodes-detail",
 }
 
 

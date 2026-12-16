@@ -1004,6 +1004,11 @@ function openCommandPalette() {
     { label: "Public Attack-Surface Ingress FQDNs & Apex Domain Directory", key: "ingress-hosts-inventory", run: () => openIngressHostsInventoryModal() },
     { label: "Prometheus Alerting vs Recording Rules & Severity Matrix", key: "prom-alert-rules-summary", run: () => openPromAlertRulesSummaryModal() },
     { label: "Bare-Metal 1h Sustained CPU Modes, IOWait & Steal Watchdog", key: "host-cpu-steal-iowait", run: () => openHostCpuStealIowaitModal() },
+    { label: "Pod Observability, Checksum & Deprecated Alpha Seccomp Annotations", key: "pod-annotations-audit", run: () => openPodAnnotationsAuditModal() },
+    { label: "StatefulSet PodManagement, UpdateStrategy & VolumeClaimTemplates", key: "statefulset-storage-audit", run: () => openStatefulsetStorageAuditModal() },
+    { label: "ExternalSecret SecretStore Bindings, Sync Health & RefreshIntervals", key: "externalsecrets-stores", run: () => openExternalsecretsStoresModal() },
+    { label: "FinOps Per-Namespace CPU & Memory Limits-to-Requests Burst Multipliers", key: "namespace-requests-vs-limits", run: () => openNamespaceRequestsVsLimitsModal() },
+    { label: "Bare-Metal Physical Mountpoint Inode Capacity & Exhaustion Guard", key: "host-disk-inodes-detail", run: () => openHostDiskInodesDetailModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -15130,6 +15135,97 @@ function openHostCpuStealIowaitModal() {
   });
 }
 
+function openPodAnnotationsAuditModal() {
+  openLiveAuditModal("Pod Observability, Checksum & Seccomp Annotations", "Auditing Pod prometheus.io/scrape, restartedAt, checksum/* & alpha seccomp annotations…", "/v1/live/workloads/pod-annotations-audit", "pod-annotations-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PromScrape / Checksum", `${sm.promScrapeAnnotated || 0} / ${sm.checksumAnnotated || 0}`, `${sm.rolloutRestartedAnnotated || 0} rollout-restarted pods`),
+      kpiCard("Deprecated Alpha Seccomp", String(sm.deprecatedAlphaSeccompCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "PromScrape", "RestartedAt", "Checksum", "AlphaSeccomp"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.pods),
+      String(n.promScrape),
+      String(n.restartedAt),
+      String(n.checksum),
+      el("span", { class: `pill ${n.alphaSeccomp > 0 ? "pill-warn" : "pill-ok"}`, text: String(n.alphaSeccomp) }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openStatefulsetStorageAuditModal() {
+  openLiveAuditModal("StatefulSet Storage & PodManagement Audit", "Inspecting StatefulSet podManagementPolicy, updateStrategy & volumeClaimTemplates…", "/v1/live/workloads/statefulset-storage-audit", "statefulset-storage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.statefulsets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OrderedReady / Parallel", `${sm.orderedReadyCount || 0} / ${sm.parallelCount || 0}`, `${sm.statefulSetsTotal || 0} StatefulSets total`),
+      kpiCard("With VolumeTemplates", String(sm.withVolumeClaimTemplatesCount || 0), `${sm.onDeleteStrategyCount || 0} OnDelete updateStrategy`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / StatefulSet", "Ready", "Service", "PodMgmt", "Update", "VCTs"], rows.map((s) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.name}` }),
+      el("span", { class: "mono", text: s.ready }),
+      el("span", { class: "mono", style: "font-size:11px", text: s.serviceName }),
+      s.podManagement,
+      s.updateStrategy,
+      String(s.volumeTemplates),
+    ])) : el("div", { class: "callout info", text: "No StatefulSets found." }));
+  });
+}
+
+function openExternalsecretsStoresModal() {
+  openLiveAuditModal("ExternalSecret SecretStore Bindings Matrix", "Grouping ExternalSecrets by SecretStore/ClusterSecretStore & refreshInterval…", "/v1/live/security/externalsecrets-stores", "externalsecrets-stores", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.stores || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ExternalSecrets Synced", `${sm.syncPct ?? 100}%`, `${sm.syncedCount || 0}/${sm.externalSecretsTotal || 0} Ready`),
+      kpiCard("SecretStores Referenced", String(sm.storesReferencedCount || 0), "Vault ESO store bindings"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Store Kind", "Store Name", "Synced / Total", "Refresh Intervals"], rows.map((s) => [
+      s.storeKind,
+      el("strong", { class: "mono", text: s.storeName }),
+      el("span", { class: `pill ${s.synced < s.count ? "pill-err" : "pill-ok"} mono`, text: `${s.synced}/${s.count}` }),
+      el("span", { class: "mono", text: s.intervals }),
+    ])) : el("div", { class: "callout info", text: "No ExternalSecrets found." }));
+  });
+}
+
+function openNamespaceRequestsVsLimitsModal() {
+  openLiveAuditModal("FinOps Per-Namespace CPU & Memory Burst Multipliers", "Computing Limits-to-Requests overcommit ratios per namespace…", "/v1/live/finops/namespace-requests-vs-limits", "namespace-requests-vs-limits", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster CPU / RAM Burst", `${sm.clusterCpuBurstX ?? 0}x / ${sm.clusterMemBurstX ?? 0}x`, `${sm.namespacesCount || 0} namespaces`),
+      kpiCard("Total Limits Allocated", `${sm.totalCpuLimCores ?? 0} cores / ${sm.totalMemLimGiB ?? 0} GiB`, "Sum of container ceilings"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CPU Req/Lim", "CPU Burst", "Mem Req/Lim (GiB)", "Mem Burst"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      `${n.cpuReq} / ${n.cpuLim}`,
+      el("span", { class: `pill ${n.cpuBurstX >= 8 ? "pill-warn" : "pill-info"} mono`, text: `${n.cpuBurstX}x` }),
+      `${n.memReqGiB} / ${n.memLimGiB}`,
+      el("span", { class: `pill ${n.memBurstX >= 4 ? "pill-warn" : "pill-info"} mono`, text: `${n.memBurstX}x` }),
+    ])) : el("div", { class: "callout info", text: "No namespace request/limit telemetry reported." }));
+  });
+}
+
+function openHostDiskInodesDetailModal() {
+  openLiveAuditModal("Bare-Metal Physical Mountpoint Inode Exhaustion Guard", "Querying physical filesystem total, used & free inode counts…", "/v1/live/host/disk-inodes-detail", "host-disk-inodes-detail", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.mounts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Inode Usage", `${sm.peakInodeUsedPct ?? 0}%`, sm.healthy ? "Ample inode headroom" : "High inode usage!"),
+      kpiCard("Total Inodes Used", String(sm.totalInodesUsed || 0), `${sm.mountsTracked || 0} physical mounts`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Mountpoint", "Used Inodes", "Free Inodes", "Total", "Used %"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.mountpoint }),
+      String(m.usedInodes),
+      String(m.freeInodes),
+      String(m.totalInodes),
+      el("span", { class: `pill ${m.usedPct >= 80 ? "pill-err" : m.usedPct >= 60 ? "pill-warn" : "pill-ok"} mono`, text: `${m.usedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No physical filesystem inode metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -15199,6 +15295,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod TerminationGrace Audit", desc: "0s SIGKILL kill risk, short <30s vs extended graceful drain timers", run: () => openPodTerminationGraceModal() },
     { cat: "Compute", title: "Deployment Replica Tiers", desc: "Dormant (0), single-replica (1) vs HA (>=2) & paused rollouts", run: () => openDeploymentReplicasAuditModal() },
     { cat: "Compute", title: "Pod Phase & Readiness Matrix", desc: "Per-namespace Running/Pending/Failed pods & container readiness %", run: () => openPodPhaseSummaryModal() },
+    { cat: "Compute", title: "Pod Annotations & Alpha Seccomp", desc: "prometheus.io/scrape, restartedAt, checksum/* & deprecated alpha seccomp", run: () => openPodAnnotationsAuditModal() },
+    { cat: "Compute", title: "FinOps Namespace Burst Ratios", desc: "Per-namespace CPU & Memory Limits-to-Requests overcommit multipliers", run: () => openNamespaceRequestsVsLimitsModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -15228,6 +15326,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Pod Volume Source Types Mix", desc: "PVC, ConfigMap, Secret, Projected, EmptyDir & HostPath mount share", run: () => openPodVolumeTypesModal() },
     { cat: "Storage", title: "Longhorn BackupVolume Watchdog", desc: "Off-site BackupVolume stored GiB, lastBackupAt & target errors", run: () => openLonghornJobsHealthModal() },
     { cat: "Storage", title: "Unmounted / Orphan PVC Finder", desc: "Cross-join PVCs against Pod mounts to catch orphaned storage claims", run: () => openPvcOrphanClaimsModal() },
+    { cat: "Storage", title: "StatefulSet Storage & PodMgmt", desc: "OrderedReady vs Parallel, UpdateStrategy & VolumeClaimTemplates", run: () => openStatefulsetStorageAuditModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -15270,6 +15369,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2 Sysctls & SharePID Audit", desc: "Pod sysctls, shareProcessNamespace, unmasked procMount & privEsc", run: () => openPodSysctlsIpcModal() },
     { cat: "Security", title: "Default-Deny NetworkPolicy Check", desc: "Verify podSelector:{} default-deny-ingress & egress per namespace", run: () => openNetworkpolicyCoverageDetailModal() },
     { cat: "Security", title: "Image @sha256 Digest Pinning", desc: "Per-namespace immutable digest pinning % & floating :latest scanner", run: () => openPodImageDigestsModal() },
+    { cat: "Security", title: "ExternalSecret Store Bindings", desc: "Group ExternalSecrets by ClusterSecretStore, sync % & refreshInterval", run: () => openExternalsecretsStoresModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -15349,6 +15449,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal 24h Disk Fill Runway", desc: "Physical mountpoint 24h GiB growth delta & days-to-85%-full forecast", run: () => openHostDiskSpaceTrendsModal() },
     { cat: "Host", title: "Bare-Metal Uptime & Kernel Boot", desc: "Continuous uptime days, ISO boot timestamp & >90d reboot-drift check", run: () => openHostUptimeBootAuditModal() },
     { cat: "Host", title: "Bare-Metal 1h CPU & IOWait", desc: "1-hour sustained user/system/iowait/steal/idle bare-metal CPU profile", run: () => openHostCpuStealIowaitModal() },
+    { cat: "Host", title: "Bare-Metal Inode Exhaustion Guard", desc: "Physical mountpoint total/used/free inode counts & saturation %", run: () => openHostDiskInodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -15443,6 +15544,24 @@ function openDiagnosticsHubModal() {
         ]);
         ok = (pvc.summary || {}).allBound !== false && ((util.summary || {}).over85PctCount || 0) === 0 && ((orph.summary || {}).unmountedOrphanCount || 0) === 0 && (bkv.summary || {}).healthy !== false;
         summaryTxt = `PVCs ${(pvc.summary || {}).boundCount || 0}/${(pvc.summary || {}).pvcsTotal || 0} Bound · Peak ${(util.summary || {}).peakUsedPct ?? 0}% · Orphans ${(orph.summary || {}).unmountedOrphanCount || 0} · Backups ${(bkv.summary || {}).totalStoredGiB ?? 0} GiB`;
+      } else if (kind === "Network") {
+        const [iba, its, eph, dns] = await Promise.all([
+          apiGet("/v1/live/network/ingress-backends-audit"),
+          apiGet("/v1/live/network/ingress-tls-secrets"),
+          apiGet("/v1/live/network/endpoints-health"),
+          apiGet("/v1/live/network/coredns-health"),
+        ]);
+        ok = ((iba.summary || {}).brokenRoutesCount || 0) === 0 && ((its.summary || {}).missingTlsCount || 0) === 0 && ((eph.summary || {}).notReadyAddressesTotal || 0) === 0;
+        summaryTxt = `Routes ${(iba.summary || {}).routeHealthPct ?? 100}% · TLS ${(its.summary || {}).tlsCoveredPct ?? 100}% · Ready IPs ${(eph.summary || {}).readyAddressesTotal || 0} (0 notReady) · CoreDNS ${(dns.summary || {}).qps5m ?? 0} QPS`;
+      } else if (kind === "FinOps") {
+        const [ncs, pmh, pch, ctt] = await Promise.all([
+          apiGet("/v1/live/finops/namespace-cost-split"),
+          apiGet("/v1/live/finops/pod-memory-headroom"),
+          apiGet("/v1/live/finops/pod-cpu-headroom"),
+          apiGet("/v1/live/finops/cpu-throttling-top"),
+        ]);
+        ok = ((ctt.summary || {}).severeOver25PctCount || 0) < 10;
+        summaryTxt = `Live ${(ncs.summary || {}).totalCpuCores ?? 0}c / ${(ncs.summary || {}).totalMemGiB ?? 0} GiB · Reclaimable ${(pch.summary || {}).totalReclaimableCores ?? 0}c & ${(pmh.summary || {}).totalReclaimableGiB ?? 0} GiB · Severe Throttle ${(ctt.summary || {}).severeOver25PctCount || 0}`;
       } else {
         const [cpu, psi, mem, nic] = await Promise.all([
           apiGet("/v1/live/host/cpu-load-balance"),
@@ -15470,6 +15589,8 @@ function openDiagnosticsHubModal() {
   topRow.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: "6-Pillar Sweep", onclick: () => runSweep() }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Security", onclick: () => runDomainSweep("Security") }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Storage", onclick: () => runDomainSweep("Storage") }));
+  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Network", onclick: () => runDomainSweep("Network") }));
+  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "FinOps", onclick: () => runDomainSweep("FinOps") }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Host", onclick: () => runDomainSweep("Host") }));
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
@@ -21139,7 +21260,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (228)",
+              text: "Diagnostics Hub (233)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
