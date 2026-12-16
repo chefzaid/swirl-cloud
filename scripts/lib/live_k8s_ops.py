@@ -6924,3 +6924,221 @@ class LiveK8sClient:
             },
             "volumes": rows[:100],
         }
+
+    def audit_quota_headroom(self) -> dict[str, Any]:
+        """Compute remaining CPU/RAM/Pod capacity inside every ResourceQuota & estimate schedulable medium pods (500m / 512Mi)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "quotas": [], "limitRanges": []}
+        quotas = []
+        try:
+            rq_raw = self._request("GET", "/api/v1/resourcequotas")
+            for item in (rq_raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                st = item.get("status") or {}
+                hard = st.get("hard") or {}
+                used = st.get("used") or {}
+                h_cpu = self._parse_cpu_cores(hard.get("requests.cpu") or hard.get("cpu") or "0")
+                u_cpu = self._parse_cpu_cores(used.get("requests.cpu") or used.get("cpu") or "0")
+                h_mem = self._parse_mem_gib(hard.get("requests.memory") or hard.get("memory") or "0")
+                u_mem = self._parse_mem_gib(used.get("requests.memory") or used.get("memory") or "0")
+                h_pods = int(float(hard.get("pods") or 0))
+                u_pods = int(float(used.get("pods") or 0))
+                rem_cpu = max(0.0, h_cpu - u_cpu)
+                rem_mem = max(0.0, h_mem - u_mem)
+                rem_pods = max(0, h_pods - u_pods)
+                est_slots = []
+                if h_cpu > 0:
+                    est_slots.append(int(rem_cpu / 0.5))
+                if h_mem > 0:
+                    est_slots.append(int(rem_mem / 0.5))
+                if h_pods > 0:
+                    est_slots.append(rem_pods)
+                sched_med = min(est_slots) if est_slots else None
+                quotas.append({
+                    "namespace": ns,
+                    "quota": str(meta.get("name") or ""),
+                    "cpuUsedCores": round(u_cpu, 2),
+                    "cpuHardCores": round(h_cpu, 2),
+                    "cpuRemainingCores": round(rem_cpu, 2),
+                    "memUsedGiB": round(u_mem, 2),
+                    "memHardGiB": round(h_mem, 2),
+                    "memRemainingGiB": round(rem_mem, 2),
+                    "podsUsed": u_pods,
+                    "podsHard": h_pods,
+                    "podsRemaining": rem_pods,
+                    "estMediumPodsFit": sched_med,
+                })
+        except LiveK8sError:
+            pass
+
+        limit_ranges = []
+        try:
+            lr_raw = self._request("GET", "/api/v1/limitranges")
+            for item in (lr_raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                limits = (item.get("spec") or {}).get("limits") or []
+                limit_ranges.append({
+                    "namespace": ns,
+                    "name": str(meta.get("name") or ""),
+                    "rulesCount": len(limits),
+                    "types": sorted({str(l.get("type") or "") for l in limits if l.get("type")}),
+                })
+        except LiveK8sError:
+            pass
+
+        quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "quotasCount": len(quotas),
+                "limitRangesCount": len(limit_ranges),
+                "tightestQuota": quotas[0]["namespace"] if quotas else "",
+                "minMediumPodsFit": quotas[0]["estMediumPodsFit"] if quotas else None,
+            },
+            "quotas": quotas,
+            "limitRanges": limit_ranges,
+        }
+
+    def audit_linux_capabilities(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit CIS Kubernetes 5.2.x container securityContext: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot."""
+        if not self.available:
+            return {"available": False, "summary": {}, "containers": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        rows = []
+        drop_all_cnt = seccomp_cnt = ro_root_cnt = non_root_cnt = added_caps_cnt = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            pspec = pod.get("spec") or {}
+            psc = pspec.get("securityContext") or {}
+            pod_seccomp = str((psc.get("seccompProfile") or {}).get("type") or "")
+            pod_nonroot = bool(psc.get("runAsNonRoot"))
+            for c in (pspec.get("containers") or []):
+                sc = c.get("securityContext") or {}
+                caps = sc.get("capabilities") or {}
+                drops = [str(x).upper() for x in (caps.get("drop") or [])]
+                adds = [str(x).upper() for x in (caps.get("add") or [])]
+                has_drop_all = "ALL" in drops
+                seccomp_t = str((sc.get("seccompProfile") or {}).get("type") or pod_seccomp or "Unset")
+                has_seccomp = seccomp_t in ("RuntimeDefault", "Localhost")
+                ro_fs = bool(sc.get("readOnlyRootFilesystem"))
+                non_root = bool(sc.get("runAsNonRoot")) or pod_nonroot
+                if has_drop_all:
+                    drop_all_cnt += 1
+                if has_seccomp:
+                    seccomp_cnt += 1
+                if ro_fs:
+                    ro_root_cnt += 1
+                if non_root:
+                    non_root_cnt += 1
+                if adds:
+                    added_caps_cnt += 1
+                score = sum(25 for ok in (has_drop_all, has_seccomp, ro_fs, non_root) if ok)
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "container": str(c.get("name") or ""),
+                    "dropAll": has_drop_all,
+                    "addedCaps": adds,
+                    "seccompProfile": seccomp_t,
+                    "readOnlyRootFs": ro_fs,
+                    "runAsNonRoot": non_root,
+                    "cisScore": score,
+                })
+        rows.sort(key=lambda x: (x["cisScore"], -len(x["addedCaps"]), x["namespace"], x["pod"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersEvaluated": tot,
+                "dropAllPct": round(100.0 * drop_all_cnt / tot, 1) if tot else 100.0,
+                "seccompPct": round(100.0 * seccomp_cnt / tot, 1) if tot else 100.0,
+                "readOnlyRootFsPct": round(100.0 * ro_root_cnt / tot, 1) if tot else 100.0,
+                "runAsNonRootPct": round(100.0 * non_root_cnt / tot, 1) if tot else 100.0,
+                "containersWithAddedCaps": added_caps_cnt,
+                "avgCisScore": round(sum(r["cisScore"] for r in rows) / tot, 1) if tot else 100.0,
+            },
+            "containers": rows[:120],
+        }
+
+    def audit_backup_footprint(self) -> dict[str, Any]:
+        """Rank off-site Longhorn BackupVolumes & Backups by stored GiB, retention span days, and backup counts."""
+        if not self.available:
+            return {"available": False, "summary": {}, "volumes": []}
+        try:
+            bv_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "volumes": []}
+        b_counts: dict[str, int] = {}
+        oldest_at: dict[str, str] = {}
+        try:
+            b_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups")
+            for b in (b_raw.get("items") or []):
+                st = b.get("status") or {}
+                vn = str(st.get("volumeName") or "")
+                if not vn or st.get("state") != "Completed":
+                    continue
+                b_counts[vn] = b_counts.get(vn, 0) + 1
+                ts = str(st.get("backupCreatedAt") or "")
+                if ts and (vn not in oldest_at or ts < oldest_at[vn]):
+                    oldest_at[vn] = ts
+        except LiveK8sError:
+            pass
+
+        rows = []
+        tot_bytes = 0
+        tot_backups = 0
+        for bv in (bv_raw.get("items") or []):
+            vname = str((bv.get("metadata") or {}).get("name") or "")
+            st = bv.get("status") or {}
+            stored = int(st.get("dataStored") or 0)
+            tot_bytes += stored
+            cnt = b_counts.get(vname, 0)
+            tot_backups += cnt
+            last_at = str(st.get("lastBackupAt") or "")
+            first_at = oldest_at.get(vname, last_at)
+            span_d = 0.0
+            if first_at and last_at:
+                try:
+                    t1 = dt.datetime.fromisoformat(first_at.replace("Z", "+00:00"))
+                    t2 = dt.datetime.fromisoformat(last_at.replace("Z", "+00:00"))
+                    span_d = round(max(0.0, (t2 - t1).total_seconds() / 86400.0), 1)
+                except ValueError:
+                    pass
+            rows.append({
+                "volume": vname,
+                "storedGiB": round(stored / (1024 ** 3), 3),
+                "completedBackups": cnt,
+                "retentionSpanDays": span_d,
+                "lastBackupAt": last_at,
+                "lastBackupName": str(st.get("lastBackupName") or ""),
+            })
+        rows.sort(key=lambda x: (-x["storedGiB"], x["volume"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backupVolumesTotal": len(rows),
+                "completedBackupsTotal": tot_backups,
+                "totalStoredGiB": round(tot_bytes / (1024 ** 3), 2),
+                "largestVolume": rows[0]["volume"] if rows else "",
+                "largestVolumeGiB": rows[0]["storedGiB"] if rows else 0.0,
+            },
+            "volumes": rows[:60],
+        }

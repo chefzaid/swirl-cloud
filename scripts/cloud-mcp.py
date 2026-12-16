@@ -1070,6 +1070,36 @@ TOOLS = [
         "description": "Read-only Control Plane self-diagnostic: Python version, SQLite quick_check integrity, DB size, audit rows, active keys, and OpenAPI/MCP surface (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_iam_realm_policy",
+        "description": "Read-only Keycloak OIDC discovery cryptographic capabilities (PKCE S256, signing algs) combined with live MFA/admin security posture (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_quotas_headroom",
+        "description": "Read-only ResourceQuota remaining CPU/RAM/Pod headroom and schedulable medium-pod capacity simulator alongside LimitRanges (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_security_capabilities",
+        "description": "Read-only CIS Kubernetes 5.2.x container securityContext audit: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_backup_footprint",
+        "description": "Read-only Longhorn off-site BackupVolume storage footprint (GiB), completed backup count, and retention span days (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_health",
+        "description": "Read-only zero-noise Prometheus /api/v1/targets triage listing every DOWN or slow (>2s) scrape target (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_inventory_export",
+        "description": "Read-only ISO 27001 Annex A.5.9 CMDB Infrastructure Asset Register export (JSON + SHA-256 Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1234,6 +1264,12 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_workloads_unready": "/v1/live/workloads/unready",
     "swirl_live_storage_replicas": "/v1/live/storage/replicas",
     "swirl_live_control_plane_self_check": "/v1/live/control-plane/self-check",
+    "swirl_live_iam_realm_policy": "/v1/live/iam/realm-policy",
+    "swirl_live_quotas_headroom": "/v1/live/quotas/headroom",
+    "swirl_live_security_capabilities": "/v1/live/security/capabilities",
+    "swirl_live_backup_footprint": "/v1/live/storage/backups/footprint",
+    "swirl_live_prom_targets_health": "/v1/live/prometheus/targets/health",
+    "swirl_live_inventory_export": "/v1/live/inventory/export",
 }
 
 

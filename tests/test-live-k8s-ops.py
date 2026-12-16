@@ -1846,8 +1846,37 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 360)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 170)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 366)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 176)
+
+            code, qh = req2("/v1/live/quotas/headroom")
+            self.assertEqual(200, code, qh)
+            self.assertTrue(qh["available"])
+            self.assertGreaterEqual(qh["summary"]["quotasCount"], 1)
+
+            code, lc = req2("/v1/live/security/capabilities")
+            self.assertEqual(200, code, lc)
+            self.assertTrue(lc["available"])
+            self.assertIn("dropAllPct", lc["summary"])
+
+            code, bf = req2("/v1/live/storage/backups/footprint")
+            self.assertEqual(200, code, bf)
+            self.assertTrue(bf["available"])
+            self.assertEqual(bf["summary"]["backupVolumesTotal"], 1)
+
+            code, irp = req2("/v1/live/iam/realm-policy")
+            self.assertEqual(200, code, irp)
+            self.assertIn("posture", irp)
+
+            code, pth = req2("/v1/live/prometheus/targets/health")
+            self.assertEqual(200, code, pth)
+            self.assertIn("issues", pth)
+
+            code, inv = req2("/v1/live/inventory/export")
+            self.assertEqual(200, code, inv)
+            self.assertTrue(inv["available"])
+            self.assertEqual(len(inv["integritySha256"]), 64)
+            self.assertIn("Asset Register", inv["markdown"])
         finally:
             srv2.shutdown()
             srv2.server_close()

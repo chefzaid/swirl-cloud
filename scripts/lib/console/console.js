@@ -788,6 +788,12 @@ function openCommandPalette() {
     { label: "Unready Pods & Container Readiness Triage", key: "unready-pods", run: () => openUnreadyPodsModal() },
     { label: "Longhorn Volume Thin-Provisioning, Replicas & Encryption Audit", key: "lh-replicas", run: () => openLonghornReplicasModal() },
     { label: "Control Plane Self-Diagnostic (SQLite quick_check & Surface Inventory)", key: "self-check", run: () => openControlPlaneSelfCheckModal() },
+    { label: "Keycloak Realm OIDC Crypto & MFA Policy Audit", key: "realm-policy", run: () => openIamRealmPolicyModal() },
+    { label: "ResourceQuota Remaining Headroom & Schedulable Pod Simulator", key: "quota-headroom", run: () => openQuotaHeadroomModal() },
+    { label: "CIS 5.2 Linux Capabilities, Seccomp & ReadOnlyRootFS Matrix", key: "linux-caps", run: () => openLinuxCapsModal() },
+    { label: "Longhorn Off-Site Backup Footprint & Retention Span Ranking", key: "backup-footprint", run: () => openBackupFootprintModal() },
+    { label: "Prometheus Down / Slow (>2s) Scrape Targets Triage", key: "targets-health", run: () => openPromTargetsHealthModal() },
+    { label: "Export Live ISO 27001 Infrastructure Asset Register (CMDB)", key: "inventory-export", run: () => openInventoryExportModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10481,6 +10487,179 @@ async function openControlPlaneSelfCheckModal() {
   }
 }
 
+async function openIamRealmPolicyModal() {
+  const slot = el("div", { class: "card-sub", text: "Inspecting Keycloak OIDC discovery crypto policy and live MFA posture…" });
+  openModal("Keycloak Realm OIDC Crypto & MFA Policy Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/iam/realm-policy");
+    if (!res.available) {
+      slot.textContent = "";
+      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Keycloak not configured." }));
+      return;
+    }
+    const o = res.oidc || {};
+    const p = res.posture || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("MFA Coverage", `${p.mfaCoveragePct ?? 0}%`, `${p.mfaEnrolled || 0} / ${p.enabledUsers || 0} enabled users`),
+      kpiCard("Admin MFA", `${p.adminsWithMfa || 0} / ${p.adminUsers || 0}`, `${p.disabledUsers || 0} disabled account(s)`),
+      kpiCard("PKCE S256 / JWKS", o.pkceS256Supported ? "Enforced" : "Missing", `${o.jwksKeysCount || 0} signing key(s)`),
+    ));
+    slot.appendChild(buildTable(["OIDC Control", "Live Value"], [
+      ["Issuer", el("span", { class: "mono", style: "font-size:12px", text: o.issuer || "—" })],
+      ["ID Token Signing Algs", el("span", { class: "mono", style: "font-size:11px", text: (o.signingAlgs || []).join(", ") || "—" })],
+      ["Grant Types", el("span", { class: "mono", style: "font-size:11px", text: (o.grantTypes || []).join(", ") || "—" })],
+    ]));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openQuotaHeadroomModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing remaining ResourceQuota CPU/RAM/Pod headroom and schedulable capacity…" });
+  openModal("ResourceQuota Headroom & Schedulable Capacity Simulator", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/quotas/headroom");
+    const sm = res.summary || {};
+    const rows = res.quotas || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Quotas / LimitRanges", `${sm.quotasCount || 0} / ${sm.limitRangesCount || 0}`, "Readable namespaces"),
+      kpiCard("Tightest Namespace", sm.tightestQuota || "—", sm.minMediumPodsFit != null ? `Fits ~${sm.minMediumPodsFit} medium pods` : "Unlimited"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Quota", "CPU Rem / Hard", "RAM Rem / Hard", "Pods Rem / Hard", "Est. 500m/512Mi Fit"], rows.map((q) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: `${q.namespace}/${q.quota}` }),
+      `${q.cpuRemainingCores}c / ${q.cpuHardCores}c`,
+      `${q.memRemainingGiB} / ${q.memHardGiB} GiB`,
+      `${q.podsRemaining} / ${q.podsHard}`,
+      q.estMediumPodsFit != null ? el("span", { class: `pill ${q.estMediumPodsFit <= 2 ? "pill-err" : (q.estMediumPodsFit <= 5 ? "pill-warn" : "pill-ok")} mono`, text: `~${q.estMediumPodsFit} pods` }) : "—",
+    ])) : el("div", { class: "callout info", text: "No ResourceQuotas found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openLinuxCapsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing CIS Kubernetes 5.2.x container capabilities, seccompProfile, and readOnlyRootFilesystem…" });
+  openModal("CIS 5.2 Linux Capabilities & Seccomp Hardening Matrix", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/capabilities");
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg CIS 5.2 Score", `${sm.avgCisScore ?? 0}/100`, `${sm.containersEvaluated || 0} running containers`),
+      kpiCard("Drop ALL / Seccomp", `${sm.dropAllPct ?? 0}% / ${sm.seccompPct ?? 0}%`, `${sm.containersWithAddedCaps || 0} with added caps`),
+      kpiCard("RO RootFS / Non-Root", `${sm.readOnlyRootFsPct ?? 0}% / ${sm.runAsNonRootPct ?? 0}%`, "Pod Security Restricted"),
+    ));
+    slot.appendChild(buildTable(["Namespace / Pod / Container", "Drop ALL", "Added Caps", "Seccomp", "RO Root", "Non-Root", "Score"], rows.slice(0, 50).map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      c.dropAll ? "Yes" : "No",
+      el("span", { class: "mono", style: "font-size:11px", text: (c.addedCaps || []).join(",") || "none" }),
+      c.seccompProfile,
+      c.readOnlyRootFs ? "Yes" : "No",
+      c.runAsNonRoot ? "Yes" : "No",
+      el("span", { class: `pill ${c.cisScore === 100 ? "pill-ok" : (c.cisScore >= 50 ? "pill-warn" : "pill-err")} mono`, text: String(c.cisScore) }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openBackupFootprintModal() {
+  const slot = el("div", { class: "card-sub", text: "Ranking off-site Longhorn BackupVolumes by stored GiB and retention span…" });
+  openModal("Longhorn Off-Site Backup Footprint & Retention Span", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/backups/footprint");
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Off-Site Stored", `${sm.totalStoredGiB ?? 0} GiB`, `${sm.backupVolumesTotal || 0} volumes · ${sm.completedBackupsTotal || 0} backups`),
+      kpiCard("Largest Backup Vol", sm.largestVolume || "—", `${sm.largestVolumeGiB ?? 0} GiB`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume", "Stored GiB", "Completed Backups", "Span (days)", "Last Backup"], rows.map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+      String(v.storedGiB),
+      String(v.completedBackups),
+      `${v.retentionSpanDays}d`,
+      formatDate(v.lastBackupAt),
+    ])) : el("div", { class: "callout info", text: "No BackupVolumes found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromTargetsHealthModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning Prometheus /api/v1/targets for DOWN or slow (>2s) scrape endpoints…" });
+  openModal("Prometheus Down & Slow Scrape Targets Triage", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/targets/health");
+    const sm = res.summary || {};
+    const rows = res.issues || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Targets UP", `${sm.upCount || 0} / ${sm.activeTargetsTotal || 0}`, `${sm.healthPct ?? 100}% healthy`),
+      kpiCard("DOWN / Slow (>2s)", `${sm.downCount || 0} / ${sm.slowTargetsOver2s || 0}`, "Monitoring-of-monitoring"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Instance", "Health", "Duration ms", "Error"], rows.map((t) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: t.job }),
+      el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
+      el("span", { class: `pill ${t.health === "up" ? "pill-warn" : "pill-err"}`, text: t.health }),
+      String(t.scrapeDurationMs),
+      el("span", { style: "font-size:11px", text: t.lastError || "slow scrape" }),
+    ])) : el("div", { class: "callout ok", text: `100% Healthy! All ${sm.activeTargetsTotal || 0} Prometheus scrape targets are UP and under 2000 ms.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openInventoryExportModal() {
+  const slot = el("div", { class: "card-sub", text: "Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…" });
+  let cachedMd = "";
+  openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Asset Register Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); } }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/inventory/export");
+    cachedMd = res.markdown || "";
+    const sm = res.summary || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Assets", `${sm.nodes || 0} node · ${sm.namespaces || 0} ns`, `${sm.podsRunning || 0} running pods · ${sm.allocatedStorageGiB ?? 0} GiB`),
+      kpiCard("GitOps & Repos", `${sm.argocdApps || 0} Argo CD · ${sm.gitlabProjects || 0} GitLab`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
+    ));
+    slot.appendChild(buildTable(["Namespace", "Running Pods", "Deployments", "StatefulSets", "Services", "Ingresses", "NetPols"], (res.namespaces || []).map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.podsRunning || 0),
+      String(n.deployments || 0),
+      String(n.statefulSets || 0),
+      String(n.services || 0),
+      String(n.ingresses || 0),
+      String(n.networkPolicies || 0),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -14249,6 +14428,12 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Backup Footprint",
+              onclick: () => openBackupFootprintModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "PVC Growth Runway",
               onclick: async () => {
                 const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
@@ -15827,6 +16012,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Self-Check",
               onclick: () => openControlPlaneSelfCheckModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Quota Fit",
+              onclick: () => openQuotaHeadroomModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "CIS Caps",
+              onclick: () => openLinuxCapsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "IAM Policy",
+              onclick: () => openIamRealmPolicyModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Targets Triage",
+              onclick: () => openPromTargetsHealthModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Asset CMDB",
+              onclick: () => openInventoryExportModal(),
             }),
             el("button", {
               class: "btn btn-sm",
