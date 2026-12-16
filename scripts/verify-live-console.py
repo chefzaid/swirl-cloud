@@ -99,6 +99,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ns_sum = get_json("/v1/live/namespaces/summary", auth=True)
     live_gl_rel = get_json("/v1/live/gitlab/releases", auth=True)
     live_notif = get_json("/v1/live/notifications/health", auth=True)
+    live_boot = get_json("/v1/live/workloads/boot-times", auth=True)
+    live_rperf = get_json("/v1/live/prometheus/rules-perf", auth=True)
+    live_tlsa = get_json("/v1/live/routing/tls-audit", auth=True)
+    live_par = get_json("/v1/live/apps/parity", auth=True)
+    live_ps = get_json("/v1/live/platform/scorecard", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -189,11 +194,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_namespaces_active": int((live_ns_sum.get("summary") or {}).get("namespacesActive") or 0),
         "live_gitlab_tagged_projects": int((live_gl_rel.get("summary") or {}).get("taggedProjects") or 0),
         "live_notif_channels_op": int((live_notif.get("summary") or {}).get("operationalCount") or 0),
+        "live_boot_p95_sec": float((live_boot.get("summary") or {}).get("p95BootSeconds") or 0.0),
+        "live_rules_max_eval_ms": float((live_rperf.get("summary") or {}).get("maxEvalMs") or 0.0),
+        "live_tls_conflicts": int((live_tlsa.get("summary") or {}).get("hostPathConflicts") or 0),
+        "live_apps_parity_fams": int((live_par.get("summary") or {}).get("familiesTotal") or 0),
+        "live_platform_grade": str(live_ps.get("grade") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 314
+    assert checks["openapi_paths"] >= 319
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

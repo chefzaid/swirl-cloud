@@ -5604,3 +5604,151 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_pod_boot_times(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Compute container cold-start / boot durations (PodScheduled -> Ready seconds) across running pods."""
+        if not self.available:
+            return {"available": False, "summary": {}, "slowestPods": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "slowestPods": []}
+        from datetime import datetime as _dt  # noqa: PLC0415
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if ns_filter and ns != ns_filter:
+                continue
+            st = p.get("status") or {}
+            if st.get("phase") != "Running":
+                continue
+            conds = {c.get("type"): c for c in (st.get("conditions") or []) if c.get("status") == "True"}
+            t_sched = (conds.get("PodScheduled") or {}).get("lastTransitionTime") or meta.get("creationTimestamp")
+            t_ready = (conds.get("Ready") or {}).get("lastTransitionTime")
+            if not t_sched or not t_ready:
+                continue
+            try:
+                sec = round(max(0.0, (_dt.fromisoformat(str(t_ready).replace("Z", "+00:00")) - _dt.fromisoformat(str(t_sched).replace("Z", "+00:00"))).total_seconds()), 1)
+            except ValueError:
+                continue
+            if sec > 86400:
+                continue
+            rows.append({
+                "namespace": ns,
+                "pod": str(meta.get("name") or ""),
+                "bootSeconds": sec,
+                "status": "slow" if sec >= 60.0 else ("watch" if sec >= 25.0 else "fast"),
+            })
+        rows.sort(key=lambda x: (-x["bootSeconds"], x["namespace"], x["pod"]))
+        secs = [r["bootSeconds"] for r in rows]
+        avg_s = round(sum(secs) / len(secs), 1) if secs else 0.0
+        p95_s = sorted(secs)[min(len(secs) - 1, int(len(secs) * 0.95))] if secs else 0.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsMeasured": len(rows),
+                "avgBootSeconds": avg_s,
+                "p95BootSeconds": p95_s,
+                "maxBootSeconds": rows[0]["bootSeconds"] if rows else 0.0,
+                "slowOver60s": sum(1 for r in rows if r["bootSeconds"] >= 60.0),
+            },
+            "slowestPods": rows[:30],
+        }
+
+    def audit_tls_and_host_conflicts(self) -> dict[str, Any]:
+        """Detect duplicate Ingress (host, path) collisions and cert-manager Certificate readiness gaps."""
+        if not self.available:
+            return {"available": False, "summary": {}, "conflicts": [], "certificates": []}
+        rt = self.list_ingresses_and_certs()
+        if not rt.get("available"):
+            return {"available": False, "summary": {}, "conflicts": [], "certificates": []}
+        route_owners: dict[tuple[str, str], list[str]] = {}
+        for ing in (rt.get("ingresses") or []):
+            ref = f"{ing.get('namespace')}/{ing.get('name')}"
+            for r in (ing.get("routes") or []):
+                h = str(r.get("host") or "").lower()
+                p = str(r.get("path") or "/")
+                if h:
+                    route_owners.setdefault((h, p), []).append(ref)
+        conflicts = [
+            {"host": h, "path": p, "ingresses": owners}
+            for (h, p), owners in sorted(route_owners.items())
+            if len(owners) > 1
+        ]
+        certs = rt.get("certificates") or []
+        not_ready = [c for c in certs if not c.get("ready")]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "uniqueHostPaths": len(route_owners),
+                "hostPathConflicts": len(conflicts),
+                "certificatesTotal": len(certs),
+                "certificatesReady": len(certs) - len(not_ready),
+                "certificatesNotReady": len(not_ready),
+            },
+            "conflicts": conflicts,
+            "notReadyCertificates": not_ready[:50],
+        }
+
+    def audit_apps_env_parity(self) -> dict[str, Any]:
+        """Compare Deployments across apps-int, apps-uat, and apps (prod) to flag missing staging tiers or image drift."""
+        if not self.available:
+            return {"available": False, "summary": {}, "families": []}
+        wl = self.list_workloads()
+        env_map = {"apps-int": "int", "apps-uat": "uat", "apps": "prod"}
+        families: dict[str, dict[str, Any]] = {}
+        for d in (wl.get("deployments") or []):
+            ns = str(d.get("namespace") or "")
+            if ns not in env_map:
+                continue
+            tier = env_map[ns]
+            name = str(d.get("name") or "")
+            fam = families.setdefault(name, {"name": name, "int": None, "uat": None, "prod": None})
+            imgs = d.get("images") or []
+            tag = ""
+            if imgs:
+                base_i = str(imgs[0]).split("@", 1)[0]
+                tag = base_i.rsplit(":", 1)[1] if ":" in base_i.rsplit("/", 1)[-1] else "untagged"
+            fam[tier] = {
+                "replicas": int(d.get("replicas") or 0),
+                "ready": int(d.get("readyReplicas") or 0),
+                "tag": tag,
+            }
+        rows = []
+        prod_no_staging = drifted = full_parity = 0
+        for fam in sorted(families.values(), key=lambda x: x["name"]):
+            present = [t for t in ("int", "uat", "prod") if fam[t] is not None]
+            tags = {fam[t]["tag"] for t in present if fam[t] and fam[t]["tag"]}
+            has_drift = len(tags) > 1
+            missing_stage = (fam["prod"] is not None) and (fam["uat"] is None and fam["int"] is None)
+            if missing_stage:
+                prod_no_staging += 1
+            if has_drift:
+                drifted += 1
+            if len(present) == 3 and not has_drift:
+                full_parity += 1
+            fam["presentTiers"] = present
+            fam["tagDrift"] = has_drift
+            fam["prodWithoutStaging"] = missing_stage
+            rows.append(fam)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "familiesTotal": len(rows),
+                "fullThreeTierParity": full_parity,
+                "tagDriftCount": drifted,
+                "prodWithoutStaging": prod_no_staging,
+            },
+            "families": rows,
+        }

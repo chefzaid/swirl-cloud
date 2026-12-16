@@ -556,6 +556,13 @@ def build_parser():
     live_sub.add_parser("namespaces", help="List multi-tenant directory of readable Kubernetes namespaces with live resource footprints")
     live_sub.add_parser("gitlab-releases", help="List latest Git release tags and recent activity across sovereign GitLab projects")
     live_sub.add_parser("notifications-health", help="Inspect Alertmanager, Postfix SMTP relay, and Console webhook notification pipeline health")
+    lbt = live_sub.add_parser("boot-times", help="Profile Pod cold-start / boot durations (PodScheduled -> Ready seconds)")
+    lbt.add_argument("--namespace", default="", help="Optional namespace filter")
+    live_sub.add_parser("prom-rules-perf", help="Profile Prometheus alerting/recording rule group evaluation latency")
+    live_sub.add_parser("tls-audit", help="Detect Ingress (host, path) collisions and non-ready cert-manager TLS Certificates")
+    live_sub.add_parser("apps-parity", help="Compare Deployments across apps-int, apps-uat, and apps (prod) for parity and tag drift")
+    lps = live_sub.add_parser("platform-scorecard", help="Generate single-number Executive Platform Scorecard (JSON or Markdown)")
+    lps.add_argument("--markdown", action="store_true", help="Print Markdown scorecard instead of JSON")
     return parser
 
 
@@ -1269,6 +1276,23 @@ def _run_remote(args):
             return 0
         if args.action == "notifications-health":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/notifications/health"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "boot-times":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/boot-times{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "prom-rules-perf":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/rules-perf"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "tls-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing/tls-audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "apps-parity":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/apps/parity"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "platform-scorecard":
+            res = _remote_request(base, "GET", "/v1/live/platform/scorecard")
+            print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

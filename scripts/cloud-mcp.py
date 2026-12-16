@@ -826,6 +826,31 @@ TOOLS = [
         "description": "Read-only notification pipeline health check across Alertmanager, Postfix SMTP relay, active silences, and Console webhooks (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_boot_times",
+        "description": "Read-only Pod cold-start / boot duration profiler (PodScheduled -> Ready seconds) across running pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_rules_perf",
+        "description": "Read-only Prometheus rule group evaluation latency profiler (ms vs interval) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_tls_audit",
+        "description": "Read-only Ingress (host, path) collision and cert-manager TLS Certificate readiness auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_apps_parity",
+        "description": "Read-only multi-environment Deployment parity and image tag drift auditor across apps-int, apps-uat, and apps (prod) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_scorecard",
+        "description": "Read-only single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -945,6 +970,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_namespaces_summary": "/v1/live/namespaces/summary",
     "swirl_live_gitlab_releases": "/v1/live/gitlab/releases",
     "swirl_live_notifications_health": "/v1/live/notifications/health",
+    "swirl_live_boot_times": "/v1/live/workloads/boot-times",
+    "swirl_live_rules_perf": "/v1/live/prometheus/rules-perf",
+    "swirl_live_tls_audit": "/v1/live/routing/tls-audit",
+    "swirl_live_apps_parity": "/v1/live/apps/parity",
+    "swirl_live_platform_scorecard": "/v1/live/platform/scorecard",
 }
 
 

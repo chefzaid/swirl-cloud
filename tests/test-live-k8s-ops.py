@@ -296,7 +296,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             "dev-tok": {"actor": "bob@example.eu", "role": "developer"},
             "viewer-tok": {"actor": "eve@example.eu", "role": "viewer"},
         }
-        handler = cloud_api.make_handler(self.plane, self.tokens, live_k8s=self.k8s)
+        handler = cloud_api.make_handler(self.plane, self.tokens, rate_limiter=cloud_api.RateLimiter(max_requests=0), live_k8s=self.k8s)
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = self.srv.server_port
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
@@ -1353,6 +1353,31 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, nth)
         self.assertTrue(nth["available"])
         self.assertEqual(len(nth["channels"]), 3)
+
+        code, bt = self.req("GET", "/v1/live/workloads/boot-times", token="viewer-tok")
+        self.assertEqual(200, code, bt)
+        self.assertTrue(bt["available"])
+        self.assertIn("slowestPods", bt)
+
+        code, rp = self.req("GET", "/v1/live/prometheus/rules-perf", token="viewer-tok")
+        self.assertEqual(200, code, rp)
+        self.assertIn("groups", rp)
+
+        code, tlsa = self.req("GET", "/v1/live/routing/tls-audit", token="viewer-tok")
+        self.assertEqual(200, code, tlsa)
+        self.assertTrue(tlsa["available"])
+        self.assertIn("conflicts", tlsa)
+
+        code, par = self.req("GET", "/v1/live/apps/parity", token="viewer-tok")
+        self.assertEqual(200, code, par)
+        self.assertTrue(par["available"])
+        self.assertIn("families", par)
+
+        code, psc = self.req("GET", "/v1/live/platform/scorecard", token="viewer-tok")
+        self.assertEqual(200, code, psc)
+        self.assertTrue(psc["available"])
+        self.assertEqual(len(psc["dimensions"]), 6)
+        self.assertIn("# Swirl Cloud", psc["markdown"])
 
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415

@@ -443,6 +443,7 @@ def openapi_spec():
             "/v1/live/workloads/probes-audit": {"get": {"summary": "Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica production resilience"}},
             "/v1/live/workloads/rollouts-audit": {"get": {"summary": "Fleet-wide Deployment, StatefulSet, and DaemonSet rollout health detector flagging stalled rollouts, partial availability, and observedGeneration lag"}},
             "/v1/live/workloads/limits-audit": {"get": {"summary": "Audit running containers for missing CPU/Memory requests/limits (unbounded OOM-bomb risk) and extreme request-to-limit burst ratios"}},
+            "/v1/live/workloads/boot-times": {"get": {"summary": "Profile Pod cold-start / boot durations (PodScheduled -> Ready seconds) across running pods to spot slow JVM/app startups"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -477,6 +478,7 @@ def openapi_spec():
             "/v1/live/argocd/drift": {"get": {"summary": "Fleet-wide Argo CD GitOps resource drift inspector listing every OutOfSync or Unhealthy Kubernetes resource across all Applications"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
             "/v1/live/apps/environments": {"get": {"summary": "Live Multi-Environment Promotion & Rollout Drift Matrix comparing int/uat/prod/corp Git revisions, container image tags, replica readiness, and Argo CD sync parity"}},
+            "/v1/live/apps/parity": {"get": {"summary": "Audit Deployment environment parity across apps-int, apps-uat, and apps (prod) to flag missing staging tiers or container image tag drift"}},
             "/v1/live/apps/sleep-env": {"post": {"summary": "Audited batch sleep (replicas=0) or wake (replicas=1) for all Deployments in a non-production environment (apps-int or apps-uat only; strictly refuses prod/infra)"}},
             "/v1/live/apps/{name}/timeline": {"get": {"summary": "Unified newest-first change and incident timeline for a live application fusing Argo CD deployments, K8s events, and platform audit events"}},
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
@@ -590,6 +592,7 @@ def openapi_spec():
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/routing/audit": {"get": {"summary": "Unified Kubernetes Ingress routing posture audit checking TLS enablement, backing Service existence, and Ready Endpoints per route"}},
             "/v1/live/routing/slow-endpoints": {"get": {"summary": "Rank slowest Traefik HTTP backend services (P50/P95/P99 ms) and top 4xx/5xx error hotspots over 1h/6h/24h from Prometheus"}},
+            "/v1/live/routing/tls-audit": {"get": {"summary": "Detect duplicate Ingress (host, path) route conflicts and non-ready cert-manager TLS Certificates across readable namespaces"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
@@ -599,6 +602,7 @@ def openapi_spec():
             "/v1/live/storage/ephemeral": {"get": {"summary": "Top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage from Prometheus cAdvisor to prevent disk-pressure pod evictions"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
+            "/v1/live/platform/scorecard": {"get": {"summary": "Single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) unifying Rollouts, Security Posture, GitOps Drift, Backups RPO, and Service Mesh"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
             "/v1/live/sovereignty/scorecard": {"get": {"summary": "Live 8-Pillar Sovereign Cloud & Operational Maturity Scorecard (0-100 score + letter grade across Encryption/TLS 1.3, Zero-Trust NetPol, PSS Hardening, SRE Hygiene, GitOps Determinism, SLO Availability, Off-Site DR, and Live Compliance)"}},
             "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
@@ -615,6 +619,7 @@ def openapi_spec():
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
+            "/v1/live/prometheus/rules-perf": {"get": {"summary": "Profile Prometheus alerting and recording rule group evaluation latency (ms vs interval) and flag slow or erroring groups"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/notifications/health": {"get": {"summary": "End-to-end alerting & notification channel health check across Alertmanager status/receivers, active silences, Postfix mail relay, and Console webhooks"}},
@@ -2054,6 +2059,46 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "blockingFailures": blocking_fail,
                             "checks": checks,
                         })
+                    if parsed.path == "/v1/live/platform/scorecard" and method == "GET":
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ro_p = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
+                        ar_p = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+                        bk_p = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
+                        np_p = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+                        ip_p = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+                        rt_p = (k8s_client.audit_routing_posture() if k8s_client.available else {}).get("summary") or {}
+                        def _ps(d, k, default=100.0):
+                            v = d.get(k)
+                            return round(float(v), 1) if v is not None else default
+                        dims = [
+                            {"id": "rollouts", "name": "Fleet Rollout Readiness", "score": _ps(ro_p, "readyPct", 100.0), "detail": f"{ro_p.get('healthy', 0)}/{ro_p.get('workloadsTotal', 0)} healthy"},
+                            {"id": "gitops", "name": "Argo CD GitOps Convergence", "score": _ps(ar_p, "fleetSyncPct", 100.0), "detail": f"{ar_p.get('resourcesSynced', 0)}/{ar_p.get('resourcesTotal', 0)} resources Synced"},
+                            {"id": "zero-trust", "name": "Zero-Trust NetworkPolicy Coverage", "score": _ps(np_p, "ingressCoveragePct", 100.0), "detail": f"{np_p.get('ingressProtectedPods', 0)}/{np_p.get('totalPods', 0)} pods covered"},
+                            {"id": "supply-chain", "name": "Container Image Supply-Chain Policy", "score": _ps(ip_p, "policyScore", 100.0), "detail": f"{ip_p.get('digestPinned', 0)} digest-pinned · {ip_p.get('mutableTagViolations', 0)} mutable"},
+                            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _ps(rt_p, "postureScore", 100.0), "detail": f"{rt_p.get('healthyRoutes', 0)}/{rt_p.get('routesTotal', 0)} routes healthy"},
+                            {"id": "backups-rpo", "name": "Off-Site Backup RPO Coverage", "score": _ps(bk_p, "backupCoveragePct", 100.0), "detail": f"{bk_p.get('backedUpCount', 0)}/{bk_p.get('volumesTotal', 0)} volumes · max RPO {bk_p.get('maxRpoAgeHours', 0)}h"},
+                        ]
+                        avg_sc = round(sum(x["score"] for x in dims) / len(dims), 1)
+                        grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
+                        md_sc = [
+                            "# Swirl Cloud — Executive Platform Scorecard",
+                            "",
+                            f"- **Overall Platform Score:** **{avg_sc} / 100 (Grade {grade})**",
+                            f"- **Evaluated At:** `{ts_iso}`",
+                            "",
+                            "| Dimension | Score | Live Evidence |",
+                            "| --- | ---: | --- |",
+                        ] + [f"| {d['name']} | {d['score']}/100 | {d['detail']} |" for d in dims]
+                        md_txt = "\n".join(md_sc) + "\n"
+                        return self._send(200, {
+                            "available": True,
+                            "generatedAt": ts_iso,
+                            "overallScore": avg_sc,
+                            "grade": grade,
+                            "integritySha256": hashlib.sha256(md_txt.encode("utf-8")).hexdigest(),
+                            "dimensions": dims,
+                            "markdown": md_txt,
+                        })
                     if parsed.path == "/v1/live/sre/handover" and method == "GET":
                         ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         ro_h = k8s_client.audit_rollouts_health() if k8s_client.available else {"available": False, "summary": {}}
@@ -2470,6 +2515,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": [], "namespaces": []})
+                    if parsed.path == "/v1/live/routing/tls-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_tls_and_host_conflicts())
                     if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "slowest": [], "errorHotspots": []})
@@ -4117,6 +4164,44 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+                    if parsed.path == "/v1/live/prometheus/rules-perf" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as r_rp:
+                                rp_p = json.loads(r_rp.read().decode("utf-8"))
+                            groups_out = []
+                            for g in ((rp_p.get("data") or {}).get("groups") or []):
+                                ev_ms = round(float(g.get("evaluationTime") or 0.0) * 1000.0, 2)
+                                iv_s = float(g.get("interval") or 60.0)
+                                pct_iv = round((ev_ms / (iv_s * 1000.0)) * 100.0, 2) if iv_s > 0 else 0.0
+                                rules_g = g.get("rules") or []
+                                err_c = sum(1 for rl in rules_g if rl.get("health") not in ("ok", "unknown", ""))
+                                st_g = "critical" if (err_c > 0 or pct_iv >= 25.0) else ("watch" if (ev_ms >= 500.0 or pct_iv >= 10.0) else "ok")
+                                groups_out.append({
+                                    "name": str(g.get("name") or ""),
+                                    "rulesCount": len(rules_g),
+                                    "intervalSeconds": iv_s,
+                                    "evaluationMs": ev_ms,
+                                    "intervalBudgetPct": pct_iv,
+                                    "errorRules": err_c,
+                                    "status": st_g,
+                                })
+                            groups_out.sort(key=lambda x: (-x["evaluationMs"], x["name"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "groupsTotal": len(groups_out),
+                                    "rulesTotal": sum(x["rulesCount"] for x in groups_out),
+                                    "slowGroupsOver500Ms": sum(1 for x in groups_out if x["evaluationMs"] >= 500.0),
+                                    "errorGroups": sum(1 for x in groups_out if x["errorRules"] > 0),
+                                    "maxEvalMs": groups_out[0]["evaluationMs"] if groups_out else 0.0,
+                                },
+                                "groups": groups_out[:50],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
                     if parsed.path == "/v1/live/prometheus/cardinality" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
@@ -5738,6 +5823,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
+                    if parsed.path == "/v1/live/apps/parity" and method == "GET":
+                        return self._send(200, k8s_client.audit_apps_env_parity())
                     if parsed.path == "/v1/live/storage/ephemeral" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})

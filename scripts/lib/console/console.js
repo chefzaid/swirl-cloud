@@ -1723,6 +1723,40 @@ function renderOverview(container) {
         ? el("button", {
             class: "btn",
             type: "button",
+            text: "Platform Scorecard",
+            onclick: async () => {
+              const pSlot = el("div", { class: "card-sub", text: "Evaluating 6-dimension Executive Platform Health & Maturity Scorecard…" });
+              let cachedMd = "";
+              openModal("Swirl Cloud — Executive Platform Scorecard", pSlot, [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-platform-scorecard.md", cachedMd, "text/markdown"); } }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/platform/scorecard");
+                cachedMd = res.markdown || "";
+                const dims = res.dimensions || [];
+                pSlot.textContent = "";
+                pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
+                  kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
+                ));
+                pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
+                  el("strong", { text: d.name }),
+                  el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : (d.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${d.score} / 100` }),
+                  el("span", { class: "mono", style: "font-size:12px", text: d.detail }),
+                ])));
+              } catch (e) {
+                pSlot.textContent = "";
+                pSlot.appendChild(renderActionableError(e));
+              }
+            },
+          })
+        : null,
+      (state.me && state.me.live_k8s)
+        ? el("button", {
+            class: "btn",
+            type: "button",
             text: "Shift Handover",
             onclick: async () => {
               const hSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 SRE On-Call Shift Handover Brief…" });
@@ -10322,6 +10356,38 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Env Parity Audit",
+              onclick: async () => {
+                const eSlot = el("div", { class: "card-sub", text: "Comparing Deployments across apps-int, apps-uat, and apps (prod)…" });
+                openModal("Live Multi-Environment Deployment Parity Audit", eSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/apps/parity");
+                  const sm = res.summary || {};
+                  const fams = res.families || [];
+                  eSlot.textContent = "";
+                  eSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("App Families", String(sm.familiesTotal || 0), `${sm.fullThreeTierParity || 0} full 3-tier parity`),
+                    kpiCard("Tag Drift / Unstaged Prod", `${sm.tagDriftCount || 0} / ${sm.prodWithoutStaging || 0}`, "Across int / uat / prod"),
+                  ));
+                  const fmtTier = (tObj) => tObj ? `${tObj.ready}/${tObj.replicas} (${tObj.tag})` : "—";
+                  eSlot.appendChild(buildTable(["Deployment", "int", "uat", "prod", "Parity"], fams.map((f) => [
+                    el("strong", { class: "mono", text: f.name }),
+                    el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.int) }),
+                    el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.uat) }),
+                    el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.prod) }),
+                    el("span", { class: `pill ${f.prodWithoutStaging ? "pill-err" : (f.tagDrift ? "pill-warn" : "pill-ok")}`, text: f.prodWithoutStaging ? "No Staging" : (f.tagDrift ? "Tag Drift" : "Aligned") }),
+                  ])));
+                } catch (e) {
+                  eSlot.textContent = "";
+                  eSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Non-Prod Sleep/Wake…",
               onclick: () => {
                 const nsSel = el("select", null,
@@ -10840,6 +10906,36 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Cold-Start Boot Times",
+              onclick: async () => {
+                const bSlot = el("div", { class: "card-sub", text: "Profiling PodScheduled -> Ready boot durations across running pods…" });
+                openModal("Live Pod Cold-Start & Startup Duration Profiler", bSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/boot-times");
+                  const sm = res.summary || {};
+                  const podsB = res.slowestPods || [];
+                  bSlot.textContent = "";
+                  bSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Avg / P95 Boot", `${sm.avgBootSeconds ?? 0}s / ${sm.p95BootSeconds ?? 0}s`, `${sm.podsMeasured || 0} pods measured`),
+                    kpiCard("Slowest / >60s", `${sm.maxBootSeconds ?? 0}s`, `${sm.slowOver60s || 0} pod(s) >60s`),
+                  ));
+                  bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], podsB.map((p) => [
+                    el("span", { class: "pill pill-muted mono", text: p.namespace }),
+                    el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
+                    el("span", { class: "mono", text: `${p.bootSeconds}s` }),
+                    el("span", { class: `pill ${p.status === "fast" ? "pill-ok" : (p.status === "watch" ? "pill-warn" : "pill-err")}`, text: p.status }),
+                  ])));
+                } catch (e) {
+                  bSlot.textContent = "";
+                  bSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Limits & OOM-Bomb Audit",
               onclick: async () => {
                 const lSlot = el("div", { class: "card-sub", text: "Auditing running containers for missing CPU/Memory limits and extreme burst ratios…" });
@@ -11164,6 +11260,39 @@ async function renderLiveCluster(container) {
             ),
             el("div", { class: "page-actions" },
               wSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "TLS & Host Conflicts",
+                onclick: async () => {
+                  const tSlot = el("div", { class: "card-sub", text: "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…" });
+                  openModal("Live Ingress Host Conflict & TLS Certificate Readiness Audit", tSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/routing/tls-audit");
+                    const sm = res.summary || {};
+                    const confs = res.conflicts || [];
+                    const badC = res.notReadyCertificates || [];
+                    tSlot.textContent = "";
+                    tSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
+                      kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
+                    ));
+                    if (confs.length) {
+                      tSlot.appendChild(buildTable(["Host", "Path", "Conflicting Ingresses"], confs.map((c) => [el("strong", { class: "mono", text: c.host }), c.path, (c.ingresses || []).join(", ")])));
+                    } else if (!badC.length) {
+                      tSlot.appendChild(el("div", { class: "callout ok", text: "Zero Ingress (host, path) collisions and all cert-manager Certificates are Ready." }));
+                    }
+                    if (badC.length) {
+                      tSlot.appendChild(buildTable(["Namespace", "Certificate", "Status"], badC.map((c) => [c.namespace, el("strong", { class: "mono", text: c.name }), el("span", { class: "pill pill-err", text: "NotReady" })])));
+                    }
+                  } catch (e) {
+                    tSlot.textContent = "";
+                    tSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
@@ -12393,6 +12522,38 @@ async function renderLiveCluster(container) {
           el("div", { class: "page-actions" },
             fPills,
             jSel,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Rule Group Latency",
+              onclick: async () => {
+                const rSlot = el("div", { class: "card-sub", text: "Profiling Prometheus rule group evaluation durations…" });
+                openModal("Live Prometheus Rule Group Evaluation Latency", rSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/prometheus/rules-perf");
+                  const sm = res.summary || {};
+                  const grps = res.groups || [];
+                  rSlot.textContent = "";
+                  rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
+                    kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
+                  ));
+                  rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], grps.map((g) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: g.name }),
+                    String(g.rulesCount),
+                    `${g.intervalSeconds}s`,
+                    el("span", { class: "mono", text: `${g.evaluationMs} ms` }),
+                    `${g.intervalBudgetPct}%`,
+                    el("span", { class: `pill ${g.status === "ok" ? "pill-ok" : (g.status === "watch" ? "pill-warn" : "pill-err")}`, text: g.status }),
+                  ])));
+                } catch (e) {
+                  rSlot.textContent = "";
+                  rSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
