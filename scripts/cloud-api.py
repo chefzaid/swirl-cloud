@@ -8419,7 +8419,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     continue
                                 mib = round(float(r["value"][1]) / (1024.0 * 1024.0), 1)
                                 tot_mib += mib
-                                st_e = "critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok")
+                                st_e = "info" if metric_mode == "cumulative-writes" else ("critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok"))
                                 pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
                             pods_e.sort(key=lambda x: -x["usedMiB"])
                             return self._send(200, {
