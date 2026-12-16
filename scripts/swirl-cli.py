@@ -514,6 +514,9 @@ def build_parser():
     ldrb.add_argument("--revision", type=int, required=True)
     live_sub.add_parser("events-summary", help="Aggregate live Kubernetes Warning and Normal events by reason, namespace, and noisiest objects")
     live_sub.add_parser("capabilities", help="Inspect live platform capabilities, connected backends, and caller RBAC permissions")
+    live_sub.add_parser("runbooks", help="Match live active anomalies to contextual SRE remediation playbooks and CLI commands")
+    live_sub.add_parser("iam-audit", help="Run live Keycloak realm IAM security posture audit (0-100 score and remediation findings)")
+    live_sub.add_parser("health-matrix", help="Display status-page-ready live health matrix across all 10 core platform subsystems")
     return parser
 
 
@@ -1127,6 +1130,15 @@ def _run_remote(args):
             return 0
         if args.action == "capabilities":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/capabilities"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "runbooks":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/incidents/runbooks"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "iam-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/iam/security-audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "health-matrix":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/health/matrix"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

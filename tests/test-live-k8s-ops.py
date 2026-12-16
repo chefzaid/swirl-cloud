@@ -1209,6 +1209,21 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertFalse(caps["securityPosture"]["k8sSecretReadsAllowed"])
         self.assertTrue(caps["permissions"]["canRollbackNonProd"])
 
+        code, hm = self.req("GET", "/v1/live/health/matrix", token="viewer-tok")
+        self.assertEqual(200, code, hm)
+        self.assertTrue(hm["available"])
+        self.assertEqual(hm["totalComponents"], 10)
+        self.assertIn(hm["overallStatus"], ("operational", "degraded", "outage"))
+
+        code, rb = self.req("GET", "/v1/live/incidents/runbooks", token="viewer-tok")
+        self.assertEqual(200, code, rb)
+        self.assertTrue(rb["available"])
+        self.assertGreaterEqual(len(rb["playbooks"]), 1)
+
+        code, iam_a = self.req("GET", "/v1/live/iam/security-audit", token="viewer-tok")
+        self.assertEqual(200, code, iam_a)
+        self.assertIn("findings", iam_a)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

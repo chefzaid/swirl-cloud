@@ -68,6 +68,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_qa = get_json("/v1/live/quotas/audit", auth=True)
     live_wd = get_json("/v1/live/slo/weekly-digest", auth=True)
     live_eff = get_json("/v1/live/workloads/efficiency", auth=True)
+    live_hm = get_json("/v1/live/health/matrix", auth=True)
+    live_rb = get_json("/v1/live/incidents/runbooks", auth=True)
+    live_caps = get_json("/v1/live/capabilities", auth=True)
+    live_evs = get_json("/v1/live/events/summary", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -126,11 +130,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_quotas_max_pct": float((live_qa.get("summary") or {}).get("maxUtilizationPct") or 0.0),
         "live_weekly_digest_deploys": int((live_wd.get("metrics") or {}).get("deployments7d") or 0),
         "live_cluster_mem_eff_pct": (live_eff.get("summary") or {}).get("clusterMemEfficiencyPct"),
+        "live_health_matrix_op": int(live_hm.get("operationalCount") or 0),
+        "live_health_matrix_total": int(live_hm.get("totalComponents") or 0),
+        "live_runbooks_count": len(live_rb.get("playbooks") or []),
+        "live_capabilities_role": str(live_caps.get("role") or ""),
+        "live_events_warnings": int((live_evs.get("summary") or {}).get("warningTotal") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 280
+    assert checks["openapi_paths"] >= 285
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

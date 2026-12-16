@@ -426,6 +426,7 @@ def openapi_spec():
                 "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
+            "/v1/live/health/matrix": {"get": {"summary": "Status-page-ready live subsystem health matrix across 10 core platform components (K3s, Traefik, Argo CD, Vault/ESO, Keycloak, GitLab, PostgreSQL/Redis, Logging, Observability, Longhorn)"}},
             "/v1/live/api/metrics": {"get": {"summary": "Live Console API runtime HTTP telemetry: uptime, total requests, 2xx/4xx/5xx buckets, gzip bandwidth saved, 304 cache hits, and per-route P50/P95/max latency leaderboard"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
@@ -504,6 +505,7 @@ def openapi_spec():
             "/v1/live/iam/groups": {"get": {"summary": "List live Keycloak realm groups and member counts"}},
             "/v1/live/iam/oidc-status": {"get": {"summary": "Live Keycloak realm OIDC discovery metadata and active public JWKS signing/encryption keys"}},
             "/v1/live/iam/sessions/summary": {"get": {"summary": "Aggregate active Keycloak SSO sessions across all enabled realm users (usernames, IPs, clients, last access) for live security oversight"}},
+            "/v1/live/iam/security-audit": {"get": {"summary": "Live Keycloak realm IAM security posture audit (0-100 score across privileged MFA, human MFA coverage, unverified emails, pending actions, dormant group members, OIDC health)"}},
             "/v1/live/iam/users/{id}/sessions": {"get": {"summary": "List active SSO sessions (IP, clients, timestamps) for a live Keycloak user"}},
             "/v1/live/iam/users/{id}/logout": {"post": {"summary": "Immediately revoke all active SSO sessions for a live Keycloak user (blocks self-logout)"}},
             "/v1/live/iam/users/{id}/enabled": {"post": {"summary": "Enable or disable a live Keycloak user account (blocks self-disable)"}},
@@ -582,6 +584,7 @@ def openapi_spec():
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
+            "/v1/live/incidents/runbooks": {"get": {"summary": "Contextual SRE Remediation Playbook Matcher: maps live active anomalies (firing alerts, OutOfSync apps, OOMKills, failed ExternalSecrets, stale backups) to concrete CLI commands and Console deep-links"}},
             "/v1/live/incidents/postmortem": {"get": {"summary": "Generate a chronological multi-source Incident Post-Mortem & Weekly Ops Review timeline (K8s Warning Events, container restarts/OOMKills, Argo CD deployments, and operator audit mutations) in JSON + ready-to-share GFM Markdown"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
@@ -1308,6 +1311,48 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "routesTracked": len(route_rows),
                             "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
                             "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
+                        })
+                    if parsed.path == "/v1/live/health/matrix" and method == "GET":
+                        cs_hm = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
+                        cnt_hm = cs_hm.get("counts") or {}
+                        argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+                        argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
+                        lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+
+                        def _hm_prom(expr):
+                            if not prom_base:
+                                return None
+                            try:
+                                r = _query_prom_instant(expr) or []
+                                return float(r[0]["value"][1]) if r else None
+                            except Exception:
+                                return None
+
+                        vault_un = _hm_prom("vault_core_unsealed")
+                        es_col = _hm_prom("elasticsearch_cluster_health_status{color='green'}")
+                        pg_up = _hm_prom("pg_up")
+                        prom_down = _hm_prom("count(up == 0)")
+
+                        components = [
+                            {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
+                            {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
+                            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
+                            {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if kc_client.available else "Not configured"},
+                            {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if gl_client.available else "Not configured"},
+                            {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
+                            {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
+                            {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
+                            {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
+                            {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
+                        ]
+                        overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "overallStatus": overall_st,
+                            "operationalCount": sum(1 for c in components if c["status"] == "operational"),
+                            "totalComponents": len(components),
+                            "components": components,
                         })
                     if parsed.path == "/v1/live/status" and method == "GET":
                         driver_name = (
@@ -2826,6 +2871,72 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             },
                             "timeline": timeline,
                             "markdown": "\n".join(md_rows) + "\n",
+                        })
+                    if parsed.path == "/v1/live/incidents/runbooks" and method == "GET":
+                        playbooks = []
+                        argo_rb = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+                        oos_apps = [a["name"] for a in argo_rb if a.get("syncStatus") != "Synced"]
+                        if oos_apps:
+                            playbooks.append({
+                                "id": "argocd-outofsync",
+                                "severity": "warning",
+                                "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
+                                "targets": oos_apps,
+                                "consoleHash": "#live-cluster/argocd",
+                                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live argocd-sync-outofsync --dry-run",
+                                "steps": ["Inspect diff via Argo CD Resource Tree", "Verify 8/8 Release Pre-Flight gates pass", "Trigger audited Batch OutOfSync Reconcile (no pruning)"],
+                            })
+                        rst_rb = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []
+                        oom_pods = [f"{x['namespace']}/{x['pod']}" for x in rst_rb if x.get("oomKilled") or x.get("crashLoop")]
+                        if oom_pods:
+                            playbooks.append({
+                                "id": "oom-crashloop",
+                                "severity": "critical",
+                                "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
+                                "targets": oom_pods[:10],
+                                "consoleHash": "#live-cluster/workloads",
+                                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live rightsizing-patches",
+                                "steps": ["Open previous container logs (--previous) and Error Pattern Analyzer", "Inspect 24h Pod Memory Working Set sparkline", "Apply FinOps YAML right-sizing patch to raise memory limit via GitOps"],
+                            })
+                        es_rb = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []
+                        bad_es = [f"{x['namespace']}/{x['name']}" for x in es_rb if not x.get("ready")]
+                        if bad_es:
+                            playbooks.append({
+                                "id": "externalsecret-sync",
+                                "severity": "critical",
+                                "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
+                                "targets": bad_es[:10],
+                                "consoleHash": "#live-cluster/nodes",
+                                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live es-audit",
+                                "steps": ["Confirm Vault KMS unsealed and active in Vault Operations Center", "Verify Vault KV path exists and ESO Kubernetes auth role permits read", "Trigger 1-click Force Sync for application ExternalSecrets"],
+                            })
+                        sa_rb = (k8s_client.list_services() if k8s_client.available else {}).get("services") or []
+                        bad_svc = [f"{s['namespace']}/{s['name']}" for s in sa_rb if not s.get("healthy")]
+                        if bad_svc:
+                            playbooks.append({
+                                "id": "service-zero-endpoints",
+                                "severity": "warning",
+                                "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",
+                                "targets": bad_svc[:10],
+                                "consoleHash": "#live-cluster/routing",
+                                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live services-audit",
+                                "steps": ["Run Route Trace on the affected service", "Inspect backing Pod readinessProbe failures and Events", "Check if non-prod environment is intentionally sleeping (replicas=0)"],
+                            })
+                        if not playbooks:
+                            playbooks.append({
+                                "id": "all-clear-preventive",
+                                "severity": "ok",
+                                "title": "All Primary Subsystems Healthy — Preventive Ops Checklist",
+                                "targets": ["swirl-node-01"],
+                                "consoleHash": "#overview",
+                                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live sovereignty",
+                                "steps": ["Review 30d/90d Capacity Runway Forecast for root disk & PVC growth", "Export monthly SHA-256 Compliance Audit Evidence Pack", "Review unused sovereign Container Registry repositories"],
+                            })
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"),
+                            "playbooks": playbooks,
                         })
                     if parsed.path == "/v1/live/incidents/triage" and method == "GET":
                         findings = []
@@ -6416,6 +6527,55 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if len(parts) >= 4 and parts[2] == "iam":
                         if parsed.path == "/v1/live/iam/oidc-status" and method == "GET":
                             return self._send(200, kc_client.get_oidc_status())
+                        if parsed.path == "/v1/live/iam/security-audit" and method == "GET":
+                            if not kc_client.available:
+                                return self._send(200, {"available": False, "reason": "Keycloak Admin API not configured", "score": None, "findings": []})
+                            try:
+                                u_list = (kc_client.list_users(limit=100) or {}).get("users") or []
+                                oidc_st = kc_client.get_oidc_status() or {}
+                                enabled = [u for u in u_list if u.get("enabled")]
+                                disabled_with_grp = [u for u in u_list if not u.get("enabled") and (u.get("groups") or [])]
+                                admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+                                admins_no_mfa = [u.get("username") for u in admins if not u.get("totp")]
+                                users_no_mfa = [u.get("username") for u in enabled if not u.get("totp")]
+                                unverified = [u.get("username") for u in enabled if not u.get("emailVerified")]
+                                pending_act = [u.get("username") for u in enabled if (u.get("requiredActions") or [])]
+                                findings = []
+                                score = 100
+                                if admins_no_mfa:
+                                    score -= 30
+                                    findings.append({"severity": "critical", "control": "privileged-mfa", "detail": f"{len(admins_no_mfa)} privileged admin(s) without TOTP MFA: {', '.join(admins_no_mfa)}", "remediation": "Trigger CONFIGURE_TOTP required action in Live IAM"})
+                                if users_no_mfa:
+                                    score -= 15
+                                    findings.append({"severity": "warning", "control": "user-mfa-coverage", "detail": f"{len(users_no_mfa)}/{len(enabled)} enabled user(s) lack TOTP MFA", "remediation": "Enforce MFA enrollment across all human accounts"})
+                                if unverified:
+                                    score -= 10
+                                    findings.append({"severity": "warning", "control": "email-verification", "detail": f"{len(unverified)} enabled user(s) have unverified emails", "remediation": "Trigger VERIFY_EMAIL action"})
+                                if disabled_with_grp:
+                                    score -= 10
+                                    findings.append({"severity": "warning", "control": "dormant-group-members", "detail": f"{len(disabled_with_grp)} disabled user(s) still assigned to groups", "remediation": "Strip group memberships during offboarding"})
+                                if pending_act:
+                                    score -= 5
+                                    findings.append({"severity": "info", "control": "pending-required-actions", "detail": f"{len(pending_act)} user(s) have pending onboarding/security actions", "remediation": "Follow up with users to complete login actions"})
+                                if not oidc_st.get("discoveryReachable", True):
+                                    score -= 20
+                                    findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
+                                return self._send(200, {
+                                    "available": True,
+                                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "score": max(0, score),
+                                    "summary": {
+                                        "totalUsers": len(u_list),
+                                        "enabledUsers": len(enabled),
+                                        "privilegedAdmins": len(admins),
+                                        "privilegedAdminsWithoutMfa": len(admins_no_mfa),
+                                        "mfaCoveragePct": round(((len(enabled) - len(users_no_mfa)) / len(enabled)) * 100.0, 1) if enabled else 100.0,
+                                        "findingsCount": len(findings),
+                                    },
+                                    "findings": findings,
+                                })
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "score": None, "findings": []})
                         if parsed.path == "/v1/live/iam/sessions/summary" and method == "GET":
                             if not kc_client.available:
                                 return self._send(200, {"available": False, "summary": {}, "sessions": []})

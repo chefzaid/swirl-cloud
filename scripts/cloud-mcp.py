@@ -588,6 +588,21 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_runbooks",
+        "description": "Read-only contextual SRE remediation playbook matcher mapping active anomalies to CLI commands and Console deep-links (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_iam_audit",
+        "description": "Read-only Keycloak realm IAM security posture audit (0-100 score across privileged MFA, user MFA coverage, unverified emails, dormant group members) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_health_matrix",
+        "description": "Read-only status-page-ready live health matrix across 10 core platform subsystems (K3s, Argo CD, Vault/ESO, Keycloak, GitLab, Longhorn, PG/Redis, Logging, Prometheus, Traefik) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -765,6 +780,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_host_info": "/v1/live/host/info",
     "swirl_live_events_summary": "/v1/live/events/summary",
     "swirl_live_capabilities": "/v1/live/capabilities",
+    "swirl_live_runbooks": "/v1/live/incidents/runbooks",
+    "swirl_live_iam_audit": "/v1/live/iam/security-audit",
+    "swirl_live_health_matrix": "/v1/live/health/matrix",
 }
 
 

@@ -9167,6 +9167,53 @@ async function renderLiveIam(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "IAM Security Audit",
+              onclick: async () => {
+                const aSlot = el("div", { class: "card-sub", text: "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…" });
+                openModal("Live Keycloak IAM Security Posture Audit", aSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/iam/security-audit");
+                  aSlot.textContent = "";
+                  if (!res || !res.available) {
+                    aSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "IAM security audit unavailable." }));
+                    return;
+                  }
+                  const sm = res.summary || {};
+                  const findings = res.findings || [];
+                  aSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
+                    kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
+                    kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
+                  ));
+                  if (findings.length) {
+                    aSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export CSV",
+                        onclick: () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation])),
+                      }),
+                    ));
+                    aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
+                      el("span", { class: `pill ${f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info")}`, text: f.severity }),
+                      el("strong", { class: "mono", style: "font-size:12px", text: f.control }),
+                      f.detail,
+                      el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
+                    ])));
+                  } else {
+                    aSlot.appendChild(el("div", { class: "callout ok", text: "100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding." }));
+                  }
+                } catch (e) {
+                  aSlot.textContent = "";
+                  aSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Export CSV",
               onclick: () => downloadCsv(
                 "swirl-live-iam-users.csv",
@@ -9651,10 +9698,11 @@ async function openConsoleStatusModal() {
     ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
   ];
   try {
-    const [st, apiM, capM] = await Promise.all([
+    const [st, apiM, capM, hm] = await Promise.all([
       apiGet("/v1/live/status"),
       apiGet("/v1/live/api/metrics").catch(() => ({ available: false })),
       apiGet("/v1/live/capabilities").catch(() => ({ available: false, permissions: {} })),
+      apiGet("/v1/live/health/matrix").catch(() => ({ available: false, components: [] })),
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
@@ -9662,8 +9710,19 @@ async function openConsoleStatusModal() {
       kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),
       kpiCard("Append-Only Audit", String(st.auditEventsTotal ?? 0), "Recorded events in SQLite"),
+      hm && hm.available ? kpiCard("Platform Subsystems", `${hm.operationalCount ?? 0} / ${hm.totalComponents ?? 0}`, `Overall: ${hm.overallStatus || "unknown"}`) : null,
       apiM && apiM.available ? kpiCard("API Requests / Gzip Saved", `${apiM.requestsTotal || 0} reqs`, `${apiM.gzipSavedKiB ?? 0} KiB saved · ${apiM.cache304Total || 0}× 304`) : null,
     ));
+    if (hm && hm.available && (hm.components || []).length) {
+      holder.appendChild(el("div", { style: "margin-bottom:14px" },
+        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)` }),
+        buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
+          el("strong", { text: c.name }),
+          el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
+          el("span", { class: "mono", style: "font-size:12px", text: c.detail || "—" }),
+        ])),
+      ));
+    }
     holder.appendChild(el("div", { style: "margin-bottom:14px" }, buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
       el("strong", { class: "mono", text: k }),
       el("span", { class: `pill ${v.healthy ? "pill-ok" : (v.configured ? "pill-err" : "pill-muted")}`, text: v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured") }),
@@ -9784,7 +9843,10 @@ async function openLiveIncidentTriageModal() {
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
-    const tr = await apiGet("/v1/live/incidents/triage");
+    const [tr, rb] = await Promise.all([
+      apiGet("/v1/live/incidents/triage"),
+      apiGet("/v1/live/incidents/runbooks").catch(() => ({ available: false, playbooks: [] })),
+    ]);
     holder.textContent = "";
     if (!tr || !tr.available) {
       holder.appendChild(el("div", { class: "callout warn", text: "Live triage unavailable." }));
@@ -9796,45 +9858,63 @@ async function openLiveIncidentTriageModal() {
       kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
       kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
       kpiCard("Warnings / Watch", String(sm.warning || 0), "Proactive maintenance"),
+      rb && rb.available ? kpiCard("Matched Playbooks", String((rb.playbooks || []).length), `${rb.activeAnomalyPlaybooks || 0} active anomaly`) : null,
     ));
     if (!rows.length) {
-      holder.appendChild(el("div", { class: "callout ok", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
-      return;
+      holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
+    } else {
+      holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Export Triage CSV",
+          onclick: () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail])),
+        }),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Export JSON",
+          onclick: () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json"),
+        }),
+      ));
+      holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
+        let btn = el("span", { class: "card-sub", text: "—" });
+        if (f.actionKind === "pod" && f.namespace && f.name) {
+          btn = el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }) });
+        } else if (f.actionKind === "argocd" && f.name) {
+          btn = el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(f.name) });
+        } else if (f.actionKind === "rightsizing") {
+          btn = el("button", { class: "btn btn-sm", type: "button", text: "Right-Sizing", onclick: () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); } });
+        } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
+          btn = el("button", { class: "btn btn-sm", type: "button", text: "Open Tab", onclick: () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); } });
+        }
+        const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
+        return [
+          el("span", { class: `pill ${sevCls}`, text: f.severity }),
+          el("span", { class: "pill pill-muted", text: f.category }),
+          el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
+          el("div", null, el("strong", { text: f.title }), el("div", { class: "card-sub", text: f.detail })),
+          btn,
+        ];
+      })));
     }
-    holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
-      el("button", {
-        class: "btn btn-sm",
-        type: "button",
-        text: "Export Triage CSV",
-        onclick: () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail])),
-      }),
-      el("button", {
-        class: "btn btn-sm",
-        type: "button",
-        text: "Export JSON",
-        onclick: () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json"),
-      }),
-    ));
-    holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
-      let btn = el("span", { class: "card-sub", text: "—" });
-      if (f.actionKind === "pod" && f.namespace && f.name) {
-        btn = el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }) });
-      } else if (f.actionKind === "argocd" && f.name) {
-        btn = el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(f.name) });
-      } else if (f.actionKind === "rightsizing") {
-        btn = el("button", { class: "btn btn-sm", type: "button", text: "Right-Sizing", onclick: () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); } });
-      } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
-        btn = el("button", { class: "btn btn-sm", type: "button", text: "Open Tab", onclick: () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); } });
-      }
-      const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
-      return [
-        el("span", { class: `pill ${sevCls}`, text: f.severity }),
-        el("span", { class: "pill pill-muted", text: f.category }),
-        el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
-        el("div", null, el("strong", { text: f.title }), el("div", { class: "card-sub", text: f.detail })),
-        btn,
-      ];
-    })));
+    if (rb && rb.available && (rb.playbooks || []).length) {
+      holder.appendChild(el("div", { style: "margin-top:14px" },
+        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Contextual SRE Remediation Playbooks" }),
+        buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
+          el("span", { class: `pill ${pb.severity === "critical" ? "pill-err" : (pb.severity === "warning" ? "pill-warn" : "pill-ok")}`, text: pb.severity }),
+          el("div", null,
+            el("strong", { text: pb.title }),
+            el("div", { class: "card-sub", text: (pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ") }),
+          ),
+          el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
+          el("div", { class: "page-actions" },
+            pb.cliCommand ? el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(pb.cliCommand) }) : null,
+            pb.consoleHash ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open", onclick: () => { closeModal(); window.location.hash = pb.consoleHash; } }) : null,
+          ),
+        ])),
+      ));
+    }
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));
