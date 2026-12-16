@@ -159,6 +159,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ping = get_json("/v1/live/prometheus/ingestion", auth=True)
     live_svp = get_json("/v1/live/routing/service-ports", auth=True)
     live_lat = get_json("/v1/live/status/latency", auth=True)
+    live_dna = get_json("/v1/live/network/dns-audit", auth=True)
+    live_cmu = get_json("/v1/live/configmaps/usage", auth=True)
+    live_hmb = get_json("/v1/live/host/memory-breakdown", auth=True)
+    live_agv = get_json("/v1/live/argocd/governance", auth=True)
+    live_capd = get_json("/v1/live/catalog/capabilities", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -309,11 +314,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_samples_per_sec": (live_ping.get("metrics") or {}).get("samplesPerSec"),
         "live_svc_zero_bypass": bool((live_svp.get("summary") or {}).get("zeroExternalBypass")),
         "live_backends_avg_rtt_ms": (live_lat.get("summary") or {}).get("avgRttMs"),
+        "live_dns_pods_audited": int((live_dna.get("summary") or {}).get("podsAudited") or 0),
+        "live_cm_unused_cnt": int((live_cmu.get("summary") or {}).get("unusedCount") or 0),
+        "live_host_pagecache_gib": (live_hmb.get("memory") or {}).get("pageCacheGiB"),
+        "live_argocd_gov_score": float((live_agv.get("summary") or {}).get("avgGovernanceScore") or 0.0),
+        "live_capabilities_domains": int((live_capd.get("summary") or {}).get("domainsCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 375
+    assert checks["openapi_paths"] >= 380
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

@@ -7376,3 +7376,178 @@ class LiveK8sClient:
             },
             "findings": findings[:80],
         }
+
+    def audit_pod_dns_policies(self) -> dict[str, Any]:
+        """Audit running Pod dnsPolicy and dnsConfig ndots settings across readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
+        raw = self._request("GET", "/api/v1/pods")
+        pol_counts: dict[str, int] = {}
+        custom_ndots = []
+        tot = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            tot += 1
+            spec = pod.get("spec") or {}
+            pol = str(spec.get("dnsPolicy") or "ClusterFirst")
+            pol_counts[pol] = pol_counts.get(pol, 0) + 1
+            dcfg = spec.get("dnsConfig") or {}
+            for opt in (dcfg.get("options") or []):
+                if opt.get("name") == "ndots":
+                    custom_ndots.append({
+                        "namespace": ns,
+                        "pod": str(meta.get("name") or ""),
+                        "dnsPolicy": pol,
+                        "ndots": str(opt.get("value") or ""),
+                    })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsAudited": tot,
+                "customNdotsCount": len(custom_ndots),
+                "clusterFirstCount": pol_counts.get("ClusterFirst", 0),
+                "hostNetDnsCount": pol_counts.get("ClusterFirstWithHostNet", 0),
+            },
+            "byPolicy": [{"policy": k, "count": v} for k, v in sorted(pol_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
+            "customNdots": custom_ndots[:40],
+        }
+
+    def audit_configmap_usage(self) -> dict[str, Any]:
+        """Cross-reference application ConfigMaps against running Pods (volumes, envFrom, env) to detect unused/orphan ConfigMaps."""
+        if not self.available:
+            return {"available": False, "summary": {}, "unusedConfigMaps": [], "activeConfigMaps": []}
+        used: dict[tuple[str, str], set[str]] = {}
+        try:
+            pods_raw = self._request("GET", "/api/v1/pods")
+            for pod in (pods_raw.get("items") or []):
+                meta = pod.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+                    continue
+                if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                    continue
+                pname = str(meta.get("name") or "")
+                spec = pod.get("spec") or {}
+                for v in (spec.get("volumes") or []):
+                    cm = (v.get("configMap") or {}).get("name")
+                    if cm:
+                        used.setdefault((ns, str(cm)), set()).add(pname)
+                    for src in ((v.get("projected") or {}).get("sources") or []):
+                        pcm = (src.get("configMap") or {}).get("name")
+                        if pcm:
+                            used.setdefault((ns, str(pcm)), set()).add(pname)
+                for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
+                    for ef in (c.get("envFrom") or []):
+                        cm = (ef.get("configMapRef") or {}).get("name")
+                        if cm:
+                            used.setdefault((ns, str(cm)), set()).add(pname)
+                    for e in (c.get("env") or []):
+                        cm = ((e.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name")
+                        if cm:
+                            used.setdefault((ns, str(cm)), set()).add(pname)
+        except LiveK8sError:
+            pass
+
+        unused = []
+        active = []
+        system_cms = {"kube-root-ca.crt", "istio-ca-root-cert"}
+        for ns in sorted(MUTABLE_WORKLOAD_NAMESPACES):
+            try:
+                cm_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/configmaps")
+            except LiveK8sError:
+                continue
+            for cm in (cm_raw.get("items") or []):
+                meta = cm.get("metadata") or {}
+                name = str(meta.get("name") or "")
+                if not name or name in system_cms:
+                    continue
+                keys_cnt = len((cm.get("data") or {})) + len((cm.get("binaryData") or {}))
+                refs = sorted(used.get((ns, name), set()))
+                rec = {
+                    "namespace": ns,
+                    "configMap": name,
+                    "keysCount": keys_cnt,
+                    "referencingPods": len(refs),
+                    "samplePods": refs[:4],
+                }
+                if refs:
+                    active.append(rec)
+                else:
+                    unused.append(rec)
+        unused.sort(key=lambda x: (x["namespace"], x["configMap"]))
+        active.sort(key=lambda x: (-x["referencingPods"], x["namespace"], x["configMap"]))
+        tot = len(active) + len(unused)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "appConfigMapsTotal": tot,
+                "activeCount": len(active),
+                "unusedCount": len(unused),
+                "utilizationPct": round(100.0 * len(active) / tot, 1) if tot else 100.0,
+            },
+            "unusedConfigMaps": unused[:60],
+            "activeConfigMaps": active[:60],
+        }
+
+    def audit_argocd_governance(self) -> dict[str, Any]:
+        """Audit Argo CD Application GitOps governance: automated sync, prune, selfHeal, ServerSideApply, and pinned targetRevision."""
+        if not self.available:
+            return {"available": False, "summary": {}, "applications": []}
+        try:
+            raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "applications": []}
+        rows = []
+        auto_cnt = prune_cnt = heal_cnt = head_cnt = 0
+        for item in (raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            sp = spec.get("syncPolicy") or {}
+            auto = sp.get("automated") or {}
+            is_auto = bool(sp.get("automated") is not None)
+            is_prune = bool(auto.get("prune"))
+            is_heal = bool(auto.get("selfHeal"))
+            src = spec.get("source") or ((spec.get("sources") or [{}])[0] if spec.get("sources") else {})
+            rev = str(src.get("targetRevision") or "HEAD")
+            if is_auto:
+                auto_cnt += 1
+            if is_prune:
+                prune_cnt += 1
+            if is_heal:
+                heal_cnt += 1
+            if rev.upper() == "HEAD":
+                head_cnt += 1
+            opts = [str(o) for o in (sp.get("syncOptions") or [])]
+            score = (40 if is_auto else 0) + (25 if is_prune else 0) + (25 if is_heal else 0) + (10 if rev.upper() != "HEAD" else 0)
+            rows.append({
+                "application": str(meta.get("name") or ""),
+                "project": str(spec.get("project") or "default"),
+                "targetRevision": rev,
+                "automated": is_auto,
+                "prune": is_prune,
+                "selfHeal": is_heal,
+                "serverSideApply": "ServerSideApply=true" in opts,
+                "governanceScore": score,
+            })
+        rows.sort(key=lambda x: (x["governanceScore"], x["application"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "applicationsTotal": tot,
+                "automatedCount": auto_cnt,
+                "pruneEnabledCount": prune_cnt,
+                "selfHealEnabledCount": heal_cnt,
+                "floatingHeadCount": head_cnt,
+                "avgGovernanceScore": round(sum(r["governanceScore"] for r in rows) / tot, 1) if tot else 100.0,
+            },
+            "applications": rows,
+        }

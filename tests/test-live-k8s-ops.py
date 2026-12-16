@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 375)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 185)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 380)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 190)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1923,6 +1923,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, lat)
             self.assertTrue(lat["available"])
             self.assertEqual(len(lat["backends"]), 6)
+
+            code, dna = req2("/v1/live/network/dns-audit")
+            self.assertEqual(200, code, dna)
+            self.assertTrue(dna["available"])
+            self.assertIn("byPolicy", dna)
+
+            code, cmu = req2("/v1/live/configmaps/usage")
+            self.assertEqual(200, code, cmu)
+            self.assertTrue(cmu["available"])
+            self.assertIn("unusedConfigMaps", cmu)
+
+            code, hmb = req2("/v1/live/host/memory-breakdown")
+            self.assertEqual(200, code, hmb)
+            self.assertTrue(hmb["available"])
+            self.assertIn("memory", hmb)
+
+            code, agv = req2("/v1/live/argocd/governance")
+            self.assertEqual(200, code, agv)
+            self.assertTrue(agv["available"])
+            self.assertIn("applications", agv)
+
+            code, capd = req2("/v1/live/catalog/capabilities")
+            self.assertEqual(200, code, capd)
+            self.assertTrue(capd["available"])
+            self.assertGreaterEqual(capd["summary"]["openapiPathsTotal"], 380)
         finally:
             srv2.shutdown()
             srv2.server_close()

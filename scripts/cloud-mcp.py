@@ -1145,6 +1145,31 @@ TOOLS = [
         "description": "Read-only real-time millisecond RTT latency benchmark across all 6 live Control Plane backend integrations (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_network_dns_audit",
+        "description": "Read-only Pod dnsPolicy/ndots audit combined with live CoreDNS QPS, cache hit ratio, and SERVFAIL/NXDOMAIN rates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_configmaps_usage",
+        "description": "Read-only application ConfigMap usage audit cross-referencing Pods to detect active vs unused/orphan ConfigMaps (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_breakdown",
+        "description": "Read-only bare-metal Linux RAM breakdown (Active workload vs Page Cache, Buffers, Slab Reclaimable, Swap, Dirty) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_argocd_governance",
+        "description": "Read-only Argo CD GitOps governance audit checking automated sync, prune, selfHeal, ServerSideApply, and pinned targetRevision (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_catalog_capabilities",
+        "description": "Read-only Platform Capabilities Directory indexing all 380 OpenAPI endpoints by operational domain (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1324,6 +1349,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_ingestion": "/v1/live/prometheus/ingestion",
     "swirl_live_service_ports": "/v1/live/routing/service-ports",
     "swirl_live_status_latency": "/v1/live/status/latency",
+    "swirl_live_network_dns_audit": "/v1/live/network/dns-audit",
+    "swirl_live_configmaps_usage": "/v1/live/configmaps/usage",
+    "swirl_live_host_memory_breakdown": "/v1/live/host/memory-breakdown",
+    "swirl_live_argocd_governance": "/v1/live/argocd/governance",
+    "swirl_live_catalog_capabilities": "/v1/live/catalog/capabilities",
 }
 
 

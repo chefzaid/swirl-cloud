@@ -803,6 +803,11 @@ function openCommandPalette() {
     { label: "Prometheus Live Ingestion Rate (samples/s) & Query Load", key: "prom-ingestion", run: () => openPromIngestionModal() },
     { label: "Kubernetes Service Exposure & NodePort Bypass Audit", key: "service-ports", run: () => openServiceExposureModal() },
     { label: "6-Backend Control Plane Real-Time RTT Latency Benchmark", key: "latency-bench", run: () => openBackendLatencyModal() },
+    { label: "Pod DNS Policy & CoreDNS Cache Efficiency Audit", key: "dns-audit", run: () => openDnsAuditModal() },
+    { label: "Application ConfigMap Usage & Orphan Detector", key: "cm-usage", run: () => openConfigMapUsageModal() },
+    { label: "Bare-Metal Linux RAM & Page-Cache Breakdown", key: "ram-breakdown", run: () => openHostMemBreakdownModal() },
+    { label: "Argo CD GitOps Governance (Auto-Sync / Prune / SelfHeal)", key: "argo-gov", run: () => openArgoGovModal() },
+    { label: "Platform Capabilities Directory (380 OpenAPI / 190 MCP)", key: "capabilities-dir", run: () => openCapabilitiesDirModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10913,6 +10918,134 @@ async function openBackendLatencyModal() {
   }
 }
 
+async function openDnsAuditModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Pod dnsPolicy/ndots settings and CoreDNS cache efficiency…" });
+  openModal("Pod DNS Policy & CoreDNS Resolution Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/network/dns-audit");
+    const sm = res.summary || {};
+    const cd = res.coredns || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("CoreDNS QPS / Cache", cd.qps5m != null ? `${cd.qps5m} q/s` : "—", `Cache hit: ${cd.cacheHitPct ?? "—"}%`),
+      kpiCard("SERVFAIL / NXDOMAIN", `${cd.servfailRps ?? 0}/s`, `NXDOMAIN: ${cd.nxdomainRps ?? 0}/s`),
+      kpiCard("Pods Audited", String(sm.podsAudited || 0), `${sm.customNdotsCount || 0} custom ndots`),
+    ));
+    slot.appendChild(buildTable(["DNS Policy", "Pods Count"], (res.byPolicy || []).map((p) => [
+      el("strong", { class: "mono", text: p.policy }),
+      String(p.count),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openConfigMapUsageModal() {
+  const slot = el("div", { class: "card-sub", text: "Cross-referencing application ConfigMaps against running Pods…" });
+  openModal("Application ConfigMap Usage & Orphan Detector", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/configmaps/usage");
+    const sm = res.summary || {};
+    const unused = res.unusedConfigMaps || [];
+    const active = res.activeConfigMaps || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App ConfigMaps", String(sm.appConfigMapsTotal || 0), `${sm.utilizationPct ?? 100}% referenced`),
+      kpiCard("Active / Unused", `${sm.activeCount || 0} / ${sm.unusedCount || 0}`, unused.length ? "Review orphan candidates" : "Zero orphan ConfigMaps"),
+    ));
+    const rows = unused.length ? unused : active.slice(0, 30);
+    slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: unused.length ? `Unreferenced Application ConfigMaps (${unused.length})` : `Active Referenced ConfigMaps (${active.length})` }));
+    slot.appendChild(buildTable(["Namespace / ConfigMap", "Keys", "Referencing Pods"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.configMap}` }),
+      String(c.keysCount),
+      c.referencingPods ? `${c.referencingPods} (${(c.samplePods || []).join(", ")})` : "0 (unused)",
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostMemBreakdownModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying bare-metal Linux RAM, page cache, buffers, slab, and swap breakdown…" });
+  openModal("Bare-Metal Linux RAM & Page-Cache Breakdown", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/memory-breakdown");
+    const m = res.memory || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Workload Used / Total", `${m.usedGiB ?? 0} / ${m.totalGiB ?? 0} GiB`, `${m.usedPct ?? 0}% used · ${m.availableGiB ?? 0} GiB available`),
+      kpiCard("Page Cache + Buffers", `${m.pageCacheGiB ?? 0} + ${m.buffersGiB ?? 0} GiB`, `Reclaimable Slab: ${m.slabReclaimableGiB ?? 0} GiB`),
+      kpiCard("Swap / Dirty Writeback", `${m.swapUsedGiB ?? 0} / ${m.swapTotalGiB ?? 0} GiB`, `Dirty: ${m.dirtyWritebackGiB ?? 0} GiB`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openArgoGovModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Argo CD Application sync policies (automated, prune, selfHeal, ServerSideApply)…" });
+  openModal("Argo CD GitOps Governance Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/argocd/governance");
+    const sm = res.summary || {};
+    const rows = res.applications || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg Governance Score", `${sm.avgGovernanceScore ?? 0}/100`, `${sm.applicationsTotal || 0} Argo CD apps`),
+      kpiCard("Auto / Prune / SelfHeal", `${sm.automatedCount || 0} / ${sm.pruneEnabledCount || 0} / ${sm.selfHealEnabledCount || 0}`, `${sm.floatingHeadCount || 0} floating HEAD`),
+    ));
+    slot.appendChild(buildTable(["Application", "Target Rev", "Auto", "Prune", "SelfHeal", "SSA", "Score"], rows.map((a) => [
+      el("strong", { class: "mono", text: a.application }),
+      el("span", { class: "mono", text: a.targetRevision }),
+      a.automated ? "Yes" : "No",
+      a.prune ? "Yes" : "No",
+      a.selfHeal ? "Yes" : "No",
+      a.serverSideApply ? "Yes" : "No",
+      el("span", { class: `pill ${a.governanceScore >= 90 ? "pill-ok" : "pill-warn"} mono`, text: String(a.governanceScore) }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openCapabilitiesDirModal() {
+  const slot = el("div", { class: "card-sub", text: "Indexing all Swirl Cloud Control Plane OpenAPI 3.1 endpoints by domain…" });
+  openModal("Platform Capabilities Directory (OpenAPI 3.1 & MCP)", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/catalog/capabilities");
+    const sm = res.summary || {};
+    const rows = res.domains || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 Paths", String(sm.openapiPathsTotal || 0), `${sm.domainsCount || 0} operational domains`),
+      kpiCard("Read-Only / Mutating Ops", `${sm.readOnlyOperations || 0} / ${sm.mutatingOperations || 0}`, `${sm.liveMcpToolsTotal || 0} read-only live MCP tools`),
+    ));
+    slot.appendChild(buildTable(["Operational Domain", "Endpoints", "Read-Only (GET)", "Mutating (POST/PATCH/DEL)"], rows.map((d) => [
+      el("strong", { text: d.domain }),
+      String(d.endpoints),
+      String(d.readOnlyOps),
+      String(d.mutatingOps),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -12750,6 +12883,12 @@ async function renderLiveCluster(container) {
                 type: "button",
                 text: "Service Exposure",
                 onclick: () => openServiceExposureModal(),
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "DNS Audit",
+                onclick: () => openDnsAuditModal(),
               }),
               el("button", {
                 class: "btn btn-sm",
@@ -16349,6 +16488,30 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Latency Bench",
               onclick: () => openBackendLatencyModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "RAM Breakdown",
+              onclick: () => openHostMemBreakdownModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "CM Usage",
+              onclick: () => openConfigMapUsageModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Argo Gov",
+              onclick: () => openArgoGovModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "API Directory",
+              onclick: () => openCapabilitiesDirModal(),
             }),
             el("button", {
               class: "btn btn-sm",
