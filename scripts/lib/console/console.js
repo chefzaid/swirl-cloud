@@ -2990,9 +2990,53 @@ async function renderFinops(container) {
 
   if (state.finopsTab === "live-metering") {
     const mSlot = el("div", { text: t("loading") });
+    const cbSlot = el("div");
     const invSlot = el("div");
     container.appendChild(mSlot);
+    container.appendChild(cbSlot);
     container.appendChild(invSlot);
+
+    async function loadChargeback(eurVal = 149) {
+      const cb = await apiGet(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`).catch(() => ({ available: false, summary: {}, namespaces: [] }));
+      cbSlot.textContent = "";
+      if (!cb || !cb.available || !(cb.namespaces || []).length) return;
+      const cs = cb.summary || {};
+      const rows = cb.namespaces || [];
+      const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
+      cbSlot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+        el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Namespace Showback & Cost Attribution (${rows.length} namespaces)` }),
+            el("div", { class: "card-sub", text: `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${formatEur(cs.monthlyBaselineEur)}/mo vs ~${formatEur(cs.hyperscalerEquivalentEur)}/mo hyperscaler (~${formatEur(cs.monthlySavingsEur)}/mo saved).` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: "card-sub", text: "Monthly EUR:" }),
+            eurIn,
+            el("button", { class: "btn btn-sm", type: "button", text: "Recalculate", onclick: () => loadChargeback(Number(eurIn.value) || 149) }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "MonthlyEur", "HyperscalerEur", "SavingsEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur])),
+            }),
+          ),
+        ),
+        buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", "Sovereign EUR/mo", "Hyperscaler Est."], rows.map((r) => [
+          el("strong", { class: "mono", text: r.namespace }),
+          String(r.pods),
+          el("span", { class: "mono", style: "font-size:12px", text: `${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB` }),
+          el("div", { style: "min-width:120px" },
+            el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${r.sharePct}%` }),
+            el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+              el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:#6a33a6` }),
+            ),
+          ),
+          el("strong", { class: "mono", text: formatEur(r.monthlyEur) }),
+          el("span", { class: "mono card-sub", text: `${formatEur(r.hyperscalerEquivalentEur)} (-${formatEur(r.monthlySavingsEur)})` }),
+        ])),
+      ));
+    }
+    loadChargeback(149);
 
     async function loadSealedInvoices() {
       invSlot.textContent = "";

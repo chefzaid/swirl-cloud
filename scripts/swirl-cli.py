@@ -454,6 +454,8 @@ def build_parser():
     lro = live_sub.add_parser("rollout", help="Inspect live Deployment rollout status (generation, updated/ready/available replicas, conditions, backing pods)")
     lro.add_argument("namespace")
     lro.add_argument("deployment")
+    lcb = live_sub.add_parser("chargeback", help="Compute live per-namespace FinOps showback/chargeback EUR attribution from Prometheus")
+    lcb.add_argument("--monthly-eur", type=float, default=149.0)
     return parser
 
 
@@ -936,6 +938,9 @@ def _run_remote(args):
             return 0
         if args.action == "rollout":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollout"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "chargeback":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

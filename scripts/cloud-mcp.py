@@ -423,6 +423,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_chargeback",
+        "description": "Read-only live per-namespace FinOps showback & EUR cost attribution from Prometheus CPU/RAM/PVC share vs hyperscaler equivalent (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"monthlyEur": {"type": "number"}}},
+    },
+    {
         "name": "swirl_live_pipeline_jobs",
         "description": "Read-only list of CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline (--api-url).",
         "inputSchema": {
@@ -554,6 +559,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_network": "/v1/live/network/telemetry",
     "swirl_live_pvcs": "/v1/live/storage/pvcs",
     "swirl_live_executive_report": "/v1/live/executive/report",
+    "swirl_live_chargeback": "/v1/live/finops/chargeback",
 }
 
 

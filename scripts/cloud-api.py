@@ -505,6 +505,7 @@ def openapi_spec():
             "/v1/live/finops/office-hours/apply": {"post": {"summary": "Apply live PSS-restricted sleep and wake Kubernetes CronJobs for a non-prod Deployment (prod permanently blocked)"}},
             "/v1/live/finops/office-hours/{namespace}/{name}": {"delete": {"summary": "Delete a live Console-managed non-prod office-hours CronJob"}},
             "/v1/live/finops/rightsizing": {"get": {"summary": "Live FinOps container right-sizing & OOM-risk advisor comparing Prometheus actual CPU/RAM usage against Kubernetes requests and limits"}},
+            "/v1/live/finops/chargeback": {"get": {"summary": "Live per-namespace FinOps showback and cost attribution allocating actual sovereign bare-metal EUR/month proportionally by live Prometheus CPU, memory, and PVC storage share"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
             "/v1/live/gitlab/merge-requests": {"get": {"summary": "List live GitLab Merge Requests across the platform group"}},
@@ -3772,6 +3773,72 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/finops/office-hours" and method == "GET":
                         return self._send(200, k8s_client.list_office_hours_cronjobs())
+                    if parsed.path == "/v1/live/finops/chargeback" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+                        try:
+                            q = parse_qs(parsed.query)
+                            monthly_eur = max(1.0, min(100000.0, float(q.get("monthlyEur", ["149"])[0] or "149")))
+
+                            def _ns_map(expr):
+                                out = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    ns_k = str((r.get("metric") or {}).get("namespace") or "")
+                                    if ns_k:
+                                        try:
+                                            v = float(r["value"][1])
+                                            if v == v and v >= 0:
+                                                out[ns_k] = v
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out
+
+                            cpu_m = _ns_map('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[1h]))')
+                            mem_m = _ns_map('sum by (namespace) (container_memory_working_set_bytes{container!="",pod!=""}) / 1073741824')
+                            stg_m = _ns_map("sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824")
+                            pod_m = _ns_map('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)')
+                            all_ns = sorted(set(cpu_m) | set(mem_m) | set(stg_m) | set(pod_m))
+                            tot_cpu = sum(cpu_m.values()) or 1.0
+                            tot_mem = sum(mem_m.values()) or 1.0
+                            tot_stg = sum(stg_m.values()) or 1.0
+
+                            rows = []
+                            for ns_k in all_ns:
+                                c_v = cpu_m.get(ns_k, 0.0)
+                                m_v = mem_m.get(ns_k, 0.0)
+                                s_v = stg_m.get(ns_k, 0.0)
+                                share = (0.40 * (c_v / tot_cpu)) + (0.45 * (m_v / tot_mem)) + (0.15 * (s_v / tot_stg))
+                                eur = round(monthly_eur * share, 2)
+                                hs_eur = round(eur * 4.2, 2)
+                                rows.append({
+                                    "namespace": ns_k,
+                                    "pods": int(round(pod_m.get(ns_k, 0.0))),
+                                    "cpuCores": round(c_v, 3),
+                                    "memoryGiB": round(m_v, 2),
+                                    "storageGiB": round(s_v, 2),
+                                    "sharePct": round(share * 100.0, 1),
+                                    "monthlyEur": eur,
+                                    "hyperscalerEquivalentEur": hs_eur,
+                                    "monthlySavingsEur": round(max(0.0, hs_eur - eur), 2),
+                                })
+                            rows.sort(key=lambda x: (-x["sharePct"], x["namespace"]))
+                            hs_total = round(monthly_eur * 4.2, 2)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "monthlyBaselineEur": round(monthly_eur, 2),
+                                    "hyperscalerEquivalentEur": hs_total,
+                                    "monthlySavingsEur": round(max(0.0, hs_total - monthly_eur), 2),
+                                    "namespacesCount": len(rows),
+                                    "totalCpuCores": round(sum(cpu_m.values()), 2),
+                                    "totalMemoryGiB": round(sum(mem_m.values()), 1),
+                                    "totalStorageGiB": round(sum(stg_m.values()), 1),
+                                },
+                                "namespaces": rows,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
                     if parsed.path == "/v1/live/finops/rightsizing" and method == "GET":
                         cpu_m, mem_m = {}, {}
                         if prom_base:
