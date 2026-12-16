@@ -457,6 +457,7 @@ def openapi_spec():
             "/v1/live/governance": {"get": {"summary": "Inspect live Kubernetes PriorityClasses (with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses"}},
             "/v1/live/search": {"get": {"summary": "Unified live cluster-wide search across Pods, Deployments, StatefulSets, DaemonSets, HTTPS Ingress routes, CronJobs, and Argo CD Applications"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
+            "/v1/live/networkpolicies/audit": {"get": {"summary": "Pod-level Zero-Trust NetworkPolicy selector coverage audit identifying exact Ingress/Egress protected vs unprotected running pods across namespaces"}},
             "/v1/live/argocd/applications": {"get": {"summary": "List live Argo CD GitOps Applications, sync/health statuses, and revision history"}},
             "/v1/live/argocd/metrics": {"get": {"summary": "Live Argo CD GitOps controller performance telemetry from Prometheus: reconciliation rate, P95 reconcile latency, P95 Git fetch latency, 24h sync counts, and Git ls-remote failures"}},
             "/v1/live/apps": {"get": {"summary": "Live Application 360° Service Catalog joining Argo CD apps with live Deployments, Pods, CPU/RAM, HTTPS URLs, 6h SLO uptime, and ExternalSecrets"}},
@@ -566,6 +567,7 @@ def openapi_spec():
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
+            "/v1/live/incidents/postmortem": {"get": {"summary": "Generate a chronological multi-source Incident Post-Mortem & Weekly Ops Review timeline (K8s Warning Events, container restarts/OOMKills, Argo CD deployments, and operator audit mutations) in JSON + ready-to-share GFM Markdown"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
@@ -2499,6 +2501,133 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
                         plane.conn.commit()
                         return self._send(200, snap_payload)
+                    if parsed.path == "/v1/live/incidents/postmortem" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        hours = max(1, min(168, int(q.get("hours", ["24"])[0] or "24")))
+                        now_dt = datetime.now(timezone.utc)
+                        cutoff_ts = now_dt.timestamp() - (hours * 3600)
+                        timeline = []
+
+                        def _in_win(iso_s: str) -> bool:
+                            if not iso_s:
+                                return False
+                            try:
+                                dt = datetime.fromisoformat(str(iso_s).replace("Z", "+00:00"))
+                                return dt.timestamp() >= cutoff_ts
+                            except ValueError:
+                                return False
+
+                        # 1. K8s Warning Events
+                        ev_res = k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {"events": []}
+                        warn_cnt = 0
+                        for ev in (ev_res.get("events") or []):
+                            ts_e = str(ev.get("lastSeen") or ev.get("firstSeen") or "")
+                            if ts_e and not _in_win(ts_e):
+                                continue
+                            warn_cnt += 1
+                            timeline.append({
+                                "timestamp": ts_e or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "source": "k8s-warning",
+                                "severity": "warn",
+                                "subject": f"{ev.get('namespace')}/{ev.get('object')}",
+                                "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
+                            })
+
+                        # 2. Container Restarts / OOMKills
+                        rst_pm = k8s_client.list_container_restarts() if k8s_client.available else {"items": []}
+                        oom_cnt = 0
+                        for r in (rst_pm.get("items") or []):
+                            ts_r = str(r.get("lastFinishedAt") or "")
+                            if ts_r and not _in_win(ts_r):
+                                continue
+                            if r.get("oomKilled"):
+                                oom_cnt += 1
+                            timeline.append({
+                                "timestamp": ts_r or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "source": "pod-restart",
+                                "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
+                                "subject": f"{r.get('namespace')}/{r.get('pod')}",
+                                "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
+                            })
+
+                        # 3. Argo CD Deployments
+                        argo_pm = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
+                        dep_cnt = 0
+                        for a in (argo_pm.get("applications") or []):
+                            for h in (a.get("history") or []):
+                                ts_d = str(h.get("deployedAt") or "")
+                                if _in_win(ts_d):
+                                    dep_cnt += 1
+                                    timeline.append({
+                                        "timestamp": ts_d,
+                                        "source": "argocd-deploy",
+                                        "severity": "info",
+                                        "subject": str(a.get("name") or ""),
+                                        "summary": f"Synced revision {str(h.get('revision') or '')[:12]}",
+                                    })
+
+                        # 4. Operator Audit Mutations (SQLite)
+                        aud_cnt = 0
+                        try:
+                            rows_a = plane.conn.execute(
+                                "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
+                            ).fetchall()
+                            for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in rows_a:
+                                if not _in_win(str(ts_a or "")):
+                                    continue
+                                if not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
+                                    continue
+                                aud_cnt += 1
+                                timeline.append({
+                                    "timestamp": str(ts_a),
+                                    "source": "operator-audit",
+                                    "severity": "warn" if str(result_a) != "allowed" else "info",
+                                    "subject": str(res_a or action_a),
+                                    "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
+                                })
+                        except Exception:
+                            pass
+
+                        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
+                        timeline = timeline[:120]
+                        md_rows = [
+                            f"# Swirl Cloud — {hours}h Incident Post-Mortem & Operations Timeline",
+                            f"_Generated {now_dt.strftime('%Y-%m-%dT%H:%M:%SZ')} · Window: last {hours} hour(s)_",
+                            "",
+                            "## Window Summary",
+                            f"- **K8s Warning Events:** `{warn_cnt}`",
+                            f"- **Container Restarts / OOMKills:** `{sum(1 for x in timeline if x['source'] == 'pod-restart')}` (`{oom_cnt}` OOMKills)",
+                            f"- **Argo CD GitOps Deployments:** `{dep_cnt}`",
+                            f"- **Audited Operator Mutations:** `{aud_cnt}`",
+                            "",
+                            "## Chronological Timeline (Newest First)",
+                            "| Timestamp (UTC) | Source | Severity | Subject | Detail |",
+                            "|---|---|---|---|---|",
+                        ]
+                        for item in timeline[:40]:
+                            safe_sum = item["summary"].replace("|", "/").replace("\n", " ")
+                            md_rows.append(f"| `{item['timestamp']}` | `{item['source']}` | **{item['severity']}** | `{item['subject']}` | {safe_sum} |")
+                        md_rows += [
+                            "",
+                            "## Post-Mortem Follow-Up Checklist",
+                            "- [ ] Root cause identified and verified against telemetry",
+                            "- [ ] Mitigating alert rule / SLO threshold reviewed",
+                            "- [ ] Corrective GitOps PR merged and synced across environments",
+                        ]
+                        return self._send(200, {
+                            "available": True,
+                            "generatedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "windowHours": hours,
+                            "summary": {
+                                "eventsTotal": len(timeline),
+                                "k8sWarnings": warn_cnt,
+                                "oomKills": oom_cnt,
+                                "argocdDeployments": dep_cnt,
+                                "operatorMutations": aud_cnt,
+                            },
+                            "timeline": timeline,
+                            "markdown": "\n".join(md_rows) + "\n",
+                        })
                     if parsed.path == "/v1/live/incidents/triage" and method == "GET":
                         findings = []
                         score = 100
@@ -4816,6 +4945,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         term = (q.get("q", [""])[0] or "").strip()
                         lim = int(q.get("limit", ["60"])[0] or "60")
                         return self._send(200, k8s_client.search_cluster_resources(term, limit=lim))
+                    if parsed.path == "/v1/live/networkpolicies/audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_network_policy_coverage())
                     if parsed.path == "/v1/live/networkpolicies" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_network_policies(namespace=ns))

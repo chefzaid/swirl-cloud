@@ -483,6 +483,10 @@ def build_parser():
     live_sub.add_parser("api-metrics", help="Inspect Console API runtime HTTP telemetry (requests, gzip bandwidth saved, 304 cache hits, slowest P95 routes)")
     live_sub.add_parser("cronjobs-health", help="Inspect CronJob SLA health (failed recent jobs, stale schedules, suspended, never-ran)")
     live_sub.add_parser("storage-health", help="Inspect Longhorn Volume robustness (healthy, degraded, faulted), replicas, and actual vs nominal GiB")
+    live_sub.add_parser("netpol-audit", help="Audit pod-level Zero-Trust NetworkPolicy Ingress and Egress selector coverage across namespaces")
+    lpm = live_sub.add_parser("postmortem", help="Generate a chronological multi-source Incident Post-Mortem and Operations Timeline")
+    lpm.add_argument("--hours", type=int, default=24)
+    lpm.add_argument("--markdown", action="store_true", help="Print Markdown post-mortem template instead of JSON")
     return parser
 
 
@@ -1025,6 +1029,16 @@ def _run_remote(args):
             return 0
         if args.action == "storage-health":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/health"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "netpol-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/networkpolicies/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "postmortem":
+            res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
+            if args.markdown:
+                sys.stdout.write(res_pm.get("markdown") or "")
+            else:
+                print(json.dumps(res_pm, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

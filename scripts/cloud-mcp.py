@@ -493,6 +493,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_netpol_audit",
+        "description": "Read-only pod-level Zero-Trust NetworkPolicy selector coverage audit identifying Ingress/Egress protected vs unprotected running pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_postmortem",
+        "description": "Read-only chronological multi-source Incident Post-Mortem & Weekly Ops Review timeline (K8s warnings, container restarts, Argo CD deploys, audit log) in JSON + Markdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"hours": {"type": "integer"}}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -652,6 +662,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_api_metrics": "/v1/live/api/metrics",
     "swirl_live_cronjobs_health": "/v1/live/cronjobs/health",
     "swirl_live_storage_health": "/v1/live/storage/health",
+    "swirl_live_netpol_audit": "/v1/live/networkpolicies/audit",
+    "swirl_live_postmortem": "/v1/live/incidents/postmortem",
 }
 
 
@@ -801,6 +813,8 @@ class McpServer:
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}
+            elif name == "swirl_live_postmortem":
+                query = {"hours": args.get("hours")}
             return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")

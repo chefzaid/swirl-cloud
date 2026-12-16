@@ -10644,12 +10644,60 @@ async function renderLiveCluster(container) {
         }
       }
       if (npSum.length) {
+        async function openNetpolAuditModal() {
+          const holder = el("div", { class: "card-sub", text: "Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…" });
+          let cachedNp = null;
+          openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => {
+                if (!cachedNp) return;
+                downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
+              },
+            }),
+            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+          ]);
+          try {
+            const npa = await apiGet("/v1/live/networkpolicies/audit");
+            cachedNp = npa;
+            const sm = npa.summary || {};
+            holder.textContent = "";
+            holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+              kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
+              kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+              kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+              kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
+            ));
+            holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
+              el("strong", { class: "mono", text: n.namespace }),
+              String(n.pods),
+              el("span", { class: `pill ${n.ingressProtected === n.pods ? "pill-ok" : "pill-warn"} mono`, text: `${n.ingressProtected}/${n.pods}` }),
+              el("span", { class: `pill ${n.egressProtected === n.pods ? "pill-ok" : "pill-muted"} mono`, text: `${n.egressProtected}/${n.pods}` }),
+              el("span", { class: `pill ${n.unprotected === 0 ? "pill-ok" : "pill-err"} mono`, text: String(n.unprotected) }),
+              String(n.policies),
+            ])));
+            if ((npa.unprotectedPods || []).length) {
+              holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
+              holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [
+                el("span", { class: "mono", text: p.namespace }),
+                el("strong", { class: "mono", text: p.pod }),
+                el("span", { class: "mono", style: "font-size:11px", text: p.labels || "—" }),
+              ])));
+            }
+          } catch (e) {
+            holder.textContent = "";
+            holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to audit NetworkPolicies" }));
+          }
+        }
         slot.appendChild(el("div", { class: "card" },
           el("div", { class: "card-header" },
             el("div", null,
               el("h3", { class: "card-title", text: `Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)` }),
               el("div", { class: "card-sub", text: "Verified live from networking.k8s.io/v1 NetworkPolicy objects." }),
             ),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Audit Pod Coverage", onclick: openNetpolAuditModal }),
           ),
           buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
             el("strong", { text: s.namespace }),
@@ -12712,6 +12760,76 @@ async function renderLiveCluster(container) {
           holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to simulate drain readiness" }));
         }
       }
+      async function openIncidentPostmortemModal() {
+        let winHours = 24;
+        let cachedPm = null;
+        const winPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+        const bodyHolder = el("div", { class: "card-sub", text: "Building chronological multi-source post-mortem timeline…" });
+        async function loadPm(hrs) {
+          winHours = hrs;
+          winPills.textContent = "";
+          for (const h of [6, 24, 72]) {
+            winPills.appendChild(el("button", {
+              class: `filter-pill${winHours === h ? " active" : ""}`,
+              type: "button",
+              text: `${h}h window`,
+              onclick: () => loadPm(h),
+            }));
+          }
+          bodyHolder.textContent = `Aggregating K8s Warning Events, Restarts, Argo CD deploys, and Audit mutations (${hrs}h)…`;
+          try {
+            const pm = await apiGet(`/v1/live/incidents/postmortem?hours=${hrs}`);
+            cachedPm = pm;
+            const sm = pm.summary || {};
+            const tl = pm.timeline || [];
+            bodyHolder.textContent = "";
+            bodyHolder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+              kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
+              kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`),
+              kpiCard("Argo CD Deploys", String(sm.argocdDeployments || 0), "GitOps sync history"),
+              kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions"),
+            ));
+            bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
+              el("span", { class: "mono", style: "font-size:11px", text: formatDate(e.timestamp) }),
+              el("span", { class: "pill pill-muted mono", text: e.source }),
+              el("span", { class: `pill ${e.severity === "critical" ? "pill-err" : (e.severity === "warn" ? "pill-warn" : "pill-info")}`, text: e.severity }),
+              el("strong", { class: "mono", style: "font-size:11px", text: e.subject }),
+              el("span", { style: "font-size:12px", text: e.summary }),
+            ])) : el("div", { class: "callout ok", text: `Zero warning events or disruptions in the last ${hrs} hour(s).` }));
+            if (pm.markdown) {
+              bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
+                el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }),
+                el("div", { style: "margin-top:8px" }, renderSafeMarkdown(pm.markdown)),
+              ));
+            }
+          } catch (e) {
+            bodyHolder.textContent = "";
+            bodyHolder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to build post-mortem" }));
+          }
+        }
+        openModal("Live Incident Post-Mortem & Operations Timeline", el("div", null, winPills, bodyHolder), [
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Download Markdown (.md)",
+            onclick: () => { if (cachedPm) downloadFile(`swirl-postmortem-${winHours}h.md`, cachedPm.markdown || "", "text/markdown"); },
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Copy Markdown",
+            onclick: () => { if (cachedPm && cachedPm.markdown) copyText(cachedPm.markdown); },
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Download JSON",
+            onclick: () => { if (cachedPm) downloadFile(`swirl-postmortem-${winHours}h.json`, JSON.stringify(cachedPm, null, 2), "application/json"); },
+          }),
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        loadPm(24);
+      }
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         el("div", { class: "card-header" },
           el("div", null,
@@ -12719,6 +12837,7 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Post-Mortem Timeline", onclick: openIncidentPostmortemModal }),
             el("button", { class: "btn btn-sm", type: "button", text: "Reboot / Drain Readiness", onclick: openLiveDrainReadinessModal }),
             el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
           ),

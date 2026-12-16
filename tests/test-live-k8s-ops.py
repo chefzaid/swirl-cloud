@@ -1095,6 +1095,18 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, sh)
         self.assertIn("volumes", sh)
 
+        # Pod-level Zero-Trust NetworkPolicy Coverage Audit & Multi-Source Incident Post-Mortem Timeline
+        code, npa = self.req("GET", "/v1/live/networkpolicies/audit", token="viewer-tok")
+        self.assertEqual(200, code, npa)
+        self.assertTrue(npa["available"])
+        self.assertIn("ingressCoveragePct", npa["summary"])
+
+        code, pm_tl = self.req("GET", "/v1/live/incidents/postmortem?hours=24", token="viewer-tok")
+        self.assertEqual(200, code, pm_tl)
+        self.assertTrue(pm_tl["available"])
+        self.assertEqual(pm_tl["windowHours"], 24)
+        self.assertIn("# Swirl Cloud", pm_tl["markdown"])
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

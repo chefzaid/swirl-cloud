@@ -782,6 +782,110 @@ class LiveK8sClient:
         ns_summary = sorted(ns_map.values(), key=lambda x: x["namespace"])
         return {"available": True, "count": len(policies), "namespaceSummary": ns_summary, "policies": policies}
 
+    def audit_network_policy_coverage(self) -> dict[str, Any]:
+        """Audit exact pod-level NetworkPolicy Ingress & Egress selector coverage across all readable namespaces."""
+        if not self.available:
+            return {"available": False, "summary": {}, "namespaces": [], "unprotectedPods": []}
+        try:
+            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+            pod_raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": [], "unprotectedPods": []}
+
+        def _matches_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
+            ml = sel.get("matchLabels") or {}
+            for k, v in ml.items():
+                if labels.get(k) != v:
+                    return False
+            for expr in (sel.get("matchExpressions") or []):
+                ek = str(expr.get("key") or "")
+                op = str(expr.get("operator") or "")
+                vals = set(expr.get("values") or [])
+                if op == "In" and labels.get(ek) not in vals:
+                    return False
+                if op == "NotIn" and ek in labels and labels.get(ek) in vals:
+                    return False
+                if op == "Exists" and ek not in labels:
+                    return False
+                if op == "DoesNotExist" and ek in labels:
+                    return False
+            return True
+
+        np_by_ns: dict[str, list[tuple[str, dict[str, Any], set[str]]]] = {}
+        for item in (np_raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            spec = item.get("spec") or {}
+            ptypes = set(spec.get("policyTypes") or [])
+            if not ptypes:
+                ptypes = {"Ingress"}
+                if "egress" in spec:
+                    ptypes.add("Egress")
+            np_by_ns.setdefault(ns, []).append((str(meta.get("name") or ""), spec.get("podSelector") or {}, ptypes))
+
+        ns_stats: dict[str, dict[str, Any]] = {}
+        unprotected: list[dict[str, Any]] = []
+        tot_pods = ing_prot = egr_prot = both_prot = 0
+        for p in (pod_raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            phase = str((p.get("status") or {}).get("phase") or "")
+            if phase in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
+            has_in = has_eg = False
+            matched_cnt = 0
+            for _, sel, ptypes in np_by_ns.get(ns, []):
+                if _matches_selector(plabels, sel):
+                    matched_cnt += 1
+                    if "Ingress" in ptypes:
+                        has_in = True
+                    if "Egress" in ptypes:
+                        has_eg = True
+            tot_pods += 1
+            if has_in:
+                ing_prot += 1
+            if has_eg:
+                egr_prot += 1
+            if has_in and has_eg:
+                both_prot += 1
+            st_ns = ns_stats.setdefault(ns, {"namespace": ns, "pods": 0, "ingressProtected": 0, "egressProtected": 0, "unprotected": 0, "policies": len(np_by_ns.get(ns, []))})
+            st_ns["pods"] += 1
+            if has_in:
+                st_ns["ingressProtected"] += 1
+            if has_eg:
+                st_ns["egressProtected"] += 1
+            if not has_in and not has_eg:
+                st_ns["unprotected"] += 1
+                unprotected.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "labels": ", ".join(f"{k}={v}" for k, v in sorted(plabels.items())[:4]),
+                })
+        ns_list = sorted(ns_stats.values(), key=lambda x: (-x["unprotected"], x["namespace"]))
+        cov_pct = round((ing_prot / tot_pods) * 100.0, 1) if tot_pods else 100.0
+        eg_pct = round((egr_prot / tot_pods) * 100.0, 1) if tot_pods else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalPods": tot_pods,
+                "ingressProtectedPods": ing_prot,
+                "egressProtectedPods": egr_prot,
+                "bothProtectedPods": both_prot,
+                "unprotectedPods": len(unprotected),
+                "ingressCoveragePct": cov_pct,
+                "egressCoveragePct": eg_pct,
+            },
+            "namespaces": ns_list,
+            "unprotectedPods": unprotected[:40],
+        }
+
     def list_platform_workload_health(self) -> dict[str, dict[str, Any]]:
         """Map live Deployment/StatefulSet names in platform namespaces to readiness counts."""
         if not self.available:
