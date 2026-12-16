@@ -21931,3 +21931,92 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_restart_count_top(self) -> dict[str, Any]:
+        """Rank top 25 Running containers by cumulative restartCount across all namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        rows: list[dict[str, Any]] = []
+        tot_c = tot_r = with_r = 0
+        for p in (raw.get("items") or []):
+            status = p.get("status") or {}
+            if str(status.get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for cs in (status.get("containerStatuses") or []):
+                rc = int(cs.get("restartCount") or 0)
+                tot_c += 1
+                tot_r += rc
+                if rc > 0:
+                    with_r += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "container": str(cs.get("name") or ""),
+                    "restartCount": rc,
+                    "ready": bool(cs.get("ready")),
+                })
+        rows.sort(key=lambda r: (-r["restartCount"], r["namespace"], r["pod"]))
+        max_r = rows[0]["restartCount"] if rows else 0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "totalCumulativeRestarts": tot_r,
+                "containersWithRestarts": with_r,
+                "maxRestartCount": max_r,
+                "zeroRestartPct": round(((tot_c - with_r) / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "containers": rows[:25],
+        }
+
+    def audit_pod_host_pid_ipc_net_exemptions(self) -> dict[str, Any]:
+        """List every Running pod sharing any host namespace (hostNetwork/hostPID/hostIPC)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        tot = app_viol = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            nm = str(meta.get("name") or "")
+            spec = p.get("spec") or {}
+            hn, hp, hi = bool(spec.get("hostNetwork")), bool(spec.get("hostPID")), bool(spec.get("hostIPC"))
+            tot += 1
+            if hn or hp or hi:
+                is_sys = ns in sys_ns
+                if not is_sys:
+                    app_viol += 1
+                flags = [f for f, v in (("hostNetwork", hn), ("hostPID", hp), ("hostIPC", hi)) if v]
+                rows.append({
+                    "namespace": ns,
+                    "pod": nm,
+                    "flags": ",".join(flags),
+                    "systemExempt": is_sys,
+                })
+        rows.sort(key=lambda r: (r["systemExempt"], r["namespace"], r["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "hostNamespacePods": len(rows),
+                "nonSystemViolations": app_viol,
+                "zeroAppViolations": app_viol == 0,
+            },
+            "pods": rows,
+        }

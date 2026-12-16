@@ -3895,6 +3895,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel HardwareCorrupted RAM, VmallocUsed & DirectMap2M/1G GiB (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_800",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing Loop 800 Landmark (930 OpenAPI / 740 Live MCP / 583-Audit Hub) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_restart_count_top",
+        "description": "Read-only top 25 Running containers ranked by cumulative restartCount across all namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_pid_ipc_net_exemptions",
+        "description": "Read-only exact inventory of every Running pod sharing hostNetwork, hostPID or hostIPC (system vs app) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_actual_vs_provisioned",
+        "description": "Read-only top 25 Longhorn volumes ranked by actual disk usage vs provisioned capacity (thin-provisioning %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_queue_depth_and_merged_io",
+        "description": "Read-only bare-metal block device in-flight I/O queue depth & 5m merged Read/Write I/O rates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4624,6 +4649,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_internal_traffic_policy": "/v1/live/network/service-internal-traffic-policy",
     "swirl_live_prom_rule_eval_failures_watch": "/v1/live/observability/prom-rule-eval-failures-watch",
     "swirl_live_host_memory_hugepages_and_vmalloc_watch": "/v1/live/host/memory-hugepages-and-vmalloc-watch",
+    "swirl_live_platform_seal_loop_800": "/v1/live/platform/seal-loop-800",
+    "swirl_live_pod_restart_count_top": "/v1/live/workloads/pod-restart-count-top",
+    "swirl_live_pod_host_pid_ipc_net_exemptions": "/v1/live/security/pod-host-pid-ipc-net-exemptions",
+    "swirl_live_longhorn_volume_actual_vs_provisioned": "/v1/live/storage/longhorn-volume-actual-vs-provisioned",
+    "swirl_live_host_disk_queue_depth_and_merged_io": "/v1/live/host/disk-queue-depth-and-merged-io",
 }
 
 

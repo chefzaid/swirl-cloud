@@ -1355,6 +1355,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Service internalTrafficPolicy (Local vs Cluster) Matrix", key: "service-internal-traffic-policy", run: () => openServiceInternalTrafficPolicyModal() },
     { label: "Prometheus Rule Group Evaluation Failures & Missed Iterations Watchdog", key: "prom-rule-eval-failures-watch", run: () => openPromRuleEvalFailuresWatchModal() },
     { label: "Bare-Metal Kernel HardwareCorrupted RAM, VmallocUsed & DirectMap GiB", key: "host-memory-hugepages-and-vmalloc-watch", run: () => openHostMemoryHugepagesAndVmallocWatchModal() },
+    { label: "Loop 800 Landmark SHA-256 Executive Seal (930 OpenAPI / 740 MCP / 583-Hub)", key: "seal-loop-800", run: () => openSealLoop800Modal() },
+    { label: "Top 25 Containers by Cumulative RestartCount (Chronic Instability)", key: "pod-restart-count-top", run: () => openPodRestartCountTopModal() },
+    { label: "Exact Inventory of Running Pods Using hostNetwork / hostPID / hostIPC", key: "pod-host-pid-ipc-net-exemptions", run: () => openPodHostPidIpcNetExemptionsModal() },
+    { label: "Top 25 Longhorn Volumes: Actual Disk Usage vs Provisioned Capacity GiB", key: "longhorn-volume-actual-vs-provisioned", run: () => openLonghornVolumeActualVsProvisionedModal() },
+    { label: "Bare-Metal Block Device In-Flight Queue Depth & 5m Merged I/O Rates", key: "host-disk-queue-depth-and-merged-io", run: () => openHostDiskQueueDepthAndMergedIoModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13348,12 +13353,25 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       inp.select();
       return true;
     };
+    window._swirlActiveAuditBackHub = () => {
+      if (!wrap.isConnected) return false;
+      stopAuto();
+      closeModal();
+      openDiagnosticsHubModal();
+      return true;
+    };
+    window._swirlActiveAuditToggleAuto = () => {
+      if (!wrap.isConnected) return false;
+      autoBtn.click();
+      return true;
+    };
   }
   openModal(title, wrap, [
     el("button", {
       class: "btn btn-sm",
       type: "button",
-      text: "← Hub",
+      text: "← Hub (H)",
+      title: "Return to Diagnostics Hub (keyboard shortcut: H)",
       onclick: () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); },
     }),
     el("button", {
@@ -16432,6 +16450,8 @@ function openKeyboardShortcutsModal() {
     ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
     ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
     ["/", "Focus inline table filter search inside any open SRE Audit Modal", null],
+    ["H", "Return to Diagnostics Hub from any open SRE Audit Modal", null],
+    ["A", "Toggle 15s live auto-refresh inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
     ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
@@ -21607,6 +21627,90 @@ function openHostMemoryHugepagesAndVmallocWatchModal() {
   });
 }
 
+function openSealLoop800Modal() {
+  openLiveAuditModal("Loop 800 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 800 Landmark…", "/v1/live/platform/seal-loop-800", "seal-loop-800", (slot, res) => {
+    const sm = res.summary || {};
+    const live = Object.entries(res.backendsLive || {});
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "Loop-800")),
+      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
+    ));
+    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
+      el("strong", { text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodRestartCountTopModal() {
+  openLiveAuditModal("Top 25 Containers by Cumulative Restarts", "Ranking Running containers by cumulative restartCount across namespaces…", "/v1/live/workloads/pod-restart-count-top", "pod-restart-count-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Restart Rate / Max", `${sm.zeroRestartPct ?? 100}% (max ${sm.maxRestartCount ?? 0})`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("Total Cumulative Restarts", String(sm.totalCumulativeRestarts ?? 0), `${sm.containersWithRestarts ?? 0} containers ever restarted`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Restarts", "Ready"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.namespace }),
+      el("span", { class: "mono", text: c.pod }),
+      el("span", { class: "mono", text: c.container }),
+      el("span", { class: c.restartCount ? "pill pill-warn" : "pill pill-ok", text: String(c.restartCount) }),
+      el("span", { class: c.ready ? "pill pill-ok" : "pill pill-warn", text: c.ready ? "READY" : "NOT READY" }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodHostPidIpcNetExemptionsModal() {
+  openLiveAuditModal("Host-Namespace Pods Exact Exemption Inventory", "Listing every Running pod sharing hostNetwork, hostPID or hostIPC…", "/v1/live/security/pod-host-pid-ipc-net-exemptions", "pod-host-pid-ipc-net-exemptions", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-System App Violations", String(sm.nonSystemViolations ?? 0), sm.zeroAppViolations ? "Zero app host-namespace exemptions" : "Review app host-namespace pods"),
+      kpiCard("Host-Namespace Pods", `${sm.hostNamespacePods ?? 0} / ${sm.runningPods ?? 0}`, "Explicit host-agent exemption ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Host Flags", "Scope"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", text: p.pod }),
+      el("span", { class: "pill pill-info", text: p.flags }),
+      el("span", { class: p.systemExempt ? "pill pill-ok" : "pill pill-warn", text: p.systemExempt ? "System Exempt" : "APP VIOLATION" }),
+    ])) : el("div", { class: "callout ok", text: "Zero pods sharing host namespaces." }));
+  });
+}
+
+function openLonghornVolumeActualVsProvisionedModal() {
+  openLiveAuditModal("Longhorn Volumes: Actual vs Provisioned GiB", "Querying longhorn_volume_actual_size_bytes vs capacity_bytes…", "/v1/live/storage/longhorn-volume-actual-vs-provisioned", "longhorn-volume-actual-vs-provisioned", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Actual / Provisioned GiB", `${sm.actualTotalGiB ?? 0} / ${sm.provisionedTotalGiB ?? 0} GiB`, `${sm.volumesTotal ?? 0} Longhorn volumes`),
+      kpiCard("Thin-Provisioning Fill %", `${sm.thinEfficiencyPct ?? 0}%`, "Actual allocated vs logical capacity"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["PVC / Volume", "Provisioned GiB", "Actual GiB", "Fill %"], rows.map((v) => [
+      el("strong", { class: "mono", text: v.pvc }),
+      el("span", { class: "mono", text: `${v.provisionedGiB} GiB` }),
+      el("span", { class: "pill pill-info", text: `${v.actualGiB} GiB` }),
+      el("span", { class: v.actualPct >= 85 ? "pill pill-warn" : "pill pill-ok", text: `${v.actualPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn volume size metrics reported." }));
+  });
+}
+
+function openHostDiskQueueDepthAndMergedIoModal() {
+  openLiveAuditModal("Bare-Metal Disk Queue Depth & Merged I/O", "Querying node_disk_io_now & 5m merged Read/Write I/O operations…", "/v1/live/host/disk-queue-depth-and-merged-io", "host-disk-queue-depth-and-merged-io", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Max In-Flight Queue Depth", String(sm.maxInFlightQueue ?? 0), sm.healthy ? "Healthy (<32 queue depth)" : "High disk queue pressure"),
+      kpiCard("Writes Merged/s (5m)", `${sm.totalWritesMergedPerSec ?? 0}/s`, `${sm.devicesMonitored ?? 0} block devices`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "In-Flight Queue", "Reads Merged/s", "Writes Merged/s"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      el("span", { class: d.inFlightQueue >= 32 ? "pill pill-warn" : "pill pill-ok", text: String(d.inFlightQueue) }),
+      el("span", { class: "mono", text: `${d.readsMergedPerSec}/s` }),
+      el("span", { class: "pill pill-info", text: `${d.writesMergedPerSec}/s` }),
+    ])) : el("div", { class: "callout info", text: "No block device queue/merge metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22175,6 +22279,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service InternalTrafficPolicy", desc: "Per-namespace Local vs Cluster internalTrafficPolicy & DualStack", run: () => openServiceInternalTrafficPolicyModal() },
     { cat: "Observability", title: "Prom Rule Eval Failures Watch", desc: "Per-rule-group evaluation failures & missed iterations watchdog", run: () => openPromRuleEvalFailuresWatchModal() },
     { cat: "Host", title: "Bare-Metal ECC, Vmalloc & DirectMap", desc: "Kernel HardwareCorrupted ECC RAM, VmallocUsed & DirectMap GiB", run: () => openHostMemoryHugepagesAndVmallocWatchModal() },
+    { cat: "Governance", title: "Loop 800 Landmark Seal", desc: "SHA-256 executive attestation sealing 930 OpenAPI / 740 MCP / 583-Hub", run: () => openSealLoop800Modal() },
+    { cat: "Workloads", title: "Top 25 Cumulative Restarts", desc: "Rank Running containers by total cumulative restartCount", run: () => openPodRestartCountTopModal() },
+    { cat: "Security", title: "Host-Namespace Exemption List", desc: "Exact pods sharing hostNetwork, hostPID or hostIPC (sys vs app)", run: () => openPodHostPidIpcNetExemptionsModal() },
+    { cat: "Storage", title: "Longhorn Actual vs Provisioned", desc: "Top 25 Longhorn volumes actual disk GiB vs provisioned capacity", run: () => openLonghornVolumeActualVsProvisionedModal() },
+    { cat: "Host", title: "Bare-Metal Disk Queue & Merges", desc: "In-flight I/O queue depth & 5m merged Read/Write I/O rates", run: () => openHostDiskQueueDepthAndMergedIoModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28090,7 +28199,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (578)",
+              text: "Diagnostics Hub (583)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -28899,6 +29008,10 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditExportCsv()) e.preventDefault();
     } else if (e.key === "/" && !e.shiftKey && typeof window !== "undefined" && window._swirlActiveAuditFocusFilter) {
       if (window._swirlActiveAuditFocusFilter()) e.preventDefault();
+    } else if (k === "h" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditBackHub) {
+      if (window._swirlActiveAuditBackHub()) e.preventDefault();
+    } else if (k === "a" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditToggleAuto) {
+      if (window._swirlActiveAuditToggleAuto()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
