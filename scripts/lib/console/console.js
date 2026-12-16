@@ -1335,6 +1335,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Endpoints HA Fan-Out (>=2 Ready vs Single vs Zero)", key: "service-endpoints-balance-ratio", run: () => openServiceEndpointsBalanceRatioModal() },
     { label: "Per-Job Prometheus Post-Relabel Kept Series Share (%) Cardinality", key: "prom-targets-scrape-series-per-job", run: () => openPromTargetsScrapeSeriesPerJobModal() },
     { label: "Bare-Metal Linux Kernel TCP CurrEstab, Active/Passive Opens & Segs/s", key: "host-network-tcp-estab-and-listen-watch", run: () => openHostNetworkTcpEstabAndListenWatchModal() },
+    { label: "Per-Namespace StatefulSet VolumeClaimTemplates & Projected GiB Audit", key: "statefulset-volume-claim-templates", run: () => openStatefulsetVolumeClaimTemplatesModal() },
+    { label: "Per-Namespace Pod Projected Volume Sources (Bound SA Token / CM / Secret)", key: "pod-projected-volume-sources", run: () => openPodProjectedVolumeSourcesModal() },
+    { label: "Per-Namespace Ingress Hostname TLS SAN Coverage Matrix", key: "ingress-host-tls-san-coverage", run: () => openIngressHostTlsSanCoverageModal() },
+    { label: "Per-Job Prometheus Peak Single-Target Scraped Samples Spike Watchdog", key: "prom-targets-scrape-sample-limit-headroom", run: () => openPromTargetsScrapeSampleLimitHeadroomModal() },
+    { label: "Bare-Metal Linux Kernel Slab Reclaimable vs Unreclaimable GiB", key: "host-memory-slab-reclaimable-ratio", run: () => openHostMemorySlabReclaimableRatioModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21244,6 +21249,92 @@ function openHostNetworkTcpEstabAndListenWatchModal() {
   });
 }
 
+function openStatefulsetVolumeClaimTemplatesModal() {
+  openLiveAuditModal("StatefulSet VolumeClaimTemplates & GiB Audit", "Inspecting StatefulSet volumeClaimTemplates, projected GiB & podManagementPolicy…", "/v1/live/workloads/statefulset-volume-claim-templates", "statefulset-volume-claim-templates", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StatefulSets / VCTs", `${sm.statefulSetsTotal ?? 0} / ${sm.volumeClaimTemplatesTotal ?? 0}`, `${sm.parallelPolicyCount ?? 0} Parallel policy`),
+      kpiCard("Projected VCT Capacity", `${sm.projectedTotalGiB ?? 0} GiB`, "Replicas × claim template size"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "StatefulSets", "VCTs", "Parallel", "Projected GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.statefulSets) }),
+      el("span", { class: "pill pill-info", text: String(r.vctCount) }),
+      el("span", { class: "mono", text: String(r.parallelPolicy) }),
+      el("span", { class: "mono", text: `${r.projectedGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No StatefulSets found." }));
+  });
+}
+
+function openPodProjectedVolumeSourcesModal() {
+  openLiveAuditModal("Pod Projected Volume Sources Audit", "Auditing Running pod projected volumes (bound SA token, configMap, secret, downwardAPI)…", "/v1/live/security/pod-projected-volume-sources", "pod-projected-volume-sources", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Projected Volumes / Bound Tokens", `${sm.projectedVolumesTotal ?? 0} / ${sm.boundSaTokenSources ?? 0}`, "Time-bound ServiceAccount tokens"),
+      kpiCard("CM / Secret / DownwardAPI", `${sm.configMapSources ?? 0} / ${sm.secretSources ?? 0} / ${sm.downwardApiSources ?? 0}`, "Projected source composition"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Projected Vols", "SA Tokens", "ConfigMaps", "Secrets", "DownwardAPI"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.projectedVolumes) }),
+      el("span", { class: "pill pill-ok", text: String(r.saTokenSources) }),
+      el("span", { class: "mono", text: String(r.configMapSources) }),
+      el("span", { class: "mono", text: String(r.secretSources) }),
+      el("span", { class: "mono", text: String(r.downwardApiSources) }),
+    ])) : el("div", { class: "callout info", text: "No projected volumes found." }));
+  });
+}
+
+function openIngressHostTlsSanCoverageModal() {
+  openLiveAuditModal("Ingress Hostname TLS SAN Coverage Matrix", "Auditing Ingress routed hosts matched by explicit spec.tls[].hosts SAN blocks…", "/v1/live/network/ingress-host-tls-san-coverage", "ingress-host-tls-san-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS SAN Coverage", `${sm.sanCoveragePct ?? 100}%`, `${sm.tlsMatchedHosts ?? 0} / ${sm.routedHostsTotal ?? 0} routed hosts`),
+      kpiCard("Unmatched Hosts", String(sm.unmatchedHosts ?? 0), "Missing explicit TLS host entry"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Routed Hosts", "TLS Matched", "Unmatched"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.routedHosts) }),
+      el("span", { class: "pill pill-ok", text: String(r.tlsMatchedHosts) }),
+      el("span", { class: r.unmatchedHosts ? "pill pill-warn" : "mono", text: String(r.unmatchedHosts) }),
+    ])) : el("div", { class: "callout info", text: "No routed ingress hosts found." }));
+  });
+}
+
+function openPromTargetsScrapeSampleLimitHeadroomModal() {
+  openLiveAuditModal("Prometheus Peak Single-Target Samples Watch", "Querying max by (job) (scrape_samples_scraped) for cardinality spikes…", "/v1/live/observability/prom-targets-scrape-sample-limit-headroom", "prom-targets-scrape-sample-limit-headroom", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Single-Target Samples", String(sm.peakSingleTargetSamples ?? 0), sm.healthy ? "Below 100k spike ceiling" : "Cardinality spike warning"),
+      kpiCard("Top Job / Jobs Monitored", String(sm.topJob ?? "—"), `${sm.jobsMonitored ?? 0} scrape jobs`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Max Target Samples", "Spike (>=50k)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "pill pill-info", text: String(j.maxTargetSamples) }),
+      el("span", { class: j.over50kSpike ? "pill pill-warn" : "pill pill-ok", text: j.over50kSpike ? "HIGH" : "OK" }),
+    ])) : el("div", { class: "callout info", text: "No single-target sample metrics reported." }));
+  });
+}
+
+function openHostMemorySlabReclaimableRatioModal() {
+  openLiveAuditModal("Bare-Metal Kernel Slab Reclaimable Memory", "Querying Linux kernel Slab, SReclaimable & SUnreclaim memory bytes…", "/v1/live/host/memory-slab-reclaimable-ratio", "host-memory-slab-reclaimable-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.segments || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Slab Total / Reclaimable %", `${sm.slabTotalGiB ?? 0} GiB (${sm.reclaimablePct ?? 0}%)`, String(sm.node || "swirl-node-01")),
+      kpiCard("Reclaimable / Unreclaimable", `${sm.reclaimableGiB ?? 0} / ${sm.unreclaimableGiB ?? 0} GiB`, "Kernel dentry/inode cache health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Slab Segment", "GiB"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.segment }),
+      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No kernel slab memory metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21792,6 +21883,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Endpoints HA Fan-Out Ratio", desc: "Per-namespace >=2 HA balanced vs single vs zero ready endpoints", run: () => openServiceEndpointsBalanceRatioModal() },
     { cat: "Observability", title: "Prom Kept Series Share by Job", desc: "Per-job post-relabel kept time-series % share cardinality", run: () => openPromTargetsScrapeSeriesPerJobModal() },
     { cat: "Host", title: "Bare-Metal TCP Estab & Opens", desc: "Kernel TCP CurrEstab, Active/Passive Opens/s & In/Out Segs/s", run: () => openHostNetworkTcpEstabAndListenWatchModal() },
+    { cat: "Workloads", title: "StatefulSet VCTs & Projected GiB", desc: "Per-namespace volumeClaimTemplates, GiB & podManagementPolicy", run: () => openStatefulsetVolumeClaimTemplatesModal() },
+    { cat: "Security", title: "Pod Projected Volume Sources", desc: "Bound SA token, configMap, secret & downwardAPI projections", run: () => openPodProjectedVolumeSourcesModal() },
+    { cat: "Network", title: "Ingress Host TLS SAN Coverage", desc: "Routed hostnames matched against explicit spec.tls[].hosts", run: () => openIngressHostTlsSanCoverageModal() },
+    { cat: "Observability", title: "Prom Peak Target Samples Spike", desc: "Per-job max single-target scraped samples cardinality watch", run: () => openPromTargetsScrapeSampleLimitHeadroomModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Slab Memory", desc: "Slab total, SReclaimable & SUnreclaim GiB + reclaimable %", run: () => openHostMemorySlabReclaimableRatioModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27707,7 +27803,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (558)",
+              text: "Diagnostics Hub (563)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -3795,6 +3795,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel TCP CurrEstab, ActiveOpens/s, PassiveOpens/s & In/OutSegs/s (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_statefulset_volume_claim_templates",
+        "description": "Read-only per-namespace StatefulSet volumeClaimTemplates, projected GiB & podManagementPolicy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_projected_volume_sources",
+        "description": "Read-only per-namespace Running pod projected volumes (bound SA token, configMap, secret, downwardAPI) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_host_tls_san_coverage",
+        "description": "Read-only per-namespace Ingress routed hostnames matched by explicit spec.tls[].hosts SAN blocks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_sample_limit_headroom",
+        "description": "Read-only per-job Prometheus peak single-target scraped sample spike watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_slab_reclaimable_ratio",
+        "description": "Read-only bare-metal Linux kernel Slab memory breakdown (Total, Reclaimable, Unreclaimable GiB & %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4504,6 +4529,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_endpoints_balance_ratio": "/v1/live/network/service-endpoints-balance-ratio",
     "swirl_live_prom_targets_scrape_series_per_job": "/v1/live/observability/prom-targets-scrape-series-per-job",
     "swirl_live_host_network_tcp_estab_and_listen_watch": "/v1/live/host/network-tcp-estab-and-listen-watch",
+    "swirl_live_statefulset_volume_claim_templates": "/v1/live/workloads/statefulset-volume-claim-templates",
+    "swirl_live_pod_projected_volume_sources": "/v1/live/security/pod-projected-volume-sources",
+    "swirl_live_ingress_host_tls_san_coverage": "/v1/live/network/ingress-host-tls-san-coverage",
+    "swirl_live_prom_targets_scrape_sample_limit_headroom": "/v1/live/observability/prom-targets-scrape-sample-limit-headroom",
+    "swirl_live_host_memory_slab_reclaimable_ratio": "/v1/live/host/memory-slab-reclaimable-ratio",
 }
 
 

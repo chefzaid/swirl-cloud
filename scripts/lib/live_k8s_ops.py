@@ -21399,3 +21399,147 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_statefulset_volume_claim_templates(self) -> dict[str, Any]:
+        """Audit StatefulSets volumeClaimTemplates, requested GiB & podManagementPolicy."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/statefulsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_sts = tot_vct = par_cnt = 0
+        tot_gib = 0.0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            spec = s.get("spec") or {}
+            vcts = spec.get("volumeClaimTemplates") or []
+            pmp = str(spec.get("podManagementPolicy") or "OrderedReady")
+            reps = max(1, int(spec.get("replicas") or 1))
+            b = ns_map.setdefault(ns, {"statefulSets": 0, "vctCount": 0, "parallelPolicy": 0, "projectedGiB": 0.0})
+            tot_sts += 1
+            b["statefulSets"] += 1
+            if pmp == "Parallel":
+                par_cnt += 1
+                b["parallelPolicy"] += 1
+            for vc in vcts:
+                tot_vct += 1
+                b["vctCount"] += 1
+                req_s = str((((vc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0")
+                g = self._parse_mem_gib(req_s) * reps
+                tot_gib += g
+                b["projectedGiB"] = round(b["projectedGiB"] + g, 2)
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedGiB"], -kv[1]["statefulSets"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "statefulSetsTotal": tot_sts,
+                "volumeClaimTemplatesTotal": tot_vct,
+                "parallelPolicyCount": par_cnt,
+                "projectedTotalGiB": round(tot_gib, 2),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_projected_volume_sources(self) -> dict[str, Any]:
+        """Audit Running pod projected volumes (bound SA token, configMap, secret, downwardAPI)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_pv = sa_tok = cm_src = sec_src = dw_src = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                proj = v.get("projected")
+                if not proj:
+                    continue
+                b = ns_map.setdefault(ns, {"projectedVolumes": 0, "saTokenSources": 0, "configMapSources": 0, "secretSources": 0, "downwardApiSources": 0})
+                tot_pv += 1
+                b["projectedVolumes"] += 1
+                for src in (proj.get("sources") or []):
+                    if src.get("serviceAccountToken"):
+                        sa_tok += 1
+                        b["saTokenSources"] += 1
+                    if src.get("configMap"):
+                        cm_src += 1
+                        b["configMapSources"] += 1
+                    if src.get("secret"):
+                        sec_src += 1
+                        b["secretSources"] += 1
+                    if src.get("downwardAPI"):
+                        dw_src += 1
+                        b["downwardApiSources"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVolumes"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "projectedVolumesTotal": tot_pv,
+                "boundSaTokenSources": sa_tok,
+                "configMapSources": cm_src,
+                "secretSources": sec_src,
+                "downwardApiSources": dw_src,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_host_tls_san_coverage(self) -> dict[str, Any]:
+        """Audit Ingress routed hostnames matched by explicit spec.tls[].hosts SAN blocks."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_h = cov_h = uncov_h = 0
+        for ing in (raw.get("items") or []):
+            ns = str((ing.get("metadata") or {}).get("namespace") or "")
+            spec = ing.get("spec") or {}
+            tls_hosts = set()
+            for t in (spec.get("tls") or []):
+                for h in (t.get("hosts") or []):
+                    tls_hosts.add(str(h).strip().lower())
+            b = ns_map.setdefault(ns, {"routedHosts": 0, "tlsMatchedHosts": 0, "unmatchedHosts": 0})
+            for rule in (spec.get("rules") or []):
+                h = str(rule.get("host") or "").strip().lower()
+                if not h:
+                    continue
+                tot_h += 1
+                b["routedHosts"] += 1
+                matched = (h in tls_hosts) or any(th.startswith("*.") and h.endswith(th[1:]) for th in tls_hosts)
+                if matched:
+                    cov_h += 1
+                    b["tlsMatchedHosts"] += 1
+                else:
+                    uncov_h += 1
+                    b["unmatchedHosts"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmatchedHosts"], -kv[1]["routedHosts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "routedHostsTotal": tot_h,
+                "tlsMatchedHosts": cov_h,
+                "unmatchedHosts": uncov_h,
+                "sanCoveragePct": round((cov_h / tot_h) * 100.0, 1) if tot_h else 100.0,
+            },
+            "byNamespace": rows,
+        }
