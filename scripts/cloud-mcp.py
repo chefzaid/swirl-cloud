@@ -1620,6 +1620,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 7-day kernel OOM-killer watchdog, slab/reclaimable GiB, and kernel stack/page-tables MiB (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_container_states",
+        "description": "Read-only live containerStatuses triage across all Pods (running, waiting reason, terminated, unready) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_argocd_sync_policies",
+        "description": "Read-only Argo CD Application sync-policy, OutOfSync drift, and health summary auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_affinity",
+        "description": "Read-only cluster Service sessionAffinity, internalTrafficPolicy, and IPv4/IPv6 dual-stack auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_am_resources",
+        "description": "Read-only Alertmanager server RSS MiB, Go goroutines, cluster members, and HTTP request rate (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_freq",
+        "description": "Read-only bare-metal Linux live CPU frequency MHz vs turbo max and 24h hardware thermal throttle watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1894,6 +1919,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_backup_rpo": "/v1/live/storage/backup-rpo",
     "swirl_live_prom_rule_groups": "/v1/live/prometheus/rule-groups",
     "swirl_live_host_oom_watchdog": "/v1/live/host/oom-watchdog",
+    "swirl_live_container_states": "/v1/live/workloads/container-states",
+    "swirl_live_argocd_sync_policies": "/v1/live/argocd/sync-policies",
+    "swirl_live_service_affinity": "/v1/live/routing/service-affinity",
+    "swirl_live_am_resources": "/v1/live/alerts/am-resources",
+    "swirl_live_host_cpu_freq": "/v1/live/host/cpu-freq",
 }
 
 

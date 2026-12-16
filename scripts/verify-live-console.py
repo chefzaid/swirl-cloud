@@ -254,6 +254,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_brp = get_json("/v1/live/storage/backup-rpo", auth=True)
     live_prg = get_json("/v1/live/prometheus/rule-groups", auth=True)
     live_oow = get_json("/v1/live/host/oom-watchdog", auth=True)
+    live_cst = get_json("/v1/live/workloads/container-states", auth=True)
+    live_asp = get_json("/v1/live/argocd/sync-policies", auth=True)
+    live_saf = get_json("/v1/live/routing/service-affinity", auth=True)
+    live_amr = get_json("/v1/live/alerts/am-resources", auth=True)
+    live_hcf = get_json("/v1/live/host/cpu-freq", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -499,11 +504,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_backup_rpo_pct": float((live_brp.get("summary") or {}).get("rpoCompliancePct") or 0.0),
         "live_prom_max_budget_pct": float((live_prg.get("summary") or {}).get("maxBudgetPct") or 0.0),
         "live_host_oom_kills_7d": int((live_oow.get("summary") or {}).get("kernelOomKills7d") or 0),
+        "live_containers_waiting": int((live_cst.get("summary") or {}).get("waitingContainers") or 0),
+        "live_argocd_synced_cnt": int((live_asp.get("summary") or {}).get("syncedCount") or 0),
+        "live_svc_dual_stack": int((live_saf.get("summary") or {}).get("dualStackCount") or 0),
+        "live_am_rss_mib": float((live_amr.get("summary") or {}).get("rssMiB") or 0.0),
+        "live_host_cpu_mhz": float((live_hcf.get("summary") or {}).get("avgFreqMHz") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 470
+    assert checks["openapi_paths"] >= 475
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

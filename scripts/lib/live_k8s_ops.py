@@ -10011,3 +10011,95 @@ class LiveK8sClient:
             },
             "backupVolumes": rows[:60],
         }
+
+    def audit_container_states(self) -> dict[str, Any]:
+        """Audit live containerStatuses across all Pods (running, waiting reason, terminated, ready)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "nonRunning": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "nonRunning": []}
+        running = waiting = terminated = not_ready = 0
+        non_run: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            if phase == "Succeeded":
+                continue
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for cs in (st.get("containerStatuses") or []):
+                state = cs.get("state") or {}
+                rdy = bool(cs.get("ready"))
+                cname = str(cs.get("name") or "")
+                if "running" in state:
+                    running += 1
+                    if not rdy:
+                        not_ready += 1
+                        non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "running-unready", "reason": "ReadinessProbeFailed", "restarts": int(cs.get("restartCount") or 0)})
+                elif "waiting" in state:
+                    waiting += 1
+                    w = state.get("waiting") or {}
+                    non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "waiting", "reason": str(w.get("reason") or "Waiting"), "restarts": int(cs.get("restartCount") or 0)})
+                elif "terminated" in state:
+                    terminated += 1
+                    t = state.get("terminated") or {}
+                    non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "terminated", "reason": str(t.get("reason") or f"exit:{t.get('exitCode')}"), "restarts": int(cs.get("restartCount") or 0)})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningContainers": running,
+                "waitingContainers": waiting,
+                "terminatedContainers": terminated,
+                "runningNotReadyCount": not_ready,
+                "allHealthy": (waiting + terminated + not_ready) == 0,
+            },
+            "nonRunning": non_run[:50],
+        }
+
+    def audit_service_affinity(self) -> dict[str, Any]:
+        """Audit cluster Services for sessionAffinity, internalTrafficPolicy, and IPv4/IPv6 ipFamilies."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        items = list(raw.get("items") or [])
+        client_ip = local_itp = dual_stack = 0
+        rows: list[dict[str, Any]] = []
+        for s in items:
+            meta = s.get("metadata") or {}
+            spec = s.get("spec") or {}
+            aff = str(spec.get("sessionAffinity") or "None")
+            itp = str(spec.get("internalTrafficPolicy") or "Cluster")
+            fams = list(spec.get("ipFamilies") or ["IPv4"])
+            if aff == "ClientIP":
+                client_ip += 1
+            if itp == "Local":
+                local_itp += 1
+            if len(fams) >= 2:
+                dual_stack += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "service": str(meta.get("name") or ""),
+                "type": str(spec.get("type") or "ClusterIP"),
+                "sessionAffinity": aff,
+                "internalTrafficPolicy": itp,
+                "ipFamilies": "/".join(fams),
+            })
+        rows.sort(key=lambda x: (x["sessionAffinity"] == "None", x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": len(rows),
+                "clientIpAffinityCount": client_ip,
+                "localTrafficPolicyCount": local_itp,
+                "dualStackCount": dual_stack,
+            },
+            "services": rows[:80],
+        }
