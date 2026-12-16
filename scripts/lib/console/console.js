@@ -1039,6 +1039,11 @@ function openCommandPalette() {
     { label: "Longhorn Thin-Provisioning GiB Savings & Stale-Replica Timeout", key: "longhorn-volume-frontends", run: () => openLonghornVolumeFrontendsModal() },
     { label: "Prometheus -> Alertmanager Discovery & 24h Alert Drop Watchdog", key: "prom-alertmanager-status", run: () => openPromAlertmanagerStatusModal() },
     { label: "Bare-Metal Physical Disk 5m Busy % & In-Flight I/O Queue Depth", key: "host-disk-queue-utilization", run: () => openHostDiskQueueUtilizationModal() },
+    { label: "Pod Projected ServiceAccount Token Expiration & Zero-Token Audit", key: "pod-automount-tokens", run: () => openPodAutomountTokensModal() },
+    { label: "ReplicaSet Active vs Retained Zero-Replica History Matrix", key: "replicaset-active-summary", run: () => openReplicasetActiveSummaryModal() },
+    { label: "Ingress Security Middleware Capabilities (HSTS/Limits/SSO/Rewrites)", key: "ingress-tls-versions", run: () => openIngressTlsVersionsModal() },
+    { label: "FinOps Top 20 Network-Heavy Pods (5m RX + TX KiB/s)", key: "pod-network-io-top", run: () => openPodNetworkIoTopModal() },
+    { label: "Bare-Metal Hardware Thermal Sensors & Thermal Headroom Matrix", key: "host-cpu-temperatures-power", run: () => openHostCpuTemperaturesPowerModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -15767,6 +15772,92 @@ function openHostDiskQueueUtilizationModal() {
   });
 }
 
+function openPodAutomountTokensModal() {
+  openLiveAuditModal("Pod Projected SA Token Expiration & Hardening", "Inspecting projected serviceAccountToken mounts & expirationSeconds…", "/v1/live/workloads/pod-automount-tokens", "pod-automount-tokens", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Token Pods", `${sm.zeroTokenPct ?? 0}%`, `${sm.noTokenMountedCount || 0}/${sm.runningPodsScanned || 0} mount no SA token`),
+      kpiCard("Projected / <=1h Bound", `${sm.projectedBoundTokenCount || 0} / ${sm.shortLivedLe1hCount || 0}`, "Short-lived projected tokens"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "No Token", "Projected", "<=1h TTL"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.pods),
+      String(n.noTokenMounted),
+      String(n.projectedBoundToken),
+      String(n.shortLe1h),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openReplicasetActiveSummaryModal() {
+  openLiveAuditModal("ReplicaSet Active vs Retained History Matrix", "Counting active vs zero-replica retained ReplicaSets per namespace…", "/v1/live/workloads/replicaset-active-summary", "replicaset-active-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Retained Zero", `${sm.activeCount || 0} / ${sm.retainedZeroCount || 0}`, `${sm.replicaSetsTotal || 0} ReplicaSets total`),
+      kpiCard("History Ratio", `${sm.historyRatioX ?? 0}x`, "Retained per active ReplicaSet"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Total", "Active", "Retained (0)"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.total),
+      String(n.active),
+      String(n.retainedZero),
+    ])) : el("div", { class: "callout info", text: "No ReplicaSets found." }));
+  });
+}
+
+function openIngressTlsVersionsModal() {
+  openLiveAuditModal("Ingress Traefik Security Middleware Capabilities", "Classifying Ingress middlewares into security/HSTS, rate/upload limits, SSO & rewrites…", "/v1/live/network/ingress-tls-versions", "ingress-tls-versions", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.categories || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Ingresses / SSO Guarded", `${sm.ingressesTotal || 0} / ${sm.ssoOrAuth || 0}`, `Limits: ${sm.uploadOrRateLimit || 0} · Security: ${sm.securityHeadersOrRedirect || 0}`),
+      kpiCard("No Middleware Attached", String(sm.noMiddleware || 0), "Direct backend pass-through"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Middleware Capability", "Ingresses", "Share %"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.category }),
+      String(c.ingresses),
+      `${c.sharePct}%`,
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  });
+}
+
+function openPodNetworkIoTopModal() {
+  openLiveAuditModal("FinOps Top 20 Network-Heavy Pods (5m KiB/s)", "Ranking running pods by 5m receive + transmit network throughput KiB/s…", "/v1/live/finops/pod-network-io-top", "pod-network-io-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Pod Net I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled || 0} pods sampled`),
+      kpiCard("Top Pod Throughput", `${sm.topPodKiBps ?? 0} KiB/s`, "5m RX + TX combined"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX KiB/s", "TX KiB/s", "Total KiB/s"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      String(p.rxKiBps),
+      String(p.txKiBps),
+      el("span", { class: "mono", text: String(p.totalKiBps) }),
+    ])) : el("div", { class: "callout info", text: "No pod network I/O metrics reported." }));
+  });
+}
+
+function openHostCpuTemperaturesPowerModal() {
+  openLiveAuditModal("Bare-Metal Hardware Thermal Sensors & Headroom", "Reading physical hwmon temperature sensors (°C) and critical thermal headroom…", "/v1/live/host/cpu-temperatures-power", "host-cpu-temperatures-power", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.sensors || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak / Avg Hardware Temp", `${sm.peakTempCelsius ?? 0}°C / ${sm.avgTempCelsius ?? 0}°C`, sm.healthy ? "Thermals within safe envelope" : "High hardware temperature!"),
+      kpiCard("Active Thermal Sensors", String(sm.sensorsCount || 0), "Bare-metal hwmon probes"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Chip", "Sensor", "Temp °C", "Crit °C", "Headroom"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.chip }),
+      el("span", { class: "mono", text: s.sensor }),
+      el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius}°C` }),
+      s.critCelsius != null ? `${s.critCelsius}°C` : "—",
+      s.headroomCelsius != null ? `+${s.headroomCelsius}°C` : "—",
+    ])) : el("div", { class: "callout info", text: "No hwmon temperature sensors reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -15848,6 +15939,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Node Pod-Slot Density Matrix", desc: "Active pods vs kubelet allocatable.pods ceiling & free pod slots", run: () => openPodNodeDistributionModal() },
     { cat: "Compute", title: "FinOps Avg mCPU & MiB per Pod", desc: "Per-namespace average live CPU millicores & RAM MiB per running pod", run: () => openNamespacePodDensityModal() },
     { cat: "Compute", title: "Pod Controller Ownership", desc: "ReplicaSet/StatefulSet/DaemonSet/Job vs naked standalone pod audit", run: () => openPodRestartPoliciesModal() },
+    { cat: "Compute", title: "ReplicaSet Active vs History", desc: "Per-namespace active ReplicaSets vs retained zero-replica history", run: () => openReplicasetActiveSummaryModal() },
+    { cat: "Compute", title: "FinOps Top 20 Network Pods", desc: "5m RX + TX KiB/s top network bandwidth consumers across pods", run: () => openPodNetworkIoTopModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -15904,6 +15997,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Ingress PathType Portability", desc: "Prefix/Exact vs ImplementationSpecific & deep/wildcard path counts", run: () => openIngressPathTypesModal() },
     { cat: "Network", title: "Service ClusterIP & IPFamily", desc: "ClusterIP CIDR allocations, Headless, ExternalName & IPFamilyPolicy", run: () => openServiceClusteripsModal() },
     { cat: "Network", title: "NetworkPolicy CIDR & Selectors", desc: "ipBlock rules, 0.0.0.0/0 unrestricted CIDRs & cross-NS selectors", run: () => openNetworkpolicySelectorsModal() },
+    { cat: "Network", title: "Ingress Middleware Capabilities", desc: "Traefik security/HSTS, rate/upload limits, SSO/auth & rewrite split", run: () => openIngressTlsVersionsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -15932,6 +16026,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Host Namespace Isolation Matrix", desc: "Per-namespace hostNetwork/hostPID/hostIPC isolation & app leak guard", run: () => openPodHostIpcPidNetModal() },
     { cat: "Security", title: "CIS 5.2.5 No-PrivEsc Matrix", desc: "Per-namespace allowPrivilegeEscalation=false hardening compliance %", run: () => openPodPrivilegedEscalationModal() },
     { cat: "Security", title: "ReadOnly VolumeMounts Audit", desc: "Per-namespace readOnly vs writable container volumeMount ratio %", run: () => openPodReadonlyMountsModal() },
+    { cat: "Security", title: "Projected SA Token TTL Audit", desc: "Zero-token hardening & bound projected serviceAccountToken TTLs", run: () => openPodAutomountTokensModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -16020,6 +16115,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Kernel Ceilings", desc: "Live conntrack, file descriptors & entropy vs hard kernel limits", run: () => openHostKernelLimitsModal() },
     { cat: "Host", title: "Bare-Metal VMStat Paging", desc: "5m minor/major page faults, pgpgin/pgpgout & active memory ratio %", run: () => openHostVmstatPagingModal() },
     { cat: "Host", title: "Bare-Metal Disk Busy % & Queue", desc: "Physical block device 5m busy utilization % & in-flight I/O queue", run: () => openHostDiskQueueUtilizationModal() },
+    { cat: "Host", title: "Bare-Metal Hardware Thermals", desc: "Physical hwmon °C sensors & critical thermal headroom per chip", run: () => openHostCpuTemperaturesPowerModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -21856,7 +21952,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (263)",
+              text: "Diagnostics Hub (268)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -13739,3 +13739,130 @@ class LiveK8sClient:
             },
             "volumes": rows[:50],
         }
+
+    def audit_pod_automount_tokens(self) -> dict[str, Any]:
+        """Audit running Pods for bound projected serviceAccountToken volumes, expirationSeconds, and zero-token hardening."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = no_tok = proj_tok = short_exp = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"pods": 0, "noTokenMounted": 0, "projectedBoundToken": 0, "shortLe1h": 0})
+            b["pods"] += 1
+            has_proj = False
+            has_short = False
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                proj = v.get("projected") or {}
+                for src in (proj.get("sources") or []):
+                    sat = src.get("serviceAccountToken")
+                    if sat is not None:
+                        has_proj = True
+                        exp = int(sat.get("expirationSeconds") or 3600)
+                        if exp <= 3600:
+                            has_short = True
+            if has_proj:
+                proj_tok += 1
+                b["projectedBoundToken"] += 1
+                if has_short:
+                    short_exp += 1
+                    b["shortLe1h"] += 1
+            else:
+                no_tok += 1
+                b["noTokenMounted"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "noTokenMountedCount": no_tok,
+                "projectedBoundTokenCount": proj_tok,
+                "shortLivedLe1hCount": short_exp,
+                "zeroTokenPct": round((no_tok / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_replicaset_active_summary(self) -> dict[str, Any]:
+        """Per-namespace breakdown of active ReplicaSets vs retained zero-replica historical ReplicaSets."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/replicasets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = active_c = stale_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for rs in (raw.get("items") or []):
+            ns = str((rs.get("metadata") or {}).get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            reps = int((rs.get("spec") or {}).get("replicas") or 0)
+            b = ns_map.setdefault(ns, {"total": 0, "active": 0, "retainedZero": 0})
+            b["total"] += 1
+            if reps > 0:
+                active_c += 1
+                b["active"] += 1
+            else:
+                stale_c += 1
+                b["retainedZero"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["retainedZero"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "replicaSetsTotal": tot,
+                "activeCount": active_c,
+                "retainedZeroCount": stale_c,
+                "historyRatioX": round(stale_c / max(1, active_c), 2),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_versions(self) -> dict[str, Any]:
+        """Classify Ingress Traefik middleware security capabilities (redirect/HSTS, rate/upload limits, SSO/auth, rewrites)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "categories": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "categories": []}
+        cats = {"securityHeadersOrRedirect": 0, "uploadOrRateLimit": 0, "ssoOrAuth": 0, "stripOrRewrite": 0, "noMiddleware": 0}
+        tot = 0
+        for ing in (raw.get("items") or []):
+            tot += 1
+            ann = (ing.get("metadata") or {}).get("annotations") or {}
+            mw = str(ann.get("traefik.ingress.kubernetes.io/router.middlewares") or "").lower()
+            if not mw:
+                cats["noMiddleware"] += 1
+                continue
+            if any(t in mw for t in ("security", "header", "hsts", "redirect", "canonical")):
+                cats["securityHeadersOrRedirect"] += 1
+            if any(t in mw for t in ("limit", "rate", "upload", "buffering")):
+                cats["uploadOrRateLimit"] += 1
+            if any(t in mw for t in ("sso", "auth", "oauth", "oidc", "keycloak")):
+                cats["ssoOrAuth"] += 1
+            if any(t in mw for t in ("strip", "rewrite", "replace", "prefix")):
+                cats["stripOrRewrite"] += 1
+        rows = [
+            {"category": k, "ingresses": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            for k, v in cats.items()
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                **cats,
+            },
+            "categories": rows,
+        }

@@ -2320,6 +2320,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical block device 5m busy utilization % and live in-flight I/O queue depth watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_automount_tokens",
+        "description": "Read-only Pod projected serviceAccountToken volumes, expirationSeconds, and zero-token hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_replicaset_active_summary",
+        "description": "Read-only per-namespace breakdown of active ReplicaSets vs retained zero-replica historical ReplicaSets (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_versions",
+        "description": "Read-only Ingress Traefik middleware security capabilities (security/HSTS, rate/upload limits, SSO/auth, rewrites) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_network_io_top",
+        "description": "Read-only FinOps top 20 network-heavy Kubernetes pods by 5m RX + TX KiB/s throughput (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_temperatures_power",
+        "description": "Read-only bare-metal hardware thermal sensors (node_hwmon_temp_celsius) and thermal headroom matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2734,6 +2759,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_volume_frontends": "/v1/live/storage/longhorn-volume-frontends",
     "swirl_live_prom_alertmanager_status": "/v1/live/observability/prom-alertmanager-status",
     "swirl_live_host_disk_queue_utilization": "/v1/live/host/disk-queue-utilization",
+    "swirl_live_pod_automount_tokens": "/v1/live/workloads/pod-automount-tokens",
+    "swirl_live_replicaset_active_summary": "/v1/live/workloads/replicaset-active-summary",
+    "swirl_live_ingress_tls_versions": "/v1/live/network/ingress-tls-versions",
+    "swirl_live_pod_network_io_top": "/v1/live/finops/pod-network-io-top",
+    "swirl_live_host_cpu_temperatures_power": "/v1/live/host/cpu-temperatures-power",
 }
 
 

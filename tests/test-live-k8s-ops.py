@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(420, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 610)
+            self.assertEqual(425, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 615)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 610)
-            self.assertEqual(420, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 615)
+            self.assertEqual(425, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2829,8 +2829,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s550 = req2("/v1/live/platform/seal-550")
             self.assertEqual(200, code, s550)
             self.assertTrue(s550["available"])
-            self.assertGreaterEqual(s550["openapiPaths"], 610)
-            self.assertEqual(420, s550["liveMcpTools"])
+            self.assertGreaterEqual(s550["openapiPaths"], 615)
+            self.assertEqual(425, s550["liveMcpTools"])
 
             code, prh = req2("/v1/live/workloads/pod-restart-history")
             self.assertEqual(200, code, prh)
@@ -3030,8 +3030,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s400 = req2("/v1/live/platform/seal-400-mcp")
             self.assertEqual(200, code, s400)
             self.assertTrue(s400["available"])
-            self.assertGreaterEqual(s400["openapiPaths"], 610)
-            self.assertEqual(420, s400["liveMcpTools"])
+            self.assertGreaterEqual(s400["openapiPaths"], 615)
+            self.assertEqual(425, s400["liveMcpTools"])
 
             code, pic = req2("/v1/live/workloads/pod-init-containers")
             self.assertEqual(200, code, pic)
@@ -3081,8 +3081,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s600 = req2("/v1/live/platform/seal-600")
             self.assertEqual(200, code, s600)
             self.assertTrue(s600["available"])
-            self.assertGreaterEqual(s600["openapiPaths"], 610)
-            self.assertEqual(420, s600["liveMcpTools"])
+            self.assertGreaterEqual(s600["openapiPaths"], 615)
+            self.assertEqual(425, s600["liveMcpTools"])
 
             code, pnd = req2("/v1/live/workloads/pod-node-distribution")
             self.assertEqual(200, code, pnd)
@@ -3133,6 +3133,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hdq)
             self.assertTrue(hdq["available"])
             self.assertIn("devices", hdq)
+
+            code, pat = req2("/v1/live/workloads/pod-automount-tokens")
+            self.assertEqual(200, code, pat)
+            self.assertTrue(pat["available"])
+            self.assertIn("zeroTokenPct", pat["summary"])
+
+            code, ras = req2("/v1/live/workloads/replicaset-active-summary")
+            self.assertEqual(200, code, ras)
+            self.assertTrue(ras["available"])
+            self.assertIn("replicaSetsTotal", ras["summary"])
+
+            code, itv = req2("/v1/live/network/ingress-tls-versions")
+            self.assertEqual(200, code, itv)
+            self.assertTrue(itv["available"])
+            self.assertIn("ingressesTotal", itv["summary"])
+
+            code, pni = req2("/v1/live/finops/pod-network-io-top")
+            self.assertEqual(200, code, pni)
+            self.assertTrue(pni["available"])
+            self.assertIn("pods", pni)
+
+            code, hct = req2("/v1/live/host/cpu-temperatures-power")
+            self.assertEqual(200, code, hct)
+            self.assertTrue(hct["available"])
+            self.assertIn("sensors", hct)
         finally:
             srv2.shutdown()
             srv2.server_close()
