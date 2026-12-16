@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 370)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 180)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 375)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 185)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1898,6 +1898,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(wo["available"])
             self.assertEqual(len(wo["integritySha256"]), 64)
             self.assertIn("Weekly SRE", wo["markdown"])
+
+            code, evt = req2("/v1/live/events/timeline")
+            self.assertEqual(200, code, evt)
+            self.assertTrue(evt["available"])
+            self.assertIn("events", evt)
+
+            code, ima = req2("/v1/live/security/image-ages")
+            self.assertEqual(200, code, ima)
+            self.assertTrue(ima["available"])
+            self.assertIn("containersScanned", ima["summary"])
+
+            code, ping = req2("/v1/live/prometheus/ingestion")
+            self.assertEqual(200, code, ping)
+            self.assertTrue(ping["available"])
+            self.assertIn("metrics", ping)
+
+            code, svp = req2("/v1/live/routing/service-ports")
+            self.assertEqual(200, code, svp)
+            self.assertTrue(svp["available"])
+            self.assertIn("zeroExternalBypass", svp["summary"])
+
+            code, lat = req2("/v1/live/status/latency")
+            self.assertEqual(200, code, lat)
+            self.assertTrue(lat["available"])
+            self.assertEqual(len(lat["backends"]), 6)
         finally:
             srv2.shutdown()
             srv2.server_close()

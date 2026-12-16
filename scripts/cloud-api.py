@@ -426,6 +426,7 @@ def openapi_spec():
                 "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
+            "/v1/live/status/latency": {"get": {"summary": "Real-time millisecond RTT latency benchmark across all 6 live Control Plane backend integrations with fast/normal/slow classification"}},
             "/v1/live/health/matrix": {"get": {"summary": "Status-page-ready live subsystem health matrix across 10 core platform components (K3s, Traefik, Argo CD, Vault/ESO, Keycloak, GitLab, PostgreSQL/Redis, Logging, Observability, Longhorn)"}},
             "/v1/live/readiness/summary": {"get": {"summary": "Single-call executive platform readiness summary fusing live K3s, Argo CD, Vault ESO, Longhorn, Zero-Trust NetPol, Image Policy, Rollouts, and API/MCP surface counts"}},
             "/v1/live/control-plane/self-check": {"get": {"summary": "Comprehensive Control Plane self-diagnostic: Python runtime, SQLite quick_check integrity & DB size, audit log rows, active API keys, and OpenAPI/MCP surface inventory"}},
@@ -602,6 +603,7 @@ def openapi_spec():
             "/v1/live/security/registries": {"get": {"summary": "Group running container images by upstream registry host with digest-pinning % and sovereign vs external pull share"}},
             "/v1/live/security/capabilities": {"get": {"summary": "CIS Kubernetes 5.2.x container securityContext matrix auditing drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, and runAsNonRoot"}},
             "/v1/live/security/workloads-sa": {"get": {"summary": "CIS 5.1.5 workload ServiceAccount audit flagging default SA token automounts and shared ServiceAccount blast-radius coupling"}},
+            "/v1/live/security/image-ages": {"get": {"summary": "Audit running Pod container imagePullPolicy vs @sha256 digest pinning and pod runtime freshness (>30d stale pods)"}},
             "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
             "/v1/live/security/rotation-calendar": {"get": {"summary": "Unified 90-day Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials sorted by urgency"}},
             "/v1/live/security/privileges": {"get": {"summary": "Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath mounts, UID 0, and dangerous Linux capabilities"}},
@@ -613,6 +615,7 @@ def openapi_spec():
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/events/summary": {"get": {"summary": "Aggregate live Kubernetes Warning & Normal cluster events by reason, namespace, and noisiest recurring objects"}},
             "/v1/live/events/warnings": {"get": {"summary": "Dedicated deduplicated Kubernetes Warning events radar categorized by triage domain (scheduling, storage, image, probe, oom, network)"}},
+            "/v1/live/events/timeline": {"get": {"summary": "Chronological live Kubernetes events timeline (Normal + Warning) filterable by namespace, involved kind, and type"}},
             "/v1/live/capabilities": {"get": {"summary": "Live machine-readable platform capabilities, OpenAPI surface count, connected backends, and caller RBAC mutation permissions"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
             "/v1/live/services/audit": {"get": {"summary": "Live Service Mesh & Dead-Backend Auditor: detects Ingress routes pointing to 0-ready-endpoint Services, NotReady pods behind Services, orphan Services, and exposed NodePort/LoadBalancer Services"}},
@@ -625,6 +628,7 @@ def openapi_spec():
             "/v1/live/routing/sli": {"get": {"summary": "24-hour Edge HTTP Availability SLI ((total - 5xx) / total * 100%) and status-code distribution across all Traefik services from Prometheus"}},
             "/v1/live/routing/orphans": {"get": {"summary": "Cross-check live Ingress backends against Services and Endpoints to detect broken routes (503) and zero-endpoint Services"}},
             "/v1/live/routing/errors": {"get": {"summary": "6-hour Traefik HTTP 4xx/5xx error code distribution per backend service from Prometheus"}},
+            "/v1/live/routing/service-ports": {"get": {"summary": "Audit Kubernetes Services for unintended NodePort, LoadBalancer, or externalIPs exposure outside the ingress edge"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
@@ -667,6 +671,7 @@ def openapi_spec():
             "/v1/live/prometheus/alerts-state": {"get": {"summary": "Direct Prometheus /api/v1/alerts inspection listing both firing AND early-warning pending alerts with activeAt timestamps"}},
             "/v1/live/prometheus/targets/health": {"get": {"summary": "Zero-noise Prometheus /api/v1/targets triage listing every DOWN or slow (>2s) scrape target with lastError and scrapeUrl"}},
             "/v1/live/prometheus/tsdb": {"get": {"summary": "Prometheus TSDB storage & health inspector: head series, chunks, storage blocks GiB, WAL corruptions, failed compactions, and top metric cardinality"}},
+            "/v1/live/prometheus/ingestion": {"get": {"summary": "Prometheus live sample ingestion rate (samples/s), query rate, concurrent queries, out-of-order samples, and sample-limit drops"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/alerts/routing": {"get": {"summary": "Inspect live Alertmanager notification routing tree, receivers, group_by, repeat_interval, and inhibit rules (credentials/URLs redacted)"}},
@@ -1413,7 +1418,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 180,
+                                "liveMcpTools": 185,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -6702,6 +6707,83 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_linux_capabilities(namespace=ns))
                     if parsed.path == "/v1/live/security/workloads-sa" and method == "GET":
                         return self._send(200, k8s_client.audit_workload_serviceaccounts())
+                    if parsed.path == "/v1/live/events/timeline" and method == "GET":
+                        qs_e = parse_qs(parsed.query)
+                        ns_e = (qs_e.get("namespace", [""])[0] or "").strip() or None
+                        kd_e = (qs_e.get("kind", [""])[0] or "").strip() or None
+                        tp_e = (qs_e.get("type", [""])[0] or "").strip() or None
+                        lm_e = int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80)
+                        return self._send(200, k8s_client.get_events_timeline(namespace=ns_e, kind=kd_e, event_type=tp_e, limit=lm_e))
+                    if parsed.path == "/v1/live/routing/service-ports" and method == "GET":
+                        return self._send(200, k8s_client.audit_service_exposure())
+                    if parsed.path == "/v1/live/security/image-ages" and method == "GET":
+                        return self._send(200, k8s_client.audit_image_pull_policy())
+                    if parsed.path == "/v1/live/prometheus/ingestion" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "metrics": {}})
+                        try:
+                            def _pi_q(expr):
+                                rq = _query_prom_instant(expr) or []
+                                if not rq:
+                                    return None
+                                v = float(rq[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            samp_s = _pi_q("rate(prometheus_tsdb_head_samples_appended_total[5m])")
+                            q_rps = _pi_q("sum(rate(prometheus_engine_queries_total[5m]))")
+                            q_cur = _pi_q("prometheus_engine_queries")
+                            ooo_1h = _pi_q("sum(increase(prometheus_tsdb_out_of_order_samples_total[1h]))")
+                            lim_1h = _pi_q("sum(increase(prometheus_target_scrapes_exceeded_sample_limit_total[1h]))")
+                            app_act = _pi_q("prometheus_tsdb_head_active_appenders")
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
+                                "metrics": {
+                                    "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
+                                    "queriesPerSec": round(q_rps, 2) if q_rps is not None else None,
+                                    "concurrentQueries": int(round(q_cur)) if q_cur is not None else 0,
+                                    "activeAppenders": int(round(app_act)) if app_act is not None else 0,
+                                    "outOfOrderSamples1h": int(round(ooo_1h)) if ooo_1h is not None else 0,
+                                    "sampleLimitDrops1h": int(round(lim_1h)) if lim_1h is not None else 0,
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "metrics": {}})
+                    if parsed.path == "/v1/live/status/latency" and method == "GET":
+                        probes = []
+                        def _bench(name, configured, fn):
+                            if not configured:
+                                probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
+                                return
+                            t0 = time.monotonic()
+                            ok = False
+                            try:
+                                ok = bool(fn())
+                            except Exception:
+                                ok = False
+                            ms = round((time.monotonic() - t0) * 1000.0, 1)
+                            tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
+                            probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier})
+
+                        _bench("kubernetes", k8s_client.available, lambda: bool(k8s_client._request("GET", "/api/v1/nodes?limit=1")))
+                        _bench("prometheus", bool(prom_base), lambda: _query_prom_instant("vector(1)") is not None)
+                        _bench("alertmanager", bool(am_base), lambda: urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4).status == 200)
+                        _bench("gitlab", gl_client.available, lambda: bool(gl_client.list_projects()))
+                        _bench("vault", vault_client.available, lambda: bool(vault_client.get_status().get("available")))
+                        _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
+                        rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "backendsHealthy": sum(1 for p in probes if p["healthy"]),
+                                "backendsConfigured": sum(1 for p in probes if p["configured"]),
+                                "avgRttMs": round(sum(rtts) / len(rtts), 1) if rtts else None,
+                                "maxRttMs": max(rtts) if rtts else None,
+                            },
+                            "backends": probes,
+                        })
                     if parsed.path == "/v1/live/prometheus/tsdb" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "topMetrics": []})
@@ -6793,7 +6875,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "imagePolicyScore": ip_s.get("policyScore", 100.0),
                             "routingIntegrityPct": orp_s.get("routingIntegrityPct", 100.0),
                             "openapiPaths": len(openapi_spec()["paths"]),
-                            "liveMcpTools": 180,
+                            "liveMcpTools": 185,
                         }
                         md_lines = [
                             "# Swirl Sovereign Cloud — Weekly SRE & CTO Operations Brief",
@@ -7049,7 +7131,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "auditEventsRows": audit_rows,
                                 "activeApiKeys": api_keys_active,
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 180,
+                                "liveMcpTools": 185,
                                 "k8sInCluster": bool(k8s_client.available),
                                 "prometheusConfigured": bool(prom_base),
                                 "alertmanagerConfigured": bool(am_base),
@@ -10853,7 +10935,7 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
-    parser.add_argument("--rate-limit", type=int, default=300, help="Max requests per actor per minute (0 disables)")
+    parser.add_argument("--rate-limit", type=int, default=600, help="Max requests per actor per minute (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")

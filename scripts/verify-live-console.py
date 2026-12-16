@@ -154,6 +154,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_tsdb = get_json("/v1/live/prometheus/tsdb", auth=True)
     live_nt = get_json("/v1/live/network/top-talkers", auth=True)
     live_wo = get_json("/v1/live/reports/weekly-ops", auth=True)
+    live_evt = get_json("/v1/live/events/timeline?limit=30", auth=True)
+    live_ima = get_json("/v1/live/security/image-ages", auth=True)
+    live_ping = get_json("/v1/live/prometheus/ingestion", auth=True)
+    live_svp = get_json("/v1/live/routing/service-ports", auth=True)
+    live_lat = get_json("/v1/live/status/latency", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -299,11 +304,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_tsdb_status": str(live_tsdb.get("status") or ""),
         "live_net_cluster_mibs": float((live_nt.get("summary") or {}).get("totalClusterMiBs") or 0.0),
         "live_weekly_ops_sha": str(live_wo.get("integritySha256") or "")[:12],
+        "live_events_timeline_cnt": int((live_evt.get("summary") or {}).get("totalMatched") or 0),
+        "live_image_pull_findings": int((live_ima.get("summary") or {}).get("findingsCount") or 0),
+        "live_prom_samples_per_sec": (live_ping.get("metrics") or {}).get("samplesPerSec"),
+        "live_svc_zero_bypass": bool((live_svp.get("summary") or {}).get("zeroExternalBypass")),
+        "live_backends_avg_rtt_ms": (live_lat.get("summary") or {}).get("avgRttMs"),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 370
+    assert checks["openapi_paths"] >= 375
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

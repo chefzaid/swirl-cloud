@@ -1120,6 +1120,31 @@ TOOLS = [
         "description": "Read-only SHA-256 Weekly SRE & CTO Operations Brief (JSON + Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_events_timeline",
+        "description": "Read-only chronological Kubernetes events timeline (Normal + Warning) filterable by namespace, kind, and type (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}, "kind": {"type": "string"}, "type": {"type": "string"}, "limit": {"type": "integer"}}},
+    },
+    {
+        "name": "swirl_live_image_ages",
+        "description": "Read-only container imagePullPolicy vs @sha256 digest pinning and pod runtime freshness (>30d stale pods) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_ingestion",
+        "description": "Read-only Prometheus live sample ingestion rate (samples/s), query rate, concurrent queries, and dropped scrapes profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_ports",
+        "description": "Read-only Kubernetes Service exposure audit checking for unintended NodePort, LoadBalancer, or externalIPs bypasses (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_status_latency",
+        "description": "Read-only real-time millisecond RTT latency benchmark across all 6 live Control Plane backend integrations (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1294,6 +1319,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_tsdb": "/v1/live/prometheus/tsdb",
     "swirl_live_network_top_talkers": "/v1/live/network/top-talkers",
     "swirl_live_weekly_ops_report": "/v1/live/reports/weekly-ops",
+    "swirl_live_events_timeline": "/v1/live/events/timeline",
+    "swirl_live_image_ages": "/v1/live/security/image-ages",
+    "swirl_live_prom_ingestion": "/v1/live/prometheus/ingestion",
+    "swirl_live_service_ports": "/v1/live/routing/service-ports",
+    "swirl_live_status_latency": "/v1/live/status/latency",
 }
 
 

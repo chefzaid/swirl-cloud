@@ -798,6 +798,11 @@ function openCommandPalette() {
     { label: "Prometheus TSDB Storage Blocks, WAL & Cardinality Health", key: "prom-tsdb", run: () => openPromTsdbModal() },
     { label: "Live Pod Network Bandwidth Top Talkers (RX/TX KiB/s)", key: "net-talkers", run: () => openNetTopTalkersModal() },
     { label: "Weekly SRE & CTO Executive Operations Brief (SHA-256)", key: "weekly-ops", run: () => openWeeklyOpsModal() },
+    { label: "Live Kubernetes Events Timeline (Normal + Warning Filter)", key: "events-timeline", run: () => openEventsTimelineModal() },
+    { label: "Container Image PullPolicy & Stale Pod Freshness Audit", key: "image-ages", run: () => openImageAgesModal() },
+    { label: "Prometheus Live Ingestion Rate (samples/s) & Query Load", key: "prom-ingestion", run: () => openPromIngestionModal() },
+    { label: "Kubernetes Service Exposure & NodePort Bypass Audit", key: "service-ports", run: () => openServiceExposureModal() },
+    { label: "6-Backend Control Plane Real-Time RTT Latency Benchmark", key: "latency-bench", run: () => openBackendLatencyModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10767,6 +10772,147 @@ async function openWeeklyOpsModal() {
   }
 }
 
+function openEventsTimelineModal() {
+  let evType = "";
+  const holder = el("div", { class: "card-sub", text: "Loading chronological Kubernetes events…" });
+  const bar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  async function loadEv() {
+    bar.textContent = "";
+    for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) {
+      bar.appendChild(el("button", {
+        class: `filter-pill${evType === val ? " active" : ""}`,
+        type: "button",
+        text: lbl,
+        onclick: () => { evType = val; loadEv(); },
+      }));
+    }
+    holder.textContent = "Querying live Kubernetes events…";
+    try {
+      const qs = evType ? `?type=${encodeURIComponent(evType)}&limit=80` : "?limit=80";
+      const res = await apiGet(`/v1/live/events/timeline${qs}`);
+      const sm = res.summary || {};
+      const rows = res.events || [];
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Matched Events", String(sm.totalMatched || 0), `${sm.warningCount || 0} Warning · ${sm.normalCount || 0} Normal`),
+      ));
+      holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
+        formatDate(e.timestamp),
+        el("span", { class: `pill ${e.type === "Warning" ? "pill-warn" : "pill-muted"}`, text: e.type }),
+        el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.kind}/${e.object}` }),
+        `${e.reason} (×${e.count})`,
+        el("span", { style: "font-size:11px", text: e.message }),
+      ])) : el("div", { class: "callout ok", text: "No matching Kubernetes events." }));
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(renderActionableError(e));
+    }
+  }
+  openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  loadEv();
+}
+
+async function openImageAgesModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing container imagePullPolicy vs @sha256 digest pinning and pod age…" });
+  openModal("Container Image PullPolicy & Freshness Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/image-ages");
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Containers Scanned", String(sm.containersScanned || 0), `${sm.stalePodsOver30d || 0} pod(s) >30d old`),
+      kpiCard("PullPolicy Findings", String(sm.findingsCount || 0), `Pinned+Always: ${sm.pinnedWithAlways || 0} · Mutable+IfNot: ${sm.mutableWithIfNotPresent || 0}`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Image", "PullPolicy", "Age", "Issue"], rows.slice(0, 50).map((f) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.pod}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: f.image }),
+      f.pullPolicy,
+      `${f.ageDays}d`,
+      el("span", { style: "font-size:11px", text: f.issue }),
+    ])) : el("div", { class: "callout ok", text: "Optimal imagePullPolicy across every running container." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromIngestionModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying Prometheus ingestion rate, query load, and scrape drop counters…" });
+  openModal("Prometheus Ingestion & Query Engine Profiler", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/ingestion");
+    const m = res.metrics || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Ingestion Rate", m.samplesPerSec != null ? `${m.samplesPerSec} /s` : "—", `Active appenders: ${m.activeAppenders || 0}`),
+      kpiCard("Query Load", m.queriesPerSec != null ? `${m.queriesPerSec} q/s` : "—", `Concurrent: ${m.concurrentQueries || 0}`),
+      kpiCard("1h Drops / Out-of-Order", `${m.sampleLimitDrops1h || 0} / ${m.outOfOrderSamples1h || 0}`, `Status: ${res.status || "healthy"}`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openServiceExposureModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning Services for unintended NodePort, LoadBalancer, or externalIPs bypasses…" });
+  openModal("Zero-Trust Service Exposure & NodePort Bypass Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/service-ports");
+    const sm = res.summary || {};
+    const exp = res.exposedServices || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Services Audited", String(sm.servicesTotal || 0), `ClusterIP: ${sm.clusterIpCount || 0}`),
+      kpiCard("Edge Bypass Exposure", String(sm.exposedCount || 0), sm.zeroExternalBypass ? "Zero NodePort/LB bypasses" : "Review exposed services"),
+    ));
+    slot.appendChild(exp.length ? buildTable(["Namespace / Service", "Type", "Ports", "NodePorts / ExternalIPs"], exp.map((s) => [
+      el("strong", { class: "mono", text: `${s.namespace}/${s.service}` }),
+      el("span", { class: "pill pill-warn", text: s.type }),
+      (s.ports || []).join(", "),
+      [...(s.nodePorts || []).map(String), ...(s.externalIPs || [])].join(", ") || "—",
+    ])) : el("div", { class: "callout ok", text: `100% Edge-Enforced! All ${sm.servicesTotal || 0} Services across readable namespaces use ClusterIP with zero NodePort/LoadBalancer bypasses.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openBackendLatencyModal() {
+  const slot = el("div", { class: "card-sub", text: "Benchmarking live RTT across all 6 Control Plane integrations…" });
+  openModal("6-Backend Real-Time Control Plane Latency Benchmark", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/status/latency");
+    const sm = res.summary || {};
+    const rows = res.backends || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Healthy Backends", `${sm.backendsHealthy || 0} / ${sm.backendsConfigured || 0}`, `Avg RTT: ${sm.avgRttMs ?? "—"} ms`),
+      kpiCard("Max Backend RTT", sm.maxRttMs != null ? `${sm.maxRttMs} ms` : "—", formatDate(res.checkedAt)),
+    ));
+    slot.appendChild(buildTable(["Backend", "State", "Live RTT", "Speed Tier"], rows.map((b) => [
+      el("strong", { class: "mono", text: b.backend }),
+      el("span", { class: `pill ${b.healthy ? "pill-ok" : (b.configured ? "pill-err" : "pill-muted")}`, text: b.healthy ? "UP" : (b.configured ? "DOWN" : "Off") }),
+      b.rttMs != null ? `${b.rttMs} ms` : "—",
+      el("span", { class: `pill ${b.tier === "fast" ? "pill-ok" : (b.tier === "normal" ? "pill-muted" : "pill-warn")}`, text: b.tier }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -12598,6 +12744,12 @@ async function renderLiveCluster(container) {
                 type: "button",
                 text: "Net Top Talkers",
                 onclick: () => openNetTopTalkersModal(),
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Service Exposure",
+                onclick: () => openServiceExposureModal(),
               }),
               el("button", {
                 class: "btn btn-sm",
@@ -16173,6 +16325,30 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Weekly Brief",
               onclick: () => openWeeklyOpsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Events Timeline",
+              onclick: () => openEventsTimelineModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "PullPolicy Audit",
+              onclick: () => openImageAgesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Prom Ingestion",
+              onclick: () => openPromIngestionModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Latency Bench",
+              onclick: () => openBackendLatencyModal(),
             }),
             el("button", {
               class: "btn btn-sm",

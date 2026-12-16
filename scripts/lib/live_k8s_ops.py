@@ -7199,3 +7199,180 @@ class LiveK8sClient:
             "sharedServiceAccounts": shared[:30],
             "workloads": rows[:120],
         }
+
+    def get_events_timeline(
+        self,
+        *,
+        namespace: str | None = None,
+        kind: str | None = None,
+        event_type: str | None = None,
+        limit: int = 80,
+    ) -> dict[str, Any]:
+        """Return chronological Kubernetes events (Normal + Warning) filterable by namespace, involved kind, and type."""
+        if not self.available:
+            return {"available": False, "summary": {}, "events": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/events" if ns_filter else "/api/v1/events")
+        kind_l = str(kind or "").strip().lower()
+        type_l = str(event_type or "").strip().lower()
+        out = []
+        warn_cnt = norm_cnt = 0
+        for ev in (raw.get("items") or []):
+            meta = ev.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            etype = str(ev.get("type") or "Normal")
+            inv = ev.get("involvedObject") or {}
+            ikind = str(inv.get("kind") or "")
+            if kind_l and ikind.lower() != kind_l:
+                continue
+            if type_l and etype.lower() != type_l:
+                continue
+            if etype == "Warning":
+                warn_cnt += 1
+            else:
+                norm_cnt += 1
+            ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
+            out.append({
+                "timestamp": ts,
+                "firstTimestamp": str(ev.get("firstTimestamp") or ts),
+                "namespace": ns,
+                "type": etype,
+                "reason": str(ev.get("reason") or ""),
+                "kind": ikind,
+                "object": str(inv.get("name") or ""),
+                "count": int(ev.get("count") or 1),
+                "component": str((ev.get("source") or {}).get("component") or ""),
+                "message": str(ev.get("message") or "")[:200],
+            })
+        out.sort(key=lambda x: x["timestamp"], reverse=True)
+        lim = max(1, min(200, int(limit or 80)))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalMatched": len(out),
+                "warningCount": warn_cnt,
+                "normalCount": norm_cnt,
+            },
+            "events": out[:lim],
+        }
+
+    def audit_service_exposure(self) -> dict[str, Any]:
+        """Audit Kubernetes Services for unintended NodePort, LoadBalancer, or externalIPs exposure outside ingress edge."""
+        if not self.available:
+            return {"available": False, "summary": {}, "exposedServices": [], "services": []}
+        rows = []
+        exposed = []
+        by_type: dict[str, int] = {}
+        for ns in sorted(READABLE_NAMESPACES):
+            try:
+                raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/services")
+            except LiveK8sError:
+                continue
+            for s in (raw.get("items") or []):
+                meta = s.get("metadata") or {}
+                spec = s.get("spec") or {}
+                sname = str(meta.get("name") or "")
+                stype = str(spec.get("type") or "ClusterIP")
+                by_type[stype] = by_type.get(stype, 0) + 1
+                ext_ips = [str(x) for x in (spec.get("externalIPs") or []) if x]
+                ports = []
+                node_ports = []
+                for p in (spec.get("ports") or []):
+                    ports.append(f"{p.get('port')}/{str(p.get('protocol') or 'TCP').lower()}")
+                    if p.get("nodePort"):
+                        node_ports.append(int(p["nodePort"]))
+                is_exposed = (stype in ("NodePort", "LoadBalancer") or bool(ext_ips))
+                rec = {
+                    "namespace": ns,
+                    "service": sname,
+                    "type": stype,
+                    "clusterIP": str(spec.get("clusterIP") or ""),
+                    "ports": ports[:6],
+                    "nodePorts": node_ports,
+                    "externalIPs": ext_ips,
+                    "exposed": is_exposed,
+                }
+                rows.append(rec)
+                if is_exposed:
+                    exposed.append(rec)
+        rows.sort(key=lambda x: (not x["exposed"], x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": len(rows),
+                "exposedCount": len(exposed),
+                "clusterIpCount": by_type.get("ClusterIP", 0),
+                "nodePortCount": by_type.get("NodePort", 0),
+                "loadBalancerCount": by_type.get("LoadBalancer", 0),
+                "zeroExternalBypass": len(exposed) == 0,
+            },
+            "exposedServices": exposed,
+            "services": rows[:120],
+        }
+
+    def audit_image_pull_policy(self) -> dict[str, Any]:
+        """Audit running Pod container imagePullPolicy vs @sha256 digest pinning and pod runtime freshness."""
+        if not self.available:
+            return {"available": False, "summary": {}, "findings": []}
+        raw = self._request("GET", "/api/v1/pods")
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        findings = []
+        tot_c = pinned_always = mutable_ifnot = stale_30d = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            cts = str(meta.get("creationTimestamp") or "")
+            age_d = 0.0
+            if cts:
+                try:
+                    age_d = round(max(0.0, (now_dt - dt.datetime.fromisoformat(cts.replace("Z", "+00:00"))).total_seconds() / 86400.0), 1)
+                except ValueError:
+                    pass
+            if age_d >= 30.0:
+                stale_30d += 1
+            for c in ((pod.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                img = str(c.get("image") or "")
+                pol = str(c.get("imagePullPolicy") or "IfNotPresent")
+                is_pinned = "@sha256:" in img
+                issue = ""
+                if is_pinned and pol == "Always":
+                    pinned_always += 1
+                    issue = "Digest-pinned image uses pullPolicy=Always (unnecessary registry round-trip on restart)"
+                elif not is_pinned and pol == "IfNotPresent":
+                    mutable_ifnot += 1
+                    issue = "Unpinned image tag uses IfNotPresent (risk of stale cached image)"
+                if issue:
+                    findings.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "image": img.split("/")[-1][:64],
+                        "pullPolicy": pol,
+                        "digestPinned": is_pinned,
+                        "ageDays": age_d,
+                        "issue": issue,
+                    })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "pinnedWithAlways": pinned_always,
+                "mutableWithIfNotPresent": mutable_ifnot,
+                "stalePodsOver30d": stale_30d,
+                "findingsCount": len(findings),
+            },
+            "findings": findings[:80],
+        }
