@@ -2524,8 +2524,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(325, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 515)
+            self.assertEqual(330, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 520)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2575,8 +2575,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 515)
-            self.assertEqual(325, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 520)
+            self.assertEqual(330, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2651,6 +2651,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hdl)
             self.assertTrue(hdl["available"])
             self.assertIn("devices", hdl)
+
+            code, naf = req2("/v1/live/workloads/node-affinity")
+            self.assertEqual(200, code, naf)
+            self.assertTrue(naf["available"])
+            self.assertIn("hardRequiredCount", naf["summary"])
+
+            code, ian = req2("/v1/live/network/ingress-annotations")
+            self.assertEqual(200, code, ian)
+            self.assertTrue(ian["available"])
+            self.assertIn("middlewareCoveragePct", ian["summary"])
+
+            code, prr = req2("/v1/live/storage/pvc-resize-readiness")
+            self.assertEqual(200, code, prr)
+            self.assertTrue(prr["available"])
+            self.assertIn("expandablePct", prr["summary"])
+
+            code, mst = req2("/v1/live/finops/mem-saturation-top")
+            self.assertEqual(200, code, mst)
+            self.assertTrue(mst["available"])
+            self.assertIn("containers", mst)
+
+            code, hte = req2("/v1/live/host/tcp-errors")
+            self.assertEqual(200, code, hte)
+            self.assertTrue(hte["available"])
+            self.assertIn("counters", hte)
         finally:
             srv2.shutdown()
             srv2.server_close()

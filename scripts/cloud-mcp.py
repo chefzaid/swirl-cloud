@@ -1845,6 +1845,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical block device read/write await latency (ms) and IOPS profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_node_affinity",
+        "description": "Read-only Pod nodeAffinity, podAffinity, podAntiAffinity, runtimeClassName, and schedulerName constraint inspector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_annotations",
+        "description": "Read-only Ingress Traefik middleware, auth-protection, entrypoint, and cert-manager issuer annotation audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_resize_readiness",
+        "description": "Read-only PVC online volume-expansion readiness (StorageClass.allowVolumeExpansion) and pending resize audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_mem_saturation_top",
+        "description": "Read-only FinOps top 20 containers by memory limit saturation % with WorkingSet vs RSS vs PageCache MiB split (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_tcp_errors",
+        "description": "Read-only bare-metal Linux 1h TCP retransmits, listen overflows/drops, timeouts, and UDP error watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2164,6 +2189,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_storage_security": "/v1/live/storage/volume-security",
     "swirl_live_cpu_throttling_top": "/v1/live/finops/cpu-throttling-top",
     "swirl_live_host_disk_latency": "/v1/live/host/disk-latency",
+    "swirl_live_node_affinity": "/v1/live/workloads/node-affinity",
+    "swirl_live_ingress_annotations": "/v1/live/network/ingress-annotations",
+    "swirl_live_pvc_resize_readiness": "/v1/live/storage/pvc-resize-readiness",
+    "swirl_live_mem_saturation_top": "/v1/live/finops/mem-saturation-top",
+    "swirl_live_host_tcp_errors": "/v1/live/host/tcp-errors",
 }
 
 

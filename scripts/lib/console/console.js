@@ -944,6 +944,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume Encryption-at-Rest & DataLocality Audit", key: "storage-security", run: () => openStorageSecurityModal() },
     { label: "FinOps Top 20 CPU-Throttled Containers (5m CFS %)", key: "cpu-throttling-top", run: () => openCpuThrottlingTopModal() },
     { label: "Bare-Metal Physical Disk Read/Write Await Latency (ms)", key: "host-disk-latency", run: () => openHostDiskLatencyModal() },
+    { label: "Pod Affinity, Anti-Affinity & NodeAffinity Constraint Audit", key: "node-affinity", run: () => openNodeAffinityModal() },
+    { label: "Ingress Traefik Middleware, Auth & Cert-Issuer Annotations Audit", key: "ingress-annotations", run: () => openIngressAnnotationsModal() },
+    { label: "PVC Online Volume-Expansion Readiness & Resize Watchdog", key: "pvc-resize-readiness", run: () => openPvcResizeReadinessModal() },
+    { label: "FinOps Top 20 Container Memory Limit Saturation & RSS/Cache Split", key: "mem-saturation-top", run: () => openMemSaturationTopModal() },
+    { label: "Bare-Metal Linux 1h TCP Retransmits, Listen Overflows & Error Watchdog", key: "host-tcp-errors", run: () => openHostTcpErrorsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12670,25 +12675,58 @@ async function openHostSystemdModal() {
 
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
-  const slot = el("div", { class: "card-sub", text: loadingText });
+  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;color:var(--muted)" },
+    el("span", { class: "mono", text: `GET ${apiPath}` }),
+    el("span", { class: "mono", text: "fetching…" }),
+  );
+  const bodySlot = el("div", { class: "card-sub", text: loadingText });
+  const wrap = el("div", {}, metaBar, bodySlot);
   const load = async () => {
-    slot.textContent = loadingText;
+    const t0 = Date.now();
+    bodySlot.textContent = loadingText;
+    if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
     try {
       const res = await apiGet(apiPath);
+      const rttMs = Date.now() - t0;
       latestPayload = res;
-      slot.textContent = "";
-      renderBody(slot, res);
+      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
+      bodySlot.textContent = "";
+      renderBody(bodySlot, res);
     } catch (e) {
-      slot.textContent = "";
-      slot.appendChild(renderActionableError(e));
+      if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
+      bodySlot.textContent = "";
+      bodySlot.appendChild(renderActionableError(e));
     }
   };
-  openModal(title, slot, [
+  openModal(title, wrap, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "← Hub",
+      onclick: () => { closeModal(); openDiagnosticsHubModal(); },
+    }),
     el("button", {
       class: "btn btn-sm",
       type: "button",
       text: "Refresh",
       onclick: () => load(),
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Copy cURL",
+      onclick: async () => {
+        const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
+        const cmd = `curl -sS "${origin}/api${apiPath}"`;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(cmd);
+            toast("API cURL command copied to clipboard", "ok");
+          }
+        } catch (_err) {
+          toast("Clipboard unavailable in this browser context", "warn");
+        }
+      },
     }),
     el("button", {
       class: "btn btn-sm",
@@ -13877,6 +13915,92 @@ function openHostDiskLatencyModal() {
   });
 }
 
+function openNodeAffinityModal() {
+  openLiveAuditModal("Pod Affinity, Anti-Affinity & NodeAffinity Inspector", "Scanning running Pods for nodeAffinity, podAntiAffinity, runtimeClass & custom schedulers…", "/v1/live/workloads/node-affinity", "node-affinity", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("NodeAffinity / AntiAffinity", `${sm.withNodeAffinityCount || 0} / ${sm.withPodAntiAffinityCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`),
+      kpiCard("Hard Required Rules", String(sm.hardRequiredCount || 0), `${sm.customSchedulerCount || 0} custom schedulers`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "NodeAff", "AntiAff", "Hard Rule", "Scheduler"], rows.slice(0, 35).map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      p.nodeAffinity ? "yes" : "—",
+      p.podAntiAffinity ? "yes" : "—",
+      el("span", { class: `pill ${p.hardRequired ? "pill-warn" : "pill-ok"}`, text: p.hardRequired ? "required" : "preferred" }),
+      el("span", { class: "mono", text: p.scheduler }),
+    ])) : el("div", { class: "callout ok", text: "All running pods use default flexible scheduling without hard affinity constraints." }));
+  });
+}
+
+function openIngressAnnotationsModal() {
+  openLiveAuditModal("Ingress Traefik Middleware & Auth Annotations Audit", "Inspecting cluster Ingresses for Traefik middlewares, auth guards & cert-manager issuers…", "/v1/live/network/ingress-annotations", "ingress-annotations", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ingresses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Middleware Coverage", `${sm.middlewareCoveragePct ?? 0}%`, `${sm.withMiddlewaresCount || 0}/${sm.ingressesTotal || 0} Ingresses`),
+      kpiCard("Auth-Guarded / TLS", `${sm.withAuthMiddlewareCount || 0} / ${sm.tlsProtectedCount || 0}`, `${sm.withCertIssuerCount || 0} cert-manager issuer annotations`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Middlewares", "Auth", "Cert Issuer"], rows.slice(0, 35).map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.middlewares }),
+      el("span", { class: `pill ${r.hasAuthMiddleware ? "pill-ok" : "pill-info"}`, text: r.hasAuthMiddleware ? "auth" : "public" }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.certIssuer }),
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  });
+}
+
+function openPvcResizeReadinessModal() {
+  openLiveAuditModal("PVC Online Volume-Expansion Readiness Audit", "Cross-joining PVCs with StorageClass.allowVolumeExpansion & resize conditions…", "/v1/live/storage/pvc-resize-readiness", "pvc-resize-readiness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Expandable PVCs", `${sm.expandablePct ?? 0}%`, `${sm.expandableCount || 0}/${sm.pvcsTotal || 0} allow online resize`),
+      kpiCard("Active / Pending Resizes", String(sm.resizingOrPendingCount || 0), `${sm.nonExpandableCount || 0} non-expandable`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "StorageClass", "Req / Cap", "Expandable", "Resize"], rows.slice(0, 35).map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pvc}` }),
+      el("span", { class: "mono", text: p.storageClass }),
+      `${p.requested} / ${p.capacity}`,
+      el("span", { class: `pill ${p.allowExpansion ? "pill-ok" : "pill-warn"}`, text: p.allowExpansion ? "yes" : "no" }),
+      el("span", { class: `pill ${p.resizePending ? "pill-warn" : "pill-ok"}`, text: p.resizePending ? "pending" : "steady" }),
+    ])) : el("div", { class: "callout info", text: "No PersistentVolumeClaims found." }));
+  });
+}
+
+function openMemSaturationTopModal() {
+  openLiveAuditModal("FinOps Top 20 Memory Saturation & RSS/Cache Split", "Profiling container working-set, RSS heap, page cache & memory limit saturation %…", "/v1/live/finops/mem-saturation-top", "mem-saturation-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Limit Saturation", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`),
+      kpiCard("Total RSS / Page Cache", `${sm.totalRssGiB ?? 0} / ${sm.totalCacheGiB ?? 0} GiB`, `${sm.containersSampled || 0} containers sampled`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "WS / RSS / Cache (MiB)", "Limit", "Sat %"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: `${c.workingSetMiB} / ${c.rssMiB} / ${c.cacheMiB}` }),
+      c.limitMiB ? `${c.limitMiB} MiB` : "none",
+      el("span", { class: `pill ${c.limitSaturationPct != null && c.limitSaturationPct >= 80 ? "pill-err" : c.limitSaturationPct != null && c.limitSaturationPct >= 65 ? "pill-warn" : "pill-ok"} mono`, text: c.limitSaturationPct != null ? `${c.limitSaturationPct}%` : "—" }),
+    ])) : el("div", { class: "callout info", text: "No container memory telemetry reported." }));
+  });
+}
+
+function openHostTcpErrorsModal() {
+  openLiveAuditModal("Bare-Metal Linux 1h TCP/IP Error & Reset Watchdog", "Querying 1h TCP retransmits, listen queue overflows/drops, timeouts & UDP errors…", "/v1/live/host/tcp-errors", "host-tcp-errors", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.counters || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TCP Retransmit Ratio", `${sm.retransRatioPct ?? 0}%`, `${sm.retransSegs1h ?? 0} retrans segs/1h`),
+      kpiCard("InErrs / ListenOverflows", `${sm.tcpInErrs1h ?? 0} / ${sm.listenOverflows1h ?? 0}`, sm.healthy ? "Clean kernel TCP/IP stack" : "Investigate TCP errors"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel Netstat Counter (1h)", "Count", "Status"], rows.map((r) => [
+      el("strong", { text: r.metric }),
+      el("span", { class: "mono", text: String(r.value) }),
+      el("span", { class: `pill ${r.status === "err" ? "pill-err" : r.status === "warn" ? "pill-warn" : "pill-ok"}`, text: r.status }),
+    ])) : el("div", { class: "callout info", text: "No kernel TCP error counters available." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13924,6 +14048,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Rollout MaxSurge / MaxUnavail", desc: "RollingUpdate maxUnavailable & maxSurge zero-downtime parameters", run: () => openRolloutParamsModal() },
     { cat: "Compute", title: "Lifecycle Hooks (preStop/postStart)", desc: "Graceful drain hooks & custom terminationGracePeriodSeconds audit", run: () => openLifecycleHooksModal() },
     { cat: "Compute", title: "FinOps Top 20 CPU Throttling", desc: "5m CFS throttled periods % hotspots across containers", run: () => openCpuThrottlingTopModal() },
+    { cat: "Compute", title: "FinOps Top 20 Memory Saturation", desc: "Memory limit saturation % with WorkingSet vs RSS vs PageCache split", run: () => openMemSaturationTopModal() },
+    { cat: "Compute", title: "Pod Affinity & Anti-Affinity", desc: "Hard/preferred nodeAffinity, podAntiAffinity & custom schedulers", run: () => openNodeAffinityModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -13946,6 +14072,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
     { cat: "Storage", title: "Container Ephemeral Storage Limits", desc: "Audit explicit ephemeral-storage requests & limits per namespace", run: () => openEphemeralLimitsModal() },
     { cat: "Storage", title: "Longhorn Encryption & Locality", desc: "Volume encryption-at-rest, RWO/RWX accessMode & dataLocality", run: () => openStorageSecurityModal() },
+    { cat: "Storage", title: "PVC Online Resize Readiness", desc: "StorageClass allowVolumeExpansion & pending PVC resize watchdog", run: () => openPvcResizeReadinessModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -13959,6 +14086,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Per-Pod 24h Network Errors", desc: "Container veth receive/transmit errors & packet drop watchdog", run: () => openPodNetErrorsModal() },
     { cat: "Network", title: "Namespace Network Topology", desc: "Pods, Services, Ingresses & NetworkPolicies matrix per namespace", run: () => openNsTopologyModal() },
     { cat: "Network", title: "Pod HostAliases & DNSPolicy", desc: "Custom /etc/hosts hostAliases & dnsConfig overrides across pods", run: () => openHostAliasesModal() },
+    { cat: "Network", title: "Ingress Middleware & Auth Audit", desc: "Traefik router middlewares, auth guards & cert-manager issuers", run: () => openIngressAnnotationsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -14036,6 +14164,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Swap & Page-Faults", desc: "Swap usage %, 5m page-in/page-out rate & thrash watchdog", run: () => openHostSwapActivityModal() },
     { cat: "Host", title: "Bare-Metal IRQ & SoftIRQ Vectors", desc: "CPU IRQ/SoftIRQ overhead % & NET_RX/TIMER/BLOCK/RCU rates", run: () => openHostInterruptsModal() },
     { cat: "Host", title: "Bare-Metal Disk Await Latency", desc: "Physical NVMe/SSD read & write await ms + IOPS breakdown", run: () => openHostDiskLatencyModal() },
+    { cat: "Host", title: "Bare-Metal 1h TCP Error Watchdog", desc: "1h TCP retransmit ratio %, listen overflows, timeouts & UDP errors", run: () => openHostTcpErrorsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -14053,15 +14182,23 @@ function openDiagnosticsHubModal() {
     { cat: "Governance", title: "Cluster Events Timeline", desc: "Chronological Normal & Warning cluster event stream", run: () => openEventsTimelineModal() },
   ];
   const PIN_KEY = "swirl_console_pinned_audits_v1";
+  const RECENT_KEY = "swirl_console_recent_audits_v1";
   let pinnedSet = new Set();
+  let recentList = [];
   try {
     const saved = JSON.parse(localStorage.getItem(PIN_KEY) || "[]");
     if (Array.isArray(saved)) pinnedSet = new Set(saved.map(String));
+    const savedRec = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    if (Array.isArray(savedRec)) recentList = savedRec.map(String).slice(0, 15);
   } catch (_e) {}
   const savePins = () => {
     try { localStorage.setItem(PIN_KEY, JSON.stringify(Array.from(pinnedSet))); } catch (_e) {}
   };
-  const cats = ["All", "Pinned", ...Array.from(new Set(catalog.map((c) => c.cat)))];
+  const recordRecent = (title) => {
+    recentList = [title, ...recentList.filter((x) => x !== title)].slice(0, 15);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentList)); } catch (_e) {}
+  };
+  const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let activeCat = "All";
   let query = "";
   const sweepBanner = el("div", { style: "margin-bottom:10px" });
@@ -14104,15 +14241,22 @@ function openDiagnosticsHubModal() {
   let lastFiltered = [];
   const renderList = () => {
     const q = query.trim().toLowerCase();
-    const filtered = catalog.filter((item) => {
+    let filtered = catalog.filter((item) => {
       if (activeCat === "Pinned" && !pinnedSet.has(item.title)) return false;
-      if (activeCat !== "All" && activeCat !== "Pinned" && item.cat !== activeCat) return false;
+      if (activeCat === "Recent" && !recentList.includes(item.title)) return false;
+      if (activeCat !== "All" && activeCat !== "Pinned" && activeCat !== "Recent" && item.cat !== activeCat) return false;
       return !q || `${item.cat} ${item.title} ${item.desc}`.toLowerCase().includes(q);
     });
+    if (activeCat === "Recent") {
+      filtered = filtered.sort((a, b) => recentList.indexOf(a.title) - recentList.indexOf(b.title));
+    }
     lastFiltered = filtered;
     listSlot.textContent = "";
     if (!filtered.length) {
-      listSlot.appendChild(el("div", { class: "callout info", text: activeCat === "Pinned" ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it." : "No diagnostics match that filter." }));
+      const emptyMsg = activeCat === "Pinned"
+        ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it."
+        : (activeCat === "Recent" ? "No recently opened diagnostics yet — launch any audit and it will appear here." : "No diagnostics match that filter.");
+      listSlot.appendChild(el("div", { class: "callout info", text: emptyMsg }));
       return;
     }
     filtered.forEach((item) => {
@@ -14137,7 +14281,7 @@ function openDiagnosticsHubModal() {
         tabindex: "0",
         class: "card",
         style: "text-align:left;padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:4px",
-        onclick: () => { closeModal(); item.run(); },
+        onclick: () => { recordRecent(item.title); closeModal(); item.run(); },
       },
         el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px" },
           el("strong", { style: "font-size:12px;flex:1", text: item.title }),
@@ -14151,11 +14295,12 @@ function openDiagnosticsHubModal() {
   const renderChips = () => {
     chipBar.textContent = "";
     cats.forEach((c) => {
-      const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : catalog.filter((x) => x.cat === c).length);
+      const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentList.length : catalog.filter((x) => x.cat === c).length));
+      const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
       chipBar.appendChild(el("button", {
         type: "button",
         class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`,
-        text: c === "Pinned" ? `★ Pinned (${cnt})` : `${c} (${cnt})`,
+        text: label,
         onclick: () => { activeCat = c; renderChips(); renderList(); },
       }));
     });
@@ -14164,6 +14309,7 @@ function openDiagnosticsHubModal() {
   searchInp.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && lastFiltered.length) {
       ev.preventDefault();
+      recordRecent(lastFiltered[0].title);
       closeModal();
       lastFiltered[0].run();
     }
@@ -19707,7 +19853,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (168)",
+              text: "Diagnostics Hub (173)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

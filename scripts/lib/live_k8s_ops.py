@@ -10918,3 +10918,181 @@ class LiveK8sClient:
             },
             "volumes": rows[:60],
         }
+
+    def audit_node_affinity(self) -> dict[str, Any]:
+        """Audit running Pods for nodeAffinity, podAffinity, podAntiAffinity, runtimeClassName, and schedulerName constraints."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        scanned = with_node_aff = with_pod_anti = with_pod_aff = hard_req = 0
+        custom_sched = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            scanned += 1
+            meta = p.get("metadata") or {}
+            spec = p.get("spec") or {}
+            aff = spec.get("affinity") or {}
+            na = aff.get("nodeAffinity") or {}
+            pa = aff.get("podAffinity") or {}
+            paa = aff.get("podAntiAffinity") or {}
+            sched = str(spec.get("schedulerName") or "default-scheduler")
+            rc = str(spec.get("runtimeClassName") or "")
+            if sched != "default-scheduler":
+                custom_sched += 1
+            has_na = bool(na)
+            has_pa = bool(pa)
+            has_paa = bool(paa)
+            has_hard = bool(
+                na.get("requiredDuringSchedulingIgnoredDuringExecution")
+                or pa.get("requiredDuringSchedulingIgnoredDuringExecution")
+                or paa.get("requiredDuringSchedulingIgnoredDuringExecution")
+            )
+            if has_na:
+                with_node_aff += 1
+            if has_pa:
+                with_pod_aff += 1
+            if has_paa:
+                with_pod_anti += 1
+            if has_hard:
+                hard_req += 1
+            if has_na or has_pa or has_paa or rc or sched != "default-scheduler":
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "nodeAffinity": has_na,
+                    "podAffinity": has_pa,
+                    "podAntiAffinity": has_paa,
+                    "hardRequired": has_hard,
+                    "scheduler": sched,
+                    "runtimeClass": rc or "default",
+                })
+        rows.sort(key=lambda x: (not x["hardRequired"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": scanned,
+                "withNodeAffinityCount": with_node_aff,
+                "withPodAffinityCount": with_pod_aff,
+                "withPodAntiAffinityCount": with_pod_anti,
+                "hardRequiredCount": hard_req,
+                "customSchedulerCount": custom_sched,
+            },
+            "pods": rows[:60],
+        }
+
+    def audit_ingress_annotations(self) -> dict[str, Any]:
+        """Audit cluster Ingresses for Traefik security/auth middlewares, entrypoints, and cert-manager issuer annotations."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        items = list(raw.get("items") or [])
+        with_mw = with_auth = with_issuer = tls_ep = 0
+        rows: list[dict[str, Any]] = []
+        for ing in items:
+            meta = ing.get("metadata") or {}
+            ann = meta.get("annotations") or {}
+            mw = str(ann.get("traefik.ingress.kubernetes.io/router.middlewares") or "")
+            ep = str(ann.get("traefik.ingress.kubernetes.io/router.entrypoints") or "")
+            issuer = str(ann.get("cert-manager.io/cluster-issuer") or ann.get("cert-manager.io/issuer") or "")
+            has_auth = any(tok in mw.lower() for tok in ("auth", "oauth", "forwardauth", "basicauth"))
+            if mw:
+                with_mw += 1
+            if has_auth:
+                with_auth += 1
+            if issuer:
+                with_issuer += 1
+            if "websecure" in ep.lower() or bool((ing.get("spec") or {}).get("tls")):
+                tls_ep += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "entrypoints": ep or "default",
+                "middlewares": mw or "none",
+                "hasAuthMiddleware": has_auth,
+                "certIssuer": issuer or "ingress-tls/default",
+            })
+        tot = len(rows)
+        rows.sort(key=lambda x: (x["middlewares"] != "none", x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "withMiddlewaresCount": with_mw,
+                "withAuthMiddlewareCount": with_auth,
+                "withCertIssuerCount": with_issuer,
+                "tlsProtectedCount": tls_ep,
+                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "ingresses": rows[:60],
+        }
+
+    def audit_pvc_resize_readiness(self) -> dict[str, Any]:
+        """Cross-join PVCs with StorageClass.allowVolumeExpansion and detect pending/active PVC filesystem resizes."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        sc_expand: dict[str, bool] = {}
+        default_sc = ""
+        for sc in (sc_raw.get("items") or []):
+            sm = sc.get("metadata") or {}
+            sc_name = str(sm.get("name") or "")
+            sc_expand[sc_name] = bool(sc.get("allowVolumeExpansion"))
+            ann = sm.get("annotations") or {}
+            if ann.get("storageclass.kubernetes.io/is-default-class") == "true":
+                default_sc = sc_name
+        expandable = non_expandable = resizing = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (pvc_raw.get("items") or []):
+            meta = pvc.get("metadata") or {}
+            spec = pvc.get("spec") or {}
+            st = pvc.get("status") or {}
+            sc_name = str(spec.get("storageClassName") or default_sc or "")
+            can_exp = bool(sc_expand.get(sc_name, False))
+            req = str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "")
+            cap = str((st.get("capacity") or {}).get("storage") or "")
+            conds = [str(c.get("type") or "") for c in (st.get("conditions") or []) if str(c.get("status") or "") == "True"]
+            is_resizing = any(c in ("Resizing", "FileSystemResizePending") for c in conds) or (bool(req) and bool(cap) and req != cap)
+            if can_exp:
+                expandable += 1
+            else:
+                non_expandable += 1
+            if is_resizing:
+                resizing += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "pvc": str(meta.get("name") or ""),
+                "storageClass": sc_name or "default",
+                "allowExpansion": can_exp,
+                "requested": req or "—",
+                "capacity": cap or "—",
+                "resizePending": is_resizing,
+                "conditions": conds,
+            })
+        tot = len(rows)
+        rows.sort(key=lambda x: (not x["resizePending"], x["allowExpansion"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "expandableCount": expandable,
+                "nonExpandableCount": non_expandable,
+                "resizingOrPendingCount": resizing,
+                "expandablePct": round((expandable / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "pvcs": rows[:60],
+        }
