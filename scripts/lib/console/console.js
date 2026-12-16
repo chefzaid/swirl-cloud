@@ -1360,6 +1360,11 @@ function openCommandPalette() {
     { label: "Exact Inventory of Running Pods Using hostNetwork / hostPID / hostIPC", key: "pod-host-pid-ipc-net-exemptions", run: () => openPodHostPidIpcNetExemptionsModal() },
     { label: "Top 25 Longhorn Volumes: Actual Disk Usage vs Provisioned Capacity GiB", key: "longhorn-volume-actual-vs-provisioned", run: () => openLonghornVolumeActualVsProvisionedModal() },
     { label: "Bare-Metal Block Device In-Flight Queue Depth & 5m Merged I/O Rates", key: "host-disk-queue-depth-and-merged-io", run: () => openHostDiskQueueDepthAndMergedIoModal() },
+    { label: "Per-Namespace Pod priorityClassName & PreemptionPolicy Audit", key: "pod-priority-and-preemption-audit", run: () => openPodPriorityAndPreemptionAuditModal() },
+    { label: "Pod securityContext.sysctls Safe Allowlist Compliance Audit", key: "pod-sysctls-allowlist-audit", run: () => openPodSysctlsAllowlistAuditModal() },
+    { label: "Per-Namespace Ingress DefaultBackend vs Explicit Rules Audit", key: "ingress-default-backend-watch", run: () => openIngressDefaultBackendWatchModal() },
+    { label: "Per-Namespace Prometheus Scrape Target Availability (Up %)", key: "prom-targets-scrape-up-by-namespace", run: () => openPromTargetsScrapeUpByNamespaceModal() },
+    { label: "Bare-Metal Linux Softnet Packet Ring Processed, Drops & Squeezed/s", key: "host-network-softnet-processed-and-squeezed", run: () => openHostNetworkSoftnetProcessedAndSqueezedModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21711,6 +21716,93 @@ function openHostDiskQueueDepthAndMergedIoModal() {
   });
 }
 
+function openPodPriorityAndPreemptionAuditModal() {
+  openLiveAuditModal("Pod PriorityClass & PreemptionPolicy Audit", "Auditing Running pod priorityClassName & preemptionPolicy across namespaces…", "/v1/live/workloads/pod-priority-and-preemption-audit", "pod-priority-and-preemption-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("System-Critical / Custom Priority", `${sm.systemCriticalPods ?? 0} / ${sm.customPriorityPods ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Default / Never-Preempt", `${sm.defaultPriorityPods ?? 0} / ${sm.neverPreemptPods ?? 0}`, "Scheduler eviction precedence"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Sys-Critical", "Custom", "Default", "NeverPreempt"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "pill pill-info", text: String(r.systemCritical) }),
+      el("span", { class: "mono", text: String(r.customPriority) }),
+      el("span", { class: "mono", text: String(r.defaultPriority) }),
+      el("span", { class: "mono", text: String(r.neverPreempt) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodSysctlsAllowlistAuditModal() {
+  openLiveAuditModal("Pod securityContext.sysctls Allowlist Audit", "Auditing Running pods setting kernel sysctls against Kubernetes safe allowlist…", "/v1/live/security/pod-sysctls-allowlist-audit", "pod-sysctls-allowlist-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Unsafe Sysctl Pods", String(sm.unsafeSysctlPods ?? 0), sm.zeroUnsafeSysctls ? "Zero unsafe kernel sysctls" : "Review unsafe sysctls"),
+      kpiCard("Pods with Sysctls", `${sm.podsWithSysctls ?? 0} / ${sm.runningPods ?? 0}`, "Kernel parameter customization"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Sysctls", "Status"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", text: p.pod }),
+      el("span", { class: "mono", text: p.sysctls }),
+      el("span", { class: p.unsafe ? "pill pill-warn" : "pill pill-ok", text: p.unsafe ? "UNSAFE" : "SAFE" }),
+    ])) : el("div", { class: "callout ok", text: "Zero Running pods customize kernel sysctls." }));
+  });
+}
+
+function openIngressDefaultBackendWatchModal() {
+  openLiveAuditModal("Ingress DefaultBackend vs Rules Audit", "Auditing Ingresses defining spec.defaultBackend vs explicit routing rules…", "/v1/live/network/ingress-default-backend-watch", "ingress-default-backend-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Rules-Only / DefaultBackend", `${sm.rulesOnlyIngresses ?? 0} / ${sm.withDefaultBackend ?? 0}`, `${sm.ingressesTotal ?? 0} ingresses total`),
+      kpiCard("Total Routing Rules", String(sm.rulesTotal ?? 0), "Explicit host/path ingress rules"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingresses", "DefaultBackend", "Rules-Only", "Rules"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.ingresses) }),
+      el("span", { class: r.withDefaultBackend ? "pill pill-warn" : "pill pill-ok", text: String(r.withDefaultBackend) }),
+      el("span", { class: "mono", text: String(r.rulesOnly) }),
+      el("span", { class: "pill pill-info", text: String(r.rulesCount) }),
+    ])) : el("div", { class: "callout info", text: "No ingresses found." }));
+  });
+}
+
+function openPromTargetsScrapeUpByNamespaceModal() {
+  openLiveAuditModal("Prometheus Scrape Availability by Namespace", "Querying sum by (namespace) (up) vs count by (namespace) (up)…", "/v1/live/observability/prom-targets-scrape-up-by-namespace", "prom-targets-scrape-up-by-namespace", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet Scrape Availability", `${sm.fleetUpPct ?? 100}%`, `${sm.targetsUp ?? 0} / ${sm.targetsTotal ?? 0} targets up`),
+      kpiCard("Namespaces Monitored", String(sm.namespacesMonitored ?? 0), "Per-namespace exporter health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Up", "Total", "Down", "Up %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: "mono", text: String(n.up) }),
+      el("span", { class: "mono", text: String(n.total) }),
+      el("span", { class: n.down ? "pill pill-warn" : "pill pill-ok", text: String(n.down) }),
+      el("span", { class: n.upPct < 100 ? "pill pill-warn" : "pill pill-ok", text: `${n.upPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No per-namespace scrape metrics reported." }));
+  });
+}
+
+function openHostNetworkSoftnetProcessedAndSqueezedModal() {
+  openLiveAuditModal("Bare-Metal Kernel Softnet Packet Ring", "Querying 5m node_softnet processed, dropped & times_squeezed rates…", "/v1/live/host/network-softnet-processed-and-squeezed", "host-network-softnet-processed-and-squeezed", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Softnet Processed/s", `${sm.processedPerSec ?? 0}/s`, sm.zeroSoftnetDrops ? "Zero softnet drops/squeezes" : "Softnet ring pressure"),
+      kpiCard("Dropped / Squeezed (5m /s)", `${sm.droppedPerSec ?? 0} / ${sm.squeezedPerSec ?? 0}`, "Kernel RX ring budget health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Softnet Signal", "Rate (/s)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.signal }),
+      el("span", { class: "pill pill-info", text: `${m.ratePerSec}/s` }),
+    ])) : el("div", { class: "callout info", text: "No softnet ring metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22284,6 +22376,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Host-Namespace Exemption List", desc: "Exact pods sharing hostNetwork, hostPID or hostIPC (sys vs app)", run: () => openPodHostPidIpcNetExemptionsModal() },
     { cat: "Storage", title: "Longhorn Actual vs Provisioned", desc: "Top 25 Longhorn volumes actual disk GiB vs provisioned capacity", run: () => openLonghornVolumeActualVsProvisionedModal() },
     { cat: "Host", title: "Bare-Metal Disk Queue & Merges", desc: "In-flight I/O queue depth & 5m merged Read/Write I/O rates", run: () => openHostDiskQueueDepthAndMergedIoModal() },
+    { cat: "Workloads", title: "Pod Priority & Preemption Audit", desc: "Per-namespace system-critical, custom & default priorityClasses", run: () => openPodPriorityAndPreemptionAuditModal() },
+    { cat: "Security", title: "Pod Sysctls Allowlist Audit", desc: "Running pods kernel sysctls vs Kubernetes safe allowlist", run: () => openPodSysctlsAllowlistAuditModal() },
+    { cat: "Network", title: "Ingress DefaultBackend Watch", desc: "Per-namespace spec.defaultBackend vs explicit routing rules", run: () => openIngressDefaultBackendWatchModal() },
+    { cat: "Observability", title: "Prom Up Ratio by Namespace", desc: "Per-namespace Prometheus scrape target availability (up %)", run: () => openPromTargetsScrapeUpByNamespaceModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Softnet Ring", desc: "5m softnet processed/s, dropped/s & times_squeezed/s RX ring", run: () => openHostNetworkSoftnetProcessedAndSqueezedModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28199,7 +28296,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (583)",
+              text: "Diagnostics Hub (588)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

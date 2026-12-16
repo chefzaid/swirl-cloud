@@ -3920,6 +3920,31 @@ TOOLS = [
         "description": "Read-only bare-metal block device in-flight I/O queue depth & 5m merged Read/Write I/O rates (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_priority_and_preemption_audit",
+        "description": "Read-only per-namespace Running pod priorityClassName (system-critical/custom/default) & preemptionPolicy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_sysctls_allowlist_audit",
+        "description": "Read-only audit of Running pods declaring securityContext.sysctls against Kubernetes safe sysctl allowlist (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_default_backend_watch",
+        "description": "Read-only per-namespace Ingress spec.defaultBackend fallback vs explicit host/path routing audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_up_by_namespace",
+        "description": "Read-only per-namespace Prometheus scrape target availability (up vs total targets & up %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_softnet_processed_and_squeezed",
+        "description": "Read-only bare-metal Linux kernel 5m softnet packet ring processed/s, dropped/s & times_squeezed/s (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4654,6 +4679,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_host_pid_ipc_net_exemptions": "/v1/live/security/pod-host-pid-ipc-net-exemptions",
     "swirl_live_longhorn_volume_actual_vs_provisioned": "/v1/live/storage/longhorn-volume-actual-vs-provisioned",
     "swirl_live_host_disk_queue_depth_and_merged_io": "/v1/live/host/disk-queue-depth-and-merged-io",
+    "swirl_live_pod_priority_and_preemption_audit": "/v1/live/workloads/pod-priority-and-preemption-audit",
+    "swirl_live_pod_sysctls_allowlist_audit": "/v1/live/security/pod-sysctls-allowlist-audit",
+    "swirl_live_ingress_default_backend_watch": "/v1/live/network/ingress-default-backend-watch",
+    "swirl_live_prom_targets_scrape_up_by_namespace": "/v1/live/observability/prom-targets-scrape-up-by-namespace",
+    "swirl_live_host_network_softnet_processed_and_squeezed": "/v1/live/host/network-softnet-processed-and-squeezed",
 }
 
 

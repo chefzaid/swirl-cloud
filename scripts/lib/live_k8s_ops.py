@@ -22020,3 +22020,146 @@ class LiveK8sClient:
             },
             "pods": rows,
         }
+
+    def audit_pod_priority_and_preemption_audit(self) -> dict[str, Any]:
+        """Audit Running pod priorityClassName & preemptionPolicy across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = crit = custom_p = default_p = never_pre = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            pc = str(spec.get("priorityClassName") or "")
+            pp = str(spec.get("preemptionPolicy") or "PreemptLowerPriority")
+            b = ns_map.setdefault(ns, {"pods": 0, "systemCritical": 0, "customPriority": 0, "defaultPriority": 0, "neverPreempt": 0})
+            tot += 1
+            b["pods"] += 1
+            if pc in ("system-cluster-critical", "system-node-critical"):
+                crit += 1
+                b["systemCritical"] += 1
+            elif pc:
+                custom_p += 1
+                b["customPriority"] += 1
+            else:
+                default_p += 1
+                b["defaultPriority"] += 1
+            if pp == "Never":
+                never_pre += 1
+                b["neverPreempt"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["systemCritical"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "systemCriticalPods": crit,
+                "customPriorityPods": custom_p,
+                "defaultPriorityPods": default_p,
+                "neverPreemptPods": never_pre,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_sysctls_allowlist_audit(self) -> dict[str, Any]:
+        """Audit Running pods declaring securityContext.sysctls (safe allowlist vs unsafe)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        safe_set = {
+            "kernel.shm_rmid_forced",
+            "net.ipv4.ip_local_port_range",
+            "net.ipv4.ip_unprivileged_port_start",
+            "net.ipv4.tcp_syncookies",
+            "net.ipv4.ping_group_range",
+            "net.ipv4.ip_local_reserved_ports",
+            "net.ipv4.tcp_keepalive_time",
+            "net.ipv4.tcp_fin_timeout",
+            "net.ipv4.tcp_keepalive_intvl",
+            "net.ipv4.tcp_keepalive_probes",
+        }
+        tot = with_sys = unsafe_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            sysctls = ((p.get("spec") or {}).get("securityContext") or {}).get("sysctls") or []
+            tot += 1
+            if sysctls:
+                with_sys += 1
+                names = [str(s.get("name") or "") for s in sysctls]
+                unsafe = [n for n in names if n not in safe_set]
+                if unsafe:
+                    unsafe_cnt += 1
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "sysctls": ",".join(names),
+                    "unsafe": bool(unsafe),
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "podsWithSysctls": with_sys,
+                "unsafeSysctlPods": unsafe_cnt,
+                "zeroUnsafeSysctls": unsafe_cnt == 0,
+            },
+            "pods": rows,
+        }
+
+    def audit_ingress_default_backend_watch(self) -> dict[str, Any]:
+        """Audit Ingresses defining spec.defaultBackend vs explicit host/path rules per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_db = host_only = rules_tot = 0
+        for ing in (raw.get("items") or []):
+            ns = str((ing.get("metadata") or {}).get("namespace") or "")
+            spec = ing.get("spec") or {}
+            has_db = bool(spec.get("defaultBackend"))
+            rc = len(spec.get("rules") or [])
+            b = ns_map.setdefault(ns, {"ingresses": 0, "withDefaultBackend": 0, "rulesOnly": 0, "rulesCount": 0})
+            tot += 1
+            b["ingresses"] += 1
+            rules_tot += rc
+            b["rulesCount"] += rc
+            if has_db:
+                with_db += 1
+                b["withDefaultBackend"] += 1
+            else:
+                host_only += 1
+                b["rulesOnly"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "withDefaultBackend": with_db,
+                "rulesOnlyIngresses": host_only,
+                "rulesTotal": rules_tot,
+            },
+            "byNamespace": rows,
+        }
