@@ -9672,10 +9672,16 @@ async function renderLiveCluster(container) {
     ));
 
     if (state.liveTab === "apps360") {
-      const [a360, envMat] = await Promise.all([
+      const [a360, envMat, appTrf] = await Promise.all([
         apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] })),
         apiGet("/v1/live/apps/environments").catch(() => ({ available: false, summary: {}, families: [] })),
+        apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, services: [] })),
       ]);
+      const trfByNs = new Map();
+      for (const sv of ((appTrf && appTrf.services) || [])) {
+        const k = `${sv.namespace || ""}/${sv.serviceName || ""}`;
+        trfByNs.set(k, sv);
+      }
       if (!a360.available) {
         slot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: "Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access." })));
         return;
@@ -9858,6 +9864,23 @@ async function renderLiveCluster(container) {
               ),
               el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
                 el("span", { class: `pill ${a.environment === "prod" ? "pill-info" : "pill-muted"}`, text: a.environment.toUpperCase() }),
+                (() => {
+                  let rpsSum = 0; let err5 = 0; let p95Max = null; let matched = false;
+                  const depNames = new Set((a.deployments || []).map((d) => d.name));
+                  for (const sv of ((appTrf && appTrf.services) || [])) {
+                    if (sv.namespace === a.namespace && (depNames.has(sv.serviceName) || String(sv.serviceName || "").includes(String(a.name || "").replace(/-(int|uat|prod)$/, "")))) {
+                      matched = true;
+                      rpsSum += Number(sv.rps5m || 0);
+                      err5 += Number(sv.count5xx || 0);
+                      if (sv.p95LatencyMs != null) p95Max = p95Max == null ? sv.p95LatencyMs : Math.max(p95Max, sv.p95LatencyMs);
+                    }
+                  }
+                  if (!matched) return null;
+                  return el("span", {
+                    class: `pill ${err5 > 0 ? "pill-err" : "pill-muted"} mono`,
+                    text: `${rpsSum.toFixed(2)}/s${p95Max != null ? ` · P95 ${Math.round(p95Max)}ms` : ""}${err5 > 0 ? ` · ${err5}×5xx` : ""}`,
+                  });
+                })(),
                 el("span", { class: `pill ${isSynced ? "pill-ok" : "pill-warn"}`, text: `${a.syncStatus} / ${a.healthStatus}` }),
                 a.slo6hPct != null ? el("span", { class: `pill ${a.slo6hPct >= 99.5 ? "pill-ok" : "pill-warn"}`, text: `${a.slo6hPct}% SLO` }) : null,
               ),
@@ -10469,21 +10492,105 @@ async function renderLiveCluster(container) {
           ])),
         ));
       }
+      const tlsGrades = new Map();
+      const gradeBtns = [];
+      function openTlsGradeDetailModal(host, g) {
+        const hdrs = g.headers || [];
+        const body = el("div", null,
+          el("div", { class: `callout ${g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err"}`, style: "margin-bottom:10px", text: g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}` }),
+          hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
+            el("strong", { class: "mono", text: h.header }),
+            el("span", { class: `pill ${h.present ? "pill-ok" : "pill-warn"}`, text: h.present ? "Present" : "Missing" }),
+            el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: h.value || "—" }),
+          ])) : null,
+        );
+        openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+      }
+      async function runGradeHost(host, cellEl) {
+        cellEl.textContent = "Checking…";
+        try {
+          const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`);
+          tlsGrades.set(host, g);
+          cellEl.textContent = "";
+          if (g && g.available) {
+            const cls = (g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err");
+            cellEl.appendChild(el("button", {
+              class: `pill ${cls} mono`,
+              type: "button",
+              style: "cursor:pointer;border:none",
+              title: "Click to inspect all 5 HTTP security headers",
+              text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
+              onclick: () => openTlsGradeDetailModal(host, g),
+            }));
+          } else {
+            cellEl.appendChild(el("button", {
+              class: "pill pill-err",
+              type: "button",
+              style: "cursor:pointer;border:none",
+              text: "Err",
+              onclick: () => openTlsGradeDetailModal(host, g || { available: false, error: "failed" }),
+            }));
+          }
+        } catch (e) {
+          cellEl.textContent = "";
+          cellEl.appendChild(el("span", { class: "pill pill-err", text: "Err" }));
+        }
+      }
+      const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)` }),
             el("div", { class: "card-sub", text: "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1." }),
           ),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: `Grade All (${uniqueHosts.length})`,
+              onclick: async () => {
+                toast(`Grading ${gradeBtns.length} published Ingress host(s) via in-cluster Traefik SNI…`);
+                for (const item of gradeBtns) {
+                  await runGradeHost(item.host, item.cell);
+                }
+                toast(`Graded ${tlsGrades.size} Ingress host(s)`, "ok");
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export TLS Audit CSV",
+              onclick: () => downloadCsv(
+                "swirl-ingress-tls-grades.csv",
+                ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"],
+                flatRoutes.map((r) => {
+                  const g = tlsGrades.get(r.host) || {};
+                  return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
+                }),
+              ),
+            }),
+          ),
         ),
-        flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Trace"], flatRoutes.map((r) => [
-          r.ns,
-          r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
-          el("span", { class: "mono", text: r.path || "/" }),
-          el("span", { class: "mono", text: r.svc }),
-          el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "HTTPS/TLS" : "HTTP" }),
-          el("button", { class: "btn btn-sm", type: "button", text: "Trace Path", onclick: () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0]) }),
-        ])) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
+        flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
+          const gradeCell = el("div", null);
+          if (r.host) {
+            gradeCell.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Grade TLS", onclick: () => runGradeHost(r.host, gradeCell) }));
+            gradeBtns.push({ host: r.host, cell: gradeCell });
+          } else {
+            gradeCell.textContent = "—";
+          }
+          return [
+            r.ns,
+            r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
+            el("span", { class: "mono", text: r.path || "/" }),
+            el("span", { class: "mono", text: r.svc }),
+            el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "HTTPS/TLS" : "HTTP" }),
+            gradeCell,
+            el("button", { class: "btn btn-sm", type: "button", text: "Trace Path", onclick: () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0]) }),
+          ];
+        })) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
       ));
       if (certInv && certInv.available) {
         const cs = certInv.summary || {};

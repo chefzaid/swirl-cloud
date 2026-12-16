@@ -46,12 +46,20 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_apps = get_json("/v1/live/apps", auth=True)
     live_matrix = get_json("/v1/live/apps/environments", auth=True)
     live_dr = get_json("/v1/live/dr/readiness", auth=True)
+    live_topo = get_json("/v1/live/topology/graph", auth=True)
+    live_preflight = get_json("/v1/live/deploy/preflight", auth=True)
+    live_audit_pack = get_json("/v1/live/compliance/audit-pack", auth=True)
+    live_iam_sess = get_json("/v1/live/iam/sessions/summary", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
         html = resp.read().decode("utf-8")
         assert "default-src 'self'" in csp, f"Missing strict CSP: {csp!r}"
         assert "https://" not in html, "Unexpected external HTTPS URL in console index.html"
+
+    with urlopen(Request(base + "/console/console.css"), timeout=15) as resp:
+        css = resp.read().decode("utf-8")
+        assert len(css) > 1000, "Unexpectedly empty console.css"
 
     with urlopen(Request(base + "/console/console.js"), timeout=15) as resp:
         js = resp.read().decode("utf-8")
@@ -76,16 +84,25 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_apps_360": len(live_apps.get("applications") or []),
         "live_env_families": len(live_matrix.get("families") or []),
         "live_dr_score": int(live_dr.get("drScore") or 0),
+        "live_topology_nodes": int((live_topo.get("summary") or {}).get("nodesTotal") or 0),
+        "live_preflight_passed": int(live_preflight.get("passedCount") or 0),
+        "live_preflight_total": int(live_preflight.get("totalChecks") or 0),
+        "live_audit_pack_sha": str(live_audit_pack.get("integritySha256") or "")[:12],
+        "live_iam_active_sessions": int((live_iam_sess.get("summary") or {}).get("activeSessionsTotal") or 0),
+        "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 225
+    assert checks["openapi_paths"] >= 250
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
     assert checks["vanta_controls"] >= 27
     assert checks["live_backends_healthy"] >= 1
     assert checks["live_apps_360"] >= 1
+    assert checks["live_topology_nodes"] >= 1
+    assert checks["live_preflight_total"] >= 5
+    assert len(checks["live_audit_pack_sha"]) == 12
     return checks
 
 
@@ -125,6 +142,8 @@ def main(argv=None) -> int:
             f"{result['live_backends_healthy']}/{result['live_backends_configured']} live backends, "
             f"{result['live_apps_360']} live apps360 ({result['live_env_families']} families), "
             f"DR={result['live_dr_score']}/100, triage={result['live_triage_score']}/100, "
+            f"preflight={result['live_preflight_passed']}/{result['live_preflight_total']}, "
+            f"topo={result['live_topology_nodes']} nodes, audit={result['live_audit_pack_sha']}, "
             f"{result['help_articles']} offline docs, Argo CD apps={result['argocd_apps']}, "
             f"console.js={result['console_js_bytes']}B"
         )
