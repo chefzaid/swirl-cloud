@@ -9980,7 +9980,45 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "workloads") {
-      const rstRes = await apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] }));
+      const [rstRes, thrRes] = await Promise.all([
+        apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
+        apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
+      ]);
+      if (thrRes && thrRes.available && (thrRes.items || []).length) {
+        const ts = thrRes.summary || {};
+        const tItems = thrRes.items || [];
+        const hotItems = tItems.filter((x) => x.severity !== "ok");
+        const shownThr = hotItems.length ? hotItems : tItems.slice(0, 10);
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)` }),
+              el("div", { class: "card-sub", text: `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)` }),
+            ),
+            el("div", { class: "page-actions" },
+              el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity])),
+              }),
+            ),
+          ),
+          buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], shownThr.slice(0, 15).map((x) => {
+            const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
+            const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
+            return [
+              el("span", { class: "pill pill-muted mono", text: x.namespace }),
+              el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: x.pod }), el("div", { class: "mono card-sub", text: x.container })),
+              el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
+              el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
+              el("span", { class: `pill ${sCls}`, text: x.severity }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Charts", onclick: () => openLivePodDetailModal(pRef) }),
+            ];
+          })),
+        ));
+      }
       if (rstRes && rstRes.available && (rstRes.items || []).length) {
         const rs = rstRes.summary || {};
         const rItems = rstRes.items || [];
@@ -11688,10 +11726,41 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "pipelines") {
-      const [plRes, runRes] = await Promise.all([
+      const [plRes, runRes, doraRes] = await Promise.all([
         apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
         apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
+        apiGet("/v1/live/dora/metrics").catch(() => ({ available: false })),
       ]);
+      if (doraRes && doraRes.available) {
+        const df = doraRes.deploymentFrequency || {};
+        const lt = doraRes.leadTime || {};
+        const cf = doraRes.changeFailureRate || {};
+        const rl = doraRes.reliability || {};
+        const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
+        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: "Live DORA Engineering & Delivery Velocity Scorecard" }),
+              el("div", { class: "card-sub", text: "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs." }),
+            ),
+            el("div", { class: "page-actions" },
+              el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export JSON",
+                onclick: () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json"),
+              }),
+            ),
+          ),
+          el("div", { class: "kpi-grid" },
+            kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`),
+            kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`),
+            kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`),
+            kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`),
+          ),
+        ));
+      }
       if (runRes && runRes.available && runRes.summary) {
         const rs = runRes.summary;
         slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },

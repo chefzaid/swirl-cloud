@@ -463,6 +463,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_throttling",
+        "description": "Read-only per-container CPU CFS throttling percentage and memory limit saturation pressure forensics from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_dora",
+        "description": "Read-only DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, SLO Reliability tier) computed live from Argo CD, GitLab CI, and Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -616,6 +626,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_drain_readiness": "/v1/live/cluster/drain-readiness",
     "swirl_live_configmaps_diff": "/v1/live/configmaps/diff",
     "swirl_live_alert_rules": "/v1/live/alerts/rules",
+    "swirl_live_throttling": "/v1/live/workloads/throttling",
+    "swirl_live_dora": "/v1/live/dora/metrics",
 }
 
 

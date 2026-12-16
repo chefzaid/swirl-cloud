@@ -431,6 +431,7 @@ def openapi_spec():
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
+            "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
@@ -555,6 +556,7 @@ def openapi_spec():
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
+            "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
             "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
             "/v1/live/topology/graph": {"get": {"summary": "Live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments across readable namespaces"}},
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
@@ -4399,6 +4401,160 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_container_restarts(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})
+                        try:
+                            def _qmap(expr):
+                                out = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+                                    if k[0] and k[1] and k[2] and k[2] != "POD":
+                                        try:
+                                            fv = float(r["value"][1])
+                                            if fv == fv and fv not in (float("inf"), float("-inf")):
+                                                out[k] = fv
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out
+
+                            thr_pct = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 1e-9) * 100')
+                            thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
+                            mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
+                            mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
+                            all_keys = set(thr_pct) | set(mem_mib)
+                            items_t = []
+                            over10 = over25 = mem75 = mem85 = 0
+                            max_thr = max_mem = 0.0
+                            for ns_k, pod_k, ctr_k in all_keys:
+                                if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
+                                    continue
+                                tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
+                                ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
+                                mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
+                                ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
+                                mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
+                                if tp >= 10.0:
+                                    over10 += 1
+                                if tp >= 25.0:
+                                    over25 += 1
+                                if mp is not None and mp >= 75.0:
+                                    mem75 += 1
+                                if mp is not None and mp >= 85.0:
+                                    mem85 += 1
+                                if tp > max_thr:
+                                    max_thr = tp
+                                if mp is not None and mp > max_mem:
+                                    max_mem = mp
+                                sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
+                                items_t.append({
+                                    "namespace": ns_k,
+                                    "pod": pod_k,
+                                    "container": ctr_k,
+                                    "cpuThrottlePct": tp,
+                                    "throttledSecPerMin": ts,
+                                    "memoryMiB": mm,
+                                    "memoryLimitMiB": ml if ml > 0 else None,
+                                    "memoryPressurePct": mp,
+                                    "severity": sev,
+                                })
+                            items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "containersObserved": len(items_t),
+                                    "throttledOver10Pct": over10,
+                                    "throttledOver25Pct": over25,
+                                    "memPressureOver75Pct": mem75,
+                                    "memPressureOver85Pct": mem85,
+                                    "maxThrottlePct": round(max_thr, 1),
+                                    "maxMemPressurePct": round(max_mem, 1),
+                                },
+                                "items": items_t[:40],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "items": []})
+                    if parsed.path == "/v1/live/dora/metrics" and method == "GET":
+                        now_dt = datetime.now(timezone.utc)
+                        argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+                        dep_7d = dep_30d = 0
+                        for a in (argo_d.get("applications") or []):
+                            for h in (a.get("history") or []):
+                                dts = str(h.get("deployedAt") or "")
+                                if dts:
+                                    try:
+                                        dt = datetime.fromisoformat(dts.replace("Z", "+00:00"))
+                                        age_d = (now_dt - dt).total_seconds() / 86400.0
+                                        if age_d <= 7.0:
+                                            dep_7d += 1
+                                        if age_d <= 30.0:
+                                            dep_30d += 1
+                                    except ValueError:
+                                        pass
+                        deploys_per_day = round(dep_7d / 7.0, 2)
+                        df_tier = "Elite" if deploys_per_day >= 1.0 else ("High" if dep_7d >= 1 else ("Medium" if dep_30d >= 1 else "Low"))
+
+                        pls = []
+                        if gl_client.available:
+                            try:
+                                pls = (gl_client.list_pipelines(per_project=8) or {}).get("pipelines") or []
+                            except Exception:
+                                pls = []
+                        pl_ok = sum(1 for p in pls if p.get("status") == "success")
+                        pl_fail = sum(1 for p in pls if p.get("status") == "failed")
+                        pl_done = pl_ok + pl_fail
+                        cfr_pct = round((pl_fail / pl_done) * 100.0, 1) if pl_done > 0 else 0.0
+                        cfr_tier = "Elite" if cfr_pct <= 5.0 else ("High" if cfr_pct <= 15.0 else ("Medium" if cfr_pct <= 30.0 else "Low"))
+
+                        durs = []
+                        for p in pls:
+                            if p.get("status") in ("success", "failed") and p.get("createdAt") and p.get("updatedAt"):
+                                try:
+                                    c_dt = datetime.fromisoformat(str(p["createdAt"]).replace("Z", "+00:00"))
+                                    u_dt = datetime.fromisoformat(str(p["updatedAt"]).replace("Z", "+00:00"))
+                                    sec = (u_dt - c_dt).total_seconds()
+                                    if 0 < sec < 86400:
+                                        durs.append(sec)
+                                except ValueError:
+                                    pass
+                        durs.sort()
+                        avg_ci_s = round(sum(durs) / len(durs), 1) if durs else None
+                        p95_ci_s = round(durs[int(0.95 * (len(durs) - 1))], 1) if durs else None
+                        lt_tier = "Elite" if (avg_ci_s is not None and avg_ci_s < 3600) else ("High" if (avg_ci_s is not None and avg_ci_s < 86400) else "Medium")
+
+                        slo_vals = []
+                        rec_p95 = None
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
+                                    fv = float(r["value"][1])
+                                    if fv == fv:
+                                        slo_vals.append(fv * 100.0)
+                                r_rec = _query_prom_instant("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))") or []
+                                if r_rec:
+                                    v = float(r_rec[0]["value"][1])
+                                    if v == v:
+                                        rec_p95 = round(v, 2)
+                            except Exception:
+                                pass
+                        slo_avg = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
+                        slo_ok = sum(1 for v in slo_vals if v >= 99.5)
+                        rel_tier = "Elite" if (slo_avg is not None and slo_avg >= 99.5) else ("High" if (slo_avg is not None and slo_avg >= 99.0) else ("Medium" if (slo_avg is not None and slo_avg >= 95.0) else "Low"))
+
+                        tier_pts = {"Elite": 4, "High": 3, "Medium": 2, "Low": 1}
+                        avg_pts = sum(tier_pts[t] for t in (df_tier, lt_tier, cfr_tier, rel_tier)) / 4.0
+                        overall = "Elite" if avg_pts >= 3.5 else ("High" if avg_pts >= 2.75 else ("Medium" if avg_pts >= 1.75 else "Low"))
+                        return self._send(200, {
+                            "available": bool(k8s_client.available or gl_client.available or prom_base),
+                            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "overallTier": overall,
+                            "deploymentFrequency": {"deploys7d": dep_7d, "deploys30d": dep_30d, "deploysPerDay": deploys_per_day, "tier": df_tier},
+                            "leadTime": {"avgCiSeconds": avg_ci_s, "p95CiSeconds": p95_ci_s, "argocdReconcileP95Seconds": rec_p95, "samples": len(durs), "tier": lt_tier},
+                            "changeFailureRate": {"failureRatePct": cfr_pct, "failedPipelines": pl_fail, "succeededPipelines": pl_ok, "evaluatedPipelines": pl_done, "tier": cfr_tier},
+                            "reliability": {"avgSlo6hPct": slo_avg, "endpointsMeetingSlo": slo_ok, "endpointsTotal": len(slo_vals), "tier": rel_tier},
+                        })
                     if parsed.path == "/v1/live/workloads" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         wl_res = k8s_client.list_workloads(namespace=ns)
