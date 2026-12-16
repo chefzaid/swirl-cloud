@@ -17699,3 +17699,145 @@ class LiveK8sClient:
             },
             "findings": rows[:50],
         }
+
+    def audit_pod_affinity_and_spread_audit(self) -> dict[str, Any]:
+        """Audit multi-replica Deployments (>=2 replicas) for podAntiAffinity or topologySpreadConstraints HA placement."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        rows: list[dict[str, Any]] = []
+        ha_tot = spread_ok = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            reps = int(sp.get("replicas") if sp.get("replicas") is not None else 1)
+            if reps < 2:
+                continue
+            ha_tot += 1
+            psp = (sp.get("template") or {}).get("spec") or {}
+            has_aa = bool(((psp.get("affinity") or {}).get("podAntiAffinity")))
+            has_tsc = bool(psp.get("topologySpreadConstraints"))
+            if has_aa or has_tsc:
+                spread_ok += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "deployment": str(m.get("name") or ""),
+                "replicas": reps,
+                "podAntiAffinity": has_aa,
+                "topologySpread": has_tsc,
+                "haProtected": has_aa or has_tsc,
+            })
+        rows.sort(key=lambda x: (x["haProtected"], -x["replicas"], x["namespace"], x["deployment"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "multiReplicaDeployments": ha_tot,
+                "spreadProtectedCount": spread_ok,
+                "unprotectedHaCount": ha_tot - spread_ok,
+                "spreadCoveragePct": round((spread_ok / ha_tot) * 100.0, 1) if ha_tot else 100.0,
+            },
+            "deployments": rows[:50],
+        }
+
+    def audit_serviceaccount_image_pull_secrets(self) -> dict[str, Any]:
+        """Audit effective Pod ServiceAccounts per namespace for imagePullSecrets & automountServiceAccountToken hardening."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        seen_sas: set[tuple[str, str]] = set()
+        pods_tot = with_pull = no_auto = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            sp = p.get("spec") or {}
+            ns = str(m.get("namespace") or "")
+            sa = str(sp.get("serviceAccountName") or "default")
+            ips = sp.get("imagePullSecrets") or []
+            am = sp.get("automountServiceAccountToken")
+            b = ns_map.setdefault(ns, {"sas": set(), "pods": 0, "withPullSecrets": 0, "automountDisabled": 0})
+            pods_tot += 1
+            b["pods"] += 1
+            b["sas"].add(sa)
+            seen_sas.add((ns, sa))
+            if ips:
+                with_pull += 1
+                b["withPullSecrets"] += 1
+            if am is False:
+                no_auto += 1
+                b["automountDisabled"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "serviceAccounts": len(v["sas"]),
+                "withPullSecrets": v["withPullSecrets"],
+                "automountDisabled": v["automountDisabled"],
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-len(kv[1]["sas"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "serviceAccountsTotal": len(seen_sas),
+                "withImagePullSecrets": with_pull,
+                "automountDisabledCount": no_auto,
+                "automountHardenedPct": round((no_auto / pods_tot) * 100.0, 1) if pods_tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_networkpolicy_default_deny_egress(self) -> dict[str, Any]:
+        """Audit every active namespace for an explicit default-deny egress NetworkPolicy."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            nss = self._request("GET", "/api/v1/namespaces")
+            nps = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        deny_egress_ns: set[str] = set()
+        any_egress_ns: dict[str, int] = {}
+        for np in (nps.get("items") or []):
+            ns = str((np.get("metadata") or {}).get("namespace") or "")
+            sp = np.get("spec") or {}
+            ptypes = sp.get("policyTypes") or []
+            if "Egress" in ptypes or "egress" in sp:
+                any_egress_ns[ns] = any_egress_ns.get(ns, 0) + 1
+                sel = sp.get("podSelector") or {}
+                if not sel.get("matchLabels") and not sel.get("matchExpressions") and not (sp.get("egress") or []):
+                    deny_egress_ns.add(ns)
+        rows: list[dict[str, Any]] = []
+        covered = 0
+        for n in (nss.get("items") or []):
+            nm = str((n.get("metadata") or {}).get("name") or "")
+            if not nm or nm in ("kube-system", "kube-public", "kube-node-lease"):
+                continue
+            has_def = nm in deny_egress_ns
+            if has_def:
+                covered += 1
+            rows.append({
+                "namespace": nm,
+                "defaultDenyEgress": has_def,
+                "egressPoliciesCount": any_egress_ns.get(nm, 0),
+            })
+        rows.sort(key=lambda x: (x["defaultDenyEgress"], x["namespace"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesAudited": tot,
+                "defaultDenyEgressCount": covered,
+                "coveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "namespaces": rows,
+        }

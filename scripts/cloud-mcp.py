@@ -3070,6 +3070,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel 5m interrupts/s, context switches/s, forks/s & run/blocked queues (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_affinity_and_spread_audit",
+        "description": "Read-only multi-replica Deployment (>=2) podAntiAffinity & topologySpreadConstraints HA scheduling audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_serviceaccount_image_pull_secrets",
+        "description": "Read-only per-namespace ServiceAccount imagePullSecrets & automountServiceAccountToken hardening audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_default_deny_egress",
+        "description": "Read-only zero-trust namespace coverage matrix for explicit default-deny egress NetworkPolicies (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_groups_duration",
+        "description": "Read-only Prometheus alert & recording rule group evaluation latency (ms) & rule counts top profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_filesystem_space_pressure_top",
+        "description": "Read-only bare-metal physical mountpoint disk utilization %, size GiB & free GiB pressure watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3634,6 +3659,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_capacity_utilization_top": "/v1/live/storage/pvc-capacity-utilization-top",
     "swirl_live_prom_storage_blocks_watch": "/v1/live/observability/prom-storage-blocks-watch",
     "swirl_live_host_cpu_interrupts_and_forks_rate": "/v1/live/host/cpu-interrupts-and-forks-rate",
+    "swirl_live_pod_affinity_and_spread_audit": "/v1/live/workloads/pod-affinity-and-spread-audit",
+    "swirl_live_serviceaccount_image_pull_secrets": "/v1/live/security/serviceaccount-image-pull-secrets",
+    "swirl_live_networkpolicy_default_deny_egress": "/v1/live/network/networkpolicy-default-deny-egress",
+    "swirl_live_prom_rule_groups_duration": "/v1/live/observability/prom-rule-groups-duration",
+    "swirl_live_host_filesystem_space_pressure_top": "/v1/live/host/filesystem-space-pressure-top",
 }
 
 
