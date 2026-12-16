@@ -5150,11 +5150,12 @@ class LiveK8sClient:
             ns = str(ing.get("namespace") or "")
             iname = str(ing.get("name") or "")
             iclass = str(ing.get("ingressClass") or "")
-            has_tls = bool(ing.get("tls"))
+            ing_tls = bool(ing.get("tlsSecrets") or ing.get("tls"))
             for route in (ing.get("routes") or []):
                 host = str(route.get("host") or "")
                 path = str(route.get("path") or "/")
                 svc_name = str(route.get("service") or "")
+                has_tls = bool(route.get("tls") if route.get("tls") is not None else ing_tls)
                 sv = svc_map.get((ns, svc_name))
                 ready_ep = int(sv.get("readyEndpoints") or 0) if sv else 0
                 issues = []

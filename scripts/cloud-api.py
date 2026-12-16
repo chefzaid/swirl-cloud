@@ -1662,17 +1662,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
                         es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
                         rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
-                        hd_tot = int(hd_s.get("workloadsAudited") or 0)
+                        hd_tot = int(hd_s.get("totalWorkloads") or 0)
                         hd_ok = int(hd_s.get("fullyHardened") or 0)
                         es_tot = int(es_s.get("total") or 0)
                         es_ok = int(es_s.get("synced") or 0)
+                        def _sc(d, k, default=0.0):
+                            v = d.get(k)
+                            return round(float(v), 1) if v is not None else default
                         pillars = [
-                            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": round(float(np_s.get("ingressCoveragePct") or 0.0), 1), "detail": f"{np_s.get('ingressCoveredPods', 0)}/{np_s.get('podsAudited', 0)} pods covered"},
-                            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": round(float(ip_s.get("policyScore") or 100.0), 1), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
-                            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0, "detail": f"{hd_ok}/{hd_tot} fully hardened"},
-                            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": round(float(sa_s.get("hygieneScore") or 100.0), 1), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
+                            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressCoveredPods', 0)}/{np_s.get('podsAudited', 0)} pods covered"},
+                            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
+                            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
+                            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
                             {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
-                            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": round(float(rt_s.get("postureScore") or 100.0), 1), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
+                            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
                         ]
                         avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
                         grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
@@ -3907,19 +3910,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
                         try:
                             flaps_map: dict[tuple[str, str], float] = {}
-                            for r in (_query_prom_instant('sum by (alertname, severity) (changes(ALERTS{alertstate="firing"}[7d]))') or []):
+                            for r in (_query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
                                 m = r.get("metric") or {}
-                                k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
-                                flaps_map[k] = float(r["value"][1])
+                                an_k = str(m.get("alertname") or "unknown")
+                                flaps_map[(an_k, "")] = float(r["value"][1])
                             samples_map: dict[tuple[str, str], float] = {}
                             for r in (_query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
                                 m = r.get("metric") or {}
                                 k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
                                 samples_map[k] = float(r["value"][1])
-                            keys = set(flaps_map.keys()) | set(samples_map.keys())
                             items_n = []
-                            for an, sev in keys:
-                                fl = int(round(flaps_map.get((an, sev), 0.0)))
+                            seen_an = set()
+                            for an, sev in samples_map.keys():
+                                seen_an.add(an)
+                                fl = int(round(flaps_map.get((an, ""), 0.0)))
                                 sm_c = int(round(samples_map.get((an, sev), 0.0)))
                                 st_n = "flapping" if fl >= 6 else ("noisy" if (fl >= 3 or sm_c >= 500) else "occasional")
                                 items_n.append({
@@ -3929,6 +3933,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "firingSamples7d": sm_c,
                                     "status": st_n,
                                 })
+                            for (an, _), fv in flaps_map.items():
+                                if an not in seen_an and fv > 0:
+                                    fl = int(round(fv))
+                                    items_n.append({
+                                        "alertname": an,
+                                        "severity": "warning",
+                                        "flaps7d": fl,
+                                        "firingSamples7d": 0,
+                                        "status": "flapping" if fl >= 6 else ("noisy" if fl >= 3 else "occasional"),
+                                    })
                             items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
                             return self._send(200, {
                                 "available": True,

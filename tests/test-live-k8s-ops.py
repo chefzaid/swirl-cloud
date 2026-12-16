@@ -1265,6 +1265,7 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, rta)
         self.assertTrue(rta["available"])
         self.assertIn("postureScore", rta["summary"])
+        self.assertGreaterEqual(rta["summary"]["tlsEnabledRoutes"], 1)
 
         code, dsat = self.req("GET", "/v1/live/datastores/saturation", token="viewer-tok")
         self.assertEqual(200, code, dsat)
