@@ -3820,6 +3820,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel Slab memory breakdown (Total, Reclaimable, Unreclaimable GiB & %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_daemonset_update_strategy_audit",
+        "description": "Read-only per-namespace DaemonSet updateStrategy (RollingUpdate vs OnDelete) & readiness audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_volume_types_security_audit",
+        "description": "Read-only cluster Running pod volume source types distribution (projected, emptyDir, PVC, secret, hostPath) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_pod_selector_coverage",
+        "description": "Read-only per-namespace NetworkPolicy blanket podSelector={} vs targeted selectors & Egress enforcement (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_by_scrape_job_health",
+        "description": "Read-only per-job Prometheus target count, average post-relabel samples/target & average scrape ms (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_udp_and_icmp_rate",
+        "description": "Read-only bare-metal Linux kernel 5m UDP datagrams/errors & ICMP message rates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4534,6 +4559,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_host_tls_san_coverage": "/v1/live/network/ingress-host-tls-san-coverage",
     "swirl_live_prom_targets_scrape_sample_limit_headroom": "/v1/live/observability/prom-targets-scrape-sample-limit-headroom",
     "swirl_live_host_memory_slab_reclaimable_ratio": "/v1/live/host/memory-slab-reclaimable-ratio",
+    "swirl_live_daemonset_update_strategy_audit": "/v1/live/workloads/daemonset-update-strategy-audit",
+    "swirl_live_pod_volume_types_security_audit": "/v1/live/security/pod-volume-types-security-audit",
+    "swirl_live_networkpolicy_pod_selector_coverage": "/v1/live/network/networkpolicy-pod-selector-coverage",
+    "swirl_live_prom_targets_by_scrape_job_health": "/v1/live/observability/prom-targets-by-scrape-job-health",
+    "swirl_live_host_network_udp_and_icmp_rate": "/v1/live/host/network-udp-and-icmp-rate",
 }
 
 

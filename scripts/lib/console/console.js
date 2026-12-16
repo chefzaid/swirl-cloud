@@ -1340,6 +1340,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Ingress Hostname TLS SAN Coverage Matrix", key: "ingress-host-tls-san-coverage", run: () => openIngressHostTlsSanCoverageModal() },
     { label: "Per-Job Prometheus Peak Single-Target Scraped Samples Spike Watchdog", key: "prom-targets-scrape-sample-limit-headroom", run: () => openPromTargetsScrapeSampleLimitHeadroomModal() },
     { label: "Bare-Metal Linux Kernel Slab Reclaimable vs Unreclaimable GiB", key: "host-memory-slab-reclaimable-ratio", run: () => openHostMemorySlabReclaimableRatioModal() },
+    { label: "Per-Namespace DaemonSet updateStrategy (RollingUpdate vs OnDelete)", key: "daemonset-update-strategy-audit", run: () => openDaemonsetUpdateStrategyAuditModal() },
+    { label: "Cluster Pod Volume Source Types Distribution (Projected / PVC / hostPath)", key: "pod-volume-types-security-audit", run: () => openPodVolumeTypesSecurityAuditModal() },
+    { label: "Per-Namespace NetworkPolicy Blanket vs Targeted Selectors & Egress", key: "networkpolicy-pod-selector-coverage", run: () => openNetworkpolicyPodSelectorCoverageModal() },
+    { label: "Per-Job Prometheus Targets, Avg Samples/Target & Avg Latency (ms)", key: "prom-targets-by-scrape-job-health", run: () => openPromTargetsByScrapeJobHealthModal() },
+    { label: "Bare-Metal Linux Kernel 5m UDP Datagrams, Errors & ICMP Rate", key: "host-network-udp-and-icmp-rate", run: () => openHostNetworkUdpAndIcmpRateModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21335,6 +21340,91 @@ function openHostMemorySlabReclaimableRatioModal() {
   });
 }
 
+function openDaemonsetUpdateStrategyAuditModal() {
+  openLiveAuditModal("DaemonSet UpdateStrategy & Readiness Audit", "Auditing DaemonSet RollingUpdate vs OnDelete & readiness across namespaces…", "/v1/live/workloads/daemonset-update-strategy-audit", "daemonset-update-strategy-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("RollingUpdate Rate", `${sm.rollingPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} rolling · ${sm.onDeleteCount ?? 0} OnDelete`),
+      kpiCard("Fully Ready DaemonSets", `${sm.fullyReadyCount ?? 0} / ${sm.daemonSetsTotal ?? 0}`, "Node-agent fleet health"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "DaemonSets", "Rolling", "OnDelete", "Fully Ready"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.daemonSets) }),
+      el("span", { class: "pill pill-ok", text: String(r.rollingUpdate) }),
+      el("span", { class: "mono", text: String(r.onDelete) }),
+      el("span", { class: "pill pill-info", text: String(r.fullyReady) }),
+    ])) : el("div", { class: "callout info", text: "No DaemonSets found." }));
+  });
+}
+
+function openPodVolumeTypesSecurityAuditModal() {
+  openLiveAuditModal("Cluster Pod Volume Source Types Audit", "Grouping all Running pod volumes by source type (projected, emptyDir, PVC, hostPath)…", "/v1/live/security/pod-volume-types-security-audit", "pod-volume-types-security-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.types || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Volumes / Distinct Types", `${sm.volumesTotal ?? 0} / ${sm.distinctTypes ?? 0}`, "Across all running pods"),
+      kpiCard("Projected / hostPath", `${sm.projectedCount ?? 0} / ${sm.hostPathCount ?? 0}`, "Modern projected vs host mounts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Volume Type", "Count", "Share (%)"], rows.map((t) => [
+      el("strong", { class: "mono", text: t.volumeType }),
+      el("span", { class: "pill pill-info", text: String(t.count) }),
+      el("span", { class: "mono", text: `${t.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No pod volumes found." }));
+  });
+}
+
+function openNetworkpolicyPodSelectorCoverageModal() {
+  openLiveAuditModal("NetworkPolicy Selector & Egress Coverage", "Auditing NetworkPolicies for blanket podSelector={} vs targeted & Egress rules…", "/v1/live/network/networkpolicy-pod-selector-coverage", "networkpolicy-pod-selector-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Policies / Protected NS", `${sm.policiesTotal ?? 0} / ${sm.namespacesProtected ?? 0}`, `${sm.blanketAllPodsPolicies ?? 0} blanket · ${sm.targetedPolicies ?? 0} targeted`),
+      kpiCard("Egress-Enforcing Policies", String(sm.egressEnforcingPolicies ?? 0), "Zero-trust egress posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Policies", "Blanket {}", "Targeted", "Egress Rules"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.policies) }),
+      el("span", { class: "pill pill-ok", text: String(r.blanketAllPods) }),
+      el("span", { class: "mono", text: String(r.targetedSelector) }),
+      el("span", { class: "pill pill-info", text: String(r.enforcesEgress) }),
+    ])) : el("div", { class: "callout info", text: "No NetworkPolicies found." }));
+  });
+}
+
+function openPromTargetsByScrapeJobHealthModal() {
+  openLiveAuditModal("Prometheus Scrape Job Density & Latency", "Querying target count, avg samples/target & avg scrape ms per job…", "/v1/live/observability/prom-targets-by-scrape-job-health", "prom-targets-by-scrape-job-health", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Jobs / Targets Total", `${sm.jobsMonitored ?? 0} / ${sm.targetsTotal ?? 0}`, "Active Prometheus scrape matrix"),
+      kpiCard("Heaviest Avg Job", `${sm.heaviestAvgJob ?? "—"} (${sm.heaviestAvgSamples ?? 0})`, "Highest avg samples per target"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Targets", "Avg Samples/Tgt", "Avg Latency (ms)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.targets) }),
+      el("span", { class: "pill pill-info", text: String(j.avgSamplesPerTarget) }),
+      el("span", { class: "mono", text: `${j.avgDurationMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No scrape job health metrics reported." }));
+  });
+}
+
+function openHostNetworkUdpAndIcmpRateModal() {
+  openLiveAuditModal("Bare-Metal Kernel UDP & ICMP Rates", "Querying 5m Linux kernel UDP datagrams, UDP errors & ICMP packet rates…", "/v1/live/host/network-udp-and-icmp-rate", "host-network-udp-and-icmp-rate", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("UDP In / Out / Errors", `${sm.udpInPerSec ?? 0} / ${sm.udpOutPerSec ?? 0} / ${sm.udpInErrorsPerSec ?? 0}/s`, sm.cleanUdp ? "Zero UDP input errors" : "UDP error rate active"),
+      kpiCard("ICMP In / Out", `${sm.icmpInPerSec ?? 0} / ${sm.icmpOutPerSec ?? 0}/s`, String(sm.node || "swirl-node-01")),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Kernel Signal", "Rate (/s)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.signal }),
+      el("span", { class: "pill pill-info", text: `${m.ratePerSec}/s` }),
+    ])) : el("div", { class: "callout info", text: "No UDP/ICMP metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21888,6 +21978,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress Host TLS SAN Coverage", desc: "Routed hostnames matched against explicit spec.tls[].hosts", run: () => openIngressHostTlsSanCoverageModal() },
     { cat: "Observability", title: "Prom Peak Target Samples Spike", desc: "Per-job max single-target scraped samples cardinality watch", run: () => openPromTargetsScrapeSampleLimitHeadroomModal() },
     { cat: "Host", title: "Bare-Metal Kernel Slab Memory", desc: "Slab total, SReclaimable & SUnreclaim GiB + reclaimable %", run: () => openHostMemorySlabReclaimableRatioModal() },
+    { cat: "Workloads", title: "DaemonSet UpdateStrategy Audit", desc: "Per-namespace RollingUpdate vs OnDelete & readiness matrix", run: () => openDaemonsetUpdateStrategyAuditModal() },
+    { cat: "Security", title: "Pod Volume Source Types Audit", desc: "Cluster running pod volumes grouped by source type & share %", run: () => openPodVolumeTypesSecurityAuditModal() },
+    { cat: "Network", title: "NetworkPolicy Selector Coverage", desc: "Blanket podSelector={} vs targeted selectors & Egress rules", run: () => openNetworkpolicyPodSelectorCoverageModal() },
+    { cat: "Observability", title: "Prom Job Density & Latency", desc: "Per-job target count, avg samples/target & avg scrape ms", run: () => openPromTargetsByScrapeJobHealthModal() },
+    { cat: "Host", title: "Bare-Metal UDP & ICMP Rates", desc: "5m Linux kernel UDP datagrams, UDP errors & ICMP packet rates", run: () => openHostNetworkUdpAndIcmpRateModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27803,7 +27898,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (563)",
+              text: "Diagnostics Hub (568)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

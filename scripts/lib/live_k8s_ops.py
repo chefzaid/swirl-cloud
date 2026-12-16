@@ -21543,3 +21543,125 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_daemonset_update_strategy_audit(self) -> dict[str, Any]:
+        """Audit DaemonSets updateStrategy (RollingUpdate vs OnDelete) & readiness per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = rolling = ondel = ready_ok = 0
+        for d in (raw.get("items") or []):
+            ns = str((d.get("metadata") or {}).get("namespace") or "")
+            st = str((((d.get("spec") or {}).get("updateStrategy") or {}).get("type")) or "RollingUpdate")
+            status = d.get("status") or {}
+            des = int(status.get("desiredNumberScheduled") or 0)
+            rdy = int(status.get("numberReady") or 0)
+            b = ns_map.setdefault(ns, {"daemonSets": 0, "rollingUpdate": 0, "onDelete": 0, "fullyReady": 0})
+            tot += 1
+            b["daemonSets"] += 1
+            if st == "OnDelete":
+                ondel += 1
+                b["onDelete"] += 1
+            else:
+                rolling += 1
+                b["rollingUpdate"] += 1
+            if rdy >= des:
+                ready_ok += 1
+                b["fullyReady"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["daemonSets"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonSetsTotal": tot,
+                "rollingUpdateCount": rolling,
+                "onDeleteCount": ondel,
+                "fullyReadyCount": ready_ok,
+                "rollingPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_volume_types_security_audit(self) -> dict[str, Any]:
+        """Audit Running pod volume source types (projected, emptyDir, pvc, secret, configMap, hostPath)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "types": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "types": []}
+        t_map: dict[str, int] = {}
+        tot = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                vtype = next((k for k in v.keys() if k != "name"), "other")
+                tot += 1
+                t_map[vtype] = t_map.get(vtype, 0) + 1
+        rows = [
+            {"volumeType": k, "count": cnt, "sharePct": round((cnt / tot) * 100.0, 1) if tot else 0.0}
+            for k, cnt in sorted(t_map.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": tot,
+                "distinctTypes": len(rows),
+                "hostPathCount": t_map.get("hostPath", 0),
+                "projectedCount": t_map.get("projected", 0),
+            },
+            "types": rows,
+        }
+
+    def audit_networkpolicy_pod_selector_coverage(self) -> dict[str, Any]:
+        """Audit NetworkPolicies per namespace for blanket podSelector={} vs targeted selectors."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = blanket = targeted = with_egress = 0
+        for np in (raw.get("items") or []):
+            ns = str((np.get("metadata") or {}).get("namespace") or "")
+            spec = np.get("spec") or {}
+            ps = spec.get("podSelector") or {}
+            ptypes = set(spec.get("policyTypes") or [])
+            b = ns_map.setdefault(ns, {"policies": 0, "blanketAllPods": 0, "targetedSelector": 0, "enforcesEgress": 0})
+            tot += 1
+            b["policies"] += 1
+            if not ps.get("matchLabels") and not ps.get("matchExpressions"):
+                blanket += 1
+                b["blanketAllPods"] += 1
+            else:
+                targeted += 1
+                b["targetedSelector"] += 1
+            if "Egress" in ptypes or spec.get("egress") is not None:
+                with_egress += 1
+                b["enforcesEgress"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["policies"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "policiesTotal": tot,
+                "namespacesProtected": len(rows),
+                "blanketAllPodsPolicies": blanket,
+                "targetedPolicies": targeted,
+                "egressEnforcingPolicies": with_egress,
+            },
+            "byNamespace": rows,
+        }
