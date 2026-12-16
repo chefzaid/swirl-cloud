@@ -489,6 +489,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_iai = get_json("/v1/live/network/ingress-annotations-inventory", auth=True)
     live_pcut = get_json("/v1/live/finops/pod-cpu-usage-top", auth=True)
     live_hdtit = get_json("/v1/live/host/disk-throughput-iops-top", auth=True)
+    live_pics = get_json("/v1/live/workloads/pod-init-container-status", auth=True)
+    live_phmg = get_json("/v1/live/security/pod-hostpath-mount-gaps", auth=True)
+    live_pplg = get_json("/v1/live/storage/pvc-pending-or-lost-guard", auth=True)
+    live_pmut = get_json("/v1/live/finops/pod-memory-usage-top", auth=True)
+    live_hnss = get_json("/v1/live/host/network-socket-states", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -969,11 +974,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ingress_ann_keys": int((live_iai.get("summary") or {}).get("uniqueAnnotationKeys") or 0),
         "live_top_pod_mcpu": float((live_pcut.get("summary") or {}).get("topPodMillicores") or 0.0),
         "live_host_disk_wr_mibps": float((live_hdtit.get("summary") or {}).get("totalWriteMiBps") or 0.0),
+        "live_init_sidecars_cnt": int((live_pics.get("summary") or {}).get("nativeSidecarRunningCount") or 0),
+        "live_zero_app_hostpaths": bool((live_phmg.get("summary") or {}).get("zeroAppHostPaths")),
+        "live_pvcs_all_bound": bool((live_pplg.get("summary") or {}).get("allBound")),
+        "live_top_pod_mem_mib": float((live_pmut.get("summary") or {}).get("topPodMiB") or 0.0),
+        "live_host_tcp_orphans": int((live_hnss.get("summary") or {}).get("tcpOrphan") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 705
+    assert checks["openapi_paths"] >= 710
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

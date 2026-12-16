@@ -2795,6 +2795,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical block-device 5m Read + Write MiB/s throughput ranking (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_init_container_status",
+        "description": "Read-only running pod initContainerStatuses audit (completed vs native sidecar vs restarted) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostpath_mount_gaps",
+        "description": "Read-only CIS 5.2 hostPath volume mount punch-list with read-only status & zero app guard (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_pending_or_lost_guard",
+        "description": "Read-only instant PVC availability watchdog verifying zero Pending or Lost PVCs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_memory_usage_top",
+        "description": "Read-only FinOps Top 20 live memory-consuming pods (working-set MiB & cluster share %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_socket_states",
+        "description": "Read-only bare-metal Linux kernel socket pool states (sockets_used, TCP_inuse, TIME_WAIT, orphan & UDP) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3304,6 +3329,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_annotations_inventory": "/v1/live/network/ingress-annotations-inventory",
     "swirl_live_pod_cpu_usage_top": "/v1/live/finops/pod-cpu-usage-top",
     "swirl_live_host_disk_throughput_iops_top": "/v1/live/host/disk-throughput-iops-top",
+    "swirl_live_pod_init_container_status": "/v1/live/workloads/pod-init-container-status",
+    "swirl_live_pod_hostpath_mount_gaps": "/v1/live/security/pod-hostpath-mount-gaps",
+    "swirl_live_pvc_pending_or_lost_guard": "/v1/live/storage/pvc-pending-or-lost-guard",
+    "swirl_live_pod_memory_usage_top": "/v1/live/finops/pod-memory-usage-top",
+    "swirl_live_host_network_socket_states": "/v1/live/host/network-socket-states",
 }
 
 

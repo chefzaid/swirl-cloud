@@ -16318,3 +16318,143 @@ class LiveK8sClient:
             },
             "annotations": rows[:50],
         }
+
+    def audit_pod_init_container_status(self) -> dict[str, Any]:
+        """Audit running pod initContainerStatuses (completed vs native sidecar running vs restarted)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        rows: list[dict[str, Any]] = []
+        tot_ic = sidecars = restarted = 0
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            if str(st.get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for ics in (st.get("initContainerStatuses") or []):
+                tot_ic += 1
+                rc = int(ics.get("restartCount") or 0)
+                if rc > 0:
+                    restarted += 1
+                state_d = ics.get("state") or {}
+                if "running" in state_d:
+                    sidecars += 1
+                    st_lbl = "Running(Sidecar)"
+                elif "terminated" in state_d:
+                    ec = (state_d.get("terminated") or {}).get("exitCode", 0)
+                    st_lbl = f"Completed(exit={ec})"
+                else:
+                    st_lbl = "Waiting"
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod_nm,
+                    "initContainer": str(ics.get("name") or ""),
+                    "state": st_lbl,
+                    "restarts": rc,
+                })
+        rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "initContainersTotal": tot_ic,
+                "nativeSidecarRunningCount": sidecars,
+                "restartedInitCount": restarted,
+            },
+            "initContainers": rows[:50],
+        }
+
+    def audit_pod_hostpath_mount_gaps(self) -> dict[str, Any]:
+        """CIS 5.2 hostPath mount punch-list: exact running pods mounting hostPath volumes with scope & path."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "mounts": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "mounts": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        rows: list[dict[str, Any]] = []
+        app_hp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            is_app = ns not in sys_ns
+            ro_by_vol: dict[str, bool] = {}
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    vn = str(vm.get("name") or "")
+                    if vn:
+                        ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly") is True)
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                hp = v.get("hostPath")
+                if hp is not None:
+                    if is_app:
+                        app_hp += 1
+                    vn = str(v.get("name") or "")
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "hostPath": str(hp.get("path") or ""),
+                        "readOnly": bool(ro_by_vol.get(vn, False)),
+                        "scope": "application" if is_app else "system",
+                    })
+        rows.sort(key=lambda x: (x["scope"] != "application", x["readOnly"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostPathMountsTotal": len(rows),
+                "writableCount": sum(1 for r in rows if not r["readOnly"]),
+                "appNamespaceMounts": app_hp,
+                "zeroAppHostPaths": app_hp == 0,
+            },
+            "mounts": rows[:50],
+        }
+
+    def audit_pvc_pending_or_lost_guard(self) -> dict[str, Any]:
+        """Instant storage availability watchdog checking every PVC phase (Bound vs Pending vs Lost)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        bound = pend = lost = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (raw.get("items") or []):
+            m = pvc.get("metadata") or {}
+            sp = pvc.get("spec") or {}
+            st = pvc.get("status") or {}
+            ph = str(st.get("phase") or "Unknown")
+            if ph == "Bound":
+                bound += 1
+            elif ph == "Pending":
+                pend += 1
+            elif ph == "Lost":
+                lost += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pvc": str(m.get("name") or ""),
+                "phase": ph,
+                "storageClass": str(sp.get("storageClassName") or "default"),
+                "capacity": str((st.get("capacity") or {}).get("storage") or "—"),
+            })
+        rows.sort(key=lambda x: (x["phase"] == "Bound", x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": len(rows),
+                "boundCount": bound,
+                "pendingCount": pend,
+                "lostCount": lost,
+                "allBound": pend == 0 and lost == 0,
+            },
+            "pvcs": rows[:50],
+        }
