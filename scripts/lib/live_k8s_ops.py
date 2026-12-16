@@ -24076,3 +24076,140 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_container_lifecycle_hooks_list(self) -> dict[str, Any]:
+        """Inventory of Running containers configuring preStop or postStart graceful-shutdown lifecycle hooks."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "hooks": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hooks": []}
+        tot_c = pre_cnt = post_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                lc = c.get("lifecycle") or {}
+                has_pre = bool(lc.get("preStop"))
+                has_post = bool(lc.get("postStart"))
+                if has_pre:
+                    pre_cnt += 1
+                if has_post:
+                    post_cnt += 1
+                if has_pre or has_post:
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "preStop": has_pre,
+                        "postStart": has_post,
+                    })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "withPreStopCount": pre_cnt,
+                "withPostStartCount": post_cnt,
+                "preStopCoveragePct": round((pre_cnt / tot_c) * 100.0, 1) if tot_c else 0.0,
+            },
+            "hooks": rows[:60],
+        }
+
+    def audit_pod_runas_nonroot_explicit_list(self) -> dict[str, Any]:
+        """Actionable inventory of Running containers lacking effective runAsNonRoot=true (system vs workload)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "missingNonRoot": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "missingNonRoot": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        tot_c = ok_cnt = gap_app = gap_sys = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            is_sys = ns in sys_ns
+            pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                c_nr = (c.get("securityContext") or {}).get("runAsNonRoot")
+                eff = c_nr if c_nr is not None else pod_nr
+                if eff is True:
+                    ok_cnt += 1
+                else:
+                    if is_sys:
+                        gap_sys += 1
+                    else:
+                        gap_app += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "effectiveValue": "false" if eff is False else "unset",
+                        "scope": "system" if is_sys else "workload",
+                    })
+        rows.sort(key=lambda x: (x["scope"] == "system", x["effectiveValue"] != "false", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "enforcedNonRootCount": ok_cnt,
+                "workloadGaps": gap_app,
+                "systemGaps": gap_sys,
+                "enforcedPct": round((ok_cnt / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "missingNonRoot": rows[:60],
+        }
+
+    def audit_pvc_storageclass_default_audit(self) -> dict[str, Any]:
+        """Audit StorageClasses for single-default hygiene, provisioner, binding mode, reclaim & expansion."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "storageClasses": []}
+        try:
+            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        defaults = expandable = 0
+        rows: list[dict[str, Any]] = []
+        for sc in (raw.get("items") or []):
+            meta = sc.get("metadata") or {}
+            anns = meta.get("annotations") or {}
+            is_def = str(anns.get("storageclass.kubernetes.io/is-default-class") or "").lower() == "true"
+            exp = bool(sc.get("allowVolumeExpansion"))
+            if is_def:
+                defaults += 1
+            if exp:
+                expandable += 1
+            rows.append({
+                "storageClass": str(meta.get("name") or ""),
+                "provisioner": str(sc.get("provisioner") or ""),
+                "isDefault": is_def,
+                "reclaimPolicy": str(sc.get("reclaimPolicy") or "Delete"),
+                "bindingMode": str(sc.get("volumeBindingMode") or "Immediate"),
+                "allowExpansion": exp,
+            })
+        rows.sort(key=lambda x: (not x["isDefault"], x["storageClass"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesTotal": len(rows),
+                "defaultClassesCount": defaults,
+                "singleDefaultClean": defaults == 1,
+                "expandableCount": expandable,
+            },
+            "storageClasses": rows,
+        }

@@ -4295,6 +4295,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel open file-descriptors & entropy pool headroom watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_container_lifecycle_hooks_list",
+        "description": "Read-only inventory of Running containers with preStop/postStart graceful-shutdown hooks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_nonroot_explicit_list",
+        "description": "Read-only inventory of Running containers lacking effective runAsNonRoot=true (system vs workload) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_storageclass_default_audit",
+        "description": "Read-only StorageClass single-default hygiene, provisioner, binding mode & expansion audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_engine_queries_concurrency",
+        "description": "Read-only Prometheus PromQL engine active queries, max concurrency budget & samples evaluated (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_arp_and_neigh_watch",
+        "description": "Read-only bare-metal Linux L2 ARP/neighbor cache entries per network interface (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5104,6 +5129,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_networkpolicy_egress_rules_audit": "/v1/live/network/networkpolicy-egress-rules-audit",
     "swirl_live_prom_sd_discovered_targets_by_config": "/v1/live/observability/prom-sd-discovered-targets-by-config",
     "swirl_live_host_filefd_headroom_watch": "/v1/live/host/filefd-headroom-watch",
+    "swirl_live_pod_container_lifecycle_hooks_list": "/v1/live/workloads/pod-container-lifecycle-hooks-list",
+    "swirl_live_pod_runas_nonroot_explicit_list": "/v1/live/security/pod-runas-nonroot-explicit-list",
+    "swirl_live_pvc_storageclass_default_audit": "/v1/live/storage/pvc-storageclass-default-audit",
+    "swirl_live_prom_engine_queries_concurrency": "/v1/live/observability/prom-engine-queries-concurrency",
+    "swirl_live_host_network_arp_and_neigh_watch": "/v1/live/host/network-arp-and-neigh-watch",
 }
 
 

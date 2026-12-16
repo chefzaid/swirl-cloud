@@ -1435,6 +1435,11 @@ function openCommandPalette() {
     { label: "Per-Namespace NetworkPolicy Egress vs Ingress-Only Confinement Audit", key: "networkpolicy-egress-rules-audit", run: () => openNetworkpolicyEgressRulesAuditModal() },
     { label: "Prometheus Service Discovery Discovered Targets per Scrape Config Pool", key: "prom-sd-discovered-targets-by-config", run: () => openPromSdDiscoveredTargetsByConfigModal() },
     { label: "Bare-Metal Linux Open File-Descriptors & Cryptographic Entropy Pool Watch", key: "host-filefd-headroom-watch", run: () => openHostFilefdHeadroomWatchModal() },
+    { label: "Running Container preStop & postStart Graceful Lifecycle Hooks Inventory", key: "pod-container-lifecycle-hooks-list", run: () => openPodContainerLifecycleHooksListModal() },
+    { label: "Actionable Inventory of Containers Lacking Effective runAsNonRoot=true", key: "pod-runas-nonroot-explicit-list", run: () => openPodRunasNonrootExplicitListModal() },
+    { label: "StorageClass Single-Default Hygiene, Provisioner & Expansion Audit", key: "pvc-storageclass-default-audit", run: () => openPvcStorageclassDefaultAuditModal() },
+    { label: "Prometheus PromQL Engine Query Concurrency & Samples Processed Watch", key: "prom-engine-queries-concurrency", run: () => openPromEngineQueriesConcurrencyModal() },
+    { label: "Bare-Metal Linux L2 ARP / Neighbor Cache Entries by Interface", key: "host-network-arp-and-neigh-watch", run: () => openHostNetworkArpAndNeighWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -23067,6 +23072,91 @@ function openHostFilefdHeadroomWatchModal() {
   });
 }
 
+function openPodContainerLifecycleHooksListModal() {
+  openLiveAuditModal("Container Lifecycle Hooks Inventory", "Listing Running containers with preStop / postStart graceful-shutdown lifecycle hooks…", "/v1/live/workloads/pod-container-lifecycle-hooks-list", "pod-container-lifecycle-hooks-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hooks || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("preStop Coverage", `${sm.preStopCoveragePct ?? 0}%`, `${sm.withPreStopCount ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("postStart Hooks", String(sm.withPostStartCount ?? 0), "Graceful drain & init hooks"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "preStop", "postStart"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: r.preStop ? "pill pill-ok" : "pill pill-info", text: r.preStop ? "YES" : "no" }),
+      el("span", { class: r.postStart ? "pill pill-ok" : "pill pill-info", text: r.postStart ? "YES" : "no" }),
+    ])) : el("div", { class: "callout info", text: "No container lifecycle hooks found." }));
+  });
+}
+
+function openPodRunasNonrootExplicitListModal() {
+  openLiveAuditModal("Containers Lacking Effective runAsNonRoot=true", "Scanning Running containers missing effective runAsNonRoot=true (system vs workload)…", "/v1/live/security/pod-runas-nonroot-explicit-list", "pod-runas-nonroot-explicit-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.missingNonRoot || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-Root Enforced %", `${sm.enforcedPct ?? 0}%`, `${sm.enforcedNonRootCount ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Workload / System Gaps", `${sm.workloadGaps ?? 0} / ${sm.systemGaps ?? 0}`, "PSS-Restricted non-root punch-list"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Effective Value", "Scope"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: r.effectiveValue === "false" ? "pill pill-warn" : "pill pill-info", text: r.effectiveValue }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+    ])) : el("div", { class: "callout ok", text: "100% of running containers enforce effective runAsNonRoot=true." }));
+  });
+}
+
+function openPvcStorageclassDefaultAuditModal() {
+  openLiveAuditModal("StorageClass Single-Default & Expansion Audit", "Auditing cluster StorageClasses for single-default hygiene, binding mode & expansion…", "/v1/live/storage/pvc-storageclass-default-audit", "pvc-storageclass-default-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.storageClasses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Default Classes", String(sm.defaultClassesCount ?? 0), sm.singleDefaultClean ? "Single default class clean" : "Check default StorageClass annotations"),
+      kpiCard("Expandable / Total", `${sm.expandableCount ?? 0} / ${sm.storageClassesTotal ?? 0}`, "Online PVC resize readiness"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["StorageClass", "Provisioner", "Default", "Reclaim", "Binding", "Expand"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.storageClass }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.provisioner }),
+      el("span", { class: r.isDefault ? "pill pill-ok" : "pill pill-info", text: r.isDefault ? "DEFAULT" : "—" }),
+      el("span", { class: r.reclaimPolicy === "Retain" ? "pill pill-ok" : "pill pill-info", text: r.reclaimPolicy }),
+      el("span", { class: "mono", text: r.bindingMode }),
+      el("span", { class: r.allowExpansion ? "pill pill-ok" : "pill pill-info", text: r.allowExpansion ? "YES" : "no" }),
+    ])) : el("div", { class: "callout info", text: "No StorageClasses discovered." }));
+  });
+}
+
+function openPromEngineQueriesConcurrencyModal() {
+  openLiveAuditModal("Prometheus PromQL Engine Concurrency", "Querying active concurrent PromQL queries, max budget & cumulative samples processed…", "/v1/live/observability/prom-engine-queries-concurrency", "prom-engine-queries-concurrency", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Max Queries", `${sm.activeQueries ?? 0} / ${sm.maxConcurrentQueries ?? 0} (${sm.concurrencyUtilPct ?? 0}%)`, sm.healthy ? "Ample PromQL concurrency headroom" : "Near query concurrency ceiling"),
+      kpiCard("Cumulative Query Samples", String(sm.querySamplesTotal ?? 0), "Total PromQL samples evaluated"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["PromQL Engine Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No PromQL engine metrics reported." }));
+  });
+}
+
+function openHostNetworkArpAndNeighWatchModal() {
+  openLiveAuditModal("Bare-Metal L2 ARP / Neighbor Table", "Querying Linux kernel L2 ARP/neighbor table entries per network interface…", "/v1/live/host/network-arp-and-neigh-watch", "host-network-arp-and-neigh-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total ARP Entries", String(sm.totalArpEntries ?? 0), `${sm.interfacesCount ?? 0} interfaces (largest: ${sm.largestDevice ?? "—"})`),
+      kpiCard("L2 Neighbor Health", sm.healthy ? "HEALTHY" : "HIGH TABLE SIZE", "Prevents gc_thresh neighbor overflow"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "ARP Entries"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.device }),
+      el("span", { class: "pill pill-info", text: String(r.arpEntries) }),
+    ])) : el("div", { class: "callout info", text: "No ARP neighbor metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23715,6 +23805,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "NetworkPolicy Egress Rules", desc: "Per-namespace NetworkPolicies enforcing Egress vs Ingress-only rules", run: () => openNetworkpolicyEgressRulesAuditModal() },
     { cat: "Observability", title: "Prom SD Discovered Targets", desc: "Prometheus Service Discovery discovered targets per scrape config pool", run: () => openPromSdDiscoveredTargetsByConfigModal() },
     { cat: "Host", title: "Bare-Metal Open FDs & Entropy", desc: "Linux kernel allocated file-descriptors & cryptographic entropy pool bits", run: () => openHostFilefdHeadroomWatchModal() },
+    { cat: "Compute", title: "Container Lifecycle Hooks List", desc: "Running containers defining preStop/postStart graceful-drain hooks", run: () => openPodContainerLifecycleHooksListModal() },
+    { cat: "Security", title: "Missing runAsNonRoot Punch-List", desc: "Exact Running containers lacking effective runAsNonRoot=true (app vs sys)", run: () => openPodRunasNonrootExplicitListModal() },
+    { cat: "Storage", title: "StorageClass Single-Default Audit", desc: "Default StorageClass hygiene, provisioner, binding mode & expansion", run: () => openPvcStorageclassDefaultAuditModal() },
+    { cat: "Observability", title: "PromQL Engine Concurrency", desc: "Active concurrent PromQL queries vs max budget & samples evaluated", run: () => openPromEngineQueriesConcurrencyModal() },
+    { cat: "Host", title: "Bare-Metal L2 ARP Table Watch", desc: "Linux kernel L2 ARP/neighbor table entries per interface (cni0/eno1)", run: () => openHostNetworkArpAndNeighWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29646,7 +29741,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (658)",
+              text: "Diagnostics Hub (663)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
