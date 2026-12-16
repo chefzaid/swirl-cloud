@@ -16582,3 +16582,131 @@ class LiveK8sClient:
             },
             "services": rows[:50],
         }
+
+    def audit_pod_resource_limits_gaps(self) -> dict[str, Any]:
+        """FinOps/reliability punch-list: exact running containers missing CPU or Memory resource limits."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                lims = (c.get("resources") or {}).get("limits") or {}
+                no_cpu = not lims.get("cpu")
+                no_mem = not lims.get("memory")
+                if no_cpu or no_mem:
+                    missing = [x for x, flag in (("cpu", no_cpu), ("memory", no_mem)) if flag]
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "missingLimits": ", ".join(missing),
+                    })
+        gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "missingLimitsCount": len(gaps),
+                "boundedPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_externalsecrets_sync_errors(self) -> dict[str, Any]:
+        """Live ExternalSecret Ready/SecretSynced condition triage across all namespaces."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "externalSecrets": []}
+        raw = None
+        for ver in ("v1", "v1beta1"):
+            try:
+                raw = self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets")
+                break
+            except Exception:
+                continue
+        if raw is None:
+            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "externalSecrets": []}
+        rows: list[dict[str, Any]] = []
+        synced = failing = 0
+        for es in (raw.get("items") or []):
+            m = es.get("metadata") or {}
+            st = es.get("status") or {}
+            cond = next((c for c in (st.get("conditions") or []) if c.get("type") == "Ready"), {})
+            is_ok = str(cond.get("status") or "") == "True"
+            if is_ok:
+                synced += 1
+            else:
+                failing += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "externalSecret": str(m.get("name") or ""),
+                "ready": is_ok,
+                "reason": str(cond.get("reason") or "Unknown"),
+                "refreshTime": str(st.get("refreshTime") or "—"),
+            })
+        rows.sort(key=lambda x: (x["ready"], x["namespace"], x["externalSecret"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalSecretsTotal": tot,
+                "syncedCount": synced,
+                "failingCount": failing,
+                "syncHealthPct": round((synced / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "externalSecrets": rows[:60],
+        }
+
+    def audit_longhorn_volume_replica_count(self) -> dict[str, Any]:
+        """Audit Longhorn volume numberOfReplicas, robustness & attached/detached operational state."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        att = det = deg = 0
+        rows: list[dict[str, Any]] = []
+        for v in (raw.get("items") or []):
+            sp = v.get("spec") or {}
+            st = v.get("status") or {}
+            state_v = str(st.get("state") or "unknown")
+            rob = str(st.get("robustness") or "unknown")
+            if state_v == "attached":
+                att += 1
+            elif state_v == "detached":
+                det += 1
+            if rob in ("degraded", "faulted"):
+                deg += 1
+            ks = st.get("kubernetesStatus") or {}
+            rows.append({
+                "namespace": str(ks.get("namespace") or "—"),
+                "pvc": str(ks.get("pvcName") or str((v.get("metadata") or {}).get("name") or "")),
+                "replicas": int(sp.get("numberOfReplicas") or 0),
+                "state": state_v,
+                "robustness": rob,
+            })
+        rows.sort(key=lambda x: (x["robustness"] not in ("degraded", "faulted"), x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "attachedCount": att,
+                "detachedCount": det,
+                "degradedOrFaultedCount": deg,
+                "allHealthy": deg == 0,
+            },
+            "volumes": rows[:40],
+        }

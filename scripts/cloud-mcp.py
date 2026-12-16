@@ -2845,6 +2845,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m CPU time mode distribution (user, system, iowait, irq, softirq, steal & idle %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_resource_limits_gaps",
+        "description": "Read-only FinOps/reliability punch-list of exact running containers missing CPU or Memory limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_externalsecrets_sync_errors",
+        "description": "Read-only live ExternalSecret Ready/SecretSynced condition triage across all namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_replica_count",
+        "description": "Read-only Longhorn volume numberOfReplicas, attached/detached state & robustness health matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alert_rules_firing_list",
+        "description": "Read-only live Prometheus ALERTS firing & pending list grouped by alertname, severity & namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_space_free_gib",
+        "description": "Read-only bare-metal physical mountpoint free GiB, total GiB, used % & block device map (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3364,6 +3389,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_headless_inventory": "/v1/live/network/service-headless-inventory",
     "swirl_live_prom_wal_replay_and_head": "/v1/live/observability/prom-wal-replay-and-head",
     "swirl_live_host_cpu_user_sys_iowait_ratio": "/v1/live/host/cpu-user-sys-iowait-ratio",
+    "swirl_live_pod_resource_limits_gaps": "/v1/live/workloads/pod-resource-limits-gaps",
+    "swirl_live_externalsecrets_sync_errors": "/v1/live/security/externalsecrets-sync-errors",
+    "swirl_live_longhorn_volume_replica_count": "/v1/live/storage/longhorn-volume-replica-count",
+    "swirl_live_prom_alert_rules_firing_list": "/v1/live/observability/prom-alert-rules-firing-list",
+    "swirl_live_host_disk_space_free_gib": "/v1/live/host/disk-space-free-gib",
 }
 
 

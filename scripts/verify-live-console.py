@@ -499,6 +499,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_shi = get_json("/v1/live/network/service-headless-inventory", auth=True)
     live_pwrh = get_json("/v1/live/observability/prom-wal-replay-and-head", auth=True)
     live_hcur = get_json("/v1/live/host/cpu-user-sys-iowait-ratio", auth=True)
+    live_prlg = get_json("/v1/live/workloads/pod-resource-limits-gaps", auth=True)
+    live_esse = get_json("/v1/live/security/externalsecrets-sync-errors", auth=True)
+    live_lvrc = get_json("/v1/live/storage/longhorn-volume-replica-count", auth=True)
+    live_pafl = get_json("/v1/live/observability/prom-alert-rules-firing-list", auth=True)
+    live_hdsf = get_json("/v1/live/host/disk-space-free-gib", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -989,11 +994,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_headless_svcs_cnt": int((live_shi.get("summary") or {}).get("headlessServicesTotal") or 0),
         "live_prom_wal_trunc_fail": int((live_pwrh.get("summary") or {}).get("walTruncationsFailed") or 0),
         "live_host_cpu_iowait_pct": float((live_hcur.get("summary") or {}).get("iowaitPct") or 0.0),
+        "live_limits_bounded_pct": float((live_prlg.get("summary") or {}).get("boundedPct") or 0.0),
+        "live_es_failing_cnt": int((live_esse.get("summary") or {}).get("failingCount") or 0),
+        "live_lh_vols_all_healthy": bool((live_lvrc.get("summary") or {}).get("allHealthy")),
+        "live_prom_crit_alerts": int((live_pafl.get("summary") or {}).get("criticalCount") or 0),
+        "live_host_root_free_gib": float((live_hdsf.get("summary") or {}).get("rootFreeGiB") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 715
+    assert checks["openapi_paths"] >= 720
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
