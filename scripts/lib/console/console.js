@@ -10762,6 +10762,60 @@ async function renderLiveCluster(container) {
           ),
           el("div", { class: "page-actions" },
             el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Audit Service Mesh",
+              onclick: async () => {
+                const holder = el("div", { class: "card-sub", text: "Auditing all Services, Endpoints, and Ingress backends…" });
+                let cachedSa = null;
+                openModal("Live Service Mesh & Dead-Backend Audit", holder, [
+                  el("button", {
+                    class: "btn btn-sm",
+                    type: "button",
+                    text: "Export JSON",
+                    onclick: () => { if (cachedSa) downloadFile("swirl-service-mesh-audit.json", JSON.stringify(cachedSa, null, 2), "application/json"); },
+                  }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const sa = await apiGet("/v1/live/services/audit");
+                  cachedSa = sa;
+                  const sm = sa.summary || {};
+                  holder.textContent = "";
+                  holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
+                    kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
+                    kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
+                    kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
+                  ));
+                  if ((sa.deadIngressBackends || []).length) {
+                    holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--danger,#ef4444)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
+                    holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
+                      el("span", { class: "mono", text: d.namespace }),
+                      el("span", { class: "mono", text: `${d.host}${d.path}` }),
+                      el("strong", { class: "mono", text: d.service }),
+                      el("span", { class: "pill pill-err", text: d.reason }),
+                    ])));
+                  } else {
+                    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
+                  }
+                  if ((sa.exposedServices || []).length) {
+                    holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
+                    holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
+                      el("span", { class: "mono", text: s.namespace }),
+                      el("strong", { class: "mono", text: s.name }),
+                      el("span", { class: "pill pill-info", text: s.type }),
+                      el("span", { class: "mono", style: "font-size:11px", text: (s.ports || []).join(", ") }),
+                      String(s.readyEndpoints),
+                    ])));
+                  }
+                } catch (e) {
+                  holder.textContent = "";
+                  holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to audit services" }));
+                }
+              },
+            }),
+            el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
               text: `Grade All (${uniqueHosts.length})`,

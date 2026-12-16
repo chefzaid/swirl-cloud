@@ -503,6 +503,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"hours": {"type": "integer"}}},
     },
     {
+        "name": "swirl_live_services_audit",
+        "description": "Read-only Service Mesh & Dead-Backend Auditor identifying Ingress routes pointing to 0-ready-endpoint Services, NotReady pods, and exposed NodePort/LoadBalancer Services (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -664,6 +669,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_storage_health": "/v1/live/storage/health",
     "swirl_live_netpol_audit": "/v1/live/networkpolicies/audit",
     "swirl_live_postmortem": "/v1/live/incidents/postmortem",
+    "swirl_live_services_audit": "/v1/live/services/audit",
 }
 
 

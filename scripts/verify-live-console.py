@@ -53,8 +53,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_drain = get_json("/v1/live/cluster/drain-readiness", auth=True)
     live_cm_diff = get_json("/v1/live/configmaps/diff", auth=True)
     live_rules = get_json("/v1/live/alerts/rules", auth=True)
-    live_thr = get_json("/v1/live/workloads/throttling", auth=True)
+    live_throttling = get_json("/v1/live/workloads/throttling", auth=True)
     live_dora = get_json("/v1/live/dora/metrics", auth=True)
+    live_api_m = get_json("/v1/live/api/metrics", auth=True)
+    live_cj_h = get_json("/v1/live/cronjobs/health", auth=True)
+    live_st_h = get_json("/v1/live/storage/health", auth=True)
+    live_np_a = get_json("/v1/live/networkpolicies/audit", auth=True)
+    live_pm = get_json("/v1/live/incidents/postmortem?hours=24", auth=True)
+    live_sa = get_json("/v1/live/services/audit", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -97,13 +103,19 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_drain_verdict": str(live_drain.get("verdict") or ""),
         "live_cm_families": int((live_cm_diff.get("summary") or {}).get("familiesTotal") or 0),
         "live_alert_rules": int((live_rules.get("summary") or {}).get("rulesTotal") or 0),
-        "live_throttling_containers": int((live_thr.get("summary") or {}).get("containersObserved") or 0),
+        "live_throttling_containers": int((live_throttling.get("summary") or {}).get("containersObserved") or 0),
         "live_dora_tier": str(live_dora.get("overallTier") or ""),
+        "live_api_requests": int(live_api_m.get("requestsTotal") or 0),
+        "live_cronjobs_total": int((live_cj_h.get("summary") or {}).get("total") or 0),
+        "live_longhorn_volumes": int((live_st_h.get("summary") or {}).get("total") or 0),
+        "live_netpol_ingress_pct": float((live_np_a.get("summary") or {}).get("ingressCoveragePct") or 0.0),
+        "live_postmortem_events": int((live_pm.get("summary") or {}).get("eventsTotal") or 0),
+        "live_mesh_health_pct": float((live_sa.get("summary") or {}).get("meshHealthScorePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 260
+    assert checks["openapi_paths"] >= 265
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
@@ -156,7 +168,7 @@ def main(argv=None) -> int:
             f"DR={result['live_dr_score']}/100, triage={result['live_triage_score']}/100, "
             f"preflight={result['live_preflight_passed']}/{result['live_preflight_total']}, "
             f"topo={result['live_topology_nodes']} nodes, rules={result['live_alert_rules']}, "
-            f"DORA={result['live_dora_tier']}, audit={result['live_audit_pack_sha']}, "
+            f"DORA={result['live_dora_tier']}, netpol={result['live_netpol_ingress_pct']}%, mesh={result['live_mesh_health_pct']}%, audit={result['live_audit_pack_sha']}, "
             f"{result['help_articles']} offline docs, Argo CD apps={result['argocd_apps']}, "
             f"console.js={result['console_js_bytes']}B"
         )

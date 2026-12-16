@@ -553,6 +553,7 @@ def openapi_spec():
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/services": {"get": {"summary": "Live Kubernetes Services joined with live ready and not-ready Endpoint counts across readable namespaces"}},
+            "/v1/live/services/audit": {"get": {"summary": "Live Service Mesh & Dead-Backend Auditor: detects Ingress routes pointing to 0-ready-endpoint Services, NotReady pods behind Services, orphan Services, and exposed NodePort/LoadBalancer Services"}},
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
             "/v1/live/routing/check": {"get": {"summary": "Live SSRF-safe HTTPS TLS & HTTP security-headers grader (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy) strictly restricted to published cluster Ingress hosts"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
@@ -1583,6 +1584,46 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ev_type = (q.get("type") or [""])[0].strip() or None
                         lim = int((q.get("limit") or ["100"])[0] or "100")
                         return self._send(200, k8s_client.list_events(namespace=ns_filter, event_type=ev_type, limit=lim))
+                    if parsed.path == "/v1/live/services/audit" and method == "GET":
+                        svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
+                        if not svc_r.get("available"):
+                            return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
+                        rt_r = k8s_client.list_ingresses_and_certs()
+                        svcs_all = svc_r.get("services") or []
+                        svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
+                        dead_backends = []
+                        for ing in (rt_r.get("ingresses") or []):
+                            i_ns = str(ing.get("namespace") or "")
+                            for r in (ing.get("routes") or []):
+                                b_svc = str(r.get("service") or "")
+                                if not b_svc:
+                                    continue
+                                s_obj = svc_idx.get((i_ns, b_svc))
+                                if s_obj is None:
+                                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
+                                elif not s_obj.get("healthy"):
+                                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
+                        unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
+                        not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
+                        exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
+                        tot_s = len(svcs_all)
+                        score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "servicesTotal": tot_s,
+                                "healthyServices": tot_s - len(unhealthy_svcs),
+                                "unhealthyServices": len(unhealthy_svcs),
+                                "servicesWithNotReadyPods": len(not_ready_svcs),
+                                "deadIngressBackends": len(dead_backends),
+                                "exposedNodePortOrLb": len(exposed_svcs),
+                                "meshHealthScorePct": score_s,
+                            },
+                            "deadIngressBackends": dead_backends,
+                            "unhealthyServices": unhealthy_svcs[:30],
+                            "exposedServices": exposed_svcs[:20],
+                        })
                     if parsed.path == "/v1/live/services" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None

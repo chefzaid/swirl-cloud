@@ -487,6 +487,7 @@ def build_parser():
     lpm = live_sub.add_parser("postmortem", help="Generate a chronological multi-source Incident Post-Mortem and Operations Timeline")
     lpm.add_argument("--hours", type=int, default=24)
     lpm.add_argument("--markdown", action="store_true", help="Print Markdown post-mortem template instead of JSON")
+    live_sub.add_parser("services-audit", help="Audit Kubernetes Services for dead Ingress backends, zero-ready endpoints, and exposed NodePort or LoadBalancer types")
     return parser
 
 
@@ -1039,6 +1040,9 @@ def _run_remote(args):
                 sys.stdout.write(res_pm.get("markdown") or "")
             else:
                 print(json.dumps(res_pm, indent=2, sort_keys=True))
+            return 0
+        if args.action == "services-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/services/audit"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
