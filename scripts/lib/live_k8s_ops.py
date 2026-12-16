@@ -18607,3 +18607,106 @@ class LiveK8sClient:
             },
             "ingresses": rows[:60],
         }
+
+    def audit_pod_qos_class_matrix(self) -> dict[str, Any]:
+        """Per-namespace Kubernetes QoS class (Guaranteed / Burstable / BestEffort) OOM protection matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = guar = burst = best = 0
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            if str(st.get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            qc = str(st.get("qosClass") or "BestEffort")
+            b = ns_map.setdefault(ns, {"pods": 0, "guaranteed": 0, "burstable": 0, "bestEffort": 0})
+            tot += 1
+            b["pods"] += 1
+            if qc == "Guaranteed":
+                guar += 1
+                b["guaranteed"] += 1
+            elif qc == "Burstable":
+                burst += 1
+                b["burstable"] += 1
+            else:
+                best += 1
+                b["bestEffort"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "protectedPct": round(((v["guaranteed"] + v["burstable"]) / v["pods"]) * 100.0, 1) if v["pods"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "guaranteedPods": guar,
+                "burstablePods": burst,
+                "bestEffortPods": best,
+                "oomProtectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_seccomp_profile_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.7.2 Seccomp profile (RuntimeDefault / Localhost / Unconfined / Unset) matrix."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = rd_cnt = loc_cnt = unc_cnt = unset_cnt = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_sc = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                c_sc = str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "")
+                eff = c_sc or pod_sc
+                if eff == "RuntimeDefault":
+                    rd_cnt += 1
+                    b["runtimeDefault"] += 1
+                elif eff == "Localhost":
+                    loc_cnt += 1
+                    b["localhost"] += 1
+                elif eff == "Unconfined":
+                    unc_cnt += 1
+                    b["unconfined"] += 1
+                else:
+                    unset_cnt += 1
+                    b["unset"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "hardenedPct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "runtimeDefaultCount": rd_cnt,
+                "localhostCount": loc_cnt,
+                "unconfinedOrUnsetCount": unc_cnt + unset_cnt,
+                "hardenedPct": round(((rd_cnt + loc_cnt) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }

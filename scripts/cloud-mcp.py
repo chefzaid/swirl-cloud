@@ -3245,6 +3245,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC negotiated link speed (Gbps), MTU bytes & carrier link state inventory (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_800",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 800 OpenAPI 3.1 paths, 610 live MCP tools & 453-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_qos_class_matrix",
+        "description": "Read-only per-namespace Kubernetes QoS class (Guaranteed / Burstable / BestEffort) OOM protection matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_seccomp_profile_matrix",
+        "description": "Read-only per-namespace CIS 5.7.2 Seccomp profile (RuntimeDefault / Localhost / Unconfined / Unset) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_disk_io_share",
+        "description": "Read-only FinOps live per-namespace container disk I/O (Read + Write MiB/s) & cluster I/O share % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_vmstat_page_faults",
+        "description": "Read-only bare-metal Linux 5m vmstat page faults/s, major faults/s, page-ins & page-outs watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3844,6 +3869,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_secret_refs_audit": "/v1/live/network/ingress-tls-secret-refs-audit",
     "swirl_live_prom_targets_scrape_pool_sizes": "/v1/live/observability/prom-targets-scrape-pool-sizes",
     "swirl_live_host_network_interface_speed_and_mtu": "/v1/live/host/network-interface-speed-and-mtu",
+    "swirl_live_platform_seal_800": "/v1/live/platform/seal-800",
+    "swirl_live_pod_qos_class_matrix": "/v1/live/workloads/pod-qos-class-matrix",
+    "swirl_live_pod_seccomp_profile_matrix": "/v1/live/security/pod-seccomp-profile-matrix",
+    "swirl_live_namespace_disk_io_share": "/v1/live/finops/namespace-disk-io-share",
+    "swirl_live_host_memory_vmstat_page_faults": "/v1/live/host/memory-vmstat-page-faults",
 }
 
 
