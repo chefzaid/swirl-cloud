@@ -22414,3 +22414,155 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_termination_log_fallback_list(self) -> dict[str, Any]:
+        """Audit Running containers' terminationMessagePolicy for FallbackToLogsOnError crash-forensics coverage."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = fallback = file_only = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                pol = str(c.get("terminationMessagePolicy") or "File")
+                tot += 1
+                b["containers"] += 1
+                if pol == "FallbackToLogsOnError":
+                    fallback += 1
+                    b["fallbackToLogs"] += 1
+                else:
+                    file_only += 1
+                    b["fileOnly"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "fallbackPct": round((v["fallbackToLogs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fileOnly"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "fallbackToLogsCount": fallback,
+                "fileOnlyCount": file_only,
+                "fallbackCoveragePct": round((fallback / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_seccomp_explicit_audit(self) -> dict[str, Any]:
+        """Per-namespace effective seccompProfile resolution (container override over pod securityContext)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = rt_def = loc = unconf = unset = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_sc = ((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}
+            pod_type = str(pod_sc.get("type") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                c_sc = (c.get("securityContext") or {}).get("seccompProfile") or {}
+                eff = str(c_sc.get("type") or pod_type or "")
+                tot += 1
+                b["containers"] += 1
+                if eff == "RuntimeDefault":
+                    rt_def += 1
+                    b["runtimeDefault"] += 1
+                elif eff == "Localhost":
+                    loc += 1
+                    b["localhost"] += 1
+                elif eff == "Unconfined":
+                    unconf += 1
+                    b["unconfined"] += 1
+                else:
+                    unset += 1
+                    b["unset"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "explicitSafePct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "runtimeDefaultCount": rt_def,
+                "localhostCount": loc,
+                "unconfinedCount": unconf,
+                "unsetCount": unset,
+                "explicitSafePct": round(((rt_def + loc) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_bound_volume_modes_summary(self) -> dict[str, Any]:
+        """Per-StorageClass breakdown of Bound PVCs by volumeMode (Filesystem vs Block) and total GiB."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byStorageClass": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byStorageClass": []}
+        sc_map: dict[str, dict[str, Any]] = {}
+        tot = fs_cnt = blk_cnt = rwx_cnt = 0
+        tot_gib = 0.0
+        for pvc in (raw.get("items") or []):
+            if str((pvc.get("status") or {}).get("phase") or "") != "Bound":
+                continue
+            spec = pvc.get("spec") or {}
+            sc = str(spec.get("storageClassName") or "(default)")
+            vm = str(spec.get("volumeMode") or "Filesystem")
+            modes = spec.get("accessModes") or []
+            qty = str(((pvc.get("status") or {}).get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(qty), 2)
+            b = sc_map.setdefault(sc, {"boundPvcs": 0, "filesystem": 0, "block": 0, "rwxCount": 0, "totalGiB": 0.0})
+            tot += 1
+            b["boundPvcs"] += 1
+            tot_gib += gib
+            b["totalGiB"] = round(b["totalGiB"] + gib, 2)
+            if vm == "Block":
+                blk_cnt += 1
+                b["block"] += 1
+            else:
+                fs_cnt += 1
+                b["filesystem"] += 1
+            if "ReadWriteMany" in modes:
+                rwx_cnt += 1
+                b["rwxCount"] += 1
+        rows = [
+            {"storageClass": k, **v}
+            for k, v in sorted(sc_map.items(), key=lambda kv: (-kv[1]["totalGiB"], -kv[1]["boundPvcs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "boundPvcsTotal": tot,
+                "filesystemCount": fs_cnt,
+                "blockCount": blk_cnt,
+                "rwxCount": rwx_cnt,
+                "totalBoundGiB": round(tot_gib, 2),
+            },
+            "byStorageClass": rows,
+        }

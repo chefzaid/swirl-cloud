@@ -3995,6 +3995,31 @@ TOOLS = [
         "description": "Read-only per-logical-core 5m Linux kernel (system + irq + softirq) overhead % hot-core detector (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_950",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 950 OpenAPI 3.1 paths, 760 live MCP tools & 603-Audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_termination_log_fallback_list",
+        "description": "Read-only per-namespace Running container terminationMessagePolicy FallbackToLogsOnError vs File audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_seccomp_explicit_audit",
+        "description": "Read-only per-namespace effective seccompProfile resolution (container override over pod securityContext) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_bound_volume_modes_summary",
+        "description": "Read-only per-StorageClass Bound PVC summary split by volumeMode (Filesystem vs Block), RWX & GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_conntrack_ratio_watch",
+        "description": "Read-only bare-metal Linux kernel netfilter conntrack table utilization ratio %, active entries & limit headroom (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4744,6 +4769,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_session_affinity_timeout_audit": "/v1/live/network/service-session-affinity-timeout-audit",
     "swirl_live_prom_tsdb_wal_corruptions_and_truncations": "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations",
     "swirl_live_host_cpu_irq_and_steal_top_cores": "/v1/live/host/cpu-irq-and-steal-top-cores",
+    "swirl_live_platform_seal_950": "/v1/live/platform/seal-950",
+    "swirl_live_pod_termination_log_fallback_list": "/v1/live/workloads/pod-termination-log-fallback-list",
+    "swirl_live_pod_seccomp_explicit_audit": "/v1/live/security/pod-seccomp-explicit-audit",
+    "swirl_live_pvc_bound_volume_modes_summary": "/v1/live/storage/pvc-bound-volume-modes-summary",
+    "swirl_live_host_network_conntrack_ratio_watch": "/v1/live/host/network-conntrack-ratio-watch",
 }
 
 

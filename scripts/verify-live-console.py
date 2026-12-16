@@ -729,6 +729,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ssat = get_json("/v1/live/network/service-session-affinity-timeout-audit", auth=True)
     live_pwct = get_json("/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations", auth=True)
     live_hcit = get_json("/v1/live/host/cpu-irq-and-steal-top-cores", auth=True)
+    live_s950 = get_json("/v1/live/platform/seal-950", auth=True)
+    live_ptlf = get_json("/v1/live/workloads/pod-termination-log-fallback-list", auth=True)
+    live_psea = get_json("/v1/live/security/pod-seccomp-explicit-audit", auth=True)
+    live_pbvm = get_json("/v1/live/storage/pvc-bound-volume-modes-summary", auth=True)
+    live_hctr = get_json("/v1/live/host/network-conntrack-ratio-watch", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1449,11 +1454,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_stateless_pct2": float((live_ssat.get("summary") or {}).get("statelessPct") or 0.0),
         "live_prom_wal_corrupt": int((live_pwct.get("summary") or {}).get("walCorruptions") or 0),
         "live_host_peak_kern_irq": float((live_hcit.get("summary") or {}).get("peakKernelIrqPct") or 0.0),
+        "live_seal_950_sha": str((live_s950.get("summary") or {}).get("sha256Short") or ""),
+        "live_term_log_fb_pct": float((live_ptlf.get("summary") or {}).get("fallbackCoveragePct") or 0.0),
+        "live_seccomp_expl_pct": float((live_psea.get("summary") or {}).get("explicitSafePct") or 0.0),
+        "live_pvc_bound_gib": float((live_pbvm.get("summary") or {}).get("totalBoundGiB") or 0.0),
+        "live_host_conntrack_pct": float((live_hctr.get("summary") or {}).get("utilizationPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 945
+    assert checks["openapi_paths"] >= 950
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
