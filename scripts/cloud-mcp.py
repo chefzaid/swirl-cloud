@@ -4020,6 +4020,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel netfilter conntrack table utilization ratio %, active entries & limit headroom (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_evicted_and_failed_watch",
+        "description": "Read-only cluster watchdog listing Failed or Evicted pods with reason & message (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_pull_backoff_watch",
+        "description": "Read-only watchdog scanning containers for ImagePullBackOff, ErrImagePull, CrashLoopBackOff & config errors (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_namespace_gaps_list",
+        "description": "Read-only per-namespace NetworkPolicy coverage audit spotting active namespaces with zero policies (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alertmanager_silences_summary",
+        "description": "Read-only Alertmanager silences state breakdown (active, pending, expired) from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_thermal_and_throttle_watch",
+        "description": "Read-only bare-metal hardware hwmon temperature sensor audit (peak C, avg C & hot sensor watch) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4774,6 +4799,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_seccomp_explicit_audit": "/v1/live/security/pod-seccomp-explicit-audit",
     "swirl_live_pvc_bound_volume_modes_summary": "/v1/live/storage/pvc-bound-volume-modes-summary",
     "swirl_live_host_network_conntrack_ratio_watch": "/v1/live/host/network-conntrack-ratio-watch",
+    "swirl_live_pod_evicted_and_failed_watch": "/v1/live/workloads/pod-evicted-and-failed-watch",
+    "swirl_live_pod_image_pull_backoff_watch": "/v1/live/workloads/pod-image-pull-backoff-watch",
+    "swirl_live_networkpolicy_namespace_gaps_list": "/v1/live/network/networkpolicy-namespace-gaps-list",
+    "swirl_live_prom_alertmanager_silences_summary": "/v1/live/observability/prom-alertmanager-silences-summary",
+    "swirl_live_host_cpu_thermal_and_throttle_watch": "/v1/live/host/cpu-thermal-and-throttle-watch",
 }
 
 

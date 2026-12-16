@@ -22566,3 +22566,141 @@ class LiveK8sClient:
             },
             "byStorageClass": rows,
         }
+
+    def audit_pod_evicted_and_failed_watch(self) -> dict[str, Any]:
+        """Watchdog listing all Failed or Evicted pods across the cluster with reason & message."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "failedPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "failedPods": []}
+        tot = evicted = failed_other = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            tot += 1
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            reason = str(st.get("reason") or "")
+            if phase == "Failed" or reason == "Evicted":
+                if reason == "Evicted":
+                    evicted += 1
+                else:
+                    failed_other += 1
+                meta = p.get("metadata") or {}
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "phase": phase,
+                    "reason": reason or "Failed",
+                    "message": str(st.get("message") or "")[:140],
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsTotal": tot,
+                "evictedCount": evicted,
+                "failedOtherCount": failed_other,
+                "totalFailedOrEvicted": len(rows),
+                "zeroFailedPods": len(rows) == 0,
+            },
+            "failedPods": rows[:50],
+        }
+
+    def audit_pod_image_pull_backoff_watch(self) -> dict[str, Any]:
+        """Watchdog scanning containers for ImagePullBackOff, ErrImagePull, CrashLoopBackOff or config errors."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "waitingContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "waitingContainers": []}
+        bad_reasons = {"ImagePullBackOff", "ErrImagePull", "CrashLoopBackOff", "CreateContainerConfigError", "InvalidImageName"}
+        tot_c = pull_err = crash_err = cfg_err = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            st = p.get("status") or {}
+            for cs in ((st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or [])):
+                tot_c += 1
+                w = (cs.get("state") or {}).get("waiting") or {}
+                reason = str(w.get("reason") or "")
+                if reason in bad_reasons:
+                    if reason in ("ImagePullBackOff", "ErrImagePull", "InvalidImageName"):
+                        pull_err += 1
+                    elif reason == "CrashLoopBackOff":
+                        crash_err += 1
+                    else:
+                        cfg_err += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(cs.get("name") or ""),
+                        "reason": reason,
+                        "image": str(cs.get("image") or "")[:90],
+                        "restarts": int(cs.get("restartCount") or 0),
+                    })
+        rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "imagePullErrors": pull_err,
+                "crashLoopBackOffs": crash_err,
+                "configErrors": cfg_err,
+                "totalWaitingErrors": len(rows),
+                "healthy": len(rows) == 0,
+            },
+            "waitingContainers": rows[:50],
+        }
+
+    def audit_networkpolicy_namespace_gaps_list(self) -> dict[str, Any]:
+        """Identify active workload namespaces with Running pods that have zero NetworkPolicies."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "namespaces": []}
+        try:
+            pods_raw = self._request("GET", "/api/v1/pods")
+            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        pod_counts: dict[str, int] = {}
+        for p in (pods_raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_counts[ns] = pod_counts.get(ns, 0) + 1
+        np_counts: dict[str, int] = {}
+        for np_obj in (np_raw.get("items") or []):
+            ns = str((np_obj.get("metadata") or {}).get("namespace") or "")
+            np_counts[ns] = np_counts.get(ns, 0) + 1
+        rows: list[dict[str, Any]] = []
+        protected = unprotected = 0
+        for ns, pcnt in sorted(pod_counts.items(), key=lambda kv: (np_counts.get(kv[0], 0) > 0, -kv[1], kv[0])):
+            ncnt = np_counts.get(ns, 0)
+            if ncnt > 0:
+                protected += 1
+            else:
+                unprotected += 1
+            rows.append({
+                "namespace": ns,
+                "runningPods": pcnt,
+                "networkPolicies": ncnt,
+                "status": "protected" if ncnt > 0 else "gap-unprotected",
+            })
+        tot_ns = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "activeNamespaces": tot_ns,
+                "protectedNamespaces": protected,
+                "unprotectedNamespaces": unprotected,
+                "coveragePct": round((protected / tot_ns) * 100.0, 1) if tot_ns else 100.0,
+            },
+            "namespaces": rows,
+        }

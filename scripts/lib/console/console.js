@@ -1380,6 +1380,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Effective SeccompProfile Resolution Matrix", key: "pod-seccomp-explicit-audit", run: () => openPodSeccompExplicitAuditModal() },
     { label: "Per-StorageClass Bound PVC VolumeMode (Filesystem vs Block) & RWX Summary", key: "pvc-bound-volume-modes-summary", run: () => openPvcBoundVolumeModesSummaryModal() },
     { label: "Bare-Metal Linux Netfilter Conntrack Table Utilization Ratio & Headroom", key: "host-network-conntrack-ratio-watch", run: () => openHostNetworkConntrackRatioWatchModal() },
+    { label: "Cluster Evicted & Failed Pods Forensics Watchdog", key: "pod-evicted-and-failed-watch", run: () => openPodEvictedAndFailedWatchModal() },
+    { label: "Container ImagePullBackOff / CrashLoopBackOff Waiting Errors Watchdog", key: "pod-image-pull-backoff-watch", run: () => openPodImagePullBackoffWatchModal() },
+    { label: "Active Namespaces NetworkPolicy Coverage Gaps Audit", key: "networkpolicy-namespace-gaps-list", run: () => openNetworkpolicyNamespaceGapsListModal() },
+    { label: "Alertmanager Silences State Breakdown (Active / Pending / Expired)", key: "prom-alertmanager-silences-summary", run: () => openPromAlertmanagerSilencesSummaryModal() },
+    { label: "Bare-Metal Hardware hwmon Temperature Sensors Watchdog (°C)", key: "host-cpu-thermal-and-throttle-watch", run: () => openHostCpuThermalAndThrottleWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22079,6 +22084,91 @@ function openHostNetworkConntrackRatioWatchModal() {
   });
 }
 
+function openPodEvictedAndFailedWatchModal() {
+  openLiveAuditModal("Evicted & Failed Pods Watchdog", "Scanning cluster pods for Evicted or Failed phases & failure messages…", "/v1/live/workloads/pod-evicted-and-failed-watch", "pod-evicted-and-failed-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.failedPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Failed / Evicted Pods", String(sm.totalFailedOrEvicted ?? 0), `${sm.evictedCount ?? 0} Evicted / ${sm.failedOtherCount ?? 0} Failed`),
+      kpiCard("Cluster Pods Scanned", String(sm.podsTotal ?? 0), sm.zeroFailedPods ? "Zero failed or evicted pods" : "Review and prune failed pods"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Phase", "Reason", "Message"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "pill pill-warn", text: r.phase }),
+      el("span", { class: "pill pill-warn", text: r.reason }),
+      el("span", { style: "font-size:12px", text: r.message || "—" }),
+    ])) : el("div", { class: "callout ok", text: "Zero Evicted or Failed pods across the entire cluster." }));
+  });
+}
+
+function openPodImagePullBackoffWatchModal() {
+  openLiveAuditModal("ImagePullBackOff & CrashLoop Waiting Watchdog", "Scanning container waiting states for ImagePullBackOff, ErrImagePull & CrashLoopBackOff…", "/v1/live/workloads/pod-image-pull-backoff-watch", "pod-image-pull-backoff-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.waitingContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Waiting Errors", String(sm.totalWaitingErrors ?? 0), `${sm.imagePullErrors ?? 0} ImagePull / ${sm.crashLoopBackOffs ?? 0} CrashLoop / ${sm.configErrors ?? 0} Config`),
+      kpiCard("Containers Scanned", String(sm.containersScanned ?? 0), sm.healthy ? "All containers healthy" : "Action required on failing containers"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Reason", "Restarts", "Image"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: "pill pill-warn", text: r.reason }),
+      el("span", { class: "pill pill-info", text: String(r.restarts) }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.image }),
+    ])) : el("div", { class: "callout ok", text: "Zero containers in ImagePullBackOff, ErrImagePull, or CrashLoopBackOff." }));
+  });
+}
+
+function openNetworkpolicyNamespaceGapsListModal() {
+  openLiveAuditModal("Namespace NetworkPolicy Coverage Gaps", "Cross-checking active Running pod namespaces against Kubernetes NetworkPolicies…", "/v1/live/network/networkpolicy-namespace-gaps-list", "networkpolicy-namespace-gaps-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("NetworkPolicy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.protectedNamespaces ?? 0} / ${sm.activeNamespaces ?? 0} active namespaces`),
+      kpiCard("Unprotected Gaps", String(sm.unprotectedNamespaces ?? 0), "Active namespaces with 0 NetworkPolicies"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Running Pods", "NetworkPolicies", "Status"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.runningPods) }),
+      el("span", { class: r.networkPolicies > 0 ? "pill pill-ok" : "pill pill-warn", text: String(r.networkPolicies) }),
+      el("span", { class: r.status === "protected" ? "pill pill-ok" : "pill pill-warn", text: r.status }),
+    ])) : el("div", { class: "callout info", text: "No active namespaces with running pods discovered." }));
+  });
+}
+
+function openPromAlertmanagerSilencesSummaryModal() {
+  openLiveAuditModal("Alertmanager Silences State Breakdown", "Querying live Alertmanager active, pending & expired silence counters via Prometheus…", "/v1/live/observability/prom-alertmanager-silences-summary", "prom-alertmanager-silences-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.states || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Active / Pending Silences", `${sm.activeSilences ?? 0} / ${sm.pendingSilences ?? 0}`, sm.activeSilences === 0 ? "No muted alerts active" : "Active silences suppressing notifications"),
+      kpiCard("Expired Silences", String(sm.expiredSilences ?? 0), "Historical silence ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Silence State", "Count"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.state }),
+      el("span", { class: r.state === "active" && r.count > 0 ? "pill pill-warn" : "pill pill-info", text: String(r.count) }),
+    ])) : el("div", { class: "callout info", text: "No Alertmanager silence metrics reported." }));
+  });
+}
+
+function openHostCpuThermalAndThrottleWatchModal() {
+  openLiveAuditModal("Bare-Metal Hardware Thermal Sensors (°C)", "Querying live node_hwmon_temp_celsius readings across bare-metal hardware chips…", "/v1/live/host/cpu-thermal-and-throttle-watch", "host-cpu-thermal-and-throttle-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.sensors || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak / Avg Temp", `${sm.peakTempC ?? 0}°C / ${sm.avgTempC ?? 0}°C`, `${sm.sensorsCount ?? 0} hwmon sensors`),
+      kpiCard("Hot Sensors (>=70°C)", String(sm.hotSensorsOver70C ?? 0), sm.healthy ? "Thermals nominal" : "Check cooling & airflow"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Chip", "Sensor", "Temperature (°C)"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.chip }),
+      el("span", { class: "mono", text: s.sensor }),
+      el("span", { class: s.tempC >= 70 ? "pill pill-warn" : "pill pill-ok", text: `${s.tempC}°C` }),
+    ])) : el("div", { class: "callout info", text: "No hwmon temperature sensors reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22672,6 +22762,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Effective SeccompProfile Matrix", desc: "Per-namespace container+pod effective RuntimeDefault/Localhost/Unconfined matrix", run: () => openPodSeccompExplicitAuditModal() },
     { cat: "Storage", title: "Bound PVC VolumeModes & RWX", desc: "Per-StorageClass Bound PVCs split by Filesystem vs Block mode & total GiB", run: () => openPvcBoundVolumeModesSummaryModal() },
     { cat: "Host", title: "Bare-Metal Conntrack Table Ratio", desc: "Linux kernel netfilter conntrack active entries, hard limit & utilization %", run: () => openHostNetworkConntrackRatioWatchModal() },
+    { cat: "Compute", title: "Evicted & Failed Pods Watchdog", desc: "Cluster-wide inventory of Evicted/Failed pods with reason & message", run: () => openPodEvictedAndFailedWatchModal() },
+    { cat: "Compute", title: "ImagePull & CrashLoop Watchdog", desc: "Containers stuck in ImagePullBackOff, ErrImagePull or CrashLoopBackOff", run: () => openPodImagePullBackoffWatchModal() },
+    { cat: "Network", title: "NetworkPolicy Namespace Gaps", desc: "Active Running pod namespaces lacking Kubernetes NetworkPolicies", run: () => openNetworkpolicyNamespaceGapsListModal() },
+    { cat: "Observability", title: "Alertmanager Silences Summary", desc: "Live active, pending & expired Alertmanager silences via Prometheus", run: () => openPromAlertmanagerSilencesSummaryModal() },
+    { cat: "Host", title: "Bare-Metal Hardware Thermals (°C)", desc: "All node_hwmon_temp_celsius sensors ranked by peak °C & >=70°C watch", run: () => openHostCpuThermalAndThrottleWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28587,7 +28682,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (603)",
+              text: "Diagnostics Hub (608)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
