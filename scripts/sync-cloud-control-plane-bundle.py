@@ -335,6 +335,19 @@ def _pack_deterministic_zip(entries: list[tuple[str, bytes]]) -> bytes:
     return buf.getvalue()
 
 
+def _zip_launcher(zip_name: str, entry_name: str) -> str:
+    return (
+        "#!/usr/bin/env python3\n"
+        f'"""Compressed ConfigMap launcher for {entry_name} (preserves __file__ and module globals)."""\n'
+        "from pathlib import Path\n"
+        "import zipfile\n\n"
+        f'with zipfile.ZipFile(Path(__file__).resolve().parent / {zip_name!r}) as _zf:\n'
+        f'    _SRC = _zf.read({entry_name!r}).decode("utf-8")\n'
+        "del _zf\n"
+        'exec(compile(_SRC, __file__, "exec"), globals())\n'
+    )
+
+
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
     """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
     data: dict[str, str] = {}
@@ -344,22 +357,9 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
-        if src.name == "cloud-api.py":
-            zip_entries.append((src.name, src.read_bytes()))
-            data[src.name] = (
-                "#!/usr/bin/env python3\n"
-                '"""Compressed ConfigMap launcher for cloud-api.py (preserves __file__ and module globals)."""\n'
-                "from pathlib import Path\n"
-                "import zipfile\n\n"
-                'with zipfile.ZipFile(Path(__file__).resolve().parent / "libs.zip") as _zf:\n'
-                '    _SRC = _zf.read("cloud-api.py").decode("utf-8")\n'
-                "del _zf\n"
-                'exec(compile(_SRC, __file__, "exec"), globals())\n'
-            )
-        elif src.name in BUNDLE_ZIP_LIBS:
-            zip_entries.append((src.name, src.read_bytes()))
-        else:
-            data[src.name] = src.read_text(encoding="utf-8")
+        zip_entries.append((src.name, src.read_bytes()))
+        if src.name not in BUNDLE_ZIP_LIBS:
+            data[src.name] = _zip_launcher("libs.zip", src.name)
     if zip_entries:
         binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
 
@@ -393,10 +393,9 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing docs Python library: {src}")
-        if src.name in DOCS_ZIP_LIBS:
-            docs_zip_entries.append((src.name, src.read_bytes()))
-        else:
-            data[src.name] = src.read_text(encoding="utf-8")
+        docs_zip_entries.append((src.name, src.read_bytes()))
+        if src.name not in DOCS_ZIP_LIBS:
+            data[src.name] = _zip_launcher("docs-libs.zip", src.name)
     if docs_zip_entries:
         binary_data["docs-libs.zip"] = base64.b64encode(_pack_deterministic_zip(docs_zip_entries)).decode("ascii")
 
