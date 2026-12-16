@@ -4830,3 +4830,167 @@ class LiveK8sClient:
             },
             "driftedResources": drifted[:200],
         }
+
+    def audit_workload_probes(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica prod risk."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        sources = [
+            ("Deployment", "/apis/apps/v1/deployments"),
+            ("StatefulSet", "/apis/apps/v1/statefulsets"),
+            ("DaemonSet", "/apis/apps/v1/daemonsets"),
+        ]
+        rows: list[dict[str, Any]] = []
+        miss_readiness = miss_liveness = miss_prestop = single_prod = 0
+        for kind, path in sources:
+            try:
+                raw = self._request("GET", path)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                if ns_filter and ns != ns_filter:
+                    continue
+                name = str(meta.get("name") or "")
+                spec = item.get("spec") or {}
+                replicas = int(spec.get("replicas") or 0) if kind != "DaemonSet" else 1
+                pod_spec = (spec.get("template") or {}).get("spec") or {}
+                containers = pod_spec.get("containers") or []
+                if not containers:
+                    continue
+                has_readiness = all(bool(c.get("readinessProbe")) for c in containers)
+                has_liveness = all(bool(c.get("livenessProbe")) for c in containers)
+                has_startup = any(bool(c.get("startupProbe")) for c in containers)
+                has_prestop = any(bool(((c.get("lifecycle") or {}).get("preStop"))) for c in containers)
+                grace = int(pod_spec.get("terminationGracePeriodSeconds") or 30)
+                gaps: list[str] = []
+                pts = 100
+                if not has_readiness:
+                    gaps.append("missing readinessProbe")
+                    pts -= 40
+                    miss_readiness += 1
+                if not has_liveness:
+                    gaps.append("missing livenessProbe")
+                    pts -= 30
+                    miss_liveness += 1
+                if not has_prestop:
+                    gaps.append("no preStop hook")
+                    pts -= 10
+                    miss_prestop += 1
+                is_single_prod = (ns == "apps" and kind == "Deployment" and replicas == 1)
+                if is_single_prod:
+                    gaps.append("prod single-replica")
+                    pts -= 15
+                    single_prod += 1
+                rows.append({
+                    "namespace": ns,
+                    "kind": kind,
+                    "name": name,
+                    "replicas": replicas,
+                    "hasReadiness": has_readiness,
+                    "hasLiveness": has_liveness,
+                    "hasStartup": has_startup,
+                    "hasPreStop": has_prestop,
+                    "terminationGraceSeconds": grace,
+                    "reliabilityScore": max(0, pts),
+                    "gaps": gaps,
+                })
+        rows.sort(key=lambda x: (x["reliabilityScore"], x["namespace"], x["name"]))
+        avg_score = round(sum(r["reliabilityScore"] for r in rows) / len(rows), 1) if rows else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsAudited": len(rows),
+                "avgReliabilityScore": avg_score,
+                "fullyProbeCovered": sum(1 for r in rows if r["hasReadiness"] and r["hasLiveness"]),
+                "missingReadiness": miss_readiness,
+                "missingLiveness": miss_liveness,
+                "missingPreStop": miss_prestop,
+                "singleReplicaProd": single_prod,
+            },
+            "workloads": rows[:150],
+        }
+
+    def audit_backup_freshness(self) -> dict[str, Any]:
+        """Join live Longhorn volumes with off-site BackupVolumes & VolumeSnapshots to audit RPO freshness per volume."""
+        if not self.available:
+            return {"available": False, "summary": {}, "volumes": []}
+        lh = self.list_longhorn_volumes_health()
+        bk = self.list_backups_and_snapshots()
+        if not lh.get("available"):
+            return {"available": False, "reason": lh.get("reason", "Longhorn unavailable"), "summary": {}, "volumes": []}
+        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
+        now_dt = _dt.now(_tz.utc)
+        bv_by_name = {str(b.get("name") or ""): b for b in (bk.get("volumes") or [])}
+        snaps_by_pvc: dict[str, int] = {}
+        for s in (bk.get("snapshots") or []):
+            key = f"{s.get('namespace')}/{s.get('sourcePvc')}"
+            snaps_by_pvc[key] = snaps_by_pvc.get(key, 0) + 1
+        rows: list[dict[str, Any]] = []
+        fresh = stale_24 = stale_72 = never = 0
+        max_rpo_h = 0.0
+        for v in (lh.get("volumes") or []):
+            vname = str(v.get("name") or "")
+            pvc_ref = str(v.get("pvcRef") or "")
+            bv = bv_by_name.get(vname) or {}
+            last_bk = str(v.get("lastBackupAt") or bv.get("lastBackupAt") or "")
+            age_h = None
+            status = "never"
+            if last_bk:
+                try:
+                    age_h = round(max(0.0, (now_dt - _dt.fromisoformat(last_bk.replace("Z", "+00:00"))).total_seconds() / 3600.0), 1)
+                    if age_h > max_rpo_h:
+                        max_rpo_h = age_h
+                    if age_h <= 26.0:
+                        status = "fresh"
+                        fresh += 1
+                    elif age_h <= 72.0:
+                        status = "stale-24h"
+                        stale_24 += 1
+                    else:
+                        status = "stale-72h"
+                        stale_72 += 1
+                except ValueError:
+                    status = "never"
+                    never += 1
+            else:
+                never += 1
+            rows.append({
+                "volume": vname,
+                "pvcRef": pvc_ref,
+                "state": v.get("state", ""),
+                "actualGiB": v.get("actualGiB", 0.0),
+                "lastBackupAt": last_bk,
+                "rpoAgeHours": age_h,
+                "snapshotCount": snaps_by_pvc.get(pvc_ref, 0),
+                "status": status,
+            })
+        st_ord = {"never": 0, "stale-72h": 1, "stale-24h": 2, "fresh": 3}
+        rows.sort(key=lambda x: (st_ord.get(x["status"], 9), -(x["rpoAgeHours"] or 9999.0), x["pvcRef"] or x["volume"]))
+        total = len(rows)
+        backed_up = total - never
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": total,
+                "backedUpCount": backed_up,
+                "backupCoveragePct": round((backed_up / total) * 100.0, 1) if total else 100.0,
+                "freshUnder26h": fresh,
+                "staleOver24h": stale_24,
+                "staleOver72h": stale_72,
+                "neverBackedUp": never,
+                "maxRpoAgeHours": max_rpo_h,
+                "snapshotsTotal": len(bk.get("snapshots") or []),
+            },
+            "volumes": rows[:150],
+        }

@@ -760,17 +760,19 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
-    { label: "Live OpenAPI Explorer — Search & Test 225+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
-    { label: "Console Status & Keyboard Shortcuts — Backend Latency Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
+    { label: "Live OpenAPI Explorer — Search & Test 290+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Console Status, 10-Component Subsystem Health Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
     { label: "Live 8-Pillar Sovereign Cloud Maturity Scorecard (0-100 Grade)", key: "sovereignty", run: () => openSovereigntyScorecardModal() },
     { label: "Live Compliance & Sovereignty Audit Evidence Pack (SHA-256)", key: "auditpack", run: () => openLiveAuditPackModal() },
     { label: "Live DORA Engineering Velocity & Stale MR Radar", key: "dora", run: () => { state.liveTab = "pipelines"; navigate("live-cluster"); } },
-    { label: "Live Prometheus Alerting Rules Catalog & PromQL Workbench", key: "rules", run: () => { state.liveTab = "alerts"; navigate("live-cluster"); } },
+    { label: "Live Prometheus Alerting Rules, TSDB Cardinality & 7d Alert Fatigue", key: "rules", run: () => { state.liveTab = "alerts"; navigate("live-cluster"); } },
+    { label: "Live Argo CD Fleet GitOps Drift Audit & Batch Reconcile", key: "drift", run: () => { state.liveTab = "argocd"; navigate("live-cluster"); } },
+    { label: "Live Longhorn Backup RPO Freshness & DR Readiness", key: "rpo", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
-    { label: "Live Container CPU Throttling, QoS & Pod Age Hygiene", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
+    { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -10663,7 +10665,55 @@ async function renderLiveCluster(container) {
             el("h3", { class: "card-title", text: `Live Kubernetes Deployments (${deps.length})` }),
             el("div", { class: "card-sub", text: "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected." }),
           ),
-          el("div", { class: "page-actions" }, nsSel, qIn),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Probe & Zero-Downtime Audit",
+              onclick: async () => {
+                const pSlot = el("div", { class: "card-sub", text: "Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…" });
+                openModal("Live Workload Probe & Zero-Downtime Reliability Audit", pSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/probes-audit");
+                  pSlot.textContent = "";
+                  if (!res || !res.available) {
+                    pSlot.appendChild(el("div", { class: "callout warn", text: "Probe audit unavailable." }));
+                    return;
+                  }
+                  const sm = res.summary || {};
+                  const rows = res.workloads || [];
+                  pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Avg Reliability Score", `${sm.avgReliabilityScore ?? 0} / 100`, `${sm.workloadsAudited || 0} workloads`),
+                    kpiCard("Full Probe Coverage", `${sm.fullyProbeCovered || 0} / ${sm.workloadsAudited || 0}`, `Readiness + Liveness`),
+                    kpiCard("Missing Readiness / Liveness", `${sm.missingReadiness || 0} / ${sm.missingLiveness || 0}`, `${sm.singleReplicaProd || 0} single-replica prod`),
+                  ));
+                  pSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-probes-audit.csv", ["Namespace", "Kind", "Name", "Replicas", "Readiness", "Liveness", "PreStop", "Score", "Gaps"], rows.map((w) => [w.namespace, w.kind, w.name, w.replicas, w.hasReadiness ? "yes" : "no", w.hasLiveness ? "yes" : "no", w.hasPreStop ? "yes" : "no", w.reliabilityScore, (w.gaps || []).join("; ")])),
+                    }),
+                  ));
+                  pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
+                    el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), el("div", { class: "card-sub", text: `${w.kind} · replicas=${w.replicas}` })),
+                    el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
+                    el("span", { class: `pill ${w.hasReadiness ? "pill-ok" : "pill-err"}`, text: w.hasReadiness ? "Yes" : "No" }),
+                    el("span", { class: `pill ${w.hasLiveness ? "pill-ok" : "pill-warn"}`, text: w.hasLiveness ? "Yes" : "No" }),
+                    el("span", { class: `pill ${w.hasPreStop ? "pill-ok" : "pill-muted"}`, text: w.hasPreStop ? "Yes" : "No" }),
+                    el("span", { style: "font-size:11.5px;color:var(--muted)", text: (w.gaps || []).join(", ") || "Clean" }),
+                  ])));
+                } catch (e) {
+                  pSlot.textContent = "";
+                  pSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            nsSel,
+            qIn,
+          ),
         ),
         depSlot,
       ));
@@ -11513,7 +11563,57 @@ async function renderLiveCluster(container) {
           el("strong", { text: "Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?" }),
           el("div", { class: "card-sub", text: "Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns." }),
         ),
-        el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
+        el("div", { class: "page-actions" },
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "7d Alert Fatigue Audit",
+            onclick: async () => {
+              const nSlot = el("div", { class: "card-sub", text: "Computing 7-day Prometheus alert flapping and firing frequency…" });
+              openModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", nSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/alerts/noise");
+                nSlot.textContent = "";
+                if (!res || !res.available) {
+                  nSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Alert noise analysis unavailable." }));
+                  return;
+                }
+                const nsSm = res.summary || {};
+                const aRows = res.alerts || [];
+                nSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
+                  kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
+                  kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
+                ));
+                if (aRows.length) {
+                  nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status])),
+                    }),
+                  ));
+                  nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: a.alertname }),
+                    el("span", { class: `pill ${a.severity === "critical" ? "pill-err" : "pill-warn"}`, text: a.severity }),
+                    el("span", { class: "mono", text: String(a.flaps7d) }),
+                    el("span", { class: "mono", text: String(a.firingSamples7d) }),
+                    el("span", { class: `pill ${a.status === "flapping" ? "pill-err" : (a.status === "noisy" ? "pill-warn" : "pill-ok")}`, text: a.status }),
+                  ])));
+                } else {
+                  nSlot.appendChild(el("div", { class: "callout ok", text: "Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio." }));
+                }
+              } catch (e) {
+                nSlot.textContent = "";
+                nSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Run Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
+        ),
       ));
       const sloCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
       slot.appendChild(sloCard);
@@ -13024,6 +13124,50 @@ async function renderLiveCluster(container) {
           ),
           el("div", { class: "page-actions" },
             el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Backup RPO Audit",
+              onclick: async () => {
+                const bSlot = el("div", { class: "card-sub", text: "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…" });
+                openModal("Live Longhorn Off-Site Backup RPO Freshness Audit", bSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/storage/backups/audit");
+                  bSlot.textContent = "";
+                  if (!res || !res.available) {
+                    bSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Backup RPO audit unavailable." }));
+                    return;
+                  }
+                  const sm = res.summary || {};
+                  const rows = res.volumes || [];
+                  bSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
+                    kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
+                    kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
+                  ));
+                  bSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-backup-rpo-audit.csv", ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"], rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt])),
+                    }),
+                  ));
+                  bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
+                    el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: v.pvcRef || v.volume }), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
+                    `${v.actualGiB} GiB`,
+                    v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never",
+                    String(v.snapshotCount || 0),
+                    el("span", { class: `pill ${v.status === "fresh" ? "pill-ok" : (v.status === "stale-24h" ? "pill-warn" : "pill-err")}`, text: v.status }),
+                  ])));
+                } catch (e) {
+                  bSlot.textContent = "";
+                  bSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

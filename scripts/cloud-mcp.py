@@ -706,6 +706,21 @@ TOOLS = [
         "description": "Read-only fleet-wide Argo CD GitOps resource drift inspector listing every OutOfSync or Unhealthy Kubernetes resource across all Applications (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_probes_audit",
+        "description": "Read-only audit of Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica production resilience (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_alerts_noise",
+        "description": "Read-only 7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions per alertname (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_backups_audit",
+        "description": "Read-only Longhorn off-site backup RPO freshness and VolumeSnapshot coverage auditor per volume (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -801,6 +816,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_stuck_pods": "/v1/live/workloads/stuck-pods",
     "swirl_live_prometheus_cardinality": "/v1/live/prometheus/cardinality",
     "swirl_live_argocd_drift": "/v1/live/argocd/drift",
+    "swirl_live_probes_audit": "/v1/live/workloads/probes-audit",
+    "swirl_live_alerts_noise": "/v1/live/alerts/noise",
+    "swirl_live_backups_audit": "/v1/live/storage/backups/audit",
 }
 
 

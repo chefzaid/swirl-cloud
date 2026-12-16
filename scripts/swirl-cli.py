@@ -521,6 +521,10 @@ def build_parser():
     lsp.add_argument("--namespace", default="", help="Optional namespace filter")
     live_sub.add_parser("prom-cardinality", help="Inspect live Prometheus TSDB metric cardinality, top metrics, and label memory bytes")
     live_sub.add_parser("argocd-drift", help="Inspect fleet-wide Argo CD GitOps resource drift across all Applications")
+    lpa = live_sub.add_parser("probes-audit", help="Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness probes and preStop hooks")
+    lpa.add_argument("--namespace", default="", help="Optional namespace filter")
+    live_sub.add_parser("alerts-noise", help="Run 7-day Prometheus alert fatigue and flapping noise leaderboard")
+    live_sub.add_parser("backups-audit", help="Audit Longhorn off-site backup RPO freshness and VolumeSnapshot coverage per volume")
     return parser
 
 
@@ -1153,6 +1157,16 @@ def _run_remote(args):
             return 0
         if args.action == "argocd-drift":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/drift"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "probes-audit":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/probes-audit{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "alerts-noise":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts/noise"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "backups-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/backups/audit"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

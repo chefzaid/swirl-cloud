@@ -75,6 +75,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_stuck = get_json("/v1/live/workloads/stuck-pods", auth=True)
     live_card = get_json("/v1/live/prometheus/cardinality", auth=True)
     live_drift = get_json("/v1/live/argocd/drift", auth=True)
+    live_probes = get_json("/v1/live/workloads/probes-audit", auth=True)
+    live_noise = get_json("/v1/live/alerts/noise", auth=True)
+    live_bk_aud = get_json("/v1/live/storage/backups/audit", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -141,11 +144,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_stuck_pods": int((live_stuck.get("summary") or {}).get("stuckTotal") or 0),
         "live_prom_head_series": int((live_card.get("headStats") or {}).get("numSeries") or 0),
         "live_argocd_fleet_sync_pct": float((live_drift.get("summary") or {}).get("fleetSyncPct") or 0.0),
+        "live_probes_avg_score": float((live_probes.get("summary") or {}).get("avgReliabilityScore") or 0.0),
+        "live_alerts_flapping_7d": int((live_noise.get("summary") or {}).get("flappingCount") or 0),
+        "live_backup_coverage_pct": float((live_bk_aud.get("summary") or {}).get("backupCoveragePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 288
+    assert checks["openapi_paths"] >= 292
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

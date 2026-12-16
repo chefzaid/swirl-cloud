@@ -438,6 +438,7 @@ def openapi_spec():
             "/v1/live/workloads/scheduling": {"get": {"summary": "Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass distribution, host-namespace flags, and Pending pod root-cause conditions"}},
             "/v1/live/workloads/age-audit": {"get": {"summary": "Audit running Pod runtime ages across readable namespaces (<24h, 1-7d, 7-30d, >30d stale) to flag long-running runtimes needing refresh"}},
             "/v1/live/workloads/stuck-pods": {"get": {"summary": "Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods with safe cleanup hints"}},
+            "/v1/live/workloads/probes-audit": {"get": {"summary": "Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica production resilience"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -578,6 +579,7 @@ def openapi_spec():
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
+            "/v1/live/storage/backups/audit": {"get": {"summary": "Audit Longhorn off-site backup RPO freshness and VolumeSnapshot counts per volume, flagging never-backed-up or stale (>24h/72h) volumes"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
             "/v1/live/sovereignty/scorecard": {"get": {"summary": "Live 8-Pillar Sovereign Cloud & Operational Maturity Scorecard (0-100 score + letter grade across Encryption/TLS 1.3, Zero-Trust NetPol, PSS Hardening, SRE Hygiene, GitOps Determinism, SLO Availability, Off-Site DR, and Live Compliance)"}},
@@ -595,6 +597,7 @@ def openapi_spec():
             "/v1/live/prometheus/targets": {"get": {"summary": "Inspect live Prometheus scrape targets health (UP/DOWN, scrape duration ms, last error) grouped by job plus TSDB active series and storage footprint"}},
             "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
+            "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
@@ -3761,6 +3764,48 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": [], "rules": []})
+                    if parsed.path == "/v1/live/alerts/noise" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
+                        try:
+                            flaps_map: dict[tuple[str, str], float] = {}
+                            for r in (_query_prom_instant('sum by (alertname, severity) (changes(ALERTS{alertstate="firing"}[7d]))') or []):
+                                m = r.get("metric") or {}
+                                k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
+                                flaps_map[k] = float(r["value"][1])
+                            samples_map: dict[tuple[str, str], float] = {}
+                            for r in (_query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
+                                m = r.get("metric") or {}
+                                k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
+                                samples_map[k] = float(r["value"][1])
+                            keys = set(flaps_map.keys()) | set(samples_map.keys())
+                            items_n = []
+                            for an, sev in keys:
+                                fl = int(round(flaps_map.get((an, sev), 0.0)))
+                                sm_c = int(round(samples_map.get((an, sev), 0.0)))
+                                st_n = "flapping" if fl >= 6 else ("noisy" if (fl >= 3 or sm_c >= 500) else "occasional")
+                                items_n.append({
+                                    "alertname": an,
+                                    "severity": sev,
+                                    "flaps7d": fl,
+                                    "firingSamples7d": sm_c,
+                                    "status": st_n,
+                                })
+                            items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "window": "7d",
+                                "summary": {
+                                    "distinctAlerts7d": len(items_n),
+                                    "flappingCount": sum(1 for x in items_n if x["status"] == "flapping"),
+                                    "noisyCount": sum(1 for x in items_n if x["status"] == "noisy"),
+                                    "totalTransitions7d": sum(x["flaps7d"] for x in items_n),
+                                },
+                                "alerts": items_n[:50],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
                     if parsed.path == "/v1/live/prometheus/cardinality" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
@@ -5230,6 +5275,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/stuck-pods" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_stuck_pods(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/probes-audit" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_workload_probes(namespace=ns))
+                    if parsed.path == "/v1/live/storage/backups/audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_backup_freshness())
                     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
