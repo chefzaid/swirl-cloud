@@ -1054,6 +1054,12 @@ function openCommandPalette() {
     { label: "Per-Namespace PVC Claimed GiB & Bound Storage Chargeback Matrix", key: "pvc-storageclass-usage", run: () => openPvcStorageclassUsageModal() },
     { label: "FinOps Namespace Live Usage vs Resource Limits Utilization %", key: "namespace-limits-efficiency", run: () => openNamespaceLimitsEfficiencyModal() },
     { label: "Bare-Metal Per-Core CPU Scaling Frequency (MHz) & Turbo Matrix", key: "host-cpu-frequency-governor", run: () => openHostCpuFrequencyGovernorModal() },
+    { label: "Loop 500 Landmark Seal (630 OpenAPI / 440 MCP / 283 Hub)", key: "seal-loop-500", run: () => openPlatformSealLoop500Modal() },
+    { label: "Pod Startup-to-Ready Transition Latency Profiler (p50/p95)", key: "pod-startup-readiness", run: () => openPodStartupReadinessModal() },
+    { label: "CIS 5.7.2 Effective Seccomp Profile Matrix (Pod+Container Inherited)", key: "pod-seccomp-runtime-default", run: () => openPodSeccompRuntimeDefaultModal() },
+    { label: "Longhorn Volume Data-Locality, Frontend & Stale Timeout Audit", key: "longhorn-replica-locality", run: () => openLonghornReplicaLocalityModal() },
+    { label: "Prometheus TSDB Head Efficiency (KiB/Series & Chunks/Series)", key: "prom-tsdb-head-efficiency", run: () => openPromTsdbHeadEfficiencyModal() },
+    { label: "Interactive Keyboard Shortcuts Cheat Sheet (Shift+K)", key: "keyboard-shortcuts", run: () => openKeyboardShortcutsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -1300,12 +1306,23 @@ function renderTopbarMeta() {
       text: "Cluster: Checking…",
       onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
     });
+    const rttBtn = el("button", {
+      id: "live-rtt-pill",
+      class: "pill pill-info",
+      type: "button",
+      style: "cursor:pointer;border:none;font-size:11.5px;margin-left:4px",
+      title: "Click to open 6-Backend Live Latency Benchmark",
+      text: "Backends: …",
+      onclick: () => openBackendLatencyModal(),
+    });
     pill.parentNode.insertBefore(pulseBtn, badge);
+    pill.parentNode.insertBefore(rttBtn, badge);
     const updatePulse = async () => {
       try {
-        const [al, a3] = await Promise.all([
+        const [al, a3, lat] = await Promise.all([
           apiGet("/v1/live/alerts").catch(() => null),
           apiGet("/v1/live/apps").catch(() => null),
+          apiGet("/v1/live/platform/backends-latency").catch(() => null),
         ]);
         const firing = (al && al.available && al.summary && al.summary.firing) || 0;
         const crit = (al && al.available && al.summary && al.summary.critical) || 0;
@@ -1321,6 +1338,18 @@ function renderTopbarMeta() {
         } else {
           pulseBtn.className = "pill pill-ok";
           pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
+        }
+        if (lat && lat.available && lat.summary) {
+          const okB = lat.summary.healthyCount ?? 0;
+          const totB = lat.summary.probedCount ?? 0;
+          const avgMs = lat.summary.avgRttMs ?? 0;
+          rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
+          rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
+          const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
+          if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
+        } else {
+          rttBtn.className = "pill pill-muted";
+          rttBtn.textContent = "Backends";
         }
       } catch (_) {
         pulseBtn.textContent = "Live K8s";
@@ -16038,6 +16067,118 @@ function openHostCpuFrequencyGovernorModal() {
   });
 }
 
+function openKeyboardShortcutsModal() {
+  const shortcuts = [
+    ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 283+ audits)", () => { closeModal(); openCommandPalette(); }],
+    ["Shift + D", "Open Enterprise SRE Diagnostics Hub (283 Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
+    ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
+    ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
+    ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
+    ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
+    ["G then L", "Navigate to Live Cluster Ops (11 live tabs)", () => { closeModal(); navigate("live-cluster"); }],
+    ["G then I", "Navigate to Live IAM & Identity (Keycloak + Vault)", () => { closeModal(); navigate("live-iam"); }],
+    ["G then F", "Navigate to FinOps & Right-Sizing", () => { closeModal(); navigate("finops"); }],
+    ["G then C", "Navigate to Compliance & OSCAL Hub", () => { closeModal(); navigate("compliance"); }],
+    ["G then S", "Navigate to Security & Trust Center", () => { closeModal(); navigate("security-trust"); }],
+    ["G then E", "Navigate to Developer Studio API Explorer", () => { closeModal(); state.devTab = "api-explorer"; navigate("dev-studio"); }],
+    ["G then X", "Launch Live Incident Triage Modal", () => { closeModal(); openLiveIncidentTriageModal(); }],
+  ];
+  const wrap = el("div", {},
+    el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately." }),
+    buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: keys }),
+      el("span", { style: "font-size:12px", text: desc }),
+      fn ? el("button", { class: "btn btn-sm", type: "button", text: "Run", onclick: fn }) : el("span", { class: "pill pill-muted", text: "Active" }),
+    ])),
+  );
+  openModal("Console Keyboard Shortcuts (Shift+K)", wrap, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+}
+
+function openPlatformSealLoop500Modal() {
+  openLiveAuditModal("Loop 500 Landmark Executive Seal (630 OpenAPI / 440 MCP / 283 Hub)", "Computing tamper-evident SHA-256 landmark attestation across all 6 live backends…", "/v1/live/platform/seal-loop-500", "platform-seal-loop-500", (slot, res) => {
+    const be = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0}`, `${res.diagnosticsHubAudits ?? 0} Diagnostics Hub audits`),
+      kpiCard("SHA-256 Landmark Seal", String(res.sha256 || "").slice(0, 12), res.milestone || "Loop-500"),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(be).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodStartupReadinessModal() {
+  openLiveAuditModal("Pod Startup-to-Ready Transition Latency Profiler", "Measuring Ready.lastTransitionTime minus status.startTime across running pods…", "/v1/live/workloads/pod-startup-readiness", "pod-startup-readiness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.slowestPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Startup P50 / P95", `${sm.p50StartupSec ?? 0}s / ${sm.p95StartupSec ?? 0}s`, `${sm.podsMeasured ?? 0} running pods measured`),
+      kpiCard("Slowest / >60s Pods", `${sm.maxStartupSec ?? 0}s · ${sm.slowOver60sCount ?? 0}`, sm.slowOver60sCount ? "Review slow-booting workloads" : "All pods ready <=60s"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Startup -> Ready", "Containers"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: `pill ${p.startupSec > 60 ? "pill-warn" : "pill-ok"}`, text: `${p.startupSec}s` }),
+      el("span", { class: "mono", text: String(p.containers) }),
+    ])) : el("div", { class: "callout info", text: "No pod startup samples measured." }));
+  });
+}
+
+function openPodSeccompRuntimeDefaultModal() {
+  openLiveAuditModal("CIS 5.7.2 Effective Seccomp Profile Matrix (Inherited)", "Resolving container + pod-level seccompProfile inheritance per namespace…", "/v1/live/security/pod-seccomp-runtime-default", "pod-seccomp-runtime-default", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Effective Enforced %", `${sm.effectiveEnforcedPct ?? 0}%`, `${sm.runtimeDefaultCount ?? 0} RuntimeDefault · ${sm.localhostCount ?? 0} Localhost`),
+      kpiCard("Unset / Unconfined", `${sm.unsetCount ?? 0} / ${sm.unconfinedCount ?? 0}`, `${sm.containersScanned ?? 0} containers audited`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "RuntimeDefault", "Unset", "Enforced %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.runtimeDefault) }),
+      el("span", { class: "mono", text: String(r.unset) }),
+      el("span", { class: `pill ${r.enforcedPct >= 90 ? "pill-ok" : (r.enforcedPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.enforcedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openLonghornReplicaLocalityModal() {
+  openLiveAuditModal("Longhorn Volume Data-Locality, Frontend & Hygiene", "Inspecting Longhorn volume dataLocality, frontend mode & staleReplicaTimeout…", "/v1/live/storage/longhorn-replica-locality", "longhorn-replica-locality", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Volumes / Healthy", `${sm.healthyOrDetachedCount ?? 0} / ${sm.volumesTotal ?? 0}`, "Attached healthy or cleanly detached"),
+      kpiCard("Locality Mix", Object.entries(sm.byDataLocality || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "—", "Data locality distribution"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Locality", "Frontend", "Replicas", "Robustness"], rows.map((v) => [
+      el("strong", { class: "mono", text: v.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      el("span", { class: "pill pill-info", text: v.dataLocality }),
+      el("span", { class: "mono", text: v.frontend }),
+      el("span", { class: "mono", text: String(v.replicas) }),
+      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-muted"}`, text: v.robustness }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+  });
+}
+
+function openPromTsdbHeadEfficiencyModal() {
+  openLiveAuditModal("Prometheus TSDB Head Memory & Chunk Efficiency", "Querying TSDB head series, chunks/series, KiB/series & 1h append volume…", "/v1/live/observability/prom-tsdb-head-efficiency", "prom-tsdb-head-efficiency", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("RSS / KiB per Series", `${sm.rssMiB ?? 0} MiB · ${sm.kibPerSeries ?? 0} KiB/s`, `${(sm.headSeries ?? 0).toLocaleString()} active head series`),
+      kpiCard("Chunks / Series", `${sm.chunksPerSeries ?? 0}×`, `${(sm.samplesAppended1h ?? 0).toLocaleString()} samples/hr`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Prometheus TSDB Efficiency Metric", "Live Value"], rows.map((m) => [
+      el("strong", { text: m.metric }),
+      el("span", { class: "mono", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus TSDB efficiency telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16048,6 +16189,7 @@ function openDiagnosticsHubModal() {
     { cat: "Executive", title: "550-OpenAPI / 360-MCP / 203-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation across 550+ endpoints", run: () => openPlatformSeal550Modal() },
     { cat: "Executive", title: "400-MCP / 590-OpenAPI / 243-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation for 400+ live MCP tools", run: () => openPlatformSeal400McpModal() },
     { cat: "Executive", title: "600-OpenAPI / 410-MCP / 253-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation for 600+ OpenAPI paths", run: () => openPlatformSeal600Modal() },
+    { cat: "Executive", title: "Loop 500 Seal (630 API / 440 MCP)", desc: "Tamper-evident SHA-256 landmark attestation for Loop 500 across 6 live backends", run: () => openPlatformSealLoop500Modal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -16124,6 +16266,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Batch Jobs & TTL Cleanup", desc: "Active/succeeded/failed Jobs & ttlSecondsAfterFinished hygiene", run: () => openJobCompletionsAuditModal() },
     { cat: "Compute", title: "Pod imagePullSecrets Audit", desc: "Zero-secret per-namespace imagePullSecrets reference inventory", run: () => openPodPullSecretsAuditModal() },
     { cat: "Compute", title: "FinOps Usage vs Limits %", desc: "Per-namespace live 5m CPU & RAM usage vs configured limits %", run: () => openNamespaceLimitsEfficiencyModal() },
+    { cat: "Compute", title: "Pod Startup-to-Ready Latency", desc: "Measure p50/p95/max pod boot duration from startTime to Ready", run: () => openPodStartupReadinessModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16158,6 +16301,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn Snapshot Size Breakdown", desc: "Per-volume snapshot GiB overhead & user vs system snapshot split", run: () => openLonghornSnapshotSizesModal() },
     { cat: "Storage", title: "Longhorn Thin-Provision Savings", desc: "Provisioned vs actual disk GiB thin-provisioning savings & timeouts", run: () => openLonghornVolumeFrontendsModal() },
     { cat: "Storage", title: "Namespace PVC Storage Chargeback", desc: "Per-namespace PVC claimed GiB, Bound counts & storage allocation", run: () => openPvcStorageclassUsageModal() },
+    { cat: "Storage", title: "Longhorn Data-Locality & Frontend", desc: "Volume dataLocality, frontend mode, replicas & staleTimeout hygiene", run: () => openLonghornReplicaLocalityModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -16214,6 +16358,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Projected SA Token TTL Audit", desc: "Zero-token hardening & bound projected serviceAccountToken TTLs", run: () => openPodAutomountTokensModal() },
     { cat: "Security", title: "CIS 5.2.6 RunAsNonRoot Matrix", desc: "Per-namespace runAsNonRoot=true container compliance breakdown", run: () => openPodRunasNonrootModal() },
     { cat: "Security", title: "CIS 5.2.7/9 Drop-ALL Caps Matrix", desc: "Per-namespace capabilities.drop=['ALL'] & elevated caps.add audit", run: () => openPodCapabilitiesDropAllModal() },
+    { cat: "Security", title: "CIS 5.7.2 Effective Seccomp Matrix", desc: "Per-namespace RuntimeDefault/Localhost seccomp with pod inheritance", run: () => openPodSeccompRuntimeDefaultModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -16268,6 +16413,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus TSDB Blocks & Span", desc: "Persisted TSDB blocks GiB, retention span days & WAL integrity", run: () => openPromWalSizeModal() },
     { cat: "Observability", title: "Prometheus -> AM Discovery", desc: "Active Alertmanager endpoints & 24h dropped alert batch watchdog", run: () => openPromAlertmanagerStatusModal() },
     { cat: "Observability", title: "Prometheus HTTP API 24h Load", desc: "24h request volume & 5xx errors grouped by Prometheus HTTP handler", run: () => openPromHttpRequestsModal() },
+    { cat: "Observability", title: "Prometheus TSDB Head Efficiency", desc: "RSS KiB/series, chunks/series, symbol table MiB & 1h append rate", run: () => openPromTsdbHeadEfficiencyModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -16598,6 +16744,13 @@ function openDiagnosticsHubModal() {
   renderChips();
   renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "⌨ Keys",
+      title: "Keyboard Shortcuts Cheat Sheet (Shift+K)",
+      onclick: () => openKeyboardShortcutsModal(),
+    }),
     el("button", {
       class: "btn btn-sm",
       type: "button",
@@ -22142,7 +22295,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (278)",
+              text: "Diagnostics Hub (283)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -22919,6 +23072,9 @@ window.addEventListener("keydown", (e) => {
     } else if (e.shiftKey && e.key === "D") {
       e.preventDefault();
       openDiagnosticsHubModal();
+    } else if (e.shiftKey && e.key === "K") {
+      e.preventDefault();
+      openKeyboardShortcutsModal();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

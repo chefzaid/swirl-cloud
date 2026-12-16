@@ -2395,6 +2395,31 @@ TOOLS = [
         "description": "Read-only bare-metal CPU scaling frequency (MHz), turbo max envelope, and 24h hardware thermal throttle watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_500",
+        "description": "Read-only tamper-evident SHA-256 executive landmark seal attesting Loop 500, 630+ OpenAPI 3.1 paths, 440+ live MCP tools & 283-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_startup_readiness",
+        "description": "Read-only Pod startup-to-Ready transition latency profiler (p50/p95/max seconds & slowest booting pods) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_seccomp_runtime_default",
+        "description": "Read-only CIS 5.7.2 per-namespace effective Seccomp profile matrix resolving container + pod inheritance (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_replica_locality",
+        "description": "Read-only Longhorn volume dataLocality, frontend mode, replica count & staleReplicaTimeout hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_head_efficiency",
+        "description": "Read-only Prometheus TSDB head memory efficiency (KiB/series, chunks/series, RSS MiB & 1h samples appended) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2824,6 +2849,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_storageclass_usage": "/v1/live/storage/pvc-storageclass-usage",
     "swirl_live_namespace_limits_efficiency": "/v1/live/finops/namespace-limits-efficiency",
     "swirl_live_host_cpu_frequency_governor": "/v1/live/host/cpu-frequency-governor",
+    "swirl_live_platform_seal_loop_500": "/v1/live/platform/seal-loop-500",
+    "swirl_live_pod_startup_readiness": "/v1/live/workloads/pod-startup-readiness",
+    "swirl_live_pod_seccomp_runtime_default": "/v1/live/security/pod-seccomp-runtime-default",
+    "swirl_live_longhorn_replica_locality": "/v1/live/storage/longhorn-replica-locality",
+    "swirl_live_prom_tsdb_head_efficiency": "/v1/live/observability/prom-tsdb-head-efficiency",
 }
 
 

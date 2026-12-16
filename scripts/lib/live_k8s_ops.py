@@ -14154,3 +14154,162 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_startup_readiness(self) -> dict[str, Any]:
+        """Measure Pod startup-to-Ready transition latency (Ready.lastTransitionTime - startTime) across running pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "slowestPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "slowestPods": []}
+        def _parse_iso(ts: str) -> dt.datetime | None:
+            s = str(ts or "").strip()
+            if not s:
+                return None
+            try:
+                return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        samples: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            if str(st.get("phase") or "") != "Running":
+                continue
+            start_dt = _parse_iso(str(st.get("startTime") or ""))
+            ready_dt = None
+            for cond in (st.get("conditions") or []):
+                if cond.get("type") == "Ready" and cond.get("status") == "True":
+                    ready_dt = _parse_iso(str(cond.get("lastTransitionTime") or ""))
+                    break
+            if start_dt and ready_dt:
+                sec = max(0.0, (ready_dt - start_dt).total_seconds())
+                meta = p.get("metadata") or {}
+                samples.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "pod": str(meta.get("name") or ""),
+                    "startupSec": round(sec, 1),
+                    "containers": len((p.get("spec") or {}).get("containers") or []),
+                })
+        durs = sorted(x["startupSec"] for x in samples)
+        p50 = durs[len(durs) // 2] if durs else 0.0
+        p95 = durs[min(len(durs) - 1, int(len(durs) * 0.95))] if durs else 0.0
+        slow_gt60 = sum(1 for x in durs if x > 60.0)
+        samples.sort(key=lambda x: (-x["startupSec"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsMeasured": len(samples),
+                "p50StartupSec": round(p50, 1),
+                "p95StartupSec": round(p95, 1),
+                "maxStartupSec": round(durs[-1], 1) if durs else 0.0,
+                "slowOver60sCount": slow_gt60,
+            },
+            "slowestPods": samples[:25],
+        }
+
+    def audit_pod_seccomp_runtime_default(self) -> dict[str, Any]:
+        """CIS 5.7.2 per-namespace effective Seccomp profile matrix (resolving container + pod inheritance)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = rt_def = loc_h = unconf = unset_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_sc = (((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type")
+            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                c_sc = (((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type"))
+                eff = str(c_sc or pod_sc or "").strip()
+                if eff == "RuntimeDefault":
+                    rt_def += 1
+                    b["runtimeDefault"] += 1
+                elif eff == "Localhost":
+                    loc_h += 1
+                    b["localhost"] += 1
+                elif eff == "Unconfined":
+                    unconf += 1
+                    b["unconfined"] += 1
+                else:
+                    unset_c += 1
+                    b["unset"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "runtimeDefault": v["runtimeDefault"],
+                "localhost": v["localhost"],
+                "unconfined": v["unconfined"],
+                "unset": v["unset"],
+                "enforcedPct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: ((kv[1]["runtimeDefault"] + kv[1]["localhost"]) / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "runtimeDefaultCount": rt_def,
+                "localhostCount": loc_h,
+                "unconfinedCount": unconf,
+                "unsetCount": unset_c,
+                "effectiveEnforcedPct": round(((rt_def + loc_h) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_longhorn_replica_locality(self) -> dict[str, Any]:
+        """Audit Longhorn volume dataLocality, frontend mode, auto-salvage & staleReplicaTimeout hygiene."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        loc_counts: dict[str, int] = {}
+        fe_counts: dict[str, int] = {}
+        rows: list[dict[str, Any]] = []
+        healthy_c = 0
+        for v in (raw.get("items") or []):
+            sp = v.get("spec") or {}
+            st = v.get("status") or {}
+            loc = str(sp.get("dataLocality") or "disabled")
+            fe = str(sp.get("frontend") or "blockdev")
+            rob = str(st.get("robustness") or "unknown")
+            state_v = str(st.get("state") or "unknown")
+            loc_counts[loc] = loc_counts.get(loc, 0) + 1
+            fe_counts[fe] = fe_counts.get(fe, 0) + 1
+            if rob == "healthy" or state_v == "detached":
+                healthy_c += 1
+            rows.append({
+                "volume": str((v.get("metadata") or {}).get("name") or ""),
+                "pvc": str(((st.get("kubernetesStatus") or {}).get("pvcName")) or "—"),
+                "namespace": str(((st.get("kubernetesStatus") or {}).get("namespace")) or "—"),
+                "dataLocality": loc,
+                "frontend": fe,
+                "replicas": int(sp.get("numberOfReplicas") or 0),
+                "staleTimeoutMin": int(sp.get("staleReplicaTimeout") or 0),
+                "robustness": rob,
+            })
+        rows.sort(key=lambda x: (x["dataLocality"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "healthyOrDetachedCount": healthy_c,
+                "byDataLocality": loc_counts,
+                "byFrontend": fe_counts,
+            },
+            "volumes": rows[:40],
+        }
