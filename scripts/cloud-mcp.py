@@ -3620,6 +3620,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m CPU mode breakdown (user, system, iowait, irq, softirq, steal, idle %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_message_policy_audit",
+        "description": "Read-only per-namespace Running container terminationMessagePolicy (FallbackToLogsOnError vs File) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_proc_mount_and_masked_paths",
+        "description": "Read-only per-namespace Running container securityContext.procMount (Default vs Unmasked) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_annotations_security_matrix",
+        "description": "Read-only per-namespace Ingress cert-manager issuer & Traefik security middleware annotations matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_head_series_and_chunks",
+        "description": "Read-only Prometheus TSDB head active series, chunks, total compactions & compaction failure watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_interface_errors_and_drops",
+        "description": "Read-only bare-metal physical Ethernet NIC live 5m RX/TX packet errors & drops watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4294,6 +4319,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_storageclass_reclaim_watch": "/v1/live/storage/pvc-storageclass-reclaim-watch",
     "swirl_live_prom_targets_scrape_interval_audit": "/v1/live/observability/prom-targets-scrape-interval-audit",
     "swirl_live_host_cpu_softirq_and_steal_watch": "/v1/live/host/cpu-softirq-and-steal-watch",
+    "swirl_live_pod_termination_message_policy_audit": "/v1/live/workloads/pod-termination-message-policy-audit",
+    "swirl_live_pod_proc_mount_and_masked_paths": "/v1/live/security/pod-proc-mount-and-masked-paths",
+    "swirl_live_ingress_annotations_security_matrix": "/v1/live/network/ingress-annotations-security-matrix",
+    "swirl_live_prom_tsdb_head_series_and_chunks": "/v1/live/observability/prom-tsdb-head-series-and-chunks",
+    "swirl_live_host_network_interface_errors_and_drops": "/v1/live/host/network-interface-errors-and-drops",
 }
 
 

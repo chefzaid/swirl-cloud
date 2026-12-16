@@ -1300,6 +1300,11 @@ function openCommandPalette() {
     { label: "Cluster PVCs by StorageClass, Bound Counts & Requested GiB", key: "pvc-storageclass-reclaim-watch", run: () => openPvcStorageclassReclaimWatchModal() },
     { label: "Per-Job Prometheus Avg Scrape Duration (ms) & Scraped Samples", key: "prom-targets-scrape-interval-audit", run: () => openPromTargetsScrapeIntervalAuditModal() },
     { label: "Bare-Metal Linux 5m CPU Mode Breakdown (User/Sys/IOWait/SoftIRQ)", key: "host-cpu-softirq-and-steal-watch", run: () => openHostCpuSoftirqAndStealWatchModal() },
+    { label: "Per-Namespace Container terminationMessagePolicy (FallbackToLogs) Audit", key: "pod-termination-message-policy-audit", run: () => openPodTerminationMessagePolicyAuditModal() },
+    { label: "Per-Namespace Container securityContext.procMount (Default vs Unmasked)", key: "pod-proc-mount-and-masked-paths", run: () => openPodProcMountAndMaskedPathsModal() },
+    { label: "Per-Namespace Ingress TLS Issuer & Traefik Security Middleware Matrix", key: "ingress-annotations-security-matrix", run: () => openIngressAnnotationsSecurityMatrixModal() },
+    { label: "Prometheus TSDB Head Series, Chunks & Compaction Failure Watchdog", key: "prom-tsdb-head-series-and-chunks", run: () => openPromTsdbHeadSeriesAndChunksModal() },
+    { label: "Bare-Metal Physical NIC Live 5m RX/TX Packet Errors & Drops Watchdog", key: "host-network-interface-errors-and-drops", run: () => openHostNetworkInterfaceErrorsAndDropsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13225,6 +13230,28 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       }
     },
   });
+  const exportCsvBtn = el("button", {
+    class: "btn btn-sm",
+    type: "button",
+    text: "Export CSV (V)",
+    title: "Download live audit CSV table (keyboard shortcut: V)",
+    onclick: () => {
+      if (!latestPayload || typeof latestPayload !== "object") return;
+      const arrEntry = Object.entries(latestPayload).find(([, v]) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object");
+      if (!arrEntry) {
+        toast("No tabular rows in this audit — use Export JSON", "info");
+        return;
+      }
+      const rowsArr = arrEntry[1];
+      const cols = Array.from(new Set(rowsArr.flatMap((r) => Object.keys(r || {}))));
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      downloadCsv(`swirl-${exportSlug}-${ts}.csv`, cols, rowsArr.map((r) => cols.map((c) => {
+        const val = r[c];
+        return typeof val === "object" && val !== null ? JSON.stringify(val) : (val == null ? "" : String(val));
+      })));
+      toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
+    },
+  });
   const exportJsonBtn = el("button", {
     class: "btn btn-sm",
     type: "button",
@@ -13256,6 +13283,11 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     window._swirlActiveAuditExportJson = () => {
       if (!wrap.isConnected) return false;
       exportJsonBtn.click();
+      return true;
+    };
+    window._swirlActiveAuditExportCsv = () => {
+      if (!wrap.isConnected) return false;
+      exportCsvBtn.click();
       return true;
     };
   }
@@ -13309,27 +13341,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
         }
       },
     }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Export CSV",
-      onclick: () => {
-        if (!latestPayload || typeof latestPayload !== "object") return;
-        const arrEntry = Object.entries(latestPayload).find(([, v]) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object");
-        if (!arrEntry) {
-          toast("No tabular rows in this audit — use Export JSON", "info");
-          return;
-        }
-        const rowsArr = arrEntry[1];
-        const cols = Array.from(new Set(rowsArr.flatMap((r) => Object.keys(r || {}))));
-        const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        downloadCsv(`swirl-${exportSlug}-${ts}.csv`, cols, rowsArr.map((r) => cols.map((c) => {
-          const val = r[c];
-          return typeof val === "object" && val !== null ? JSON.stringify(val) : (val == null ? "" : String(val));
-        })));
-        toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
-      },
-    }),
+    exportCsvBtn,
     exportJsonBtn,
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
@@ -16360,6 +16372,7 @@ function openKeyboardShortcutsModal() {
     ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
     ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
     ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
+    ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
     ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
@@ -20593,6 +20606,91 @@ function openHostCpuSoftirqAndStealWatchModal() {
   });
 }
 
+function openPodTerminationMessagePolicyAuditModal() {
+  openLiveAuditModal("Container terminationMessagePolicy Audit", "Auditing Running container terminationMessagePolicy across namespaces…", "/v1/live/workloads/pod-termination-message-policy-audit", "pod-termination-message-policy-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("FallbackToLogsOnError Rate", `${sm.fallbackPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Default File-Only Policy", String(sm.fileOnlyCount ?? 0), "Crash diagnostics capture posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "FallbackToLogs", "File Only"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: r.fallbackToLogs ? "pill pill-ok" : "mono", text: String(r.fallbackToLogs) }),
+      el("span", { class: "mono", text: String(r.fileOnly) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodProcMountAndMaskedPathsModal() {
+  openLiveAuditModal("Container procMount Hardening Audit", "Auditing Running container securityContext.procMount (Default vs Unmasked)…", "/v1/live/security/pod-proc-mount-and-masked-paths", "pod-proc-mount-and-masked-paths", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Unmasked /proc Mounts", String(sm.unmaskedCount ?? 0), sm.zeroUnmasked ? "Zero unmasked /proc containers" : "Review Unmasked procMount"),
+      kpiCard("Default Masked Containers", String(sm.defaultMaskedCount ?? 0), `${sm.containersScanned ?? 0} containers scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Default Masked", "Unmasked"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.defaultMasked) }),
+      el("span", { class: r.unmasked ? "pill pill-warn" : "pill pill-ok", text: String(r.unmasked) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openIngressAnnotationsSecurityMatrixModal() {
+  openLiveAuditModal("Ingress Security & Middleware Annotations Matrix", "Auditing Ingress cert-manager issuers & Traefik security middlewares…", "/v1/live/network/ingress-annotations-security-matrix", "ingress-annotations-security-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Traefik Middleware Coverage", `${sm.middlewareCoveragePct ?? 100}%`, `${sm.withTraefikMiddlewares ?? 0} / ${sm.ingressesTotal ?? 0} ingresses`),
+      kpiCard("Cert-Manager / Entrypoints", `${sm.withCertManagerIssuer ?? 0} / ${sm.withExplicitEntrypoints ?? 0}`, "TLS issuer & explicit router pins"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingresses", "Cert Issuer", "Middlewares", "Entrypoints"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.ingresses) }),
+      el("span", { class: "pill pill-info", text: String(r.certManagerIssuer) }),
+      el("span", { class: "pill pill-ok", text: String(r.traefikMiddlewares) }),
+      el("span", { class: "mono", text: String(r.explicitEntrypoints) }),
+    ])) : el("div", { class: "callout info", text: "No ingresses found." }));
+  });
+}
+
+function openPromTsdbHeadSeriesAndChunksModal() {
+  openLiveAuditModal("Prometheus TSDB Head Series & Compactions", "Querying prometheus_tsdb_head_series, head_chunks & compactions…", "/v1/live/observability/prom-tsdb-head-series-and-chunks", "prom-tsdb-head-series-and-chunks", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Head Series / Chunks", `${sm.headSeries ?? 0} / ${sm.headChunks ?? 0}`, "Active TSDB in-memory footprint"),
+      kpiCard("Compactions / Failed", `${sm.compactionsTotal ?? 0} / ${sm.compactionsFailed ?? 0}`, sm.healthy ? "Zero compaction failures" : "Investigate TSDB compaction"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus TSDB head metrics reported." }));
+  });
+}
+
+function openHostNetworkInterfaceErrorsAndDropsModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC Errors & Drops Watch", "Querying 5m physical Ethernet NIC receive/transmit errors & packet drops…", "/v1/live/host/network-interface-errors-and-drops", "host-network-interface-errors-and-drops", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Wire Health", sm.cleanWire ? "CLEAN (0 errs/drops)" : "DEGRADED", `${sm.physicalNics ?? 0} physical NICs`),
+      kpiCard("Errors / Drops (5m /s)", `${sm.totalErrsPerSec ?? 0} / ${sm.totalDropsPerSec ?? 0}`, "Aggregate physical NIC rate"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "RX Err/s", "TX Err/s", "RX Drop/s", "TX Drop/s"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.device }),
+      el("span", { class: i.rxErrsPerSec ? "pill pill-warn" : "pill pill-ok", text: String(i.rxErrsPerSec) }),
+      el("span", { class: i.txErrsPerSec ? "pill pill-warn" : "pill pill-ok", text: String(i.txErrsPerSec) }),
+      el("span", { class: i.rxDropsPerSec ? "pill pill-warn" : "mono", text: String(i.rxDropsPerSec) }),
+      el("span", { class: i.txDropsPerSec ? "pill pill-warn" : "mono", text: String(i.txDropsPerSec) }),
+    ])) : el("div", { class: "callout info", text: "No physical NIC error/drop metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21106,6 +21204,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "PVCs by StorageClass & GiB", desc: "Cluster PVCs aggregated by StorageClass, Bound status & GiB", run: () => openPvcStorageclassReclaimWatchModal() },
     { cat: "Observability", title: "Prom Job Scrape Duration & Volume", desc: "Per-job avg scrape duration (ms) & total scraped samples", run: () => openPromTargetsScrapeIntervalAuditModal() },
     { cat: "Host", title: "Bare-Metal CPU Mode Breakdown", desc: "5m Linux user, system, iowait, irq, softirq, steal & idle %", run: () => openHostCpuSoftirqAndStealWatchModal() },
+    { cat: "Workloads", title: "Container terminationMessagePolicy", desc: "Per-namespace FallbackToLogsOnError vs File crash-log policy", run: () => openPodTerminationMessagePolicyAuditModal() },
+    { cat: "Security", title: "Container procMount Hardening", desc: "Per-namespace Default masked vs Unmasked /proc mount detector", run: () => openPodProcMountAndMaskedPathsModal() },
+    { cat: "Network", title: "Ingress Security Annotations", desc: "Per-namespace cert-manager issuer & Traefik middleware coverage", run: () => openIngressAnnotationsSecurityMatrixModal() },
+    { cat: "Observability", title: "Prometheus TSDB Head & Compactions", desc: "Active head series, chunks, compactions & failure watchdog", run: () => openPromTsdbHeadSeriesAndChunksModal() },
+    { cat: "Host", title: "Bare-Metal NIC Errors & Drops", desc: "5m physical Ethernet NIC RX/TX error & packet drop watchdog", run: () => openHostNetworkInterfaceErrorsAndDropsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27013,7 +27116,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (523)",
+              text: "Diagnostics Hub (528)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -27818,6 +27921,8 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditCopyMd()) e.preventDefault();
     } else if (k === "e" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditExportJson) {
       if (window._swirlActiveAuditExportJson()) e.preventDefault();
+    } else if (k === "v" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditExportCsv) {
+      if (window._swirlActiveAuditExportCsv()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

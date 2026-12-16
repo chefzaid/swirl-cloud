@@ -20511,3 +20511,128 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_pod_termination_message_policy_audit(self) -> dict[str, Any]:
+        """Audit Running container terminationMessagePolicy (FallbackToLogsOnError vs File)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = fallback = file_only = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                pol = str(c.get("terminationMessagePolicy") or "File")
+                tot += 1
+                b["containers"] += 1
+                if pol == "FallbackToLogsOnError":
+                    fallback += 1
+                    b["fallbackToLogs"] += 1
+                else:
+                    file_only += 1
+                    b["fileOnly"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fallbackToLogs"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "fallbackToLogsCount": fallback,
+                "fileOnlyCount": file_only,
+                "fallbackPct": round((fallback / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_proc_mount_and_masked_paths(self) -> dict[str, Any]:
+        """Audit Running container securityContext.procMount (Default vs Unmasked)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = unmasked = default_m = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "defaultMasked": 0, "unmasked": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                pm = str((c.get("securityContext") or {}).get("procMount") or "Default")
+                tot += 1
+                b["containers"] += 1
+                if pm == "Unmasked":
+                    unmasked += 1
+                    b["unmasked"] += 1
+                else:
+                    default_m += 1
+                    b["defaultMasked"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmasked"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "defaultMaskedCount": default_m,
+                "unmaskedCount": unmasked,
+                "zeroUnmasked": unmasked == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_annotations_security_matrix(self) -> dict[str, Any]:
+        """Audit Ingress TLS issuer & Traefik security middleware annotations per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_issuer = with_mw = with_ep = 0
+        for ing in (raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            ann = meta.get("annotations") or {}
+            b = ns_map.setdefault(ns, {"ingresses": 0, "certManagerIssuer": 0, "traefikMiddlewares": 0, "explicitEntrypoints": 0})
+            tot += 1
+            b["ingresses"] += 1
+            if ann.get("cert-manager.io/cluster-issuer") or ann.get("cert-manager.io/issuer"):
+                with_issuer += 1
+                b["certManagerIssuer"] += 1
+            if ann.get("traefik.ingress.kubernetes.io/router.middlewares"):
+                with_mw += 1
+                b["traefikMiddlewares"] += 1
+            if ann.get("traefik.ingress.kubernetes.io/router.entrypoints"):
+                with_ep += 1
+                b["explicitEntrypoints"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "withCertManagerIssuer": with_issuer,
+                "withTraefikMiddlewares": with_mw,
+                "withExplicitEntrypoints": with_ep,
+                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
