@@ -17841,3 +17841,139 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_pod_lifecycle_hooks_audit(self) -> dict[str, Any]:
+        """Audit Running containers for graceful-shutdown preStop & postStart lifecycle hooks."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hooks": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hooks": []}
+        tot = prestop_cnt = poststart_cnt = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                lc = c.get("lifecycle") or {}
+                has_pre = bool(lc.get("preStop"))
+                has_post = bool(lc.get("postStart"))
+                if has_pre:
+                    prestop_cnt += 1
+                if has_post:
+                    poststart_cnt += 1
+                if has_pre or has_post:
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pod,
+                        "container": str(c.get("name") or ""),
+                        "preStop": has_pre,
+                        "postStart": has_post,
+                    })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "preStopHooksCount": prestop_cnt,
+                "postStartHooksCount": poststart_cnt,
+                "preStopCoveragePct": round((prestop_cnt / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "hooks": rows[:60],
+        }
+
+    def audit_pod_env_valuefrom_sources(self) -> dict[str, Any]:
+        """Structural breakdown of container env var sources (literal vs secretKeyRef/configMapKeyRef/fieldRef; zero values read)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sources": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "sources": []}
+        counts: dict[str, int] = {
+            "literalValue": 0,
+            "secretKeyRef": 0,
+            "configMapKeyRef": 0,
+            "fieldRef": 0,
+            "resourceFieldRef": 0,
+            "envFromSecret": 0,
+            "envFromConfigMap": 0,
+        }
+        tot_c = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                for ev in (c.get("env") or []):
+                    vf = ev.get("valueFrom") or {}
+                    if "secretKeyRef" in vf:
+                        counts["secretKeyRef"] += 1
+                    elif "configMapKeyRef" in vf:
+                        counts["configMapKeyRef"] += 1
+                    elif "fieldRef" in vf:
+                        counts["fieldRef"] += 1
+                    elif "resourceFieldRef" in vf:
+                        counts["resourceFieldRef"] += 1
+                    else:
+                        counts["literalValue"] += 1
+                for ef in (c.get("envFrom") or []):
+                    if "secretRef" in ef:
+                        counts["envFromSecret"] += 1
+                    elif "configMapRef" in ef:
+                        counts["envFromConfigMap"] += 1
+        tot_bindings = sum(counts.values())
+        rows = [
+            {"sourceType": k, "count": v, "sharePct": round((v / tot_bindings) * 100.0, 1) if tot_bindings else 0.0}
+            for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "totalEnvBindings": tot_bindings,
+                "secretBindingsCount": counts["secretKeyRef"] + counts["envFromSecret"],
+                "configMapBindingsCount": counts["configMapKeyRef"] + counts["envFromConfigMap"],
+            },
+            "sources": rows,
+        }
+
+    def audit_ingress_path_types_audit(self) -> dict[str, Any]:
+        """Audit Ingress HTTP rule pathType distribution (Prefix vs Exact vs ImplementationSpecific)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pathTypes": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pathTypes": []}
+        counts: dict[str, int] = {}
+        tot_paths = 0
+        for ing in (raw.get("items") or []):
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                for po in ((rule.get("http") or {}).get("paths") or []):
+                    pt = str(po.get("pathType") or "ImplementationSpecific")
+                    counts[pt] = counts.get(pt, 0) + 1
+                    tot_paths += 1
+        rows = [
+            {"pathType": k, "count": v, "sharePct": round((v / tot_paths) * 100.0, 1) if tot_paths else 0.0}
+            for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        impl_cnt = counts.get("ImplementationSpecific", 0)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalIngressPaths": tot_paths,
+                "prefixPathsCount": counts.get("Prefix", 0),
+                "exactPathsCount": counts.get("Exact", 0),
+                "implementationSpecificCount": impl_cnt,
+                "explicitPathTypePct": round(((tot_paths - impl_cnt) / tot_paths) * 100.0, 1) if tot_paths else 100.0,
+            },
+            "pathTypes": rows,
+        }

@@ -3095,6 +3095,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint disk utilization %, size GiB & free GiB pressure watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_lifecycle_hooks_audit",
+        "description": "Read-only Running container graceful-shutdown preStop & postStart lifecycle hooks coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_env_valuefrom_sources",
+        "description": "Read-only zero-secret structural breakdown of container env var sources (secretKeyRef/configMapKeyRef/fieldRef/literal) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_path_types_audit",
+        "description": "Read-only Ingress HTTP rule pathType distribution (Prefix vs Exact vs ImplementationSpecific) hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_blackbox_http_status_matrix",
+        "description": "Read-only live Blackbox Exporter HTTP status codes, probe_success & latency ledger across public endpoints (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_tcp_established_and_tw",
+        "description": "Read-only bare-metal Linux TCP CurrEstab, TIME_WAIT, Orphan sockets, total sockets & UDP inuse watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3664,6 +3689,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_networkpolicy_default_deny_egress": "/v1/live/network/networkpolicy-default-deny-egress",
     "swirl_live_prom_rule_groups_duration": "/v1/live/observability/prom-rule-groups-duration",
     "swirl_live_host_filesystem_space_pressure_top": "/v1/live/host/filesystem-space-pressure-top",
+    "swirl_live_pod_lifecycle_hooks_audit": "/v1/live/workloads/pod-lifecycle-hooks-audit",
+    "swirl_live_pod_env_valuefrom_sources": "/v1/live/security/pod-env-valuefrom-sources",
+    "swirl_live_ingress_path_types_audit": "/v1/live/network/ingress-path-types-audit",
+    "swirl_live_blackbox_http_status_matrix": "/v1/live/observability/blackbox-http-status-matrix",
+    "swirl_live_host_network_tcp_established_and_tw": "/v1/live/host/network-tcp-established-and-tw",
 }
 
 

@@ -1195,6 +1195,11 @@ function openCommandPalette() {
     { label: "Zero-Trust Namespace Default-Deny Egress NetworkPolicy Coverage", key: "networkpolicy-default-deny-egress", run: () => openNetworkpolicyDefaultDenyEgressModal() },
     { label: "Prometheus Alert & Recording Rule Groups Evaluation Latency Top", key: "prom-rule-groups-duration", run: () => openPromRuleGroupsDurationModal() },
     { label: "Bare-Metal Physical Filesystem Mountpoints Fill % & Free GiB Watch", key: "host-filesystem-space-pressure-top", run: () => openHostFilesystemSpacePressureTopModal() },
+    { label: "Container Graceful-Shutdown preStop & postStart Lifecycle Hooks Audit", key: "pod-lifecycle-hooks-audit", run: () => openPodLifecycleHooksAuditModal() },
+    { label: "Zero-Secret Container Env Binding Sources (Secret/ConfigMap/FieldRef)", key: "pod-env-valuefrom-sources", run: () => openPodEnvValuefromSourcesModal() },
+    { label: "Ingress pathType Hygiene Distribution (Prefix vs Exact vs ImplSpec)", key: "ingress-path-types-audit", run: () => openIngressPathTypesAuditModal() },
+    { label: "Blackbox Live Synthetic HTTP Status Codes & Response Latency Ledger", key: "blackbox-http-status-matrix", run: () => openBlackboxHttpStatusMatrixModal() },
+    { label: "Bare-Metal Linux TCP Established, TIME_WAIT, Orphan & UDP Sockets Watch", key: "host-network-tcp-established-and-tw", run: () => openHostNetworkTcpEstablishedAndTwModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -18654,6 +18659,89 @@ function openHostFilesystemSpacePressureTopModal() {
   });
 }
 
+function openPodLifecycleHooksAuditModal() {
+  openLiveAuditModal("Container Graceful-Shutdown preStop & postStart Hooks", "Scanning Running containers for lifecycle.preStop & postStart hooks…", "/v1/live/workloads/pod-lifecycle-hooks-audit", "pod-lifecycle-hooks-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hooks || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("preStop Hook Coverage", `${sm.preStopCoveragePct ?? 0}%`, `${sm.preStopHooksCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`),
+      kpiCard("postStart Hooks", String(sm.postStartHooksCount ?? 0), "Graceful drain hooks prevent 502s during rollouts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "preStop", "postStart"], rows.map((h) => [
+      el("span", { class: "mono", text: h.namespace }),
+      el("strong", { class: "mono", text: h.pod }),
+      el("span", { class: "mono", text: h.container }),
+      el("span", { class: `pill ${h.preStop ? "pill-ok" : "pill-muted"}`, text: h.preStop ? "Configured" : "—" }),
+      el("span", { class: `pill ${h.postStart ? "pill-info" : "pill-muted"}`, text: h.postStart ? "Configured" : "—" }),
+    ])) : el("div", { class: "callout info", text: "No explicit preStop/postStart lifecycle hooks configured." }));
+  });
+}
+
+function openPodEnvValuefromSourcesModal() {
+  openLiveAuditModal("Zero-Secret Container Env Binding Sources Breakdown", "Classifying env & envFrom reference types across Running containers (zero values read)…", "/v1/live/security/pod-env-valuefrom-sources", "pod-env-valuefrom-sources", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.sources || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Env Bindings", String(sm.totalEnvBindings ?? 0), `across ${sm.containersScanned ?? 0} Running containers`),
+      kpiCard("Secret / ConfigMap Refs", `${sm.secretBindingsCount ?? 0} / ${sm.configMapBindingsCount ?? 0}`, "Zero plaintext secret values ever inspected"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Env Binding Source", "Bindings", "Share %"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.sourceType }),
+      el("span", { class: "mono", text: String(s.count) }),
+      el("span", { class: "pill pill-info", text: `${s.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No container env bindings found." }));
+  });
+}
+
+function openIngressPathTypesAuditModal() {
+  openLiveAuditModal("Ingress HTTP Rule pathType Hygiene Distribution", "Auditing Prefix vs Exact vs ImplementationSpecific path rules across all Ingresses…", "/v1/live/network/ingress-path-types-audit", "ingress-path-types-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pathTypes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit pathType %", `${sm.explicitPathTypePct ?? 100}%`, `${sm.prefixPathsCount ?? 0} Prefix · ${sm.exactPathsCount ?? 0} Exact`),
+      kpiCard("ImplementationSpecific", String(sm.implementationSpecificCount ?? 0), `${sm.totalIngressPaths ?? 0} total HTTP path rules`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["pathType", "Rules Count", "Share %"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.pathType }),
+      el("span", { class: "mono", text: String(p.count) }),
+      el("span", { class: `pill ${p.pathType === "ImplementationSpecific" ? "pill-warn" : "pill-ok"}`, text: `${p.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Ingress HTTP paths found." }));
+  });
+}
+
+function openBlackboxHttpStatusMatrixModal() {
+  openLiveAuditModal("Blackbox Live HTTP Status & Latency Ledger", "Querying probe_http_status_code, probe_success & probe_duration_seconds…", "/v1/live/observability/blackbox-http-status-matrix", "blackbox-http-status-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.probes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Synthetic Availability", `${sm.availabilityPct ?? 100}%`, `${sm.probesUp ?? 0} / ${sm.probesTotal ?? 0} probes UP`),
+      kpiCard("5xx / Unreachable", String(sm.serverErrors5xx ?? 0), sm.serverErrors5xx ? "Edge endpoint error detected!" : "Zero 5xx across synthetic endpoints"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Target URL", "HTTP Status", "Latency (ms)", "Probe"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: p.target }),
+      el("span", { class: `pill ${p.httpStatus >= 500 || p.httpStatus === 0 ? "pill-danger" : p.httpStatus >= 400 ? "pill-info" : "pill-ok"}`, text: String(p.httpStatus) }),
+      el("span", { class: "mono", text: `${p.latencyMs} ms` }),
+      el("span", { class: `pill ${p.up ? "pill-ok" : "pill-danger"}`, text: p.up ? "UP" : "DOWN" }),
+    ])) : el("div", { class: "callout info", text: "No Blackbox HTTP status telemetry reported." }));
+  });
+}
+
+function openHostNetworkTcpEstablishedAndTwModal() {
+  openLiveAuditModal("Bare-Metal Linux TCP Established, TIME_WAIT & Orphans", "Querying node_netstat_Tcp_CurrEstab & node_sockstat kernel socket counters…", "/v1/live/host/network-tcp-established-and-tw", "host-network-tcp-established-and-tw", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.sockets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TCP Estab / TIME_WAIT", `${sm.tcpEstablished ?? 0} / ${sm.tcpTimeWait ?? 0}`, `Total sockets used: ${sm.socketsUsed ?? 0}`),
+      kpiCard("Orphan / UDP In-Use", `${sm.tcpOrphan ?? 0} / ${sm.udpInUse ?? 0}`, sm.healthy ? "Clean kernel socket table" : "Elevated TIME_WAIT or orphan sockets!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel Socket Counter", "Live Count", "Health"], rows.map((s) => [
+      el("strong", { text: s.socketState }),
+      el("span", { class: "mono", text: String(s.count) }),
+      el("span", { class: `pill ${s.healthy ? "pill-ok" : "pill-warn"}`, text: s.healthy ? "OK" : "WATCH" }),
+    ])) : el("div", { class: "callout info", text: "No kernel socket stats reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -18786,6 +18874,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "Pod PriorityClass Protection", desc: "Running pod priorityClassName distribution & preemption protection", run: () => openPodPriorityClassAuditModal() },
     { cat: "Compute", title: "Pod Custom dnsConfig Tuning", desc: "Inspect Running pod dnsConfig ndots, custom nameservers & searches", run: () => openPodDnsConfigAuditModal() },
     { cat: "Compute", title: "HA Anti-Affinity & Spread", desc: "Audit multi-replica Deployments for podAntiAffinity & topologySpread", run: () => openPodAffinityAndSpreadAuditModal() },
+    { cat: "Compute", title: "Container preStop Hooks", desc: "Graceful-shutdown preStop & postStart lifecycle hook coverage audit", run: () => openPodLifecycleHooksAuditModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -18872,6 +18961,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress Backend Service Guard", desc: "Verify every Ingress HTTP rule backend Service exists live (zero 503s)", run: () => openIngressBackendServicesVerifyModal() },
     { cat: "Network", title: "ExternalTrafficPolicy Client-IP", desc: "LoadBalancer & NodePort Local vs Cluster client-IP preservation audit", run: () => openServiceExternalTrafficPolicyModal() },
     { cat: "Network", title: "NS Default-Deny Egress Matrix", desc: "Zero-trust namespace coverage check for default-deny egress policies", run: () => openNetworkpolicyDefaultDenyEgressModal() },
+    { cat: "Network", title: "Ingress pathType Hygiene", desc: "Prefix vs Exact vs ImplementationSpecific HTTP routing rule breakdown", run: () => openIngressPathTypesAuditModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -18930,6 +19020,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Pod Volume Types Inventory", desc: "Cluster-wide inventory of mounted PVC, Secret, EmptyDir & hostPath volumes", run: () => openPodVolumeTypesInventoryModal() },
     { cat: "Security", title: "Pod shareProcessNS & User-NS", desc: "Audit Running pod shareProcessNamespace & hostUsers=false isolation", run: () => openPodShareProcessNsAuditModal() },
     { cat: "Security", title: "SA PullSecrets & Automount", desc: "Per-namespace ServiceAccount pull secrets & automount=false hardening", run: () => openServiceaccountImagePullSecretsModal() },
+    { cat: "Security", title: "Zero-Secret Env Binding Sources", desc: "Structural split of secretKeyRef, configMapKeyRef, fieldRef & literals", run: () => openPodEnvValuefromSourcesModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -19002,6 +19093,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Prometheus TSDB Series Churn", desc: "Active head series, chunks & 5m series creation/removal churn rate", run: () => openPromSeriesChurnRateModal() },
     { cat: "Observability", title: "Prometheus TSDB Disk Blocks", desc: "On-disk TSDB blocks GiB, block count & compaction/WAL failure watch", run: () => openPromStorageBlocksWatchModal() },
     { cat: "Observability", title: "Prometheus Rule Group Latency", desc: "Alert & recording rule group evaluation duration ms & rule counts", run: () => openPromRuleGroupsDurationModal() },
+    { cat: "Observability", title: "Blackbox HTTP Status Ledger", desc: "Live synthetic HTTP status codes, UP/DOWN & latency across endpoints", run: () => openBlackboxHttpStatusMatrixModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -19062,6 +19154,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal Page Cache & Slab", desc: "Kernel Cached, Buffers, SReclaimable, SUnreclaim & PageTables GiB", run: () => openHostMemoryPageCacheAndSlabModal() },
     { cat: "Host", title: "Bare-Metal Interrupts & Forks", desc: "5m Linux interrupts/s, context switches/s, forks/s & run/blocked procs", run: () => openHostCpuInterruptsAndForksRateModal() },
     { cat: "Host", title: "Bare-Metal Mount Space Top", desc: "Physical host mountpoint size GiB, free GiB & fill % pressure watch", run: () => openHostFilesystemSpacePressureTopModal() },
+    { cat: "Host", title: "Bare-Metal TCP Estab & TIME_WAIT", desc: "Live TCP CurrEstab, TIME_WAIT, orphan sockets & UDP in-use counters", run: () => openHostNetworkTcpEstablishedAndTwModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -24969,7 +25062,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (418)",
+              text: "Diagnostics Hub (423)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
