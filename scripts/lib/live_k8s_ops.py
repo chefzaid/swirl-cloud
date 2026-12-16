@@ -18454,3 +18454,156 @@ class LiveK8sClient:
             },
             "classes": rows,
         }
+
+    def audit_pod_resource_ratio_overcommit(self) -> dict[str, Any]:
+        """Per-namespace CPU & Memory limits-to-requests burst overcommit ratios across Running containers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, float]] = {}
+        tot_cr = tot_cl = tot_mr = tot_ml = 0.0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"cpuReq": 0.0, "cpuLim": 0.0, "memReq": 0.0, "memLim": 0.0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                res = c.get("resources") or {}
+                req = res.get("requests") or {}
+                lim = res.get("limits") or {}
+                cr = self._parse_cpu_cores(req.get("cpu"))
+                cl = self._parse_cpu_cores(lim.get("cpu"))
+                mr = self._parse_mem_gib(req.get("memory"))
+                ml = self._parse_mem_gib(lim.get("memory"))
+                b["cpuReq"] += cr
+                b["cpuLim"] += cl
+                b["memReq"] += mr
+                b["memLim"] += ml
+                tot_cr += cr
+                tot_cl += cl
+                tot_mr += mr
+                tot_ml += ml
+        rows = []
+        for k, v in ns_map.items():
+            c_rat = round(v["cpuLim"] / v["cpuReq"], 2) if v["cpuReq"] > 0 else 0.0
+            m_rat = round(v["memLim"] / v["memReq"], 2) if v["memReq"] > 0 else 0.0
+            rows.append({
+                "namespace": k,
+                "cpuReqCores": round(v["cpuReq"], 2),
+                "cpuLimCores": round(v["cpuLim"], 2),
+                "cpuBurstRatio": c_rat,
+                "memReqGiB": round(v["memReq"], 2),
+                "memLimGiB": round(v["memLim"], 2),
+                "memBurstRatio": m_rat,
+            })
+        rows.sort(key=lambda x: (-x["cpuBurstRatio"], -x["memBurstRatio"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesActive": len(rows),
+                "clusterCpuBurstRatio": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
+                "clusterMemBurstRatio": round(tot_ml / tot_mr, 2) if tot_mr > 0 else 0.0,
+                "totalCpuReqCores": round(tot_cr, 2),
+                "totalMemReqGiB": round(tot_mr, 2),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_runas_nonroot_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS 5.2.6 matrix of Running containers enforcing runAsNonRoot=true."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = enforced = unset_or_false = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
+            b = ns_map.setdefault(ns, {"containers": 0, "enforcedTrue": 0, "unsetOrFalse": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                c_nr = (c.get("securityContext") or {}).get("runAsNonRoot")
+                eff = c_nr if c_nr is not None else pod_nr
+                if eff is True:
+                    enforced += 1
+                    b["enforcedTrue"] += 1
+                else:
+                    unset_or_false += 1
+                    b["unsetOrFalse"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "enforcedPct": round((v["enforcedTrue"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrFalse"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "enforcedTrueCount": enforced,
+                "unsetOrFalseCount": unset_or_false,
+                "enforcedPct": round((enforced / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_secret_refs_audit(self) -> dict[str, Any]:
+        """Audit Ingress TLS termination modes (explicit spec.tls[].secretName vs Traefik certResolver ACME)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        rows: list[dict[str, Any]] = []
+        with_secret = with_acme = no_tls = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            anns = m.get("annotations") or {}
+            sp = ing.get("spec") or {}
+            tls_list = sp.get("tls") or []
+            secrets = [str(t.get("secretName") or "") for t in tls_list if t.get("secretName")]
+            resolver = str(anns.get("traefik.ingress.kubernetes.io/router.tls.certresolver") or "")
+            if secrets:
+                mode = "K8s TLS Secret"
+                with_secret += 1
+            elif resolver or anns.get("traefik.ingress.kubernetes.io/router.tls") == "true" or tls_list:
+                mode = f"ACME ({resolver})" if resolver else "Ingress TLS"
+                with_acme += 1
+            else:
+                mode = "None"
+                no_tls += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "ingress": str(m.get("name") or ""),
+                "tlsMode": mode,
+                "secretNames": ", ".join(secrets) if secrets else "—",
+                "hostsCount": sum(len(t.get("hosts") or []) for t in tls_list) or len(sp.get("rules") or []),
+            })
+        rows.sort(key=lambda x: (x["tlsMode"] != "None", x["namespace"], x["ingress"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "k8sSecretTlsCount": with_secret,
+                "acmeManagedTlsCount": with_acme,
+                "noTlsCount": no_tls,
+                "tlsConfiguredPct": round(((tot - no_tls) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "ingresses": rows[:60],
+        }

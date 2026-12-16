@@ -3220,6 +3220,31 @@ TOOLS = [
         "description": "Read-only platform scraped services open file descriptors % & resident memory (MiB) watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_resource_ratio_overcommit",
+        "description": "Read-only per-namespace CPU & Memory limits-to-requests burst overcommit ratios across Running containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_nonroot_matrix",
+        "description": "Read-only per-namespace CIS 5.2.6 matrix of Running containers enforcing runAsNonRoot=true (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_secret_refs_audit",
+        "description": "Read-only Ingress TLS termination modes audit (explicit spec.tls[].secretName vs Traefik ACME certResolver) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_pool_sizes",
+        "description": "Read-only Prometheus live service-discovery target pool sizes & largest scrape pool distribution (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_interface_speed_and_mtu",
+        "description": "Read-only bare-metal physical NIC negotiated link speed (Gbps), MTU bytes & carrier link state inventory (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3814,6 +3839,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_allow_priv_esc_matrix": "/v1/live/security/pod-allow-priv-esc-matrix",
     "swirl_live_pvc_storageclass_distribution": "/v1/live/storage/pvc-storageclass-distribution",
     "swirl_live_prom_process_fds_and_mem": "/v1/live/observability/prom-process-fds-and-mem",
+    "swirl_live_pod_resource_ratio_overcommit": "/v1/live/workloads/pod-resource-ratio-overcommit",
+    "swirl_live_pod_runas_nonroot_matrix": "/v1/live/security/pod-runas-nonroot-matrix",
+    "swirl_live_ingress_tls_secret_refs_audit": "/v1/live/network/ingress-tls-secret-refs-audit",
+    "swirl_live_prom_targets_scrape_pool_sizes": "/v1/live/observability/prom-targets-scrape-pool-sizes",
+    "swirl_live_host_network_interface_speed_and_mtu": "/v1/live/host/network-interface-speed-and-mtu",
 }
 
 

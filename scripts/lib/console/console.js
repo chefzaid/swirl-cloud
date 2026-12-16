@@ -1220,6 +1220,11 @@ function openCommandPalette() {
     { label: "Per-Namespace CIS 5.2.5 allowPrivilegeEscalation=false Matrix", key: "pod-allow-priv-esc-matrix", run: () => openPodAllowPrivEscMatrixModal() },
     { label: "PVC Counts & Claimed GiB Capacity Distribution by StorageClass", key: "pvc-storageclass-distribution", run: () => openPvcStorageclassDistributionModal() },
     { label: "Platform Scraped Processes Open FDs % & Resident Memory Watch", key: "prom-process-fds-and-mem", run: () => openPromProcessFdsAndMemModal() },
+    { label: "Per-Namespace CPU & Memory Limits-to-Requests Burst Overcommit Ratio", key: "pod-resource-ratio-overcommit", run: () => openPodResourceRatioOvercommitModal() },
+    { label: "Per-Namespace CIS 5.2.6 runAsNonRoot=true Enforcement Matrix", key: "pod-runas-nonroot-matrix", run: () => openPodRunasNonrootMatrixModal() },
+    { label: "Ingress TLS Termination Modes (K8s TLS Secrets vs ACME certResolver)", key: "ingress-tls-secret-refs-audit", run: () => openIngressTlsSecretRefsAuditModal() },
+    { label: "Prometheus Service-Discovery Target Pool Sizes Distribution", key: "prom-targets-scrape-pool-sizes", run: () => openPromTargetsScrapePoolSizesModal() },
+    { label: "Bare-Metal Physical NIC Negotiated Link Speed (Gbps) & MTU Inventory", key: "host-network-interface-speed-and-mtu", run: () => openHostNetworkInterfaceSpeedAndMtuModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -19100,6 +19105,95 @@ function openPromProcessFdsAndMemModal() {
   });
 }
 
+function openPodResourceRatioOvercommitModal() {
+  openLiveAuditModal("Per-Namespace CPU & Memory Burst Overcommit Ratios", "Calculating limits/requests burst ratios across Running containers by NS…", "/v1/live/workloads/pod-resource-ratio-overcommit", "pod-resource-ratio-overcommit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster CPU / RAM Burst", `${sm.clusterCpuBurstRatio ?? 0}x / ${sm.clusterMemBurstRatio ?? 0}x`, `${sm.namespacesActive ?? 0} active namespaces`),
+      kpiCard("Total Requested Pool", `${sm.totalCpuReqCores ?? 0}c / ${sm.totalMemReqGiB ?? 0} GiB`, "Sum of Running container CPU & RAM requests"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "CPU Req", "CPU Lim", "CPU Burst", "RAM Req", "RAM Lim", "RAM Burst"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: `${r.cpuReqCores}c` }),
+      el("span", { class: "mono", text: `${r.cpuLimCores}c` }),
+      el("span", { class: `pill ${r.cpuBurstRatio >= 10 ? "pill-warn" : "pill-info"}`, text: `${r.cpuBurstRatio}x` }),
+      el("span", { class: "mono", text: `${r.memReqGiB}G` }),
+      el("span", { class: "mono", text: `${r.memLimGiB}G` }),
+      el("span", { class: `pill ${r.memBurstRatio >= 4 ? "pill-warn" : "pill-ok"}`, text: `${r.memBurstRatio}x` }),
+    ])) : el("div", { class: "callout info", text: "No Running container resource specs found." }));
+  });
+}
+
+function openPodRunasNonrootMatrixModal() {
+  openLiveAuditModal("Per-Namespace CIS 5.2.6 runAsNonRoot Matrix", "Auditing Running containers enforcing runAsNonRoot=true per namespace…", "/v1/live/security/pod-runas-nonroot-matrix", "pod-runas-nonroot-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("runAsNonRoot Enforced", `${sm.enforcedPct ?? 0}%`, `${sm.enforcedTrueCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`),
+      kpiCard("Unset or False", String(sm.unsetOrFalseCount ?? 0), "Containers missing explicit runAsNonRoot: true"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Enforced (true)", "Unset/False", "Enforced %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.enforcedTrue) }),
+      el("span", { class: `pill ${r.unsetOrFalse ? "pill-warn" : "pill-muted"}`, text: String(r.unsetOrFalse) }),
+      el("span", { class: "mono", text: `${r.enforcedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Running containers found." }));
+  });
+}
+
+function openIngressTlsSecretRefsAuditModal() {
+  openLiveAuditModal("Ingress TLS Termination Modes (Secret vs ACME)", "Auditing explicit spec.tls[].secretName vs Traefik ACME certResolver…", "/v1/live/network/ingress-tls-secret-refs-audit", "ingress-tls-secret-refs-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ingresses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Configured", `${sm.tlsConfiguredPct ?? 100}%`, `${sm.k8sSecretTlsCount ?? 0} Secret · ${sm.acmeManagedTlsCount ?? 0} ACME`),
+      kpiCard("No TLS Configured", String(sm.noTlsCount ?? 0), `${sm.ingressesTotal ?? 0} total Ingresses audited`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingress", "TLS Mode", "Secret Name(s)", "Hosts"], rows.map((i) => [
+      el("span", { class: "mono", text: i.namespace }),
+      el("strong", { class: "mono", text: i.ingress }),
+      el("span", { class: `pill ${i.tlsMode === "None" ? "pill-danger" : "pill-ok"}`, text: i.tlsMode }),
+      el("span", { class: "mono", style: "font-size:11px", text: i.secretNames }),
+      el("span", { class: "mono", text: String(i.hostsCount) }),
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  });
+}
+
+function openPromTargetsScrapePoolSizesModal() {
+  openLiveAuditModal("Prometheus Service-Discovery Target Pool Sizes", "Querying prometheus_sd_discovered_targets across all scrape pools…", "/v1/live/observability/prom-targets-scrape-pool-sizes", "prom-targets-scrape-pool-sizes", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pools || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Discovered Targets", String(sm.totalDiscoveredTargets ?? 0), `across ${sm.scrapePoolsCount ?? 0} SD scrape pools`),
+      kpiCard("Largest SD Pool", String(sm.largestPool ?? "—"), "Highest service-discovery target pool"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Pool", "SD Type", "Discovered Targets"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.pool }),
+      el("span", { class: "mono", text: p.sdType }),
+      el("span", { class: "pill pill-info", text: String(p.discoveredTargets) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus service-discovery pool metrics reported." }));
+  });
+}
+
+function openHostNetworkInterfaceSpeedAndMtuModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC Link Speed (Gbps) & MTU", "Querying node_network_speed_bytes, node_network_mtu_bytes & node_network_up…", "/v1/live/host/network-interface-speed-and-mtu", "host-network-interface-speed-and-mtu", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Negotiated Speed", `${sm.maxLinkSpeedGbps ?? 0} Gbps`, `${sm.linksUp ?? 0} / ${sm.physicalNics ?? 0} physical NICs UP`),
+      kpiCard("Physical L1/L2 Health", sm.healthy ? "Link Active" : "No Active Link", "Bare-metal Ethernet carrier & MTU check"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "Carrier", "Speed (Gbps)", "MTU (bytes)"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.device }),
+      el("span", { class: `pill ${i.linkUp ? "pill-ok" : "pill-muted"}`, text: i.linkUp ? "UP" : "DOWN" }),
+      el("span", { class: "mono", text: i.speedGbps ? `${i.speedGbps} Gbps` : "—" }),
+      el("span", { class: "mono", text: String(i.mtuBytes) }),
+    ])) : el("div", { class: "callout info", text: "No physical NIC speed/MTU telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -19239,6 +19333,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "Init-Container Images & Limits", desc: "Audit initContainers for registry provenance, :latest tags & limits", run: () => openPodInitContainerImagesModal() },
     { cat: "Compute", title: "Pod Termination Grace Bands", desc: "Bucket terminationGracePeriodSeconds across 0s..>60s drain windows", run: () => openPodTerminationGraceDistributionModal() },
     { cat: "Compute", title: "NS Health Probes Matrix", desc: "Per-namespace liveness, readiness & startup probe coverage breakdown", run: () => openPodLivenessReadinessMatrixModal() },
+    { cat: "Compute", title: "NS CPU/RAM Burst Overcommit", desc: "Per-namespace limits/requests burst overcommit ratio breakdown", run: () => openPodResourceRatioOvercommitModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -19330,6 +19425,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress pathType Hygiene", desc: "Prefix vs Exact vs ImplementationSpecific HTTP routing rule breakdown", run: () => openIngressPathTypesAuditModal() },
     { cat: "Network", title: "Service Ports & Protocol Mix", desc: "TCP/UDP/SCTP Service port distribution, naming % & exposed NodePorts", run: () => openServicePortsProtocolAuditModal() },
     { cat: "Network", title: "Ingress Host TLS Coverage", desc: "Verify every Ingress rule host is encrypted under spec.tls[].hosts", run: () => openIngressTlsHostsCoverageModal() },
+    { cat: "Network", title: "Ingress TLS Modes & Secrets", desc: "K8s spec.tls[].secretName vs Traefik ACME certResolver termination audit", run: () => openIngressTlsSecretRefsAuditModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -19393,6 +19489,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Linux Caps Drop ALL Matrix", desc: "Per-namespace drop: ALL Linux capability coverage vs added extra caps", run: () => openPodCapabilitiesDropMatrixModal() },
     { cat: "Security", title: "Container Read-Only Mounts", desc: "Per-namespace volumeMounts readOnly=true vs read-write posture", run: () => openPodReadonlyMountsAuditModal() },
     { cat: "Security", title: "CIS 5.2.5 PrivEsc-False Matrix", desc: "Per-namespace allowPrivilegeEscalation=false enforcement coverage", run: () => openPodAllowPrivEscMatrixModal() },
+    { cat: "Security", title: "CIS 5.2.6 NonRoot Matrix", desc: "Per-namespace runAsNonRoot=true enforcement coverage across containers", run: () => openPodRunasNonrootMatrixModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -19470,6 +19567,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Prometheus Per-Job Scrape Watch", desc: "Per-job target UP/DOWN counts & max scrape_duration_seconds latency", run: () => openPromScrapeErrorsWatchModal() },
     { cat: "Observability", title: "Platform Go GC & Heap Profiler", desc: "5m Go GC pause time (ms/s) & live heap-in-use (MiB) across Go jobs", run: () => openPromGoGcPauseWatchModal() },
     { cat: "Observability", title: "Platform Process FDs & RSS", desc: "Scraped service open file descriptor saturation % & resident RAM MiB", run: () => openPromProcessFdsAndMemModal() },
+    { cat: "Observability", title: "Prometheus SD Target Pools", desc: "Service-discovery discovered target counts across all scrape pools", run: () => openPromTargetsScrapePoolSizesModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -19533,6 +19631,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal TCP Estab & TIME_WAIT", desc: "Live TCP CurrEstab, TIME_WAIT, orphan sockets & UDP in-use counters", run: () => openHostNetworkTcpEstablishedAndTwModal() },
     { cat: "Host", title: "Bare-Metal Disk Read/Write MiB/s", desc: "5m live block device read & write MiB/s I/O throughput profiler", run: () => openHostDiskReadWriteBytesRateModal() },
     { cat: "Host", title: "Bare-Metal Load Per-Core Ratio", desc: "1m/5m/15m Linux load averages normalized by logical CPU core count", run: () => openHostCpuLoadPerCoreRatioModal() },
+    { cat: "Host", title: "Bare-Metal NIC Speed & MTU", desc: "Physical Ethernet negotiated link speed (Gbps), MTU bytes & carrier", run: () => openHostNetworkInterfaceSpeedAndMtuModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -25440,7 +25539,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (443)",
+              text: "Diagnostics Hub (448)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
