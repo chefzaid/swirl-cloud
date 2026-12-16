@@ -1796,6 +1796,22 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(ed["available"])
             self.assertEqual(len(ed["integritySha256"]), 64)
             self.assertIn("Executive Compliance", ed["markdown"])
+
+            code, vem = req2("/v1/live/vault/externalsecrets/map")
+            self.assertEqual(200, code, vem)
+            self.assertIn("mappings", vem)
+
+            code, sc = req2("/v1/live/storage/classes")
+            self.assertEqual(200, code, sc)
+            self.assertIn("storageClasses", sc)
+
+            code, gb = req2("/v1/live/gitlab/branches")
+            self.assertEqual(200, code, gb)
+            self.assertIn("projects", gb)
+
+            code, ar = req2("/v1/live/alerts/routing")
+            self.assertEqual(200, code, ar)
+            self.assertIn("receivers", ar)
         finally:
             srv2.shutdown()
             srv2.server_close()

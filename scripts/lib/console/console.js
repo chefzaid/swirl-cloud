@@ -778,6 +778,10 @@ function openCommandPalette() {
     { label: "Ingress & Service Orphan / Dead-Route Detector (503 Audit)", key: "orphans", run: () => openRoutingOrphansModal() },
     { label: "Bare-Metal Linux Kernel, Conntrack, FD & PSI Saturation Profiler", key: "kernel", run: () => openHostKernelModal() },
     { label: "Executive Compliance & SRE Certification Digest (SHA-256 Markdown)", key: "cert-digest", run: () => openExecutiveDigestModal() },
+    { label: "Vault KV -> ExternalSecret Dependency Map (Zero-Secret Audit)", key: "vault-es-map", run: () => openVaultEsMapModal() },
+    { label: "Kubernetes StorageClasses & PVC Reclaim Policy Audit", key: "storage-classes", run: () => openStorageClassesModal() },
+    { label: "GitLab Branch Hygiene & Default-Branch Protection Audit", key: "git-branches", run: () => openGitLabBranchesModal() },
+    { label: "Alertmanager Routing Tree & Receivers Inspector", key: "alert-routing", run: () => openAlertRoutingModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10189,6 +10193,125 @@ async function openExecutiveDigestModal() {
   }
 }
 
+async function openVaultEsMapModal() {
+  const slot = el("div", { class: "card-sub", text: "Mapping Vault KV paths to ExternalSecrets and target Kubernetes Secrets (zero values read)…" });
+  openModal("Vault KV -> ExternalSecret Dependency Map", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/vault/externalsecrets/map");
+    const sm = res.summary || {};
+    const paths = res.byVaultPath || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ExternalSecrets", `${sm.readyCount || 0} / ${sm.externalSecretsTotal || 0}`, `${sm.notReadyCount || 0} not ready`),
+      kpiCard("Unique Vault Paths", String(sm.uniqueVaultPaths || 0), `${sm.sharedVaultPaths || 0} shared across multiple ES`),
+      kpiCard("SecretStores", String(sm.secretStoresCount || 0), "Zero secret plaintext read"),
+    ));
+    slot.appendChild(paths.length ? buildTable(["Vault KV Path", "Consumers", "ExternalSecrets (ns/name)"], paths.slice(0, 60).map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: p.vaultPath }),
+      el("span", { class: `pill ${p.consumersCount > 1 ? "pill-warn" : "pill-ok"} mono`, text: String(p.consumersCount) }),
+      el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (p.consumers || []).join(", ") }),
+    ])) : el("div", { class: "callout info", text: "No ExternalSecret mappings found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openStorageClassesModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Kubernetes StorageClasses, reclaim policies, and live PVC allocation…" });
+  openModal("Kubernetes StorageClasses & PVC Provisioning Governance", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/classes");
+    const sm = res.summary || {};
+    const rows = res.storageClasses || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StorageClasses", String(sm.storageClassesTotal || 0), `${sm.defaultClasses || 0} default · ${sm.expandableClasses || 0} expandable`),
+      kpiCard("Allocated PVCs", `${sm.totalAllocatedGiB ?? 0} GiB`, `${sm.deletePolicyInUse || 0} class(es) using Delete reclaim`),
+    ));
+    slot.appendChild(buildTable(["StorageClass", "Provisioner", "Reclaim", "Binding", "Expand", "PVCs / GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: `${r.name}${r.isDefault ? " (default)" : ""}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.provisioner }),
+      el("span", { class: `pill ${r.reclaimPolicy === "Retain" ? "pill-ok" : "pill-warn"}`, text: r.reclaimPolicy }),
+      r.volumeBindingMode,
+      r.allowVolumeExpansion ? "Yes" : "No",
+      `${r.pvcCount} (${r.allocatedGiB} GiB)`,
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openGitLabBranchesModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing default-branch protection and stale branches (>30d) across GitLab projects…" });
+  openModal("GitLab Branch Hygiene & Protection Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/gitlab/branches");
+    const sm = res.summary || {};
+    const rows = res.projects || [];
+    slot.textContent = "";
+    if (!res.available) {
+      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
+      return;
+    }
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Projects / Branches", `${sm.projectsScanned || 0} / ${sm.totalBranches || 0}`, `${sm.unprotectedDefaults || 0} unprotected default`),
+      kpiCard("Stale (>30d) / Merged", `${sm.staleBranches || 0} / ${sm.mergedUnpruned || 0}`, "Cleanup candidates"),
+    ));
+    slot.appendChild(buildTable(["Project", "Default", "Protected", "Branches", "Stale >30d", "Merged Unpruned"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:12px", text: p.project }),
+      el("span", { class: "mono", text: p.defaultBranch }),
+      el("span", { class: `pill ${p.defaultProtected ? "pill-ok" : "pill-err"}`, text: p.defaultProtected ? "Protected" : "Unprotected" }),
+      String(p.branchesTotal),
+      el("span", { class: `pill ${p.staleBranches > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(p.staleBranches) }),
+      String(p.mergedUnpruned),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openAlertRoutingModal() {
+  const slot = el("div", { class: "card-sub", text: "Inspecting live Alertmanager notification routing tree and receivers…" });
+  openModal("Alertmanager Notification Routing Tree & Receivers", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/alerts/routing");
+    const sm = res.summary || {};
+    const recvs = res.receivers || [];
+    const routes = res.routeSummary || [];
+    slot.textContent = "";
+    if (!res.available) {
+      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
+      return;
+    }
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Receivers", String(sm.receiversCount || 0), `${sm.activeChannelReceivers || 0} active · ${sm.nullReceivers || 0} null/sink`),
+      kpiCard("Inhibit Rules", String(sm.inhibitRulesCount || 0), `Alertmanager v${res.version || "?"} (${res.clusterStatus || "ready"})`),
+    ));
+    slot.appendChild(buildTable(["Receiver Name", "Configured Channels"], recvs.map((r) => [
+      el("strong", { class: "mono", text: r.name }),
+      (r.channels || []).length ? (r.channels || []).join(", ") : "(null / sink receiver)",
+    ])));
+    if (routes.length) {
+      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Live Route Directives (Credentials Redacted)" }));
+      slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:10px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:220px", text: routes.join("\n") }));
+    }
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -13939,6 +14062,12 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "StorageClasses",
+              onclick: () => openStorageClassesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "PVC Growth Runway",
               onclick: async () => {
                 const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
@@ -15475,6 +15604,24 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Cert Digest",
               onclick: () => openExecutiveDigestModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Vault ES Map",
+              onclick: () => openVaultEsMapModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Alert Routing",
+              onclick: () => openAlertRoutingModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Git Branches",
+              onclick: () => openGitLabBranchesModal(),
             }),
             el("button", {
               class: "btn btn-sm",

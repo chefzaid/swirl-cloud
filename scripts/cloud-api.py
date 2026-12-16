@@ -559,6 +559,7 @@ def openapi_spec():
             "/v1/live/gitlab/mrs/audit": {"get": {"summary": "Live GitLab open Merge Request velocity and stale MR radar (>7d without activity, Draft/WIP detection, per-author load)"}},
             "/v1/live/gitlab/ci/failures": {"get": {"summary": "Live GitLab CI pipeline failure forensics & per-project success rate / flaky branch analyzer"}},
             "/v1/live/gitlab/releases": {"get": {"summary": "Live GitLab group release tag and recent repository activity inventory across sovereign projects"}},
+            "/v1/live/gitlab/branches": {"get": {"summary": "Audit Git branch hygiene across sovereign GitLab projects: default-branch protection, stale unmerged branches (>30d), and merged-unpruned branches"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
@@ -626,6 +627,7 @@ def openapi_spec():
             "/v1/live/storage/forecast": {"get": {"summary": "Per-PVC 7d linear storage growth rate (GiB/day) and estimated days until 85% full from Prometheus kubelet volume stats"}},
             "/v1/live/storage/recurring-jobs": {"get": {"summary": "Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage across the cluster"}},
             "/v1/live/storage/mounts": {"get": {"summary": "Audit every running Pod's mounted volumes (PVC, ConfigMap, Secret, EmptyDir, HostPath) and flag writable hostPath or unbounded emptyDir mounts"}},
+            "/v1/live/storage/classes": {"get": {"summary": "Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, volumeBindingMode, allowVolumeExpansion) joined with live PVC counts and allocated GiB"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/platform/scorecard": {"get": {"summary": "Single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) unifying Rollouts, Security Posture, GitOps Drift, Backups RPO, and Service Mesh"}},
@@ -651,12 +653,14 @@ def openapi_spec():
             "/v1/live/prometheus/jobs": {"get": {"summary": "Breakdown of Prometheus scrape jobs by samples scraped, UP/DOWN targets, and average scrape duration ms"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
+            "/v1/live/alerts/routing": {"get": {"summary": "Inspect live Alertmanager notification routing tree, receivers, group_by, repeat_interval, and inhibit rules (credentials/URLs redacted)"}},
             "/v1/live/notifications/health": {"get": {"summary": "End-to-end alerting & notification channel health check across Alertmanager status/receivers, active silences, Postfix mail relay, and Console webhooks"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
             "/v1/live/observability/golden-signals": {"get": {"summary": "Google SRE Four Golden Signals live unified view (Latency P50/P95/P99, Traffic RPS/Mbps, Errors 5xx/SERVFAIL/Alerts, Saturation CPU/RAM/Disk/PG Pool)"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
             "/v1/live/vault/externalsecrets/audit": {"get": {"summary": "Detailed ExternalSecrets sync age, Vault SecretStore ref, refresh interval, and staleness audit across readable namespaces (zero Kubernetes Secret reads)"}},
+            "/v1/live/vault/externalsecrets/map": {"get": {"summary": "Vault KV path to ExternalSecret & target Kubernetes Secret dependency map across readable namespaces (zero secret value reads)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
@@ -1393,7 +1397,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 160,
+                                "liveMcpTools": 164,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -4106,10 +4110,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
                         cpu_ns: dict[str, float] = {}
                         mem_ns: dict[str, float] = {}
+                        pod_ns: dict[str, int] = {}
                         if prom_base:
                             try:
                                 cpu_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or [])}
                                 mem_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) / (1024.0 ** 3) for r in (_query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or [])}
+                                pod_ns = {str((r.get("metric") or {}).get("namespace") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)') or [])}
                             except Exception:
                                 pass
                         pvc_ns: dict[str, int] = {}
@@ -4132,13 +4138,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             seen_ns.add(nm)
                             c_v = round(cpu_ns.get(nm, 0.0), 3)
                             m_v = round(mem_ns.get(nm, 0.0), 2)
+                            p_cnt = int(n_item.get("podsRunning") or n_item.get("podsTotal") or pod_ns.get(nm, 0))
                             ns_rows.append({
                                 "namespace": nm,
                                 "cpuCores": c_v,
                                 "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
                                 "memoryGiB": m_v,
                                 "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
-                                "pods": int(n_item.get("pods") or 0),
+                                "pods": p_cnt,
                                 "deployments": int(n_item.get("deployments") or 0),
                                 "statefulSets": int(n_item.get("statefulSets") or 0),
                                 "services": int(n_item.get("services") or 0),
@@ -4155,7 +4162,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
                                 "memoryGiB": m_v,
                                 "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
-                                "pods": 0, "deployments": 0, "statefulSets": 0, "services": 0, "ingresses": 0,
+                                "pods": pod_ns.get(nm, 0), "deployments": 0, "statefulSets": 0, "services": 0, "ingresses": 0,
                                 "pvcs": pvc_ns.get(nm, 0),
                             })
                         ns_rows.sort(key=lambda x: (-x["memoryGiB"], -x["cpuCores"], x["namespace"]))
@@ -6666,6 +6673,60 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/storage/mounts" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
+                    if parsed.path == "/v1/live/storage/classes" and method == "GET":
+                        return self._send(200, k8s_client.audit_storage_classes())
+                    if parsed.path == "/v1/live/vault/externalsecrets/map" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.map_externalsecrets_to_vault(namespace=ns))
+                    if parsed.path == "/v1/live/alerts/routing" and method == "GET":
+                        if not am_base:
+                            return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "receivers": [], "routeSummary": []})
+                        try:
+                            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as am_r:
+                                am_st = json.loads(am_r.read().decode("utf-8"))
+                            raw_cfg = str((am_st.get("config") or {}).get("original") or "")
+                            receivers = []
+                            routes_info = []
+                            inhibit_cnt = 0
+                            cur_section = ""
+                            cur_recv = None
+                            for line in raw_cfg.splitlines():
+                                st_l = line.strip()
+                                if not st_l or st_l.startswith("#"):
+                                    continue
+                                if not line.startswith(" ") and st_l.endswith(":"):
+                                    cur_section = st_l[:-1]
+                                    continue
+                                if cur_section == "receivers":
+                                    if st_l.startswith("- name:"):
+                                        rname = st_l.split(":", 1)[1].strip().strip("'\"")
+                                        cur_recv = {"name": rname, "channels": []}
+                                        receivers.append(cur_recv)
+                                    elif cur_recv is not None and st_l.endswith("_configs:"):
+                                        ch = st_l.replace("_configs:", "")
+                                        if ch not in cur_recv["channels"]:
+                                            cur_recv["channels"].append(ch)
+                                elif cur_section == "route":
+                                    if any(st_l.startswith(k) for k in ("receiver:", "- receiver:", "group_wait:", "group_interval:", "repeat_interval:", "matchers:", "group_by:")):
+                                        routes_info.append(st_l)
+                                elif cur_section == "inhibit_rules" and st_l.startswith("- "):
+                                    inhibit_cnt += 1
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
+                                "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
+                                "summary": {
+                                    "receiversCount": len(receivers),
+                                    "activeChannelReceivers": sum(1 for r in receivers if r["channels"]),
+                                    "nullReceivers": sum(1 for r in receivers if not r["channels"]),
+                                    "inhibitRulesCount": inhibit_cnt,
+                                },
+                                "receivers": receivers,
+                                "routeSummary": routes_info[:40],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "receivers": [], "routeSummary": []})
                     if parsed.path == "/v1/live/storage/forecast" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
@@ -8288,6 +8349,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
                             try:
                                 return self._send(200, gl_client.list_release_tags())
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
+                        if parsed.path == "/v1/live/gitlab/branches" and method == "GET":
+                            if not gl_client.available:
+                                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
+                            try:
+                                return self._send(200, gl_client.audit_branch_hygiene())
                             except Exception as exc:
                                 return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
                         if parsed.path == "/v1/live/gitlab/ci/failures" and method == "GET":

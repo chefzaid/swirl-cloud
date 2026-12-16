@@ -1020,6 +1020,26 @@ TOOLS = [
         "description": "Read-only SHA-256 tamper-evident Executive Compliance & SRE Certification Digest (JSON + Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_vault_es_map",
+        "description": "Read-only Vault KV path to ExternalSecret & target Kubernetes Secret dependency map (zero secret values) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_storage_classes",
+        "description": "Read-only Kubernetes StorageClass governance audit (provisioner, reclaimPolicy, expansion) joined with live PVC counts and GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_gitlab_branches",
+        "description": "Read-only GitLab branch hygiene audit: default-branch protection, stale unmerged branches (>30d), and merged-unpruned branches (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alerts_routing",
+        "description": "Read-only live Alertmanager notification routing tree, receivers, and inhibit rules inspector (credentials redacted) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1174,6 +1194,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_routing_orphans": "/v1/live/routing/orphans",
     "swirl_live_host_kernel": "/v1/live/host/kernel",
     "swirl_live_executive_digest": "/v1/live/compliance/executive-digest",
+    "swirl_live_vault_es_map": "/v1/live/vault/externalsecrets/map",
+    "swirl_live_storage_classes": "/v1/live/storage/classes",
+    "swirl_live_gitlab_branches": "/v1/live/gitlab/branches",
+    "swirl_live_alerts_routing": "/v1/live/alerts/routing",
 }
 
 

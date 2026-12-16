@@ -6564,3 +6564,155 @@ class LiveK8sClient:
             "brokenIngresses": broken_ings[:60],
             "emptyServices": empty_svcs[:60],
         }
+
+    def map_externalsecrets_to_vault(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Map every ExternalSecret across readable namespaces to its Vault KV remoteRef.key paths (ZERO secret values)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "mappings": [], "byVaultPath": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        try:
+            es_raw = self._request(
+                "GET",
+                f"/apis/external-secrets.io/v1/namespaces/{ns_filter}/externalsecrets" if ns_filter else "/apis/external-secrets.io/v1/externalsecrets",
+            )
+        except LiveK8sError:
+            try:
+                es_raw = self._request(
+                    "GET",
+                    f"/apis/external-secrets.io/v1beta1/namespaces/{ns_filter}/externalsecrets" if ns_filter else "/apis/external-secrets.io/v1beta1/externalsecrets",
+                )
+            except LiveK8sError as exc:
+                return {"available": False, "error": str(exc), "summary": {}, "mappings": [], "byVaultPath": []}
+
+        mappings = []
+        by_path: dict[str, list[str]] = {}
+        stores: set[str] = set()
+        ready_cnt = 0
+        for item in (es_raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            name = str(meta.get("name") or "")
+            spec = item.get("spec") or {}
+            store_ref = spec.get("secretStoreRef") or {}
+            store_label = f"{store_ref.get('kind', 'ClusterSecretStore')}/{store_ref.get('name', '')}"
+            stores.add(store_label)
+            target_secret = str((spec.get("target") or {}).get("name") or name)
+            refresh = str(spec.get("refreshInterval") or "1h")
+            vpaths: set[str] = set()
+            for d in (spec.get("data") or []):
+                k = str((d.get("remoteRef") or {}).get("key") or "")
+                if k:
+                    vpaths.add(k)
+            for df in (spec.get("dataFrom") or []):
+                ext = df.get("extract") or {}
+                if ext.get("key"):
+                    vpaths.add(str(ext["key"]))
+                fnd = df.get("find") or {}
+                if fnd.get("path"):
+                    vpaths.add(str(fnd["path"]))
+            conds = (item.get("status") or {}).get("conditions") or []
+            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            is_ready = str(ready_cond.get("status") or "") == "True"
+            if is_ready:
+                ready_cnt += 1
+            sorted_paths = sorted(vpaths)
+            for vp in sorted_paths:
+                by_path.setdefault(vp, []).append(f"{ns}/{name}")
+            mappings.append({
+                "namespace": ns,
+                "externalSecret": name,
+                "targetSecret": target_secret,
+                "secretStore": store_label,
+                "refreshInterval": refresh,
+                "vaultPaths": sorted_paths,
+                "keyCount": len(spec.get("data") or []) + len(spec.get("dataFrom") or []),
+                "ready": is_ready,
+                "reason": str(ready_cond.get("reason") or ""),
+            })
+        mappings.sort(key=lambda x: (x["ready"], x["namespace"], x["externalSecret"]))
+        path_rows = [
+            {"vaultPath": vp, "consumersCount": len(sorted(set(cs))), "consumers": sorted(set(cs))}
+            for vp, cs in sorted(by_path.items(), key=lambda kv: (-len(set(kv[1])), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalSecretsTotal": len(mappings),
+                "readyCount": ready_cnt,
+                "notReadyCount": len(mappings) - ready_cnt,
+                "uniqueVaultPaths": len(path_rows),
+                "secretStoresCount": len(stores),
+                "sharedVaultPaths": sum(1 for r in path_rows if r["consumersCount"] > 1),
+            },
+            "byVaultPath": path_rows[:80],
+            "mappings": mappings[:120],
+        }
+
+    def audit_storage_classes(self) -> dict[str, Any]:
+        """Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, expansion) joined with live PVC usage."""
+        if not self.available:
+            return {"available": False, "summary": {}, "storageClasses": []}
+        try:
+            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "storageClasses": []}
+
+        pvc_stats: dict[str, dict[str, Any]] = {}
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            for p in (pvc_raw.get("items") or []):
+                spec = p.get("spec") or {}
+                st = p.get("status") or {}
+                sc_name = str(spec.get("storageClassName") or "(default)")
+                cap_str = str((st.get("capacity") or {}).get("storage") or (spec.get("resources") or {}).get("requests", {}).get("storage") or "0")
+                gib = _parse_bytes_to_gib(cap_str)
+                b = pvc_stats.setdefault(sc_name, {"count": 0, "gib": 0.0})
+                b["count"] += 1
+                b["gib"] += gib
+        except LiveK8sError:
+            pass
+
+        rows = []
+        default_cnt = 0
+        delete_with_pvcs = 0
+        for item in (sc_raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            ann = meta.get("annotations") or {}
+            name = str(meta.get("name") or "")
+            is_def = str(ann.get("storageclass.kubernetes.io/is-default-class") or "").lower() == "true"
+            if is_def:
+                default_cnt += 1
+            reclaim = str(item.get("reclaimPolicy") or "Delete")
+            expand = bool(item.get("allowVolumeExpansion"))
+            stat = pvc_stats.get(name, {"count": 0, "gib": 0.0})
+            if reclaim == "Delete" and stat["count"] > 0:
+                delete_with_pvcs += 1
+            rows.append({
+                "name": name,
+                "provisioner": str(item.get("provisioner") or ""),
+                "reclaimPolicy": reclaim,
+                "volumeBindingMode": str(item.get("volumeBindingMode") or "Immediate"),
+                "allowVolumeExpansion": expand,
+                "isDefault": is_def,
+                "pvcCount": stat["count"],
+                "allocatedGiB": round(stat["gib"], 2),
+                "risk": "watch" if (reclaim == "Delete" and stat["count"] > 0 and not expand) else "healthy",
+            })
+        rows.sort(key=lambda x: (-x["pvcCount"], not x["isDefault"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesTotal": len(rows),
+                "defaultClasses": default_cnt,
+                "expandableClasses": sum(1 for r in rows if r["allowVolumeExpansion"]),
+                "deletePolicyInUse": delete_with_pvcs,
+                "totalAllocatedGiB": round(sum(r["allocatedGiB"] for r in rows), 2),
+            },
+            "storageClasses": rows,
+        }

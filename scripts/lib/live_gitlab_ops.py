@@ -648,3 +648,69 @@ class LiveGitLabClient:
             },
             "projects": out,
         }
+
+    def audit_branch_hygiene(self, *, max_projects: int = 10, stale_days: int = 30) -> dict[str, Any]:
+        """Audit Git branch hygiene across sovereign GitLab projects: default-branch protection, stale branches (>30d), and merged-unpruned branches."""
+        if not self.available:
+            return {"available": False, "summary": {}, "projects": []}
+        projs = (self.list_projects() or {}).get("projects") or []
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        out = []
+        tot_branches = tot_stale = tot_merged = unprotected_defaults = 0
+        for p in projs[:max_projects]:
+            pid = p.get("id")
+            if not pid:
+                continue
+            def_branch = str(p.get("defaultBranch") or "main")
+            br_total = stale_cnt = merged_cnt = 0
+            def_protected = False
+            stale_names: list[str] = []
+            try:
+                branches = self._api("GET", f"/projects/{pid}/repository/branches?per_page=50") or []
+                br_total = len(branches)
+                for b in branches:
+                    bname = str(b.get("name") or "")
+                    if bname == def_branch:
+                        def_protected = bool(b.get("protected"))
+                        continue
+                    if b.get("merged"):
+                        merged_cnt += 1
+                    c_date = str((b.get("commit") or {}).get("committed_date") or "")
+                    if c_date:
+                        try:
+                            age_d = (now_dt - dt.datetime.fromisoformat(c_date.replace("Z", "+00:00"))).total_seconds() / 86400.0
+                            if age_d >= float(stale_days):
+                                stale_cnt += 1
+                                if len(stale_names) < 5:
+                                    stale_names.append(bname)
+                        except ValueError:
+                            pass
+            except LiveGitLabError:
+                pass
+            tot_branches += br_total
+            tot_stale += stale_cnt
+            tot_merged += merged_cnt
+            if not def_protected:
+                unprotected_defaults += 1
+            out.append({
+                "id": pid,
+                "project": p.get("pathWithNamespace") or p.get("name", ""),
+                "defaultBranch": def_branch,
+                "defaultProtected": def_protected,
+                "branchesTotal": br_total,
+                "staleBranches": stale_cnt,
+                "mergedUnpruned": merged_cnt,
+                "sampleStaleBranches": stale_names,
+            })
+        out.sort(key=lambda x: (x["defaultProtected"], -x["staleBranches"], x["project"]))
+        return {
+            "available": True,
+            "summary": {
+                "projectsScanned": len(out),
+                "totalBranches": tot_branches,
+                "staleBranches": tot_stale,
+                "mergedUnpruned": tot_merged,
+                "unprotectedDefaults": unprotected_defaults,
+            },
+            "projects": out,
+        }
