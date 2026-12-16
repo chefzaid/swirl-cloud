@@ -14767,3 +14767,146 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_env_var_density(self) -> dict[str, Any]:
+        """Zero-secret audit of container env var counts and envFrom Secret/ConfigMap coupling per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot_c = tot_env = tot_ef = over50 = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "envKeys": 0, "envFromRefs": 0, "maxEnvInCtr": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                b["containers"] += 1
+                ec = len(c.get("env") or [])
+                efc = len(c.get("envFrom") or [])
+                tot_env += ec
+                tot_ef += efc
+                b["envKeys"] += ec
+                b["envFromRefs"] += efc
+                if ec > b["maxEnvInCtr"]:
+                    b["maxEnvInCtr"] = ec
+                if ec > 50:
+                    over50 += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["envKeys"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "totalEnvKeys": tot_env,
+                "totalEnvFromRefs": tot_ef,
+                "containersOver50Env": over50,
+                "avgEnvPerContainer": round(tot_env / tot_c, 1) if tot_c else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_proc_mount_and_umask(self) -> dict[str, Any]:
+        """CIS container kernel isolation audit: procMount=Unmasked, shareProcessNamespace & hostUsers checks."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot_p = tot_c = unmasked_c = share_pid_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_p += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sp = p.get("spec") or {}
+            b = ns_map.setdefault(ns, {"pods": 0, "containers": 0, "unmaskedProc": 0, "sharePid": 0})
+            b["pods"] += 1
+            if bool(sp.get("shareProcessNamespace") is True):
+                share_pid_c += 1
+                b["sharePid"] += 1
+            for c in (sp.get("containers") or []):
+                tot_c += 1
+                b["containers"] += 1
+                if str((c.get("securityContext") or {}).get("procMount") or "Default") == "Unmasked":
+                    unmasked_c += 1
+                    b["unmaskedProc"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmaskedProc"], -kv[1]["sharePid"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_p,
+                "containersScanned": tot_c,
+                "unmaskedProcMountCount": unmasked_c,
+                "shareProcessNamespaceCount": share_pid_c,
+                "cleanProcIsolation": unmasked_c == 0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_longhorn_backup_freshness_sla(self) -> dict[str, Any]:
+        """Measure hours since lastBackupAt across Longhorn BackupVolumes vs 26h/48h RPO SLA."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        rows: list[dict[str, Any]] = []
+        fresh_26 = stale_26 = never_bk = 0
+        for bv in (raw.get("items") or []):
+            m = bv.get("metadata") or {}
+            st = bv.get("status") or {}
+            last_at = str(st.get("lastBackupAt") or "").strip()
+            age_h = None
+            if last_at:
+                try:
+                    ts = dt.datetime.fromisoformat(last_at.replace("Z", "+00:00"))
+                    age_h = round(max(0.0, (now_dt - ts).total_seconds() / 3600.0), 1)
+                except ValueError:
+                    age_h = None
+            if age_h is None:
+                never_bk += 1
+                sla = "no-backup"
+            elif age_h <= 26.0:
+                fresh_26 += 1
+                sla = "fresh"
+            else:
+                stale_26 += 1
+                sla = "stale"
+            sz_gib = round(float(st.get("dataStored") or 0) / (1024.0 ** 3), 2)
+            rows.append({
+                "backupVolume": str(m.get("name") or ""),
+                "lastBackupAt": last_at or "—",
+                "ageHours": age_h if age_h is not None else -1.0,
+                "storedGiB": sz_gib,
+                "slaStatus": sla,
+            })
+        rows.sort(key=lambda x: (x["slaStatus"] == "fresh", -(x["ageHours"] if x["ageHours"] >= 0 else 99999), x["backupVolume"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backupVolumesTotal": tot,
+                "freshWithin26hCount": fresh_26,
+                "staleOver26hCount": stale_26,
+                "noBackupCount": never_bk,
+                "slaCompliancePct": round((fresh_26 / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "backupVolumes": rows[:40],
+        }

@@ -1075,6 +1075,11 @@ function openCommandPalette() {
     { label: "Ingress Backend Service Ports (Named vs Numeric) & Path Density", key: "ingress-backend-ports", run: () => openIngressBackendPortsModal() },
     { label: "FinOps Namespace Active RSS Heap vs Reclaimable Page Cache Split", key: "namespace-memory-rss-vs-cache", run: () => openNamespaceMemoryRssVsCacheModal() },
     { label: "Bare-Metal Linux TCP Retransmit Ratio %, Timeouts & ListenOverflows", key: "host-network-tcp-retransmits-detail", run: () => openHostNetworkTcpRetransmitsDetailModal() },
+    { label: "Zero-Secret Container Environment Variable Density & envFrom Audit", key: "pod-env-var-density", run: () => openPodEnvVarDensityModal() },
+    { label: "CIS Kernel Isolation Audit (procMount=Unmasked & shareProcessNamespace)", key: "pod-proc-mount-and-umask", run: () => openPodProcMountAndUmaskModal() },
+    { label: "Longhorn Off-Site Backup Freshness SLA Matrix (26h RPO Watchdog)", key: "longhorn-backup-freshness-sla", run: () => openLonghornBackupFreshnessSlaModal() },
+    { label: "Prometheus Per-Job Scrape Sample Limits & Post-Relabeling Headroom", key: "prom-scrape-sample-limits", run: () => openPromScrapeSampleLimitsModal() },
+    { label: "650-OpenAPI / 460-MCP / 303-Hub Executive Readiness Seal", key: "seal-650", run: () => openPlatformSeal650Modal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16474,6 +16479,91 @@ function openHostNetworkTcpRetransmitsDetailModal() {
   });
 }
 
+function openPodEnvVarDensityModal() {
+  openLiveAuditModal("Zero-Secret Container Env Variable Density & envFrom Audit", "Counting env keys and envFrom refs per namespace (zero secret values read)…", "/v1/live/workloads/pod-env-var-density", "pod-env-var-density", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Env Keys / Avg", `${sm.totalEnvKeys ?? 0} · ${sm.avgEnvPerContainer ?? 0}/ctr`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("envFrom Refs / >50 Env", `${sm.totalEnvFromRefs ?? 0} · ${sm.containersOver50Env ?? 0}`, "Zero secret values inspected"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ctrs", "Env Keys", "envFrom Refs", "Max Env/Ctr"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.envKeys) }),
+      el("span", { class: "mono", text: String(r.envFromRefs) }),
+      el("span", { class: `pill ${r.maxEnvInCtr > 50 ? "pill-warn" : "pill-ok"}`, text: String(r.maxEnvInCtr) }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openPodProcMountAndUmaskModal() {
+  openLiveAuditModal("CIS Container Kernel Isolation (procMount & sharePID)", "Checking procMount=Unmasked and shareProcessNamespace across running pods…", "/v1/live/security/pod-proc-mount-and-umask", "pod-proc-mount-and-umask", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Unmasked /proc Mounts", String(sm.unmaskedProcMountCount ?? 0), sm.cleanProcIsolation ? "100% masked /proc" : "Unmasked procMount found!"),
+      kpiCard("shareProcessNamespace", String(sm.shareProcessNamespaceCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Containers", "Unmasked /proc", "sharePID"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: `pill ${r.unmaskedProc > 0 ? "pill-err" : "pill-ok"}`, text: String(r.unmaskedProc) }),
+      el("span", { class: `pill ${r.sharePid > 0 ? "pill-warn" : "pill-ok"}`, text: String(r.sharePid) }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openLonghornBackupFreshnessSlaModal() {
+  openLiveAuditModal("Longhorn Off-Site Backup Freshness SLA (26h RPO)", "Measuring hours since lastBackupAt across Longhorn BackupVolumes…", "/v1/live/storage/longhorn-backup-freshness-sla", "longhorn-backup-freshness-sla", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.backupVolumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("26h RPO Compliance", `${sm.slaCompliancePct ?? 0}%`, `${sm.freshWithin26hCount ?? 0} / ${sm.backupVolumesTotal ?? 0} fresh <=26h`),
+      kpiCard("Stale / No-Backup", `${sm.staleOver26hCount ?? 0} stale · ${sm.noBackupCount ?? 0} none`, "Off-site S3 backup freshness"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["BackupVolume", "Age (h)", "Stored GiB", "Last Backup", "SLA"], rows.map((b) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: b.backupVolume }),
+      el("span", { class: "mono", text: b.ageHours >= 0 ? `${b.ageHours}h` : "—" }),
+      el("span", { class: "mono", text: `${b.storedGiB} GiB` }),
+      el("span", { class: "mono", style: "font-size:11px", text: b.lastBackupAt }),
+      el("span", { class: `pill ${b.slaStatus === "fresh" ? "pill-ok" : "pill-warn"}`, text: b.slaStatus }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn BackupVolumes found." }));
+  });
+}
+
+function openPromScrapeSampleLimitsModal() {
+  openLiveAuditModal("Prometheus Scrape Sample Limits & Cardinality Headroom", "Comparing max samples scraped per target vs post-relabeling kept samples…", "/v1/live/observability/prom-scrape-sample-limits", "prom-scrape-sample-limits", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Single Target", (sm.peakSamplesSingleTarget ?? 0).toLocaleString(), `${sm.jobsTracked ?? 0} scrape jobs tracked`),
+      kpiCard("Total Kept Samples", (sm.totalKeptSamples ?? 0).toLocaleString(), "Post metric_relabeling"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Targets", "Max Scraped/Target", "Total Kept"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.targets) }),
+      el("span", { class: `pill ${j.maxScrapedPerTarget > 50000 ? "pill-warn" : "pill-info"}`, text: j.maxScrapedPerTarget.toLocaleString() }),
+      el("span", { class: "mono", text: j.totalKeptPostRelabel.toLocaleString() }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus scrape sample telemetry reported." }));
+  });
+}
+
+function openPlatformSeal650Modal() {
+  openLiveAuditModal("650-OpenAPI / 460-MCP / 303-Hub Executive Seal", "Computing tamper-evident SHA-256 executive attestation across 650+ OpenAPI paths…", "/v1/live/platform/seal-650", "platform-seal-650", (slot, res) => {
+    const be = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0}`, `${res.diagnosticsHubAudits ?? 0} Diagnostics Hub audits`),
+      kpiCard("SHA-256 650-Seal", String(res.sha256 || "").slice(0, 12), res.milestone || "650-OpenAPI"),
+    ));
+    slot.appendChild(buildTable(["Live Platform Backend", "State"], Object.entries(be).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16485,6 +16575,7 @@ function openDiagnosticsHubModal() {
     { cat: "Executive", title: "400-MCP / 590-OpenAPI / 243-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation for 400+ live MCP tools", run: () => openPlatformSeal400McpModal() },
     { cat: "Executive", title: "600-OpenAPI / 410-MCP / 253-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation for 600+ OpenAPI paths", run: () => openPlatformSeal600Modal() },
     { cat: "Executive", title: "Loop 500 Seal (630 API / 440 MCP)", desc: "Tamper-evident SHA-256 landmark attestation for Loop 500 across 6 live backends", run: () => openPlatformSealLoop500Modal() },
+    { cat: "Executive", title: "650-OpenAPI / 460-MCP / 303-Hub Seal", desc: "Tamper-evident SHA-256 executive attestation sealing 300+ Hub audits", run: () => openPlatformSeal650Modal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -16567,6 +16658,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod Spec CPU/RAM Budget", desc: "Per-namespace K8s Pod spec CPU mCPU & RAM MiB requests/limits totals", run: () => openPodResourceRequestsEfficiencyModal() },
     { cat: "Compute", title: "Deployment History & Dwell", desc: "revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds audit", run: () => openDeploymentProgressDeadlinesModal() },
     { cat: "Compute", title: "FinOps RSS Heap vs Page Cache", desc: "Per-namespace active container RSS heap vs reclaimable page cache MiB", run: () => openNamespaceMemoryRssVsCacheModal() },
+    { cat: "Compute", title: "Container Env Density & envFrom", desc: "Zero-secret env key counts & envFrom Secret/ConfigMap coupling", run: () => openPodEnvVarDensityModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16603,6 +16695,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Namespace PVC Storage Chargeback", desc: "Per-namespace PVC claimed GiB, Bound counts & storage allocation", run: () => openPvcStorageclassUsageModal() },
     { cat: "Storage", title: "Longhorn Data-Locality & Frontend", desc: "Volume dataLocality, frontend mode, replicas & staleTimeout hygiene", run: () => openLonghornReplicaLocalityModal() },
     { cat: "Storage", title: "PVC VolumeMode & Resize Guard", desc: "Filesystem vs Block volumeMode, StorageClass & online resize conditions", run: () => openPvcVolumeModesAuditModal() },
+    { cat: "Storage", title: "Longhorn 26h Backup RPO SLA", desc: "Per-BackupVolume exact hours since lastBackupAt vs 26h RPO threshold", run: () => openLonghornBackupFreshnessSlaModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -16665,6 +16758,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2.4 ReadOnly RootFS Matrix", desc: "Per-namespace readOnlyRootFilesystem=true & writable container split", run: () => openPodReadonlyRootfsByNsModal() },
     { cat: "Security", title: "CIS HostPort Bypass Scanner", desc: "Detect container hostPort bindings bypassing NetworkPolicies & Ingress", run: () => openPodHostPortsAuditModal() },
     { cat: "Security", title: "CIS 5.2.1 Privileged Scanner", desc: "Scan running containers & initContainers for privileged=true", run: () => openPodPrivilegedContainersAuditModal() },
+    { cat: "Security", title: "CIS /proc Mount & sharePID Guard", desc: "Verify zero procMount=Unmasked & audit shareProcessNamespace pods", run: () => openPodProcMountAndUmaskModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -16721,6 +16815,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus HTTP API 24h Load", desc: "24h request volume & 5xx errors grouped by Prometheus HTTP handler", run: () => openPromHttpRequestsModal() },
     { cat: "Observability", title: "Prometheus TSDB Head Efficiency", desc: "RSS KiB/series, chunks/series, symbol table MiB & 1h append rate", run: () => openPromTsdbHeadEfficiencyModal() },
     { cat: "Observability", title: "Prometheus 24h Rule Eval Errors", desc: "24h rule evaluation failures, missed iterations & slowest group evals", run: () => openPromRuleEvalFailuresModal() },
+    { cat: "Observability", title: "Prometheus Scrape Sample Limits", desc: "Max samples scraped per single target vs post-relabeling kept total", run: () => openPromScrapeSampleLimitsModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -22605,7 +22700,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (298)",
+              text: "Diagnostics Hub (303)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

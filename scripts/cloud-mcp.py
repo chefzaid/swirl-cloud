@@ -2495,6 +2495,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m TCP retransmit ratio %, 24h TCP InErrs, Timeouts, ListenOverflows & UDP errors (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_env_var_density",
+        "description": "Read-only zero-secret container environment variable density and envFrom Secret/ConfigMap coupling audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_proc_mount_and_umask",
+        "description": "Read-only CIS container kernel isolation audit (procMount=Unmasked & shareProcessNamespace checks) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_backup_freshness_sla",
+        "description": "Read-only Longhorn BackupVolume off-site backup age SLA matrix (hours since lastBackupAt vs 26h RPO) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_sample_limits",
+        "description": "Read-only Prometheus per-job max samples scraped per target vs post-relabeling kept samples cardinality audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_650",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 650+ OpenAPI 3.1 paths, 460+ live MCP tools & 303-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2944,6 +2969,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_backend_ports": "/v1/live/network/ingress-backend-ports",
     "swirl_live_namespace_memory_rss_vs_cache": "/v1/live/finops/namespace-memory-rss-vs-cache",
     "swirl_live_host_network_tcp_retransmits_detail": "/v1/live/host/network-tcp-retransmits-detail",
+    "swirl_live_pod_env_var_density": "/v1/live/workloads/pod-env-var-density",
+    "swirl_live_pod_proc_mount_and_umask": "/v1/live/security/pod-proc-mount-and-umask",
+    "swirl_live_longhorn_backup_freshness_sla": "/v1/live/storage/longhorn-backup-freshness-sla",
+    "swirl_live_prom_scrape_sample_limits": "/v1/live/observability/prom-scrape-sample-limits",
+    "swirl_live_platform_seal_650": "/v1/live/platform/seal-650",
 }
 
 

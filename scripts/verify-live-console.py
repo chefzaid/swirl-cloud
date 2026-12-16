@@ -429,6 +429,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ibp = get_json("/v1/live/network/ingress-backend-ports", auth=True)
     live_nmrc = get_json("/v1/live/finops/namespace-memory-rss-vs-cache", auth=True)
     live_hntd = get_json("/v1/live/host/network-tcp-retransmits-detail", auth=True)
+    live_pevd = get_json("/v1/live/workloads/pod-env-var-density", auth=True)
+    live_ppmu = get_json("/v1/live/security/pod-proc-mount-and-umask", auth=True)
+    live_lbfs = get_json("/v1/live/storage/longhorn-backup-freshness-sla", auth=True)
+    live_pssl = get_json("/v1/live/observability/prom-scrape-sample-limits", auth=True)
+    live_s650 = get_json("/v1/live/platform/seal-650", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -849,11 +854,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ingress_paths_tot": int((live_ibp.get("summary") or {}).get("totalPaths") or 0),
         "live_cluster_rss_gib": float((live_nmrc.get("summary") or {}).get("totalRssGiB") or 0.0),
         "live_host_tcp_retr_pct": float((live_hntd.get("summary") or {}).get("retransmitRatioPct") or 0.0),
+        "live_total_env_keys_cnt": int((live_pevd.get("summary") or {}).get("totalEnvKeys") or 0),
+        "live_clean_proc_isolation": bool((live_ppmu.get("summary") or {}).get("cleanProcIsolation")),
+        "live_lh_rpo26h_sla_pct": float((live_lbfs.get("summary") or {}).get("slaCompliancePct") or 0.0),
+        "live_prom_peak_target_samples": int((live_pssl.get("summary") or {}).get("peakSamplesSingleTarget") or 0),
+        "live_seal_650_sha": str(live_s650.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 645
+    assert checks["openapi_paths"] >= 650
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
