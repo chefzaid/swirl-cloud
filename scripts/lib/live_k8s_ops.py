@@ -6716,3 +6716,157 @@ class LiveK8sClient:
             },
             "storageClasses": rows,
         }
+
+    def audit_image_registries(self) -> dict[str, Any]:
+        """Group running container images by upstream registry host with digest-pinning % and sovereign vs external pull ratio."""
+        if not self.available:
+            return {"available": False, "summary": {}, "registries": []}
+        imgs = self.list_running_images()
+        if not imgs.get("available"):
+            return {"available": False, "summary": {}, "registries": []}
+        reg_map: dict[str, dict[str, Any]] = {}
+        sov_cnt = 0
+        ext_cnt = 0
+        for im in (imgs.get("images") or []):
+            reg = str(im.get("registry") or "docker.io")
+            is_sov = bool(im.get("sovereignRegistry")) or (reg.startswith("registry.") and reg != "registry.k8s.io")
+            cnt = int(im.get("containerCount") or 1)
+            if is_sov:
+                sov_cnt += cnt
+            else:
+                ext_cnt += cnt
+            b = reg_map.setdefault(reg, {
+                "registry": reg,
+                "sovereign": is_sov,
+                "uniqueImages": 0,
+                "containerCount": 0,
+                "digestPinnedImages": 0,
+            })
+            b["uniqueImages"] += 1
+            b["containerCount"] += cnt
+            if im.get("digestPinned"):
+                b["digestPinnedImages"] += 1
+        rows = []
+        for b in reg_map.values():
+            b["digestPinnedPct"] = round(100.0 * b["digestPinnedImages"] / b["uniqueImages"], 1) if b["uniqueImages"] else 100.0
+            rows.append(b)
+        rows.sort(key=lambda x: (-x["containerCount"], x["registry"]))
+        tot_c = sov_cnt + ext_cnt
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "registriesCount": len(rows),
+                "totalContainers": tot_c,
+                "sovereignContainers": sov_cnt,
+                "externalContainers": ext_cnt,
+                "sovereignSharePct": round(100.0 * sov_cnt / tot_c, 1) if tot_c else 0.0,
+            },
+            "registries": rows,
+        }
+
+    def audit_unready_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """List all non-Completed Pods across readable namespaces whose Ready condition is False or have unready containers."""
+        if not self.available:
+            return {"available": False, "summary": {}, "unreadyPods": []}
+        ns_filter = _valid_name(namespace, "namespace") if namespace else None
+        if ns_filter and ns_filter not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        unready = []
+        total_active = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            st = pod.get("status") or {}
+            phase = str(st.get("phase") or "")
+            if phase == "Succeeded":
+                continue
+            total_active += 1
+            conds = st.get("conditions") or []
+            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            is_ready = str(ready_cond.get("status") or "") == "True"
+            c_stats = st.get("containerStatuses") or []
+            unready_c = [str(c.get("name") or "") for c in c_stats if not c.get("ready")]
+            if not is_ready or unready_c or phase != "Running":
+                unready.append({
+                    "namespace": ns,
+                    "pod": str(meta.get("name") or ""),
+                    "phase": phase,
+                    "reason": str(ready_cond.get("reason") or st.get("reason") or "NotReady"),
+                    "message": str(ready_cond.get("message") or st.get("message") or "")[:180],
+                    "unreadyContainers": unready_c,
+                    "restarts": sum(int(c.get("restartCount") or 0) for c in c_stats),
+                    "startedAt": str(st.get("startTime") or meta.get("creationTimestamp") or ""),
+                })
+        unready.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
+        ready_pct = round(100.0 * (total_active - len(unready)) / total_active, 1) if total_active else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "activePodsTotal": total_active,
+                "unreadyPodsCount": len(unready),
+                "readyPct": ready_pct,
+            },
+            "unreadyPods": unready[:80],
+        }
+
+    def audit_longhorn_replicas(self) -> dict[str, Any]:
+        """Audit Longhorn Volume thin-provisioning ratio (actualSize vs provisioned size), replica count, robustness, and encryption."""
+        if not self.available:
+            return {"available": False, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "volumes": []}
+        rows = []
+        tot_prov_gib = 0.0
+        tot_act_gib = 0.0
+        enc_cnt = 0
+        deg_cnt = 0
+        for v in (raw.get("items") or []):
+            meta = v.get("metadata") or {}
+            spec = v.get("spec") or {}
+            st = v.get("status") or {}
+            kstat = st.get("kubernetesStatus") or {}
+            pvc = f"{kstat.get('namespace', '')}/{kstat.get('pvcName', '')}" if kstat.get("pvcName") else str(meta.get("name") or "")
+            prov_g = round(int(spec.get("size") or 0) / (1024 ** 3), 2)
+            act_g = round(int(st.get("actualSize") or 0) / (1024 ** 3), 2)
+            tot_prov_gib += prov_g
+            tot_act_gib += act_g
+            rob = str(st.get("robustness") or "unknown")
+            if rob in ("degraded", "faulted"):
+                deg_cnt += 1
+            enc = bool(spec.get("encrypted"))
+            if enc:
+                enc_cnt += 1
+            rows.append({
+                "volume": str(meta.get("name") or ""),
+                "pvc": pvc,
+                "state": str(st.get("state") or ""),
+                "robustness": rob,
+                "replicas": int(spec.get("numberOfReplicas") or 0),
+                "dataLocality": str(spec.get("dataLocality") or "disabled"),
+                "encrypted": enc,
+                "provisionedGiB": prov_g,
+                "actualGiB": act_g,
+                "utilizationPct": round(100.0 * act_g / prov_g, 1) if prov_g > 0 else 0.0,
+            })
+        rows.sort(key=lambda x: (-x["actualGiB"], x["pvc"]))
+        thin_pct = round(100.0 * tot_act_gib / tot_prov_gib, 1) if tot_prov_gib > 0 else 0.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "provisionedGiB": round(tot_prov_gib, 2),
+                "actualUsedGiB": round(tot_act_gib, 2),
+                "thinUsagePct": thin_pct,
+                "encryptedVolumes": enc_cnt,
+                "degradedOrFaulted": deg_cnt,
+            },
+            "volumes": rows[:100],
+        }

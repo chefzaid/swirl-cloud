@@ -1812,6 +1812,36 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, ar = req2("/v1/live/alerts/routing")
             self.assertEqual(200, code, ar)
             self.assertIn("receivers", ar)
+
+            code, reg = req2("/v1/live/security/registries")
+            self.assertEqual(200, code, reg)
+            self.assertTrue(reg["available"])
+            self.assertIn("registries", reg)
+
+            code, pa = req2("/v1/live/prometheus/alerts-state")
+            self.assertEqual(200, code, pa)
+            self.assertIn("alerts", pa)
+
+            code, re_err = req2("/v1/live/routing/errors")
+            self.assertEqual(200, code, re_err)
+            self.assertTrue(re_err["available"])
+            self.assertIn("errors", re_err)
+
+            code, un = req2("/v1/live/workloads/unready")
+            self.assertEqual(200, code, un)
+            self.assertTrue(un["available"])
+            self.assertIn("unreadyPods", un)
+
+            code, lhr = req2("/v1/live/storage/replicas")
+            self.assertEqual(200, code, lhr)
+            self.assertIn("volumes", lhr)
+
+            code, sck = req2("/v1/live/control-plane/self-check")
+            self.assertEqual(200, code, sck)
+            self.assertTrue(sck["available"])
+            self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 360)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 170)
         finally:
             srv2.shutdown()
             srv2.server_close()

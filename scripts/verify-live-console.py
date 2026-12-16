@@ -138,6 +138,12 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_sc = get_json("/v1/live/storage/classes", auth=True)
     live_gb = get_json("/v1/live/gitlab/branches", auth=True)
     live_ar = get_json("/v1/live/alerts/routing", auth=True)
+    live_reg = get_json("/v1/live/security/registries", auth=True)
+    live_pal = get_json("/v1/live/prometheus/alerts-state", auth=True)
+    live_rerr = get_json("/v1/live/routing/errors", auth=True)
+    live_unr = get_json("/v1/live/workloads/unready", auth=True)
+    live_lhr = get_json("/v1/live/storage/replicas", auth=True)
+    live_sck = get_json("/v1/live/control-plane/self-check", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -267,11 +273,17 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_storage_classes": int((live_sc.get("summary") or {}).get("storageClassesTotal") or 0),
         "live_gitlab_branches": int((live_gb.get("summary") or {}).get("totalBranches") or 0),
         "live_am_receivers": int((live_ar.get("summary") or {}).get("receiversCount") or 0),
+        "live_image_registries": int((live_reg.get("summary") or {}).get("registriesCount") or 0),
+        "live_prom_pending_alerts": int((live_pal.get("summary") or {}).get("pendingCount") or 0),
+        "live_routing_5xx_6h": int((live_rerr.get("summary") or {}).get("total5xx6h") or 0),
+        "live_unready_pods": int((live_unr.get("summary") or {}).get("unreadyPodsCount") or 0),
+        "live_longhorn_thin_pct": float((live_lhr.get("summary") or {}).get("thinUsagePct") or 0.0),
+        "live_self_check_status": str(live_sck.get("status") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 354
+    assert checks["openapi_paths"] >= 360
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

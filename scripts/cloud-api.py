@@ -428,6 +428,7 @@ def openapi_spec():
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
             "/v1/live/health/matrix": {"get": {"summary": "Status-page-ready live subsystem health matrix across 10 core platform components (K3s, Traefik, Argo CD, Vault/ESO, Keycloak, GitLab, PostgreSQL/Redis, Logging, Observability, Longhorn)"}},
             "/v1/live/readiness/summary": {"get": {"summary": "Single-call executive platform readiness summary fusing live K3s, Argo CD, Vault ESO, Longhorn, Zero-Trust NetPol, Image Policy, Rollouts, and API/MCP surface counts"}},
+            "/v1/live/control-plane/self-check": {"get": {"summary": "Comprehensive Control Plane self-diagnostic: Python runtime, SQLite quick_check integrity & DB size, audit log rows, active API keys, and OpenAPI/MCP surface inventory"}},
             "/v1/live/api/metrics": {"get": {"summary": "Live Console API runtime HTTP telemetry: uptime, total requests, 2xx/4xx/5xx buckets, gzip bandwidth saved, 304 cache hits, and per-route P50/P95/max latency leaderboard"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
@@ -454,6 +455,7 @@ def openapi_spec():
             "/v1/live/workloads/runtimes": {"get": {"summary": "Live Architecture & Runtime Stack Bill-of-Materials categorizing running container images across databases, streaming, security, observability, and apps"}},
             "/v1/live/workloads/changes": {"get": {"summary": "Chronological 'What Changed Recently?' SRE change timeline across Argo CD syncs, ReplicaSet rollouts, and Kubernetes Warning events (1h-168h)"}},
             "/v1/live/workloads/termination-reasons": {"get": {"summary": "Forensic breakdown of container termination exit codes (137 OOMKilled, 143 SIGTERM, 1 Error) and active Waiting/CrashLoop/ImagePull states"}},
+            "/v1/live/workloads/unready": {"get": {"summary": "Zero-noise triage list of every active Pod across readable namespaces whose Ready condition is False or has unready containers"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -593,6 +595,7 @@ def openapi_spec():
             "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
             "/v1/live/security/serviceaccounts": {"get": {"summary": "Audit running Pods for Kubernetes ServiceAccount token exposure (CIS 5.1.5 / 5.1.6: default SA and automountServiceAccountToken)"}},
             "/v1/live/security/image-policy": {"get": {"summary": "Audit running container images for mutable tags (:latest/:main), @sha256 digest pinning, pullPolicy, and sovereign registry share"}},
+            "/v1/live/security/registries": {"get": {"summary": "Group running container images by upstream registry host with digest-pinning % and sovereign vs external pull share"}},
             "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
             "/v1/live/security/rotation-calendar": {"get": {"summary": "Unified 90-day Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials sorted by urgency"}},
             "/v1/live/security/privileges": {"get": {"summary": "Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath mounts, UID 0, and dangerous Linux capabilities"}},
@@ -615,6 +618,7 @@ def openapi_spec():
             "/v1/live/routing/tls-audit": {"get": {"summary": "Detect duplicate Ingress (host, path) route conflicts and non-ready cert-manager TLS Certificates across readable namespaces"}},
             "/v1/live/routing/sli": {"get": {"summary": "24-hour Edge HTTP Availability SLI ((total - 5xx) / total * 100%) and status-code distribution across all Traefik services from Prometheus"}},
             "/v1/live/routing/orphans": {"get": {"summary": "Cross-check live Ingress backends against Services and Endpoints to detect broken routes (503) and zero-endpoint Services"}},
+            "/v1/live/routing/errors": {"get": {"summary": "6-hour Traefik HTTP 4xx/5xx error code distribution per backend service from Prometheus"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
@@ -628,6 +632,7 @@ def openapi_spec():
             "/v1/live/storage/recurring-jobs": {"get": {"summary": "Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage across the cluster"}},
             "/v1/live/storage/mounts": {"get": {"summary": "Audit every running Pod's mounted volumes (PVC, ConfigMap, Secret, EmptyDir, HostPath) and flag writable hostPath or unbounded emptyDir mounts"}},
             "/v1/live/storage/classes": {"get": {"summary": "Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, volumeBindingMode, allowVolumeExpansion) joined with live PVC counts and allocated GiB"}},
+            "/v1/live/storage/replicas": {"get": {"summary": "Longhorn Volume thin-provisioning ratio (actual vs provisioned GiB), replica count, robustness, and encryption coverage"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/platform/scorecard": {"get": {"summary": "Single-number Executive Platform Health & Maturity Scorecard (0-100 Grade + SHA-256 Markdown) unifying Rollouts, Security Posture, GitOps Drift, Backups RPO, and Service Mesh"}},
@@ -651,6 +656,7 @@ def openapi_spec():
             "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
             "/v1/live/prometheus/rules-perf": {"get": {"summary": "Profile Prometheus alerting and recording rule group evaluation latency (ms vs interval) and flag slow or erroring groups"}},
             "/v1/live/prometheus/jobs": {"get": {"summary": "Breakdown of Prometheus scrape jobs by samples scraped, UP/DOWN targets, and average scrape duration ms"}},
+            "/v1/live/prometheus/alerts-state": {"get": {"summary": "Direct Prometheus /api/v1/alerts inspection listing both firing AND early-warning pending alerts with activeAt timestamps"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
             "/v1/live/alerts/routing": {"get": {"summary": "Inspect live Alertmanager notification routing tree, receivers, group_by, repeat_interval, and inhibit rules (credentials/URLs redacted)"}},
@@ -1397,7 +1403,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 164,
+                                "liveMcpTools": 170,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -6675,6 +6681,128 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
                     if parsed.path == "/v1/live/storage/classes" and method == "GET":
                         return self._send(200, k8s_client.audit_storage_classes())
+                    if parsed.path == "/v1/live/storage/replicas" and method == "GET":
+                        return self._send(200, k8s_client.audit_longhorn_replicas())
+                    if parsed.path == "/v1/live/security/registries" and method == "GET":
+                        return self._send(200, k8s_client.audit_image_registries())
+                    if parsed.path == "/v1/live/workloads/unready" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
+                    if parsed.path == "/v1/live/prometheus/alerts-state" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as pr:
+                                p_data = json.loads(pr.read().decode("utf-8"))
+                            raw_al = ((p_data.get("data") or {}).get("alerts") or [])
+                            al_out = []
+                            for a in raw_al:
+                                lbl = a.get("labels") or {}
+                                aname = str(lbl.get("alertname") or "")
+                                if aname == "Watchdog":
+                                    continue
+                                al_out.append({
+                                    "alertname": aname,
+                                    "state": str(a.get("state") or ""),
+                                    "severity": str(lbl.get("severity") or "info"),
+                                    "namespace": str(lbl.get("namespace") or ""),
+                                    "activeAt": str(a.get("activeAt") or ""),
+                                    "summary": str((a.get("annotations") or {}).get("summary") or (a.get("annotations") or {}).get("description") or "")[:180],
+                                })
+                            al_out.sort(key=lambda x: (0 if x["state"] == "firing" else 1, x["severity"], x["alertname"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "totalActive": len(al_out),
+                                    "firingCount": sum(1 for a in al_out if a["state"] == "firing"),
+                                    "pendingCount": sum(1 for a in al_out if a["state"] == "pending"),
+                                },
+                                "alerts": al_out[:80],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+                    if parsed.path == "/v1/live/routing/errors" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "errors": []})
+                        try:
+                            err_r = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"[45].."}[6h]))') or []
+                            tot_r = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (service) (increase(traefik_service_requests_total[6h]))") or [])}
+                            rows_e = []
+                            tot_4xx = 0
+                            tot_5xx = 0
+                            for r in err_r:
+                                m = r.get("metric") or {}
+                                svc = str(m.get("service") or "")
+                                code_s = str(m.get("code") or "")
+                                cnt = int(round(float(r["value"][1])))
+                                if not svc or cnt <= 0:
+                                    continue
+                                if code_s.startswith("5"):
+                                    tot_5xx += cnt
+                                else:
+                                    tot_4xx += cnt
+                                svc_tot = tot_r.get(svc, 0.0)
+                                rows_e.append({
+                                    "service": svc,
+                                    "code": code_s,
+                                    "count6h": cnt,
+                                    "errorSharePct": round(100.0 * cnt / svc_tot, 2) if svc_tot > 0 else 0.0,
+                                    "severity": "critical" if code_s.startswith("5") else "warning",
+                                })
+                            rows_e.sort(key=lambda x: (0 if x["severity"] == "critical" else 1, -x["count6h"], x["service"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "window": "6h",
+                                "summary": {
+                                    "bucketsCount": len(rows_e),
+                                    "total4xx6h": tot_4xx,
+                                    "total5xx6h": tot_5xx,
+                                    "servicesWith5xx": len({x["service"] for x in rows_e if x["severity"] == "critical"}),
+                                },
+                                "errors": rows_e[:80],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "errors": []})
+                    if parsed.path == "/v1/live/control-plane/self-check" and method == "GET":
+                        db_ok = True
+                        db_check = "ok"
+                        audit_rows = 0
+                        api_keys_active = 0
+                        db_size_kib = 0.0
+                        try:
+                            qc = plane.conn.execute("PRAGMA quick_check").fetchone()
+                            db_check = str(qc[0]) if qc else "ok"
+                            db_ok = (db_check.lower() == "ok")
+                            audit_rows = int((plane.conn.execute("SELECT COUNT(*) FROM audit_events").fetchone() or [0])[0])
+                            api_keys_active = int((plane.conn.execute("SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL").fetchone() or [0])[0])
+                            db_p = getattr(plane, "db_path", None)
+                            if db_p and Path(str(db_p)).is_file():
+                                db_size_kib = round(Path(str(db_p)).stat().st_size / 1024.0, 1)
+                        except Exception as exc:
+                            db_ok = False
+                            db_check = str(exc)
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "status": "healthy" if db_ok else "degraded",
+                            "runtime": {
+                                "pythonVersion": sys.version.split()[0],
+                                "sqliteIntegrity": db_check,
+                                "sqliteSizeKiB": db_size_kib,
+                                "auditEventsRows": audit_rows,
+                                "activeApiKeys": api_keys_active,
+                                "openapiPaths": len(openapi_spec()["paths"]),
+                                "liveMcpTools": 170,
+                                "k8sInCluster": bool(k8s_client.available),
+                                "prometheusConfigured": bool(prom_base),
+                                "alertmanagerConfigured": bool(am_base),
+                                "gitlabConfigured": bool(gl_client.available),
+                                "vaultConfigured": bool(vault_client.available),
+                                "keycloakConfigured": bool(kc_client.available),
+                            },
+                        })
                     if parsed.path == "/v1/live/vault/externalsecrets/map" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.map_externalsecrets_to_vault(namespace=ns))

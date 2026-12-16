@@ -782,6 +782,12 @@ function openCommandPalette() {
     { label: "Kubernetes StorageClasses & PVC Reclaim Policy Audit", key: "storage-classes", run: () => openStorageClassesModal() },
     { label: "GitLab Branch Hygiene & Default-Branch Protection Audit", key: "git-branches", run: () => openGitLabBranchesModal() },
     { label: "Alertmanager Routing Tree & Receivers Inspector", key: "alert-routing", run: () => openAlertRoutingModal() },
+    { label: "Container Image Registry Provenance & Sovereign Pull Share", key: "registries", run: () => openImageRegistriesModal() },
+    { label: "Prometheus Firing & Early-Warning Pending Alerts Radar", key: "prom-alerts", run: () => openPromAlertsStateModal() },
+    { label: "6h Traefik HTTP 4xx / 5xx Error Forensics Table", key: "http-errors", run: () => openRoutingErrorsModal() },
+    { label: "Unready Pods & Container Readiness Triage", key: "unready-pods", run: () => openUnreadyPodsModal() },
+    { label: "Longhorn Volume Thin-Provisioning, Replicas & Encryption Audit", key: "lh-replicas", run: () => openLonghornReplicasModal() },
+    { label: "Control Plane Self-Diagnostic (SQLite quick_check & Surface Inventory)", key: "self-check", run: () => openControlPlaneSelfCheckModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10312,6 +10318,169 @@ async function openAlertRoutingModal() {
   }
 }
 
+async function openImageRegistriesModal() {
+  const slot = el("div", { class: "card-sub", text: "Analyzing running container images by upstream registry host…" });
+  openModal("Container Image Registry Provenance & Sovereign Share", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/registries");
+    const sm = res.summary || {};
+    const rows = res.registries || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Upstream Registries", String(sm.registriesCount || 0), `${sm.totalContainers || 0} running containers`),
+      kpiCard("Sovereign Pull Share", `${sm.sovereignSharePct ?? 0}%`, `${sm.sovereignContainers || 0} sovereign · ${sm.externalContainers || 0} external`),
+    ));
+    slot.appendChild(buildTable(["Registry Host", "Type", "Unique Images", "Containers", "Digest Pinned %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.registry }),
+      el("span", { class: `pill ${r.sovereign ? "pill-ok" : "pill-muted"}`, text: r.sovereign ? "Sovereign" : "External" }),
+      String(r.uniqueImages),
+      String(r.containerCount),
+      `${r.digestPinnedPct}%`,
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromAlertsStateModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying Prometheus /api/v1/alerts for firing and early-warning pending alerts…" });
+  openModal("Prometheus Firing & Pending Alerts Radar", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/alerts-state");
+    const sm = res.summary || {};
+    const rows = res.alerts || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Firing Alerts", String(sm.firingCount || 0), "Active in Prometheus"),
+      kpiCard("Pending (Early Warning)", String(sm.pendingCount || 0), `${sm.totalActive || 0} total active`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Alert", "State", "Severity", "Namespace", "Active Since"], rows.map((a) => [
+      el("strong", { class: "mono", text: a.alertname }),
+      el("span", { class: `pill ${a.state === "firing" ? "pill-err" : "pill-warn"}`, text: a.state }),
+      a.severity,
+      a.namespace || "—",
+      formatDate(a.activeAt),
+    ])) : el("div", { class: "callout ok", text: "Zero firing or pending alerts in Prometheus (Watchdog excluded)." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openRoutingErrorsModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying 6h Traefik HTTP 4xx/5xx error distribution per backend service…" });
+  openModal("6h Traefik Edge HTTP 4xx / 5xx Error Forensics", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/errors");
+    const sm = res.summary || {};
+    const rows = res.errors || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("6h 5xx Errors", String(sm.total5xx6h || 0), `${sm.servicesWith5xx || 0} service(s) affected`),
+      kpiCard("6h 4xx Errors", String(sm.total4xx6h || 0), `${sm.bucketsCount || 0} (service, code) buckets`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Traefik Service", "HTTP Code", "6h Count", "Error Share %"], rows.slice(0, 50).map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: r.service }),
+      el("span", { class: `pill ${r.severity === "critical" ? "pill-err" : "pill-warn"} mono`, text: r.code }),
+      String(r.count6h),
+      `${r.errorSharePct}%`,
+    ])) : el("div", { class: "callout ok", text: "Zero HTTP 4xx/5xx errors observed across Traefik backends in the last 6 hours." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openUnreadyPodsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning active Pods for Ready=False or unready containers…" });
+  openModal("Live Unready Pods & Container Readiness Triage", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/unready");
+    const sm = res.summary || {};
+    const rows = res.unreadyPods || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet Pod Readiness", `${sm.readyPct ?? 100}%`, `${sm.activePodsTotal || 0} active pod(s)`),
+      kpiCard("Unready Pods", String(sm.unreadyPodsCount || 0), sm.unreadyPodsCount ? "Needs investigation" : "100% Ready"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Phase", "Reason", "Unready Containers", "Restarts"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      p.phase,
+      el("span", { class: "pill pill-err", text: p.reason }),
+      el("span", { class: "mono", style: "font-size:11px", text: (p.unreadyContainers || []).join(", ") || "—" }),
+      String(p.restarts),
+    ])) : el("div", { class: "callout ok", text: `100% Ready! All ${sm.activePodsTotal || 0} active Pods across readable namespaces pass Readiness.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openLonghornReplicasModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn volume thin-provisioning ratio, replicas, robustness, and encryption…" });
+  openModal("Longhorn Thin-Provisioning, Replicas & Encryption Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/storage/replicas");
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Actual / Provisioned", `${sm.actualUsedGiB ?? 0} / ${sm.provisionedGiB ?? 0} GiB`, `Thin usage: ${sm.thinUsagePct ?? 0}%`),
+      kpiCard("Health & Encryption", `${sm.volumesTotal || 0} vols`, `${sm.degradedOrFaulted || 0} degraded · ${sm.encryptedVolumes || 0} encrypted`),
+    ));
+    slot.appendChild(buildTable(["PVC / Volume", "Robustness", "Replicas", "Actual / Prov GiB", "Util %", "Encrypted"], rows.slice(0, 50).map((v) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: v.robustness }),
+      String(v.replicas),
+      `${v.actualGiB} / ${v.provisionedGiB}`,
+      `${v.utilizationPct}%`,
+      v.encrypted ? "Yes" : "No",
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openControlPlaneSelfCheckModal() {
+  const slot = el("div", { class: "card-sub", text: "Running live Control Plane self-diagnostic (SQLite quick_check & integration audit)…" });
+  openModal("Swirl Cloud Control Plane Self-Diagnostic", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/control-plane/self-check");
+    const rt = res.runtime || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("SQLite Integrity", String(rt.sqliteIntegrity || "ok"), `${rt.sqliteSizeKiB ?? 0} KiB · Python ${rt.pythonVersion || "?"}`),
+      kpiCard("API & MCP Surface", `${rt.openapiPaths || 0} OpenAPI`, `${rt.liveMcpTools || 0} read-only live MCP tools`),
+      kpiCard("Durable State", `${rt.auditEventsRows || 0} audit rows`, `${rt.activeApiKeys || 0} active API key(s)`),
+    ));
+    slot.appendChild(buildTable(["Integration", "Configured"], [
+      ["Kubernetes In-Cluster API", el("span", { class: `pill ${rt.k8sInCluster ? "pill-ok" : "pill-muted"}`, text: rt.k8sInCluster ? "Connected" : "Offline" })],
+      ["Prometheus TSDB", el("span", { class: `pill ${rt.prometheusConfigured ? "pill-ok" : "pill-muted"}`, text: rt.prometheusConfigured ? "Connected" : "Offline" })],
+      ["Alertmanager v2", el("span", { class: `pill ${rt.alertmanagerConfigured ? "pill-ok" : "pill-muted"}`, text: rt.alertmanagerConfigured ? "Connected" : "Offline" })],
+      ["GitLab API", el("span", { class: `pill ${rt.gitlabConfigured ? "pill-ok" : "pill-muted"}`, text: rt.gitlabConfigured ? "Connected" : "Offline" })],
+      ["HashiCorp Vault", el("span", { class: `pill ${rt.vaultConfigured ? "pill-ok" : "pill-muted"}`, text: rt.vaultConfigured ? "Connected" : "Offline" })],
+      ["Keycloak Admin API", el("span", { class: `pill ${rt.keycloakConfigured ? "pill-ok" : "pill-muted"}`, text: rt.keycloakConfigured ? "Connected" : "Offline" })],
+    ]));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -12131,6 +12300,12 @@ async function renderLiveCluster(container) {
                 type: "button",
                 text: "Orphan Routes",
                 onclick: () => openRoutingOrphansModal(),
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "HTTP 4xx/5xx",
+                onclick: () => openRoutingErrorsModal(),
               }),
               el("button", {
                 class: "btn btn-sm",
@@ -14068,6 +14243,12 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Thin Replicas",
+              onclick: () => openLonghornReplicasModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "PVC Growth Runway",
               onclick: async () => {
                 const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
@@ -15622,6 +15803,30 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Git Branches",
               onclick: () => openGitLabBranchesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Registries",
+              onclick: () => openImageRegistriesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Unready Pods",
+              onclick: () => openUnreadyPodsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Pending Alerts",
+              onclick: () => openPromAlertsStateModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Self-Check",
+              onclick: () => openControlPlaneSelfCheckModal(),
             }),
             el("button", {
               class: "btn btn-sm",

@@ -1040,6 +1040,36 @@ TOOLS = [
         "description": "Read-only live Alertmanager notification routing tree, receivers, and inhibit rules inspector (credentials redacted) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_security_registries",
+        "description": "Read-only breakdown of running container images by upstream registry host with digest-pinning % and sovereign pull ratio (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alerts_state",
+        "description": "Read-only direct Prometheus /api/v1/alerts listing both firing AND early-warning pending alerts with activeAt timestamps (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_routing_errors",
+        "description": "Read-only 6-hour Traefik HTTP 4xx/5xx error code distribution per backend service from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workloads_unready",
+        "description": "Read-only zero-noise triage list of every active Pod whose Ready condition is False or has unready containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_storage_replicas",
+        "description": "Read-only Longhorn Volume thin-provisioning ratio, replica count, robustness, and encryption coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_control_plane_self_check",
+        "description": "Read-only Control Plane self-diagnostic: Python version, SQLite quick_check integrity, DB size, audit rows, active keys, and OpenAPI/MCP surface (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1198,6 +1228,12 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_storage_classes": "/v1/live/storage/classes",
     "swirl_live_gitlab_branches": "/v1/live/gitlab/branches",
     "swirl_live_alerts_routing": "/v1/live/alerts/routing",
+    "swirl_live_security_registries": "/v1/live/security/registries",
+    "swirl_live_prom_alerts_state": "/v1/live/prometheus/alerts-state",
+    "swirl_live_routing_errors": "/v1/live/routing/errors",
+    "swirl_live_workloads_unready": "/v1/live/workloads/unready",
+    "swirl_live_storage_replicas": "/v1/live/storage/replicas",
+    "swirl_live_control_plane_self_check": "/v1/live/control-plane/self-check",
 }
 
 
