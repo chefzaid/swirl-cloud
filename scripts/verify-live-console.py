@@ -479,6 +479,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_itsr = get_json("/v1/live/network/ingress-tls-secret-refs", auth=True)
     live_nnbs = get_json("/v1/live/finops/namespace-network-bandwidth-split", auth=True)
     live_hdft = get_json("/v1/live/host/disk-filesystem-types", auth=True)
+    live_ptgs = get_json("/v1/live/workloads/pod-termination-grace-summary", auth=True)
+    live_pcag = get_json("/v1/live/security/pod-capabilities-added-gaps", auth=True)
+    live_lvam = get_json("/v1/live/storage/longhorn-volume-access-modes", auth=True)
+    live_ptjh = get_json("/v1/live/observability/prom-targets-by-job-health", auth=True)
+    live_s700 = get_json("/v1/live/platform/seal-700", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -949,11 +954,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_tls_blocks_tot": int((live_itsr.get("summary") or {}).get("tlsBlocksTotal") or 0),
         "live_ns_net_bw_kibps": float((live_nnbs.get("summary") or {}).get("totalClusterKiBps") or 0.0),
         "live_host_fstypes_cnt": int((live_hdft.get("summary") or {}).get("fstypesCount") or 0),
+        "live_grace_0s_cnt": int((live_ptgs.get("summary") or {}).get("zeroSecondCount") or 0),
+        "live_added_caps_gaps": int((live_pcag.get("summary") or {}).get("containersWithAddedCaps") or 0),
+        "live_lh_rwo_cnt": int((live_lvam.get("summary") or {}).get("rwoCount") or 0),
+        "live_prom_fleet_up_pct": float((live_ptjh.get("summary") or {}).get("fleetUpPct") or 0.0),
+        "live_seal_700_sha": str(live_s700.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 695
+    assert checks["openapi_paths"] >= 700
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

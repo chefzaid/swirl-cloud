@@ -16057,3 +16057,135 @@ class LiveK8sClient:
             },
             "secrets": rows[:50],
         }
+
+    def audit_pod_termination_grace_summary(self) -> dict[str, Any]:
+        """Per-namespace breakdown of Pod terminationGracePeriodSeconds (0s, <30s, 30s default, >30s extended)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = zero_g = short_g = def_g = ext_g = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sp = p.get("spec") or {}
+            gp = int(sp.get("terminationGracePeriodSeconds") if sp.get("terminationGracePeriodSeconds") is not None else 30)
+            b = ns_map.setdefault(ns, {"pods": 0, "zeroSec": 0, "under30s": 0, "default30s": 0, "extendedOver30s": 0})
+            b["pods"] += 1
+            if gp == 0:
+                zero_g += 1
+                b["zeroSec"] += 1
+            elif gp < 30:
+                short_g += 1
+                b["under30s"] += 1
+            elif gp == 30:
+                def_g += 1
+                b["default30s"] += 1
+            else:
+                ext_g += 1
+                b["extendedOver30s"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["zeroSec"], -kv[1]["under30s"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "zeroSecondCount": zero_g,
+                "under30sCount": short_g,
+                "default30sCount": def_g,
+                "extendedOver30sCount": ext_g,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_capabilities_added_gaps(self) -> dict[str, Any]:
+        """CIS 5.2.9 punch-list: exact running containers granting explicit Linux capabilities.add."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "grants": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "grants": []}
+        tot = 0
+        grants: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                adds = [str(x).upper() for x in (((c.get("securityContext") or {}).get("capabilities") or {}).get("add") or [])]
+                if adds:
+                    grants.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "addedCapabilities": ", ".join(sorted(adds)),
+                    })
+        grants.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "containersWithAddedCaps": len(grants),
+                "cleanNoAddedCapsPct": round(((tot - len(grants)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "grants": grants[:50],
+        }
+
+    def audit_longhorn_volume_access_modes(self) -> dict[str, Any]:
+        """Audit Longhorn volume accessMode (rwo/rwx), encrypted flag & migratable readiness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        rwo = rwx = enc = mig = 0
+        rows: list[dict[str, Any]] = []
+        for v in (raw.get("items") or []):
+            sp = v.get("spec") or {}
+            st = v.get("status") or {}
+            am = str(sp.get("accessMode") or "rwo").lower()
+            is_enc = bool(sp.get("encrypted") is True)
+            is_mig = bool(sp.get("migratable") is True)
+            if am == "rwx":
+                rwx += 1
+            else:
+                rwo += 1
+            if is_enc:
+                enc += 1
+            if is_mig:
+                mig += 1
+            ks = st.get("kubernetesStatus") or {}
+            rows.append({
+                "namespace": str(ks.get("namespace") or "—"),
+                "pvc": str(ks.get("pvcName") or str((v.get("metadata") or {}).get("name") or "")),
+                "accessMode": am.upper(),
+                "encrypted": is_enc,
+                "migratable": is_mig,
+                "state": str(st.get("state") or "unknown"),
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "rwoCount": rwo,
+                "rwxCount": rwx,
+                "encryptedCount": enc,
+                "migratableCount": mig,
+            },
+            "volumes": rows[:40],
+        }

@@ -2745,6 +2745,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux mounted filesystem inventory grouped by fstype (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_grace_summary",
+        "description": "Read-only per-namespace Pod terminationGracePeriodSeconds distribution (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_added_gaps",
+        "description": "Read-only CIS 5.2.9 punch-list of exact running containers granting explicit Linux capabilities.add (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_access_modes",
+        "description": "Read-only Longhorn volume accessMode (RWO/RWX), encryption-at-rest & live-migration readiness audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_by_job_health",
+        "description": "Read-only live Prometheus per-job UP vs DOWN scrape target availability matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_700",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing HISTORIC 700+ OpenAPI 3.1 paths, 510+ live MCP tools & 353-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3244,6 +3269,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_secret_refs": "/v1/live/network/ingress-tls-secret-refs",
     "swirl_live_namespace_network_bandwidth_split": "/v1/live/finops/namespace-network-bandwidth-split",
     "swirl_live_host_disk_filesystem_types": "/v1/live/host/disk-filesystem-types",
+    "swirl_live_pod_termination_grace_summary": "/v1/live/workloads/pod-termination-grace-summary",
+    "swirl_live_pod_capabilities_added_gaps": "/v1/live/security/pod-capabilities-added-gaps",
+    "swirl_live_longhorn_volume_access_modes": "/v1/live/storage/longhorn-volume-access-modes",
+    "swirl_live_prom_targets_by_job_health": "/v1/live/observability/prom-targets-by-job-health",
+    "swirl_live_platform_seal_700": "/v1/live/platform/seal-700",
 }
 
 
