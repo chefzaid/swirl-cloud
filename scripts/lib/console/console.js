@@ -1415,6 +1415,11 @@ function openCommandPalette() {
     { label: "Headless Services (clusterIP=None) & publishNotReadyAddresses Audit", key: "service-clusterip-none-audit", run: () => openServiceClusteripNoneAuditModal() },
     { label: "Alertmanager Notifications Sent & Failed by Integration", key: "prom-alertmanager-notifications-total", run: () => openPromAlertmanagerNotificationsTotalModal() },
     { label: "Bare-Metal Top-10 Block Devices 5m Weighted I/O Queue-Time Watchdog", key: "host-disk-io-time-weighted-watch", run: () => openHostDiskIoTimeWeightedWatchModal() },
+    { label: "Historic 800 Live MCP Tools SHA-256 Executive Seal (990 OpenAPI / 643-Hub)", key: "seal-800-mcp", run: () => openSeal800McpModal() },
+    { label: "Zero-Secret Per-Namespace Container envFrom Sources Audit", key: "pod-container-envfrom-sources-audit", run: () => openPodContainerEnvfromSourcesAuditModal() },
+    { label: "Exact Inventory of Running hostNetwork=true Pods (System vs Workload)", key: "pod-hostnetwork-exemptions-list", run: () => openPodHostnetworkExemptionsListModal() },
+    { label: "PVC Effective StorageClass ReclaimPolicy (Retain vs Delete) Distribution", key: "pvc-reclaim-policy-distribution", run: () => openPvcReclaimPolicyDistributionModal() },
+    { label: "Bare-Metal Linux 5m CPU Mode Breakdown (User / System / IOWait / Idle)", key: "host-cpu-iowait-ratio-watch", run: () => openHostCpuIowaitRatioWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22714,6 +22719,87 @@ function openHostDiskIoTimeWeightedWatchModal() {
   });
 }
 
+function openSeal800McpModal() {
+  openLiveAuditModal("Historic 800 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 800 Live Read-Only MCP Tools…", "/v1/live/platform/seal-800-mcp", "seal-800-mcp", (slot, res) => {
+    const sm = res.summary || {};
+    const bk = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
+      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodContainerEnvfromSourcesAuditModal() {
+  openLiveAuditModal("Zero-Secret Container envFrom Sources", "Counting envFrom ConfigMap & Secret bulk references across Running containers…", "/v1/live/workloads/pod-container-envfrom-sources-audit", "pod-container-envfrom-sources-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Containers With envFrom", `${sm.containersWithEnvFrom ?? 0} / ${sm.containersTotal ?? 0}`, "Zero secret values accessed"),
+      kpiCard("ConfigMap / Secret Refs", `${sm.configMapEnvFromRefs ?? 0} / ${sm.secretEnvFromRefs ?? 0}`, "Bulk env injection footprint"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With envFrom", "ConfigMap Refs", "Secret Refs"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-info", text: String(r.withEnvFrom) }),
+      el("span", { class: "pill pill-info", text: String(r.configMapRefs) }),
+      el("span", { class: r.secretRefs > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.secretRefs) }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openPodHostnetworkExemptionsListModal() {
+  openLiveAuditModal("Running hostNetwork=true Pods Inventory", "Scanning Running pods with spec.hostNetwork=true (system vs workload)…", "/v1/live/security/pod-hostnetwork-exemptions-list", "pod-hostnetwork-exemptions-list", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hostNetworkPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Workload / System hostNet", `${sm.workloadHostNetwork ?? 0} / ${sm.systemHostNetwork ?? 0}`, `${sm.hostNetworkTotal ?? 0} of ${sm.runningPods ?? 0} pods`),
+      kpiCard("Workload Boundary", sm.zeroWorkloadHostNetwork ? "CLEAN (0 workload)" : "REVIEW EXEMPTIONS", "Host network isolation"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "DNS Policy", "Scope"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.dnsPolicy }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+    ])) : el("div", { class: "callout ok", text: "Zero hostNetwork pods running in the cluster." }));
+  });
+}
+
+function openPvcReclaimPolicyDistributionModal() {
+  openLiveAuditModal("PVC Effective ReclaimPolicy Distribution", "Joining PVCs against StorageClasses to audit Retain vs Delete data-loss protection…", "/v1/live/storage/pvc-reclaim-policy-distribution", "pvc-reclaim-policy-distribution", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byPolicy || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Retain Protection %", `${sm.retainPct ?? 0}%`, `${sm.retainPolicyCount ?? 0} Retain / ${sm.deletePolicyCount ?? 0} Delete`),
+      kpiCard("Total PVCs Audited", String(sm.pvcsTotal ?? 0), "Accidental deletion safeguard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Reclaim Policy", "PVC Count", "Total GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.reclaimPolicy }),
+      el("span", { class: r.reclaimPolicy === "Retain" ? "pill pill-ok" : "pill pill-info", text: String(r.pvcCount) }),
+      el("span", { class: "pill pill-info", text: `${r.totalGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs discovered." }));
+  });
+}
+
+function openHostCpuIowaitRatioWatchModal() {
+  openLiveAuditModal("Bare-Metal CPU Mode Breakdown (5m)", "Querying 5m Linux CPU distribution across User, System, IOWait & Idle %…", "/v1/live/host/cpu-iowait-ratio-watch", "host-cpu-iowait-ratio-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.modes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("IOWait / Idle %", `${sm.iowaitPct ?? 0}% / ${sm.idlePct ?? 0}%`, sm.healthyIowait ? "Zero I/O wait bottleneck" : "High disk IOWait (>5%)"),
+      kpiCard("User / System %", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}%`, "5m host CPU utilization mix"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Mode", "Share (%)"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.mode }),
+      el("span", { class: m.mode === "iowait" && m.pct >= 5 ? "pill pill-warn" : "pill pill-info", text: `${m.pct}%` }),
+    ])) : el("div", { class: "callout info", text: "No CPU mode metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23342,6 +23428,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Headless Services (clusterIP=None)", desc: "Audit Headless Services for selectors & publishNotReadyAddresses", run: () => openServiceClusteripNoneAuditModal() },
     { cat: "Observability", title: "Alertmanager Delivery Ledger", desc: "Cumulative Alertmanager notifications sent & failed per integration", run: () => openPromAlertmanagerNotificationsTotalModal() },
     { cat: "Host", title: "Bare-Metal Weighted Disk I/O", desc: "Top-10 block devices 5m weighted I/O saturation queue-time watchdog", run: () => openHostDiskIoTimeWeightedWatchModal() },
+    { cat: "Governance", title: "800 Live MCP Tools Seal", desc: "SHA-256 executive attestation sealing 800 Live MCP / 990 OpenAPI / 643-Hub", run: () => openSeal800McpModal() },
+    { cat: "Compute", title: "Zero-Secret envFrom Sources", desc: "Per-namespace ConfigMap & Secret envFrom bulk injection counts", run: () => openPodContainerEnvfromSourcesAuditModal() },
+    { cat: "Security", title: "hostNetwork=true Pods List", desc: "Exact Running pods using hostNetwork=true (system vs workload)", run: () => openPodHostnetworkExemptionsListModal() },
+    { cat: "Storage", title: "PVC ReclaimPolicy Distribution", desc: "Join PVCs with StorageClasses to audit Retain vs Delete policies", run: () => openPvcReclaimPolicyDistributionModal() },
+    { cat: "Host", title: "Bare-Metal CPU IOWait & Modes", desc: "5m Linux CPU mode breakdown (User / System / IOWait / Idle %)", run: () => openHostCpuIowaitRatioWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29257,7 +29348,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (638)",
+              text: "Diagnostics Hub (643)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

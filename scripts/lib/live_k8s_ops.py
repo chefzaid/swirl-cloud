@@ -23541,3 +23541,134 @@ class LiveK8sClient:
             },
             "headlessServices": rows,
         }
+
+    def audit_pod_container_envfrom_sources_audit(self) -> dict[str, Any]:
+        """Zero-secret per-namespace audit of envFrom ConfigMap & Secret bulk sources on Running containers."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_c = cm_refs = sec_refs = c_with = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withEnvFrom": 0, "configMapRefs": 0, "secretRefs": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot_c += 1
+                b["containers"] += 1
+                ef = c.get("envFrom") or []
+                if ef:
+                    c_with += 1
+                    b["withEnvFrom"] += 1
+                    for src in ef:
+                        if src.get("configMapRef"):
+                            cm_refs += 1
+                            b["configMapRefs"] += 1
+                        if src.get("secretRef"):
+                            sec_refs += 1
+                            b["secretRefs"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["secretRefs"] + kv[1]["configMapRefs"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot_c,
+                "containersWithEnvFrom": c_with,
+                "configMapEnvFromRefs": cm_refs,
+                "secretEnvFromRefs": sec_refs,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_hostnetwork_exemptions_list(self) -> dict[str, Any]:
+        """Exact inventory of Running pods with spec.hostNetwork=true distinguishing system vs workload."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "hostNetworkPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hostNetworkPods": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        tot_p = hn_sys = hn_app = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_p += 1
+            if not bool((p.get("spec") or {}).get("hostNetwork")):
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            is_sys = ns in sys_ns
+            if is_sys:
+                hn_sys += 1
+            else:
+                hn_app += 1
+            rows.append({
+                "namespace": ns,
+                "pod": str(meta.get("name") or ""),
+                "dnsPolicy": str((p.get("spec") or {}).get("dnsPolicy") or "ClusterFirst"),
+                "scope": "system" if is_sys else "workload-exemption",
+            })
+        rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot_p,
+                "hostNetworkTotal": len(rows),
+                "systemHostNetwork": hn_sys,
+                "workloadHostNetwork": hn_app,
+                "zeroWorkloadHostNetwork": hn_app == 0,
+            },
+            "hostNetworkPods": rows,
+        }
+
+    def audit_pvc_reclaim_policy_distribution(self) -> dict[str, Any]:
+        """Join PVCs against StorageClasses to audit effective Retain vs Delete data-loss reclaim policies."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byPolicy": []}
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byPolicy": []}
+        sc_pol: dict[str, str] = {}
+        for sc in (sc_raw.get("items") or []):
+            name = str((sc.get("metadata") or {}).get("name") or "")
+            sc_pol[name] = str(sc.get("reclaimPolicy") or "Delete")
+        pol_map: dict[str, dict[str, Any]] = {}
+        tot = retain = delete_cnt = 0
+        for pvc in (pvc_raw.get("items") or []):
+            tot += 1
+            spec = pvc.get("spec") or {}
+            sc_name = str(spec.get("storageClassName") or "")
+            pol = sc_pol.get(sc_name, "Unknown")
+            qty = str(((pvc.get("status") or {}).get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(qty), 2)
+            b = pol_map.setdefault(pol, {"pvcCount": 0, "totalGiB": 0.0})
+            b["pvcCount"] += 1
+            b["totalGiB"] = round(b["totalGiB"] + gib, 2)
+            if pol == "Retain":
+                retain += 1
+            elif pol == "Delete":
+                delete_cnt += 1
+        rows = [{"reclaimPolicy": k, **v} for k, v in sorted(pol_map.items(), key=lambda kv: (-kv[1]["pvcCount"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "retainPolicyCount": retain,
+                "deletePolicyCount": delete_cnt,
+                "retainPct": round((retain / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byPolicy": rows,
+        }

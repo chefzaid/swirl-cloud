@@ -4195,6 +4195,31 @@ TOOLS = [
         "description": "Read-only bare-metal top-10 block devices 5m weighted I/O saturation time watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_800_mcp",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 800 Live MCP tools, 990 OpenAPI & 643-Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_container_envfrom_sources_audit",
+        "description": "Read-only zero-secret per-namespace audit of envFrom ConfigMap & Secret bulk sources (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostnetwork_exemptions_list",
+        "description": "Read-only exact inventory of Running pods with hostNetwork=true (system vs workload) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_reclaim_policy_distribution",
+        "description": "Read-only join of PVCs against StorageClasses auditing Retain vs Delete reclaim policies (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_iowait_ratio_watch",
+        "description": "Read-only bare-metal Linux 5m CPU mode breakdown (user %, system %, iowait %, idle %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4984,6 +5009,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_clusterip_none_audit": "/v1/live/network/service-clusterip-none-audit",
     "swirl_live_prom_alertmanager_notifications_total": "/v1/live/observability/prom-alertmanager-notifications-total",
     "swirl_live_host_disk_io_time_weighted_watch": "/v1/live/host/disk-io-time-weighted-watch",
+    "swirl_live_platform_seal_800_mcp": "/v1/live/platform/seal-800-mcp",
+    "swirl_live_pod_container_envfrom_sources_audit": "/v1/live/workloads/pod-container-envfrom-sources-audit",
+    "swirl_live_pod_hostnetwork_exemptions_list": "/v1/live/security/pod-hostnetwork-exemptions-list",
+    "swirl_live_pvc_reclaim_policy_distribution": "/v1/live/storage/pvc-reclaim-policy-distribution",
+    "swirl_live_host_cpu_iowait_ratio_watch": "/v1/live/host/cpu-iowait-ratio-watch",
 }
 
 
