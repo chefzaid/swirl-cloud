@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 395)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 205)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 400)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 210)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2018,6 +2018,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, scov)
             self.assertTrue(scov["available"])
             self.assertIn("multiContainerPods", scov)
+
+            code, sa_p = req2("/v1/live/prometheus/scrape-annotations")
+            self.assertEqual(200, code, sa_p)
+            self.assertTrue(sa_p["available"])
+            self.assertIn("targets", sa_p)
+
+            code, ovc = req2("/v1/live/cluster/overcommit")
+            self.assertEqual(200, code, ovc)
+            self.assertTrue(ovc["available"])
+            self.assertIn("cpuRequestPct", ovc["overcommit"])
+
+            code, shd = req2("/v1/live/workloads/shutdown-safety")
+            self.assertEqual(200, code, shd)
+            self.assertTrue(shd["available"])
+            self.assertIn("workloads", shd)
+
+            code, glh = req2("/v1/live/gitlab/hygiene")
+            self.assertEqual(200, code, glh)
+            self.assertIn("projects", glh)
+
+            code, pcert = req2("/v1/live/platform/certificate")
+            self.assertEqual(200, code, pcert)
+            self.assertTrue(pcert["available"])
+            self.assertEqual(len(pcert["integritySha256"]), 64)
+            self.assertGreaterEqual(pcert["surface"]["openapiPaths"], 400)
         finally:
             srv2.shutdown()
             srv2.server_close()

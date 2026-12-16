@@ -8004,3 +8004,140 @@ class LiveK8sClient:
             },
             "multiContainerPods": rows[:80],
         }
+
+    def audit_prometheus_scrape_annotations(self) -> dict[str, Any]:
+        """Scan running Pods and Services for prometheus.io/scrape, port, and path auto-discovery annotations."""
+        if not self.available:
+            return {"available": False, "summary": {}, "targets": []}
+        targets = []
+        for kind_lbl, ep in (("Pod", "/api/v1/pods"), ("Service", "/api/v1/services")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                if kind_lbl == "Pod" and str((item.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                    continue
+                ann = meta.get("annotations") or {}
+                if str(ann.get("prometheus.io/scrape") or "").lower() == "true":
+                    targets.append({
+                        "kind": kind_lbl,
+                        "namespace": ns,
+                        "name": str(meta.get("name") or ""),
+                        "port": str(ann.get("prometheus.io/port") or "default"),
+                        "path": str(ann.get("prometheus.io/path") or "/metrics"),
+                    })
+        targets.sort(key=lambda x: (x["kind"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "annotatedTargetsTotal": len(targets),
+                "annotatedPods": sum(1 for t in targets if t["kind"] == "Pod"),
+                "annotatedServices": sum(1 for t in targets if t["kind"] == "Service"),
+            },
+            "targets": targets[:100],
+        }
+
+    def audit_cluster_overcommit(self) -> dict[str, Any]:
+        """Compute cluster CPU & RAM request/limit overcommit percentages against live node allocatable capacity."""
+        if not self.available:
+            return {"available": False, "overcommit": {}}
+        alloc_cpu = alloc_mem = 0.0
+        try:
+            nodes_raw = self._request("GET", "/api/v1/nodes")
+            for n in (nodes_raw.get("items") or []):
+                al = (n.get("status") or {}).get("allocatable") or {}
+                alloc_cpu += self._parse_cpu_cores(al.get("cpu") or "0")
+                alloc_mem += self._parse_mem_gib(al.get("memory") or "0")
+        except LiveK8sError:
+            pass
+        req_cpu = lim_cpu = req_mem = lim_mem = 0.0
+        pods_counted = 0
+        try:
+            pods_raw = self._request("GET", "/api/v1/pods")
+            for p in (pods_raw.get("items") or []):
+                if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                    continue
+                pods_counted += 1
+                for c in ((p.get("spec") or {}).get("containers") or []):
+                    res = c.get("resources") or {}
+                    rq = res.get("requests") or {}
+                    lm = res.get("limits") or {}
+                    req_cpu += self._parse_cpu_cores(rq.get("cpu") or "0")
+                    lim_cpu += self._parse_cpu_cores(lm.get("cpu") or "0")
+                    req_mem += self._parse_mem_gib(rq.get("memory") or "0")
+                    lim_mem += self._parse_mem_gib(lm.get("memory") or "0")
+        except LiveK8sError:
+            pass
+        cpu_req_pct = round(100.0 * req_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
+        cpu_lim_pct = round(100.0 * lim_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
+        mem_req_pct = round(100.0 * req_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
+        mem_lim_pct = round(100.0 * lim_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
+        status = "watch" if (mem_req_pct >= 85.0 or mem_lim_pct >= 180.0) else "healthy"
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "status": status,
+            "overcommit": {
+                "podsCounted": pods_counted,
+                "allocatableCpuCores": round(alloc_cpu, 2),
+                "allocatableMemGiB": round(alloc_mem, 2),
+                "requestedCpuCores": round(req_cpu, 2),
+                "limitedCpuCores": round(lim_cpu, 2),
+                "requestedMemGiB": round(req_mem, 2),
+                "limitedMemGiB": round(lim_mem, 2),
+                "cpuRequestPct": cpu_req_pct,
+                "cpuLimitOvercommitPct": cpu_lim_pct,
+                "memRequestPct": mem_req_pct,
+                "memLimitOvercommitPct": mem_lim_pct,
+            },
+        }
+
+    def audit_shutdown_safety(self) -> dict[str, Any]:
+        """Audit Deployments & StatefulSets for terminationGracePeriodSeconds and lifecycle.preStop graceful-drain hooks."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        rows = []
+        with_prestop = short_grace = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+                grace = int(pspec.get("terminationGracePeriodSeconds") if pspec.get("terminationGracePeriodSeconds") is not None else 30)
+                has_ps = any(bool((c.get("lifecycle") or {}).get("preStop")) for c in (pspec.get("containers") or []))
+                if has_ps:
+                    with_prestop += 1
+                if grace < 15:
+                    short_grace += 1
+                rows.append({
+                    "namespace": ns,
+                    "kind": kind_lbl,
+                    "name": str(meta.get("name") or ""),
+                    "terminationGracePeriodSeconds": grace,
+                    "hasPreStopHook": has_ps,
+                })
+        rows.sort(key=lambda x: (x["hasPreStopHook"], x["terminationGracePeriodSeconds"], x["namespace"], x["name"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "withPreStopCount": with_prestop,
+                "preStopCoveragePct": round(100.0 * with_prestop / tot, 1) if tot else 100.0,
+                "shortGraceUnder15s": short_grace,
+            },
+            "workloads": rows[:120],
+        }

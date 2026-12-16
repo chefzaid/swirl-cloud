@@ -179,6 +179,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_unm = get_json("/v1/live/argocd/unmanaged", auth=True)
     live_vmnt = get_json("/v1/live/vault/mounts", auth=True)
     live_scov = get_json("/v1/live/workloads/sidecars", auth=True)
+    live_sap = get_json("/v1/live/prometheus/scrape-annotations", auth=True)
+    live_ovc = get_json("/v1/live/cluster/overcommit", auth=True)
+    live_shd = get_json("/v1/live/workloads/shutdown-safety", auth=True)
+    live_glh = get_json("/v1/live/gitlab/hygiene", auth=True)
+    live_pcrt = get_json("/v1/live/platform/certificate", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -349,11 +354,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_gitops_coverage_pct": float((live_unm.get("summary") or {}).get("gitopsCoveragePct") or 0.0),
         "live_vault_engine_status": str(live_vmnt.get("status") or ""),
         "live_sidecar_pods_cnt": int((live_scov.get("summary") or {}).get("multiContainerPods") or 0),
+        "live_scrape_annotations_cnt": int((live_sap.get("summary") or {}).get("annotatedTargetsTotal") or 0),
+        "live_cluster_mem_req_pct": float((live_ovc.get("overcommit") or {}).get("memRequestPct") or 0.0),
+        "live_prestop_cov_pct": float((live_shd.get("summary") or {}).get("preStopCoveragePct") or 0.0),
+        "live_gitlab_public_leaks": int((live_glh.get("summary") or {}).get("publicExposureCount") or 0),
+        "live_platform_cert_sha": str(live_pcrt.get("integritySha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 395
+    assert checks["openapi_paths"] >= 400
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

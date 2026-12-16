@@ -823,6 +823,11 @@ function openCommandPalette() {
     { label: "Argo CD Shadow-IT / Unmanaged Workloads Detector", key: "argo-unmanaged", run: () => openArgoUnmanagedModal() },
     { label: "Vault Engine Leases, Tokens & Barrier Telemetry", key: "vault-telemetry", run: () => openVaultMountsModal() },
     { label: "Multi-Container Pod Sidecar Overhead Analyzer", key: "sidecars", run: () => openSidecarOverheadModal() },
+    { label: "Prometheus Auto-Discovery Scrape Annotations Audit", key: "scrape-ann", run: () => openScrapeAnnotationsModal() },
+    { label: "Cluster CPU & RAM Overcommit Ratio Auditor", key: "overcommit", run: () => openOvercommitModal() },
+    { label: "Workload Graceful Shutdown & PreStop Hook Audit", key: "shutdown-safety", run: () => openShutdownSafetyModal() },
+    { label: "GitLab Repository Visibility & Privacy Hygiene", key: "gl-hygiene", run: () => openGitLabHygieneModal() },
+    { label: "Issue Live Platform Readiness Certificate (SHA-256 · 400 APIs)", key: "platform-cert", run: () => openPlatformCertModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11455,6 +11460,130 @@ async function openSidecarOverheadModal() {
   }
 }
 
+async function openScrapeAnnotationsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning running Pods and Services for prometheus.io/scrape annotations…" });
+  openModal("Prometheus Auto-Discovery Scrape Annotations", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/scrape-annotations");
+    const sm = res.summary || {};
+    const rows = res.targets || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Annotated Targets", String(sm.annotatedTargetsTotal || 0), `${sm.annotatedPods || 0} pods · ${sm.annotatedServices || 0} services`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kind", "Namespace / Name", "Port", "Path"], rows.slice(0, 60).map((r) => [
+      r.kind,
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
+      el("span", { class: "mono", text: r.port }),
+      el("span", { class: "mono", text: r.path }),
+    ])) : el("div", { class: "callout info", text: "No prometheus.io/scrape annotations found." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openOvercommitModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing cluster CPU and RAM request/limit overcommit ratios against allocatable node capacity…" });
+  openModal("Cluster CPU & Memory Overcommit Ratio Auditor", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/cluster/overcommit");
+    const o = res.overcommit || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("CPU Requests / Limits", `${o.cpuRequestPct ?? 0}% / ${o.cpuLimitOvercommitPct ?? 0}%`, `${o.requestedCpuCores ?? 0}c req · ${o.limitedCpuCores ?? 0}c lim / ${o.allocatableCpuCores ?? 0}c`),
+      kpiCard("RAM Requests / Limits", `${o.memRequestPct ?? 0}% / ${o.memLimitOvercommitPct ?? 0}%`, `${o.requestedMemGiB ?? 0} req · ${o.limitedMemGiB ?? 0} lim / ${o.allocatableMemGiB ?? 0} GiB`),
+    ));
+    slot.appendChild(el("div", { class: `callout ${res.status === "healthy" ? "ok" : "warn"}`, text: `Evaluated ${o.podsCounted || 0} active pods — overall cluster overcommit status: ${String(res.status || "healthy").toUpperCase()}.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openShutdownSafetyModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Deployments & StatefulSets for terminationGracePeriodSeconds and preStop hooks…" });
+  openModal("Workload Graceful Shutdown & PreStop Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/shutdown-safety");
+    const sm = res.summary || {};
+    const rows = res.workloads || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PreStop Hook Coverage", `${sm.preStopCoveragePct ?? 0}%`, `${sm.withPreStopCount || 0} / ${sm.workloadsTotal || 0} workloads`),
+      kpiCard("Short Grace (<15s)", String(sm.shortGraceUnder15s || 0), "terminationGracePeriodSeconds"),
+    ));
+    slot.appendChild(buildTable(["Namespace / Workload", "Grace Period", "PreStop Hook"], rows.slice(0, 60).map((w) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      `${w.terminationGracePeriodSeconds}s`,
+      el("span", { class: `pill ${w.hasPreStopHook ? "pill-ok" : "pill-muted"}`, text: w.hasPreStopHook ? "Configured" : "None" }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openGitLabHygieneModal() {
+  const slot = el("div", { class: "card-sub", text: "Checking GitLab repository visibility and zero-public-leak compliance…" });
+  openModal("GitLab Repository Visibility & Privacy Hygiene", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/gitlab/hygiene");
+    if (!res.available) {
+      slot.textContent = "";
+      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
+      return;
+    }
+    const sm = res.summary || {};
+    const rows = res.projects || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Projects Audited", String(sm.projectsTotal || 0), `${sm.archivedCount || 0} archived`),
+      kpiCard("Public Exposure Leaks", String(sm.publicExposureCount || 0), sm.privateOnlyCompliant ? "100% Private/Internal" : "Review public repos!"),
+    ));
+    slot.appendChild(buildTable(["Project", "Visibility", "Default Branch", "Last Activity"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.project }),
+      el("span", { class: `pill ${p.visibility === "public" ? "pill-err" : "pill-ok"}`, text: p.visibility }),
+      el("span", { class: "mono", text: p.defaultBranch }),
+      formatDate(p.lastActivityAt),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPlatformCertModal() {
+  const slot = el("div", { class: "card-sub", text: "Issuing SHA-256 Sovereign Cloud Platform Readiness Certificate…" });
+  let cachedMd = "";
+  openModal("Swirl Sovereign Cloud — Platform Readiness Certificate", slot, [
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Certificate Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); } }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/platform/certificate");
+    cachedMd = res.markdown || "";
+    const sf = res.surface || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Control Plane Surface", `${sf.openapiPaths || 400} OpenAPI`, `${sf.liveMcpTools || 210} read-only live MCP tools`),
+      kpiCard("SHA-256 Digest", String(res.integritySha256 || "").slice(0, 14) + "…", formatDate(res.checkedAt)),
+    ));
+    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -17011,6 +17140,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Sidecars",
               onclick: () => openSidecarOverheadModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Overcommit",
+              onclick: () => openOvercommitModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Shutdown Safe",
+              onclick: () => openShutdownSafetyModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Scrape Ann.",
+              onclick: () => openScrapeAnnotationsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Git Privacy",
+              onclick: () => openGitLabHygieneModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Readiness Cert",
+              onclick: () => openPlatformCertModal(),
             }),
             el("button", {
               class: "btn btn-sm",

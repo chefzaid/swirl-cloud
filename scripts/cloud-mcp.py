@@ -1245,6 +1245,31 @@ TOOLS = [
         "description": "Read-only multi-container Pod sidecar CPU/RAM request overhead analyzer (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_prom_scrape_annotations",
+        "description": "Read-only audit of Pods and Services exposing prometheus.io/scrape auto-discovery annotations (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cluster_overcommit",
+        "description": "Read-only cluster CPU and RAM request/limit overcommit % against live node allocatable capacity (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_shutdown_safety",
+        "description": "Read-only graceful shutdown audit checking terminationGracePeriodSeconds and lifecycle.preStop hooks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_gitlab_hygiene",
+        "description": "Read-only GitLab repository compliance audit verifying zero public visibility leaks and default branch hygiene (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_certificate",
+        "description": "Read-only SHA-256 tamper-evident Swirl Sovereign Cloud Readiness Certificate (JSON + Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1444,6 +1469,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_argocd_unmanaged": "/v1/live/argocd/unmanaged",
     "swirl_live_vault_mounts": "/v1/live/vault/mounts",
     "swirl_live_workloads_sidecars": "/v1/live/workloads/sidecars",
+    "swirl_live_prom_scrape_annotations": "/v1/live/prometheus/scrape-annotations",
+    "swirl_live_cluster_overcommit": "/v1/live/cluster/overcommit",
+    "swirl_live_shutdown_safety": "/v1/live/workloads/shutdown-safety",
+    "swirl_live_gitlab_hygiene": "/v1/live/gitlab/hygiene",
+    "swirl_live_platform_certificate": "/v1/live/platform/certificate",
 }
 
 
