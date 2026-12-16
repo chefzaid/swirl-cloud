@@ -432,6 +432,7 @@ def openapi_spec():
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
             "/v1/live/cluster/pdb-audit": {"get": {"summary": "Audit multi-replica Deployments and StatefulSets against PodDisruptionBudgets and list PDBs blocking node drains (disruptionsAllowed=0)"}},
+            "/v1/live/namespaces/summary": {"get": {"summary": "Multi-tenant directory of every readable Kubernetes namespace with live Pods, Deployments, StatefulSets, Services, Ingresses, and NetworkPolicies"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
             "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
@@ -541,6 +542,7 @@ def openapi_spec():
             "/v1/live/gitlab/runners": {"get": {"summary": "Live GitLab CI Runner fleet capacity, active jobs, 24h job pass/fail throughput, and 6h queue P90 wait time from Prometheus"}},
             "/v1/live/gitlab/mrs/audit": {"get": {"summary": "Live GitLab open Merge Request velocity and stale MR radar (>7d without activity, Draft/WIP detection, per-author load)"}},
             "/v1/live/gitlab/ci/failures": {"get": {"summary": "Live GitLab CI pipeline failure forensics & per-project success rate / flaky branch analyzer"}},
+            "/v1/live/gitlab/releases": {"get": {"summary": "Live GitLab group release tag and recent repository activity inventory across sovereign projects"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
@@ -587,12 +589,14 @@ def openapi_spec():
             "/v1/live/routing/check": {"get": {"summary": "Live SSRF-safe HTTPS TLS & HTTP security-headers grader (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy) strictly restricted to published cluster Ingress hosts"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/routing/audit": {"get": {"summary": "Unified Kubernetes Ingress routing posture audit checking TLS enablement, backing Service existence, and Ready Endpoints per route"}},
+            "/v1/live/routing/slow-endpoints": {"get": {"summary": "Rank slowest Traefik HTTP backend services (P50/P95/P99 ms) and top 4xx/5xx error hotspots over 1h/6h/24h from Prometheus"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
             "/v1/live/storage/backups/audit": {"get": {"summary": "Audit Longhorn off-site backup RPO freshness and VolumeSnapshot counts per volume, flagging never-backed-up or stale (>24h/72h) volumes"}},
+            "/v1/live/storage/ephemeral": {"get": {"summary": "Top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage from Prometheus cAdvisor to prevent disk-pressure pod evictions"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
@@ -613,6 +617,7 @@ def openapi_spec():
             "/v1/live/prometheus/cardinality": {"get": {"summary": "Inspect live Prometheus TSDB metric cardinality (/api/v1/status/tsdb): head series, top high-cardinality metrics, top labels by unique values & memory bytes"}},
             "/v1/live/alerts/rules": {"get": {"summary": "Live catalog of all Prometheus alerting rules across every rule group (firing/pending/inactive state, severity, duration, PromQL expression, evaluation latency ms)"}},
             "/v1/live/alerts/noise": {"get": {"summary": "7-day Prometheus alert fatigue and flapping noise leaderboard quantifying firing transitions and firing sample frequency per alertname"}},
+            "/v1/live/notifications/health": {"get": {"summary": "End-to-end alerting & notification channel health check across Alertmanager status/receivers, active silences, Postfix mail relay, and Console webhooks"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
@@ -1464,6 +1469,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/namespaces/summary" and method == "GET":
+                        return self._send(200, k8s_client.summarize_namespaces())
                     if parsed.path == "/v1/live/cluster/pdb-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pdb_coverage())
                     if parsed.path == "/v1/live/cluster/drain-readiness" and method == "GET":
@@ -2052,12 +2059,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ro_h = k8s_client.audit_rollouts_health() if k8s_client.available else {"available": False, "summary": {}}
                         sp_h = k8s_client.audit_stuck_pods() if k8s_client.available else {"available": False, "summary": {}}
                         argo_h = k8s_client.audit_argocd_drift() if k8s_client.available else {"available": False, "summary": {}}
-                        firing_cnt = 0
+                        firing_names = []
                         if prom_base:
                             try:
-                                firing_cnt = len(_query_prom_instant('ALERTS{alertstate="firing"}') or [])
+                                rows_f = _query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or []
+                                firing_names = sorted({str((r.get("metric") or {}).get("alertname") or "") for r in rows_f if (r.get("metric") or {}).get("alertname")})
                             except Exception:
-                                firing_cnt = 0
+                                firing_names = []
+                        firing_cnt = len(firing_names)
                         ro_s = ro_h.get("summary") or {}
                         sp_s = sp_h.get("summary") or {}
                         ar_s = argo_h.get("summary") or {}
@@ -2461,6 +2470,54 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": [], "namespaces": []})
+                    if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "slowest": [], "errorHotspots": []})
+                        q = parse_qs(parsed.query)
+                        win = (q.get("window") or ["1h"])[0].strip()
+                        if win not in ("1h", "6h", "24h"):
+                            win = "1h"
+                        try:
+                            p50 = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.50, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+                            p95 = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+                            p99 = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.99, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+                            err5 = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"5.."}}[{win}]))') or [])}
+                            err4 = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"4.."}}[{win}]))') or [])}
+                            slow = []
+                            for svc_k in sorted(set(p95.keys()) | set(p99.keys())):
+                                if not svc_k:
+                                    continue
+                                v95 = p95.get(svc_k)
+                                if v95 is None or v95 != v95:
+                                    continue
+                                v50 = p50.get(svc_k)
+                                v99 = p99.get(svc_k)
+                                slow.append({
+                                    "service": svc_k,
+                                    "p50Ms": round(v50, 1) if (v50 is not None and v50 == v50) else None,
+                                    "p95Ms": round(v95, 1),
+                                    "p99Ms": round(v99, 1) if (v99 is not None and v99 == v99) else None,
+                                    "errors5xx": int(round(err5.get(svc_k, 0.0))),
+                                    "errors4xx": int(round(err4.get(svc_k, 0.0))),
+                                })
+                            slow.sort(key=lambda x: -x["p95Ms"])
+                            hot = [x for x in slow if x["errors5xx"] > 0 or x["errors4xx"] >= 5]
+                            hot.sort(key=lambda x: (-x["errors5xx"], -x["errors4xx"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "window": win,
+                                "summary": {
+                                    "servicesObserved": len(slow),
+                                    "slowOver500Ms": sum(1 for x in slow if x["p95Ms"] >= 500.0),
+                                    "total5xx": sum(x["errors5xx"] for x in slow),
+                                    "total4xx": sum(x["errors4xx"] for x in slow),
+                                },
+                                "slowest": slow[:15],
+                                "errorHotspots": hot[:15],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "window": win, "slowest": [], "errorHotspots": []})
                     if parsed.path == "/v1/live/routing/audit" and method == "GET":
                         return self._send(200, k8s_client.audit_routing_posture())
                     if parsed.path == "/v1/live/routing/traffic" and method == "GET":
@@ -3962,6 +4019,51 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": [], "rules": []})
+                    if parsed.path == "/v1/live/notifications/health" and method == "GET":
+                        channels = []
+                        am_ok = False
+                        am_ver = ""
+                        am_silences = 0
+                        if am_base:
+                            try:
+                                with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as r_am:
+                                    am_st = json.loads(r_am.read().decode("utf-8"))
+                                am_ver = str((am_st.get("versionInfo") or {}).get("version") or "")
+                                am_ok = True
+                            except Exception:
+                                am_ok = False
+                            try:
+                                with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as r_si:
+                                    s_list = json.loads(r_si.read().decode("utf-8"))
+                                am_silences = sum(1 for s in (s_list or []) if (s.get("status") or {}).get("state") == "active")
+                            except Exception:
+                                am_silences = 0
+                        channels.append({"channel": "Alertmanager", "status": "operational" if am_ok else ("unconfigured" if not am_base else "degraded"), "detail": f"v{am_ver} · {am_silences} active silence(s)" if am_ok else "Not reachable"})
+                        mail_up = None
+                        if prom_base:
+                            try:
+                                r_m = _query_prom_instant("swirl_cloud_mail_relay_up") or []
+                                mail_up = float(r_m[0]["value"][1]) if r_m else None
+                            except Exception:
+                                mail_up = None
+                        channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
+                        wh_cnt = 0
+                        try:
+                            wh_cnt = int(plane.conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0])
+                        except Exception:
+                            wh_cnt = 0
+                        channels.append({"channel": "Console Webhooks", "status": "operational", "detail": f"{wh_cnt} registered webhook subscription(s)"})
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "channelsTotal": len(channels),
+                                "operationalCount": sum(1 for c in channels if c["status"] == "operational"),
+                                "activeSilences": am_silences,
+                                "webhooksRegistered": wh_cnt,
+                            },
+                            "channels": channels,
+                        })
                     if parsed.path == "/v1/live/alerts/noise" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
@@ -5636,6 +5738,38 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
+                    if parsed.path == "/v1/live/storage/ephemeral" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+                        try:
+                            rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
+                            pods_e = []
+                            tot_mib = 0.0
+                            for r in rows_e:
+                                m = r.get("metric") or {}
+                                ns_e = str(m.get("namespace") or "")
+                                pod_e = str(m.get("pod") or "")
+                                if not pod_e:
+                                    continue
+                                mib = round(float(r["value"][1]) / (1024.0 * 1024.0), 1)
+                                tot_mib += mib
+                                st_e = "critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok")
+                                pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
+                            pods_e.sort(key=lambda x: -x["usedMiB"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "podsObserved": len(pods_e),
+                                    "totalTopEphemeralMiB": round(tot_mib, 1),
+                                    "over1GiB": sum(1 for x in pods_e if x["usedMiB"] >= 1024.0),
+                                    "over5GiB": sum(1 for x in pods_e if x["usedMiB"] >= 5120.0),
+                                    "topPodMiB": pods_e[0]["usedMiB"] if pods_e else 0.0,
+                                },
+                                "pods": pods_e[:20],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
                     if parsed.path == "/v1/live/storage/backups/audit" and method == "GET":
                         return self._send(200, k8s_client.audit_backup_freshness())
                     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
@@ -7142,6 +7276,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, res)
                     # Live GitLab GitOps & App Onboarding MR API (Developer-scoped group token)
                     if len(parts) >= 4 and parts[2] == "gitlab":
+                        if parsed.path == "/v1/live/gitlab/releases" and method == "GET":
+                            if not gl_client.available:
+                                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
+                            try:
+                                return self._send(200, gl_client.list_release_tags())
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
                         if parsed.path == "/v1/live/gitlab/ci/failures" and method == "GET":
                             if not gl_client.available:
                                 return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": [], "recentFailures": []})

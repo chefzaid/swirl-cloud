@@ -605,3 +605,46 @@ class LiveGitLabClient:
             "count": len(tags),
             "tags": tags,
         }
+
+    def list_release_tags(self, *, max_projects: int = 12) -> dict[str, Any]:
+        """List latest Git release tags and recent activity across sovereign GitLab group projects."""
+        if not self.available:
+            return {"available": False, "projects": []}
+        projs = (self.list_projects() or {}).get("projects") or []
+        out = []
+        for p in projs[:max_projects]:
+            pid = p.get("id")
+            if not pid:
+                continue
+            latest_tag = ""
+            tag_date = ""
+            tag_count = 0
+            try:
+                t_rows = self._api("GET", f"/projects/{pid}/repository/tags?per_page=5&order_by=updated&sort=desc") or []
+                tag_count = len(t_rows)
+                if t_rows:
+                    latest_tag = str(t_rows[0].get("name") or "")
+                    commit = t_rows[0].get("commit") or {}
+                    tag_date = str(commit.get("committed_date") or commit.get("created_at") or "")
+            except LiveGitLabError:
+                pass
+            out.append({
+                "id": pid,
+                "name": p.get("name", ""),
+                "pathWithNamespace": p.get("pathWithNamespace", ""),
+                "defaultBranch": p.get("defaultBranch", "main"),
+                "latestTag": latest_tag,
+                "latestTagDate": tag_date,
+                "recentTagsCount": tag_count,
+                "lastActivityAt": p.get("lastActivityAt", ""),
+                "webUrl": p.get("webUrl", ""),
+            })
+        return {
+            "available": True,
+            "summary": {
+                "projectsScanned": len(out),
+                "taggedProjects": sum(1 for x in out if x["latestTag"]),
+                "untaggedProjects": sum(1 for x in out if not x["latestTag"]),
+            },
+            "projects": out,
+        }

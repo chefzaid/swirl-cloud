@@ -5552,3 +5552,55 @@ class LiveK8sClient:
             "largestConfigMaps": rows[:40],
             "suspiciousKeys": suspicious[:50],
         }
+
+    def summarize_namespaces(self) -> dict[str, Any]:
+        """Single-call multi-tenant directory of every readable Kubernetes namespace with live workload/service/ingress/PVC/NetPol counts."""
+        if not self.available:
+            return {"available": False, "summary": {}, "namespaces": []}
+        wl = self.list_workloads()
+        svcs = self.list_services()
+        rt = self.list_ingresses_and_certs()
+        np = self.list_network_policies()
+        ns_map: dict[str, dict[str, Any]] = {}
+
+        def _rec(ns_name: str) -> dict[str, Any]:
+            return ns_map.setdefault(ns_name, {
+                "namespace": ns_name,
+                "podsTotal": 0,
+                "podsRunning": 0,
+                "deployments": 0,
+                "statefulSets": 0,
+                "services": 0,
+                "ingresses": 0,
+                "networkPolicies": 0,
+            })
+
+        for p in (wl.get("pods") or []):
+            r = _rec(str(p.get("namespace") or "default"))
+            r["podsTotal"] += 1
+            if p.get("phase") == "Running":
+                r["podsRunning"] += 1
+        for d in (wl.get("deployments") or []):
+            _rec(str(d.get("namespace") or "default"))["deployments"] += 1
+        for s in (wl.get("statefulSets") or []):
+            _rec(str(s.get("namespace") or "default"))["statefulSets"] += 1
+        for sv in (svcs.get("services") or []):
+            _rec(str(sv.get("namespace") or "default"))["services"] += 1
+        for ing in (rt.get("ingresses") or []):
+            _rec(str(ing.get("namespace") or "default"))["ingresses"] += 1
+        for pol in (np.get("policies") or []):
+            _rec(str(pol.get("namespace") or "default"))["networkPolicies"] += 1
+
+        rows = sorted(ns_map.values(), key=lambda x: (-x["podsTotal"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesActive": len(rows),
+                "totalPods": sum(x["podsTotal"] for x in rows),
+                "totalDeployments": sum(x["deployments"] for x in rows),
+                "totalServices": sum(x["services"] for x in rows),
+                "totalIngresses": sum(x["ingresses"] for x in rows),
+            },
+            "namespaces": rows,
+        }

@@ -94,6 +94,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pdb = get_json("/v1/live/cluster/pdb-audit", auth=True)
     live_cma = get_json("/v1/live/configmaps/audit", auth=True)
     live_asum = get_json("/v1/live/audit/summary", auth=True)
+    live_eph = get_json("/v1/live/storage/ephemeral", auth=True)
+    live_slow = get_json("/v1/live/routing/slow-endpoints?window=1h", auth=True)
+    live_ns_sum = get_json("/v1/live/namespaces/summary", auth=True)
+    live_gl_rel = get_json("/v1/live/gitlab/releases", auth=True)
+    live_notif = get_json("/v1/live/notifications/health", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -179,11 +184,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pdb_coverage_pct": float((live_pdb.get("summary") or {}).get("pdbCoveragePct") or 0.0),
         "live_largest_cm_kib": float((live_cma.get("summary") or {}).get("largestSizeKiB") or 0.0),
         "live_audit_events_analyzed": int((live_asum.get("summary") or {}).get("eventsAnalyzed") or 0),
+        "live_ephemeral_top_mib": float((live_eph.get("summary") or {}).get("topPodMiB") or 0.0),
+        "live_slow_services_count": int((live_slow.get("summary") or {}).get("servicesObserved") or 0),
+        "live_namespaces_active": int((live_ns_sum.get("summary") or {}).get("namespacesActive") or 0),
+        "live_gitlab_tagged_projects": int((live_gl_rel.get("summary") or {}).get("taggedProjects") or 0),
+        "live_notif_channels_op": int((live_notif.get("summary") or {}).get("operationalCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 309
+    assert checks["openapi_paths"] >= 314
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

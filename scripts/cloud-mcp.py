@@ -801,6 +801,31 @@ TOOLS = [
         "description": "Read-only aggregated platform audit activity digest by actor, action, and allowed/denied outcome (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_ephemeral_storage",
+        "description": "Read-only top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage from Prometheus cAdvisor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_slow_endpoints",
+        "description": "Read-only ranking of slowest Traefik HTTP backends (P50/P95/P99 ms) and 4xx/5xx error hotspots over 1h/6h/24h (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"window": {"type": "string", "enum": ["1h", "6h", "24h"]}}},
+    },
+    {
+        "name": "swirl_live_namespaces_summary",
+        "description": "Read-only multi-tenant directory of readable Kubernetes namespaces with live Pods, Deployments, StatefulSets, Services, Ingresses, and NetworkPolicies (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_gitlab_releases",
+        "description": "Read-only inventory of latest Git release tags and recent activity across sovereign GitLab projects (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_notifications_health",
+        "description": "Read-only notification pipeline health check across Alertmanager, Postfix SMTP relay, active silences, and Console webhooks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -915,6 +940,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pdb_audit": "/v1/live/cluster/pdb-audit",
     "swirl_live_configmaps_audit": "/v1/live/configmaps/audit",
     "swirl_live_audit_summary": "/v1/live/audit/summary",
+    "swirl_live_ephemeral_storage": "/v1/live/storage/ephemeral",
+    "swirl_live_slow_endpoints": "/v1/live/routing/slow-endpoints",
+    "swirl_live_namespaces_summary": "/v1/live/namespaces/summary",
+    "swirl_live_gitlab_releases": "/v1/live/gitlab/releases",
+    "swirl_live_notifications_health": "/v1/live/notifications/health",
 }
 
 

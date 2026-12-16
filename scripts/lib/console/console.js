@@ -11167,6 +11167,42 @@ async function renderLiveCluster(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
+                text: "Latency & Error Hotspots",
+                onclick: async () => {
+                  const sSlot = el("div", { class: "card-sub", text: "Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…" });
+                  openModal("Live Traefik Slowest Endpoints & Error Hotspots (1h)", sSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/routing/slow-endpoints?window=1h");
+                    sSlot.textContent = "";
+                    if (!res || !res.available) {
+                      sSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Latency telemetry unavailable." }));
+                      return;
+                    }
+                    const sm = res.summary || {};
+                    const slow = res.slowest || [];
+                    sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Services Observed", String(sm.servicesObserved || 0), `${sm.slowOver500Ms || 0} P95 >=500ms`),
+                      kpiCard("1h Errors (5xx / 4xx)", `${sm.total5xx || 0} / ${sm.total4xx || 0}`, "Traefik ingress edge"),
+                    ));
+                    sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: x.service }),
+                      x.p50Ms != null ? `${x.p50Ms}` : "—",
+                      el("span", { class: `pill ${x.p95Ms >= 500 ? "pill-warn" : "pill-ok"} mono`, text: `${x.p95Ms}` }),
+                      x.p99Ms != null ? `${x.p99Ms}` : "—",
+                      String(x.errors4xx || 0),
+                      el("span", { class: `pill ${x.errors5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: String(x.errors5xx || 0) }),
+                    ])) : el("div", { class: "callout ok", text: "No Traefik latency histograms observed in the last hour." }));
+                  } catch (e) {
+                    sSlot.textContent = "";
+                    sSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
                 text: "Edge Routing Audit",
                 onclick: async () => {
                   const rSlot = el("div", { class: "card-sub", text: "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…" });
@@ -11855,6 +11891,35 @@ async function renderLiveCluster(container) {
           el("div", { class: "card-sub", text: "Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns." }),
         ),
         el("div", { class: "page-actions" },
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Notification Pipeline",
+            onclick: async () => {
+              const nhSlot = el("div", { class: "card-sub", text: "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…" });
+              openModal("Live Alerting & Notification Pipeline Health", nhSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/notifications/health");
+                const sm = res.summary || {};
+                const ch = res.channels || [];
+                nhSlot.textContent = "";
+                nhSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
+                  kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+                ));
+                nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], ch.map((c) => [
+                  el("strong", { text: c.channel }),
+                  el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "degraded" ? "pill-err" : "pill-muted")}`, text: c.status }),
+                  el("span", { class: "mono", style: "font-size:12px", text: c.detail }),
+                ])));
+              } catch (e) {
+                nhSlot.textContent = "";
+                nhSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
           el("button", {
             class: "btn btn-sm",
             type: "button",
@@ -12785,10 +12850,45 @@ async function renderLiveCluster(container) {
             el("h3", { class: "card-title", text: "Live Datastore Health Matrix" }),
             el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
           ),
-          el("button", {
-            class: "btn btn-sm btn-primary",
-            type: "button",
-            text: "Saturation Advisor",
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Ephemeral Disk Top-Pods",
+              onclick: async () => {
+                const eSlot = el("div", { class: "card-sub", text: "Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…" });
+                openModal("Live Pod Ephemeral Storage Pressure (Anti-Eviction)", eSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/storage/ephemeral");
+                  eSlot.textContent = "";
+                  if (!res || !res.available) {
+                    eSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Ephemeral storage telemetry unavailable." }));
+                    return;
+                  }
+                  const sm = res.summary || {};
+                  const podsE = res.pods || [];
+                  eSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Top Pod Usage", `${sm.topPodMiB ?? 0} MiB`, `${sm.podsObserved || 0} pods measured`),
+                    kpiCard("Over 1 GiB / 5 GiB", `${sm.over1GiB || 0} / ${sm.over5GiB || 0}`, `Total top: ${sm.totalTopEphemeralMiB ?? 0} MiB`),
+                  ));
+                  eSlot.appendChild(podsE.length ? buildTable(["Namespace", "Pod", "Ephemeral Used", "Status"], podsE.map((p) => [
+                    el("span", { class: "pill pill-muted mono", text: p.namespace }),
+                    el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
+                    el("span", { class: "mono", text: `${p.usedMiB} MiB` }),
+                    el("span", { class: `pill ${p.status === "ok" ? "pill-ok" : (p.status === "watch" ? "pill-warn" : "pill-err")}`, text: p.status }),
+                  ])) : el("div", { class: "callout ok", text: "Zero high ephemeral disk usage pods detected." }));
+                } catch (e) {
+                  eSlot.textContent = "";
+                  eSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Saturation Advisor",
             onclick: async () => {
               const sSlot = el("div", { class: "card-sub", text: "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…" });
               openModal("Live Datastore Saturation & Tuning Advisor", sSlot, [
@@ -12828,6 +12928,7 @@ async function renderLiveCluster(container) {
               }
             },
           }),
+          ),
         ),
         buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
           el("strong", { text: s.name }),
@@ -12959,6 +13060,40 @@ async function renderLiveCluster(container) {
             ),
             el("div", { class: "page-actions" },
               el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Release Tags",
+                onclick: async () => {
+                  const rSlot = el("div", { class: "card-sub", text: "Loading latest SemVer release tags across sovereign GitLab projects…" });
+                  openModal("Live GitLab Project Release Tags & Activity", rSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/gitlab/releases");
+                    rSlot.textContent = "";
+                    if (!res || !res.available) {
+                      rSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "GitLab release tags unavailable." }));
+                      return;
+                    }
+                    const sm = res.summary || {};
+                    const projs = res.projects || [];
+                    rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Projects Scanned", String(sm.projectsScanned || 0), `${sm.taggedProjects || 0} tagged · ${sm.untaggedProjects || 0} untagged`),
+                    ));
+                    rSlot.appendChild(buildTable(["Project", "Default Branch", "Latest Tag", "Tag Date", "Last Activity"], projs.map((p) => [
+                      /^https:\/\//.test(p.webUrl || "") ? el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", text: p.pathWithNamespace || p.name }) : el("strong", { text: p.pathWithNamespace || p.name }),
+                      el("span", { class: "mono", text: p.defaultBranch }),
+                      el("span", { class: `pill ${p.latestTag ? "pill-ok" : "pill-muted"} mono`, text: p.latestTag || "untagged" }),
+                      p.latestTagDate ? formatDate(p.latestTagDate) : "—",
+                      p.lastActivityAt ? formatDate(p.lastActivityAt) : "—",
+                    ])));
+                  } catch (e) {
+                    rSlot.textContent = "";
+                    rSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
@@ -14136,6 +14271,46 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Namespace Directory",
+              onclick: async () => {
+                const nSlot = el("div", { class: "card-sub", text: "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…" });
+                openModal("Live Kubernetes Namespace Multi-Tenant Directory", nSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/namespaces/summary");
+                  const sm = res.summary || {};
+                  const rows = res.namespaces || [];
+                  nSlot.textContent = "";
+                  nSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`),
+                    kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view"),
+                  ));
+                  nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies])),
+                    }),
+                  ));
+                  nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
+                    el("strong", { class: "mono", text: r.namespace }),
+                    `${r.podsRunning} / ${r.podsTotal}`,
+                    `${r.deployments} / ${r.statefulSets}`,
+                    String(r.services),
+                    String(r.ingresses),
+                    el("span", { class: `pill ${r.networkPolicies > 0 ? "pill-ok" : "pill-warn"} mono`, text: String(r.networkPolicies) }),
+                  ])));
+                } catch (e) {
+                  nSlot.textContent = "";
+                  nSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

@@ -550,6 +550,12 @@ def build_parser():
     live_sub.add_parser("pdb-audit", help="Audit HA workload PodDisruptionBudget coverage and identify drain-blocking PDBs")
     live_sub.add_parser("cm-audit", help="Audit ConfigMap sizes against the 1 MiB etcd limit and flag suspicious secret-like key names")
     live_sub.add_parser("audit-summary", help="Aggregate platform append-only audit activity by actor, action, and allowed/denied outcome")
+    live_sub.add_parser("ephemeral-storage", help="Inspect top 20 Kubernetes pods consuming node ephemeral rootfs/EmptyDir storage")
+    lse = live_sub.add_parser("slow-endpoints", help="Rank slowest Traefik HTTP backends (P50/P95/P99 ms) and 4xx/5xx error hotspots")
+    lse.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    live_sub.add_parser("namespaces", help="List multi-tenant directory of readable Kubernetes namespaces with live resource footprints")
+    live_sub.add_parser("gitlab-releases", help="List latest Git release tags and recent activity across sovereign GitLab projects")
+    live_sub.add_parser("notifications-health", help="Inspect Alertmanager, Postfix SMTP relay, and Console webhook notification pipeline health")
     return parser
 
 
@@ -1248,6 +1254,21 @@ def _run_remote(args):
             return 0
         if args.action == "audit-summary":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/audit/summary"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "ephemeral-storage":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/ephemeral"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "slow-endpoints":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/routing/slow-endpoints?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "namespaces":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/namespaces/summary"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "gitlab-releases":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/releases"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "notifications-health":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/notifications/health"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
