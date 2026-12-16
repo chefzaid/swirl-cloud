@@ -838,6 +838,11 @@ function openCommandPalette() {
     { label: "Prometheus TSDB 1h Series Churn & Symbol Table Profiler", key: "prom-churn", run: () => openPromChurnModal() },
     { label: "Bare-Metal NTP Clock Sync & Uptime Verification", key: "time-sync", run: () => openHostTimeSyncModal() },
     { label: "Executive Platform Pulse (Live Green/Attention Check)", key: "exec-pulse", run: () => openExecPulseModal() },
+    { label: "Container Ports & HostPort Bypass Inventory", key: "container-ports", run: () => openContainerPortsModal() },
+    { label: "Workload Standard Label & Ownership Hygiene Audit", key: "workload-labels", run: () => openWorkloadLabelsModal() },
+    { label: "Bare-Metal Linux CPU Mode Breakdown (User/Sys/IOWait/Steal)", key: "cpu-breakdown", run: () => openHostCpuBreakdownModal() },
+    { label: "Container CPU/RAM Limit-to-Request Burst Ratio Audit (>=4x)", key: "burst-ratios", run: () => openBurstRatiosModal() },
+    { label: "Platform Audit Ledger Velocity & Top Actions (24h/7d/30d)", key: "audit-velocity", run: () => openAuditVelocityModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -11839,6 +11844,126 @@ async function openExecPulseModal() {
   }
 }
 
+async function openContainerPortsModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning running Pods for exposed container ports and hostPort bindings…" });
+  openModal("Container Ports & HostPort Bypass Inventory", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/routing/container-ports");
+    const sm = res.summary || {};
+    const hps = res.hostPorts || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Container Ports", String(sm.portsTotal || 0), "Active pod specs"),
+      kpiCard("HostPort Bindings", String(sm.hostPortCount || 0), sm.zeroHostPortBypass ? "Zero hostPort bypass" : "Review hostPort bindings"),
+    ));
+    slot.appendChild(hps.length ? buildTable(["Namespace / Pod", "Container", "ContainerPort", "HostPort"], hps.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      el("span", { class: "mono", text: p.container }),
+      `${p.containerPort}/${p.protocol}`,
+      el("span", { class: "pill pill-warn mono", text: String(p.hostPort) }),
+    ])) : el("div", { class: "callout ok", text: `Zero hostPort bindings across all ${sm.portsTotal || 0} running container ports.` }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openWorkloadLabelsModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing workload app/part-of ownership labels…" });
+  openModal("Workload Standard Label & Ownership Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/labels-audit");
+    const sm = res.summary || {};
+    const rows = res.missingLabels || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App Labeled %", `${sm.appLabeledPct ?? 100}%`, `${sm.workloadsTotal || 0} workloads`),
+      kpiCard("Part-Of / Instance %", `${sm.partOfLabeledPct ?? 100}%`, `${sm.incompleteCount || 0} incomplete`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "App Label", "Part-Of / Instance"], rows.map((w) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      w.hasAppLabel ? "Yes" : "Missing",
+      w.hasPartOfOrInstance ? "Yes" : "Missing",
+    ])) : el("div", { class: "callout ok", text: "100% of workloads carry standard app and ownership labels." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openHostCpuBreakdownModal() {
+  const slot = el("div", { class: "card-sub", text: "Querying 5m Linux CPU mode breakdown (user, system, iowait, steal, idle)…" });
+  openModal("Bare-Metal Linux CPU Mode Breakdown", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/host/cpu-breakdown");
+    const sm = res.summary || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Busy / Idle", `${sm.busyPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m cluster average"),
+      kpiCard("User / System", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}%`, `IOWait: ${sm.iowaitPct ?? 0}% · Steal: ${sm.stealPct ?? 0}%`),
+    ));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openBurstRatiosModal() {
+  const slot = el("div", { class: "card-sub", text: "Scanning running containers for extreme (>=4x) limit-to-request burst ratios…" });
+  openModal("Container Limit-to-Request Burst Ratio Audit (>=4x)", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/workloads/burst-ratios");
+    const sm = res.summary || {};
+    const rows = res.highBurst || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("High-Burst (>=4x)", String(sm.highBurstOver4xCount || 0), `of ${sm.containersScanned || 0} containers`),
+      kpiCard("Peak Burst Ratio", `${sm.maxBurstRatio ?? 1}x`, "Limit / Request"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "CPU Burst", "RAM Burst", "Max"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      r.cpuBurstRatio != null ? `${r.cpuBurstRatio}x` : "—",
+      r.memBurstRatio != null ? `${r.memBurstRatio}x` : "—",
+      el("span", { class: `pill ${r.maxRatio >= 10 ? "pill-err" : "pill-warn"} mono`, text: `${r.maxRatio}x` }),
+    ])) : el("div", { class: "callout ok", text: "All containers have well-proportioned (<4x) CPU and Memory burst ratios." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openAuditVelocityModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing durable SQLite audit_events velocity (24h/7d/30d)…" });
+  openModal("Platform Audit Ledger Velocity & Top Actions", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/audit/velocity");
+    const sm = res.summary || {};
+    const rows = res.topActions || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("24h / 7d / 30d Events", `${sm.events24h || 0} / ${sm.events7d || 0} / ${sm.events30d || 0}`, `Total ledger: ${sm.totalEvents || 0}`),
+      kpiCard("Denied Actions (30d)", String(sm.denied30d || 0), "Append-only RBAC enforcement"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Action", "Total Count"], rows.map((a) => [
+      el("strong", { class: "mono", text: a.action }),
+      String(a.count),
+    ])) : el("div", { class: "callout info", text: "No audit events recorded yet." }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -17485,6 +17610,36 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Exec Pulse",
               onclick: () => openExecPulseModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "CPU Modes",
+              onclick: () => openHostCpuBreakdownModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Burst Ratios",
+              onclick: () => openBurstRatiosModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Labels Audit",
+              onclick: () => openWorkloadLabelsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "HostPorts",
+              onclick: () => openContainerPortsModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Audit Velocity",
+              onclick: () => openAuditVelocityModal(),
             }),
             el("button", {
               class: "btn btn-sm",

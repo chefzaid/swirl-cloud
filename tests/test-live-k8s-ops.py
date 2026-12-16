@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 410)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 220)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 415)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 225)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2092,7 +2092,32 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 410)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 415)
+
+            code, cpr = req2("/v1/live/routing/container-ports")
+            self.assertEqual(200, code, cpr)
+            self.assertTrue(cpr["available"])
+            self.assertIn("hostPortCount", cpr["summary"])
+
+            code, wlb = req2("/v1/live/workloads/labels-audit")
+            self.assertEqual(200, code, wlb)
+            self.assertTrue(wlb["available"])
+            self.assertIn("appLabeledPct", wlb["summary"])
+
+            code, hcb = req2("/v1/live/host/cpu-breakdown")
+            self.assertEqual(200, code, hcb)
+            self.assertTrue(hcb["available"])
+            self.assertIn("modes", hcb)
+
+            code, brt = req2("/v1/live/workloads/burst-ratios")
+            self.assertEqual(200, code, brt)
+            self.assertTrue(brt["available"])
+            self.assertIn("highBurst", brt)
+
+            code, av = req2("/v1/live/audit/velocity")
+            self.assertEqual(200, code, av)
+            self.assertTrue(av["available"])
+            self.assertIn("totalEvents", av["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

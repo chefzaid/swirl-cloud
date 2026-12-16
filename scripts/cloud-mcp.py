@@ -1320,6 +1320,31 @@ TOOLS = [
         "description": "Read-only ultra-fast Executive Platform Pulse across node pressure, pod readiness, env secret hygiene, and routing integrity (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_container_ports",
+        "description": "Read-only inventory of exposed container ports and hostPort bypasses across running Pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workload_labels",
+        "description": "Read-only audit of Deployments, StatefulSets, and DaemonSets for standard Kubernetes app/ownership labels (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_breakdown",
+        "description": "Read-only bare-metal 5m Linux CPU utilization breakdown by mode (user, system, iowait, steal, idle) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_burst_ratios",
+        "description": "Read-only detector of containers with extreme CPU or Memory limit-to-request burst ratios (>=4x) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_audit_velocity",
+        "description": "Read-only durable SQLite audit_events velocity (24h/7d/30d), denied actions, and top action breakdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1534,6 +1559,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_churn": "/v1/live/prometheus/churn",
     "swirl_live_host_time_sync": "/v1/live/host/time-sync",
     "swirl_live_executive_pulse": "/v1/live/executive/pulse",
+    "swirl_live_container_ports": "/v1/live/routing/container-ports",
+    "swirl_live_workload_labels": "/v1/live/workloads/labels-audit",
+    "swirl_live_host_cpu_breakdown": "/v1/live/host/cpu-breakdown",
+    "swirl_live_burst_ratios": "/v1/live/workloads/burst-ratios",
+    "swirl_live_audit_velocity": "/v1/live/audit/velocity",
 }
 
 

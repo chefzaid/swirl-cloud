@@ -8454,3 +8454,138 @@ class LiveK8sClient:
             "suspiciousLiterals": suspicious[:60],
             "workloads": workloads[:60],
         }
+
+    def audit_container_ports(self) -> dict[str, Any]:
+        """Inventory exposed container ports and flag hostPort bindings across running Pods."""
+        if not self.available:
+            return {"available": False, "summary": {}, "hostPorts": [], "ports": []}
+        raw = self._request("GET", "/api/v1/pods")
+        all_ports = []
+        host_ports = []
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            for c in ((pod.get("spec") or {}).get("containers") or []):
+                cname = str(c.get("name") or "")
+                for p in (c.get("ports") or []):
+                    rec = {
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": cname,
+                        "portName": str(p.get("name") or ""),
+                        "containerPort": int(p.get("containerPort") or 0),
+                        "protocol": str(p.get("protocol") or "TCP"),
+                        "hostPort": int(p.get("hostPort") or 0) or None,
+                    }
+                    all_ports.append(rec)
+                    if rec["hostPort"]:
+                        host_ports.append(rec)
+        host_ports.sort(key=lambda x: (x["hostPort"] or 0, x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "portsTotal": len(all_ports),
+                "hostPortCount": len(host_ports),
+                "zeroHostPortBypass": len(host_ports) == 0,
+            },
+            "hostPorts": host_ports[:40],
+            "ports": all_ports[:120],
+        }
+
+    def audit_workload_labels(self) -> dict[str, Any]:
+        """Audit Deployments, StatefulSets, and DaemonSets for standard ownership/app identification labels."""
+        if not self.available:
+            return {"available": False, "summary": {}, "missingLabels": []}
+        missing = []
+        tot = labeled = part_of = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                tot += 1
+                lbl = meta.get("labels") or {}
+                has_app = bool(lbl.get("app.kubernetes.io/name") or lbl.get("app"))
+                has_part = bool(lbl.get("app.kubernetes.io/part-of") or lbl.get("app.kubernetes.io/instance"))
+                if has_app:
+                    labeled += 1
+                if has_part:
+                    part_of += 1
+                if not (has_app and has_part):
+                    missing.append({
+                        "namespace": ns,
+                        "kind": kind_lbl,
+                        "name": str(meta.get("name") or ""),
+                        "hasAppLabel": has_app,
+                        "hasPartOfOrInstance": has_part,
+                    })
+        missing.sort(key=lambda x: (x["hasAppLabel"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "appLabeledPct": round(100.0 * labeled / tot, 1) if tot else 100.0,
+                "partOfLabeledPct": round(100.0 * part_of / tot, 1) if tot else 100.0,
+                "incompleteCount": len(missing),
+            },
+            "missingLabels": missing[:80],
+        }
+
+    def audit_burst_ratios(self) -> dict[str, Any]:
+        """Detect containers with extreme CPU or Memory limit-to-request burst ratios (>=4x)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "highBurst": []}
+        raw = self._request("GET", "/api/v1/pods")
+        high = []
+        scanned = 0
+        for pod in (raw.get("items") or []):
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pname = str(meta.get("name") or "")
+            for c in ((pod.get("spec") or {}).get("containers") or []):
+                scanned += 1
+                res = c.get("resources") or {}
+                rq = res.get("requests") or {}
+                lm = res.get("limits") or {}
+                c_rq = self._parse_cpu_cores(rq.get("cpu") or "0")
+                c_lm = self._parse_cpu_cores(lm.get("cpu") or "0")
+                m_rq = self._parse_mem_gib(rq.get("memory") or "0")
+                m_lm = self._parse_mem_gib(lm.get("memory") or "0")
+                c_ratio = round(c_lm / c_rq, 1) if (c_rq > 0 and c_lm > 0) else None
+                m_ratio = round(m_lm / m_rq, 1) if (m_rq > 0 and m_lm > 0) else None
+                if (c_ratio is not None and c_ratio >= 4.0) or (m_ratio is not None and m_ratio >= 4.0):
+                    high.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "cpuBurstRatio": c_ratio,
+                        "memBurstRatio": m_ratio,
+                        "maxRatio": max(c_ratio or 0.0, m_ratio or 0.0),
+                    })
+        high.sort(key=lambda x: (-x["maxRatio"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": scanned,
+                "highBurstOver4xCount": len(high),
+                "maxBurstRatio": high[0]["maxRatio"] if high else 1.0,
+            },
+            "highBurst": high[:60],
+        }

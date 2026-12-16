@@ -194,6 +194,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pch = get_json("/v1/live/prometheus/churn", auth=True)
     live_hts = get_json("/v1/live/host/time-sync", auth=True)
     live_exp = get_json("/v1/live/executive/pulse", auth=True)
+    live_cpr = get_json("/v1/live/routing/container-ports", auth=True)
+    live_wlb = get_json("/v1/live/workloads/labels-audit", auth=True)
+    live_hcb = get_json("/v1/live/host/cpu-breakdown", auth=True)
+    live_brt = get_json("/v1/live/workloads/burst-ratios", auth=True)
+    live_avel = get_json("/v1/live/audit/velocity", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -379,11 +384,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_churn_1h": int((live_pch.get("churn") or {}).get("seriesCreated1h") or 0),
         "live_ntp_sync_status": str(live_hts.get("status") or ""),
         "live_exec_pulse_status": str(live_exp.get("status") or ""),
+        "live_hostports_cnt": int((live_cpr.get("summary") or {}).get("hostPortCount") or 0),
+        "live_labels_app_pct": float((live_wlb.get("summary") or {}).get("appLabeledPct") or 0.0),
+        "live_host_cpu_busy_pct": float((live_hcb.get("summary") or {}).get("busyPct") or 0.0),
+        "live_high_burst_cnt": int((live_brt.get("summary") or {}).get("highBurstOver4xCount") or 0),
+        "live_audit_events_30d": int((live_avel.get("summary") or {}).get("events30d") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 410
+    assert checks["openapi_paths"] >= 415
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
