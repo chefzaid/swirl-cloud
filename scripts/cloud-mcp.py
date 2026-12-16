@@ -786,6 +786,21 @@ TOOLS = [
         "description": "Read-only SHA-256 checksummed SRE On-Call Shift Handover Brief (JSON + GFM Markdown) summarizing alerts, rollouts, stuck pods, and GitOps convergence (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pdb_audit",
+        "description": "Read-only PodDisruptionBudget coverage auditor for multi-replica workloads and drain-blocking PDBs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_configmaps_audit",
+        "description": "Read-only ConfigMap size (1 MiB etcd ceiling) and suspicious secret-like key name auditor (never reads values) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_audit_summary",
+        "description": "Read-only aggregated platform audit activity digest by actor, action, and allowed/denied outcome (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -897,6 +912,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_blast_radius": "/v1/live/topology/blast-radius",
     "swirl_live_host_security": "/v1/live/host/security",
     "swirl_live_sre_handover": "/v1/live/sre/handover",
+    "swirl_live_pdb_audit": "/v1/live/cluster/pdb-audit",
+    "swirl_live_configmaps_audit": "/v1/live/configmaps/audit",
+    "swirl_live_audit_summary": "/v1/live/audit/summary",
 }
 
 

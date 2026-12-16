@@ -431,6 +431,7 @@ def openapi_spec():
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
+            "/v1/live/cluster/pdb-audit": {"get": {"summary": "Audit multi-replica Deployments and StatefulSets against PodDisruptionBudgets and list PDBs blocking node drains (disruptionsAllowed=0)"}},
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
             "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
@@ -456,6 +457,7 @@ def openapi_spec():
             "/v1/live/externalsecrets/{namespace}/{name}/sync": {"post": {"summary": "Trigger an immediate External Secrets Operator Vault sync via force-sync annotation (application namespaces only, zero Secret reads)"}},
             "/v1/live/configmaps": {"get": {"summary": "List non-secret application ConfigMaps across apps/apps-int/apps-uat/corp (never infra, zero Secret reads)"}},
             "/v1/live/configmaps/diff": {"get": {"summary": "Compare non-secret application ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp to detect missing keys or cross-environment configuration drift"}},
+            "/v1/live/configmaps/audit": {"get": {"summary": "Audit ConfigMap sizes against the 1 MiB etcd ceiling and flag suspicious secret-like key names (never reading values)"}},
             "/v1/live/configmaps/{namespace}/{name}": {"patch": {"summary": "Audited non-secret key patch on an application ConfigMap with built-in credential/secret-leak refusal (apps/apps-int/apps-uat/corp only)"}},
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
@@ -565,6 +567,7 @@ def openapi_spec():
             "/v1/live/alerts/silences/{id}": {"delete": {"summary": "Expire an active or pending Alertmanager silence (audited, admin/operator only)"}},
             "/v1/live/alerts/silences/audit": {"get": {"summary": "Audit Alertmanager silences for long-lived >7d blind spots and currently suppressed firing alerts (read-only)"}},
             "/v1/live/audit": {"get": {"summary": "Platform-wide append-only audit trail across live cluster mutations, Vault DB credential grants, IAM changes, and AI agent calls"}},
+            "/v1/live/audit/summary": {"get": {"summary": "Aggregated platform audit activity digest by actor, action category, and allowed/denied outcome from the append-only SQLite ledger"}},
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
             "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
@@ -1461,6 +1464,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if parsed.path == "/v1/live/cluster/summary" and method == "GET":
                         return self._send(200, k8s_client.get_cluster_summary())
+                    if parsed.path == "/v1/live/cluster/pdb-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_pdb_coverage())
                     if parsed.path == "/v1/live/cluster/drain-readiness" and method == "GET":
                         cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
                         wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulSets": [], "pods": []}
@@ -4629,6 +4634,50 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "topMemory": [], "topCpu": []})
+                    if parsed.path == "/v1/live/audit/summary" and method == "GET":
+                        clauses_s = []
+                        params_s = []
+                        if role not in ("admin", "owner", "operator"):
+                            clauses_s.append("actor = ?")
+                            params_s.append(actor)
+                        where_s = ("WHERE " + " AND ".join(clauses_s)) if clauses_s else ""
+                        rows_s = plane.conn.execute(
+                            f"SELECT actor, role, action, result FROM audit_events {where_s} ORDER BY timestamp DESC LIMIT 500",
+                            tuple(params_s),
+                        ).fetchall()
+                        by_actor: dict[str, dict[str, Any]] = {}
+                        by_action: dict[str, int] = {}
+                        allowed_c = denied_c = 0
+                        for r in rows_s:
+                            ac = str(r["actor"] or "unknown")
+                            rl = str(r["role"] or "viewer")
+                            act = str(r["action"] or "unknown")
+                            res_s = str(r["result"] or "").lower()
+                            is_ok = res_s == "allowed"
+                            if is_ok:
+                                allowed_c += 1
+                            else:
+                                denied_c += 1
+                            ar = by_actor.setdefault(ac, {"actor": ac, "role": rl, "total": 0, "allowed": 0, "denied": 0})
+                            ar["total"] += 1
+                            ar["allowed" if is_ok else "denied"] += 1
+                            by_action[act] = by_action.get(act, 0) + 1
+                        top_actors = sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20]
+                        top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "scope": "platform" if role in ("admin", "owner", "operator") else "self",
+                            "summary": {
+                                "eventsAnalyzed": len(rows_s),
+                                "allowedCount": allowed_c,
+                                "deniedCount": denied_c,
+                                "distinctActors": len(by_actor),
+                                "distinctActions": len(by_action),
+                            },
+                            "topActors": top_actors,
+                            "topActions": top_actions,
+                        })
                     if parsed.path == "/v1/live/audit" and method == "GET":
                         q = parse_qs(parsed.query)
                         limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
@@ -6026,6 +6075,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/configmaps" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
+                    if parsed.path == "/v1/live/configmaps/audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_configmaps_hygiene())
                     if parsed.path == "/v1/live/configmaps/diff" and method == "GET":
                         return self._send(200, k8s_client.diff_app_configmaps())
                     if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":

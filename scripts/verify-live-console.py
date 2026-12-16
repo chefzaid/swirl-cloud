@@ -91,6 +91,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_br = get_json("/v1/live/topology/blast-radius?namespace=apps", auth=True)
     live_hsec = get_json("/v1/live/host/security", auth=True)
     live_ho = get_json("/v1/live/sre/handover", auth=True)
+    live_pdb = get_json("/v1/live/cluster/pdb-audit", auth=True)
+    live_cma = get_json("/v1/live/configmaps/audit", auth=True)
+    live_asum = get_json("/v1/live/audit/summary", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -173,11 +176,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_blast_radius_tier": str(live_br.get("blastTier") or ""),
         "live_host_security_score": int(live_hsec.get("score") or 0),
         "live_handover_sha": str(live_ho.get("integritySha256") or "")[:12],
+        "live_pdb_coverage_pct": float((live_pdb.get("summary") or {}).get("pdbCoveragePct") or 0.0),
+        "live_largest_cm_kib": float((live_cma.get("summary") or {}).get("largestSizeKiB") or 0.0),
+        "live_audit_events_analyzed": int((live_asum.get("summary") or {}).get("eventsAnalyzed") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 306
+    assert checks["openapi_paths"] >= 309
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

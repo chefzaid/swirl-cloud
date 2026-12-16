@@ -4110,6 +4110,43 @@ async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
     el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Activity Analytics",
+      onclick: async () => {
+        const aSlot = el("div", { class: "card-sub", text: "Aggregating platform audit activity by actor and action…" });
+        openModal("Live Platform Audit Activity Digest", aSlot, [
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        try {
+          const res = await apiGet("/v1/live/audit/summary");
+          const smA = res.summary || {};
+          aSlot.textContent = "";
+          aSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
+            kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
+          ));
+          if ((res.topActors || []).length) {
+            aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top Actors" }));
+            aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
+              el("strong", { class: "mono", text: a.actor }),
+              el("span", { class: "pill pill-muted", text: a.role }),
+              String(a.total),
+              String(a.allowed),
+              el("span", { class: `pill ${a.denied > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.denied) }),
+            ])));
+          }
+          if ((res.topActions || []).length) {
+            aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top Actions" }));
+            aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [el("span", { class: "mono", text: x.action }), String(x.count)])));
+          }
+        } catch (e) {
+          aSlot.textContent = "";
+          aSlot.appendChild(renderActionableError(e));
+        }
+      },
+    }),
+    el("button", {
       class: `filter-pill${mode === "live" ? " active" : ""}`,
       type: "button",
       text: "Live Platform & Cluster Ops",
@@ -6862,7 +6899,46 @@ async function renderOrgExit(container) {
 
 /* ---------- Hierarchical Config, Write-Only Secrets & Webhooks Studio ---------- */
 async function renderConfigWebhooks(container) {
-  container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", []));
+  container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", [
+    (state.me && state.me.live_k8s) ? el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "ConfigMap Size & Leak Audit",
+      onclick: async () => {
+        const cSlot = el("div", { class: "card-sub", text: "Scanning ConfigMap etcd footprints (1 MiB ceiling) and secret-like key names…" });
+        openModal("Live ConfigMap Size & Secret-Leak Hygiene Audit", cSlot, [
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        try {
+          const res = await apiGet("/v1/live/configmaps/audit");
+          const smC = res.summary || {};
+          const cms = res.largestConfigMaps || [];
+          const susp = res.suspiciousKeys || [];
+          cSlot.textContent = "";
+          cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
+            kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
+            kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
+          ));
+          if (susp.length) {
+            cSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.` }));
+            cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, el("span", { class: "mono", text: s.configMap }), el("strong", { class: "mono", text: s.key })])));
+          }
+          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
+          cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
+            el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.name}` }),
+            String(c.keysCount),
+            el("span", { class: "mono", text: `${c.sizeKiB} KiB` }),
+            `${c.etcdLimitPct}%`,
+            el("span", { class: `pill ${c.status === "ok" ? "pill-ok" : (c.status === "watch" ? "pill-warn" : "pill-err")}`, text: c.status }),
+          ])));
+        } catch (e) {
+          cSlot.textContent = "";
+          cSlot.appendChild(renderActionableError(e));
+        }
+      },
+    }) : null,
+  ].filter(Boolean)));
   const envFilterSel = el("select", { style: "max-width:140px" },
     ...["int", "uat", "prod"].map((e) => el("option", { value: e, text: e })),
   );
@@ -14060,6 +14136,41 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "PDB Coverage Audit",
+              onclick: async () => {
+                const pSlot = el("div", { class: "card-sub", text: "Auditing multi-replica HA workloads against PodDisruptionBudgets…" });
+                openModal("Live PodDisruptionBudget Coverage & Drain Blockers", pSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/cluster/pdb-audit");
+                  const smP = res.summary || {};
+                  const uncov = res.uncoveredWorkloads || [];
+                  const blks = res.blockingPdbs || [];
+                  pSlot.textContent = "";
+                  pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("HA PDB Coverage", `${smP.pdbCoveragePct ?? 100}%`, `${smP.haWorkloadsCovered || 0} / ${smP.haWorkloadsTotal || 0} HA workloads`),
+                    kpiCard("Active PDBs", String(smP.pdbsTotal || 0), `${smP.blockingPdbsCount || 0} drain-blocking (0 allowed)`),
+                  ));
+                  if (blks.length) {
+                    pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Drain-Blocking PDBs (disruptionsAllowed = 0)" }));
+                    pSlot.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired"], blks.map((b) => [b.namespace, el("strong", { class: "mono", text: b.name }), `${b.currentHealthy} / ${b.desiredHealthy}`])));
+                  }
+                  if (uncov.length) {
+                    pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Multi-Replica Workloads Missing a PDB" }));
+                    pSlot.appendChild(buildTable(["Namespace", "Kind", "Name", "Replicas"], uncov.map((w) => [w.namespace, w.kind, el("strong", { class: "mono", text: w.name }), String(w.replicas)])));
+                  } else {
+                    pSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:8px", text: "All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection." }));
+                  }
+                } catch (e) {
+                  pSlot.textContent = "";
+                  pSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

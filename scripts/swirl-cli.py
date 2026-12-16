@@ -547,6 +547,9 @@ def build_parser():
     live_sub.add_parser("host-security", help="Inspect bare-metal host hardening & integrity scorecard (Lynis, SMART, updates, AIDE, reboot)")
     lho = live_sub.add_parser("handover", help="Generate SHA-256 SRE on-call shift handover brief (JSON or Markdown)")
     lho.add_argument("--markdown", action="store_true", help="Print Markdown handover brief instead of JSON")
+    live_sub.add_parser("pdb-audit", help="Audit HA workload PodDisruptionBudget coverage and identify drain-blocking PDBs")
+    live_sub.add_parser("cm-audit", help="Audit ConfigMap sizes against the 1 MiB etcd limit and flag suspicious secret-like key names")
+    live_sub.add_parser("audit-summary", help="Aggregate platform append-only audit activity by actor, action, and allowed/denied outcome")
     return parser
 
 
@@ -1236,6 +1239,15 @@ def _run_remote(args):
         if args.action == "handover":
             res = _remote_request(base, "GET", "/v1/live/sre/handover")
             print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "pdb-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cluster/pdb-audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "cm-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/configmaps/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "audit-summary":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/audit/summary"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

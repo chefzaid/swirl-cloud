@@ -5441,3 +5441,114 @@ class LiveK8sClient:
             "pvcs": pvcs_out,
             "argocdApplications": argo_apps,
         }
+
+    def audit_pdb_coverage(self) -> dict[str, Any]:
+        """Audit multi-replica Deployments/StatefulSets against PodDisruptionBudgets and identify drain blockers."""
+        if not self.available:
+            return {"available": False, "summary": {}, "uncoveredWorkloads": [], "blockingPdbs": []}
+        wl = self.list_workloads()
+        gov = self.get_cluster_governance()
+        pdbs = gov.get("podDisruptionBudgets") or []
+        pdb_ns_names: dict[str, list[str]] = {}
+        blockers: list[dict[str, Any]] = []
+        for p in pdbs:
+            pns = str(p.get("namespace") or "")
+            pnm = str(p.get("name") or "")
+            pdb_ns_names.setdefault(pns, []).append(pnm.lower())
+            if int(p.get("disruptionsAllowed") or 0) == 0 and int(p.get("currentHealthy") or 0) > 0:
+                blockers.append({
+                    "namespace": pns,
+                    "name": pnm,
+                    "currentHealthy": int(p.get("currentHealthy") or 0),
+                    "desiredHealthy": int(p.get("desiredHealthy") or 0),
+                    "disruptionsAllowed": 0,
+                })
+        ha_total = ha_covered = 0
+        uncovered: list[dict[str, Any]] = []
+        for kind, key in (("Deployment", "deployments"), ("StatefulSet", "statefulSets")):
+            for w in (wl.get(key) or []):
+                reps = int(w.get("replicas") or 0)
+                if reps < 2:
+                    continue
+                ha_total += 1
+                wns = str(w.get("namespace") or "")
+                wnm = str(w.get("name") or "")
+                wnm_l = wnm.lower()
+                matched = any((wnm_l in pn or pn in wnm_l) for pn in pdb_ns_names.get(wns, []))
+                if matched:
+                    ha_covered += 1
+                else:
+                    uncovered.append({"namespace": wns, "kind": kind, "name": wnm, "replicas": reps})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pdbsTotal": len(pdbs),
+                "blockingPdbsCount": len(blockers),
+                "haWorkloadsTotal": ha_total,
+                "haWorkloadsCovered": ha_covered,
+                "pdbCoveragePct": round((ha_covered / ha_total) * 100.0, 1) if ha_total else 100.0,
+            },
+            "blockingPdbs": blockers,
+            "uncoveredWorkloads": uncovered[:100],
+        }
+
+    def audit_configmaps_hygiene(self) -> dict[str, Any]:
+        """Audit ConfigMap sizes (etcd 1 MiB ceiling watch) and flag suspicious secret-like key names without reading secret values."""
+        if not self.available:
+            return {"available": False, "summary": {}, "largestConfigMaps": [], "suspiciousKeys": []}
+        secret_tokens = ("PASSWORD", "PASSWD", "SECRET", "API_KEY", "PRIVATE_KEY", "ACCESS_TOKEN")
+        safe_suffixes = ("_REF", "_PATH", "_FILE", "_URL", "_ENABLED", "_TIMEOUT", "_TTL", "_HEADER", "_NAME", "_KEY", "_MODE", "_TYPE", "_ID")
+        rows: list[dict[str, Any]] = []
+        suspicious: list[dict[str, Any]] = []
+        over_500 = over_750 = 0
+        items_all: list[dict[str, Any]] = []
+        for ns_q in sorted(MUTABLE_WORKLOAD_NAMESPACES | {"infra"}):
+            try:
+                raw_ns = self._request("GET", f"/api/v1/namespaces/{ns_q}/configmaps")
+                items_all.extend(raw_ns.get("items") or [])
+            except LiveK8sError:
+                continue
+        for cm in items_all:
+            meta = cm.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            name = str(meta.get("name") or "")
+            data = cm.get("data") or {}
+            bdata = cm.get("binaryData") or {}
+            size_b = sum(len(str(k).encode("utf-8")) + len(str(v or "").encode("utf-8")) for k, v in data.items())
+            size_b += sum(len(str(k).encode("utf-8")) + len(str(v or "").encode("utf-8")) for k, v in bdata.items())
+            size_kib = round(size_b / 1024.0, 1)
+            st = "critical" if size_kib >= 750.0 else ("watch" if size_kib >= 500.0 else "ok")
+            if size_kib >= 750.0:
+                over_750 += 1
+            elif size_kib >= 500.0:
+                over_500 += 1
+            rows.append({
+                "namespace": ns,
+                "name": name,
+                "keysCount": len(data) + len(bdata),
+                "sizeKiB": size_kib,
+                "etcdLimitPct": round((size_kib / 1024.0) * 100.0, 1),
+                "status": st,
+            })
+            if not name.startswith("kube-root-ca") and not name.startswith("istio-"):
+                for k in data.keys():
+                    ku = str(k).upper()
+                    if any(tok in ku for tok in secret_tokens) and not any(ku.endswith(sf) for sf in safe_suffixes):
+                        suspicious.append({"namespace": ns, "configMap": name, "key": str(k)})
+        rows.sort(key=lambda x: (-x["sizeKiB"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "configMapsAudited": len(rows),
+                "largestSizeKiB": rows[0]["sizeKiB"] if rows else 0.0,
+                "over500KiB": over_500,
+                "over750KiB": over_750,
+                "suspiciousKeysCount": len(suspicious),
+            },
+            "largestConfigMaps": rows[:40],
+            "suspiciousKeys": suspicious[:50],
+        }
