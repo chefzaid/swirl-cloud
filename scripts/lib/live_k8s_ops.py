@@ -15176,3 +15176,144 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_security_context_coverage(self) -> dict[str, Any]:
+        """Holistic per-namespace Pod+Container SecurityContext score (nonRoot, dropALL, noPrivEsc, seccomp, fsGroup)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_pts = tot_max = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            psc = (p.get("spec") or {}).get("securityContext") or {}
+            pod_nr = bool(psc.get("runAsNonRoot") is True)
+            pod_sc = bool((psc.get("seccompProfile") or {}).get("type") in ("RuntimeDefault", "Localhost"))
+            pod_fg = psc.get("fsGroup") is not None
+            b = ns_map.setdefault(ns, {"containers": 0, "points": 0, "maxPoints": 0, "withFsGroup": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                csc = c.get("securityContext") or {}
+                pts = 0
+                if bool(csc.get("runAsNonRoot") is True) or pod_nr:
+                    pts += 1
+                if csc.get("allowPrivilegeEscalation") is False:
+                    pts += 1
+                if "ALL" in [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]:
+                    pts += 1
+                if bool((csc.get("seccompProfile") or {}).get("type") in ("RuntimeDefault", "Localhost")) or pod_sc:
+                    pts += 1
+                if pod_fg:
+                    pts += 1
+                    b["withFsGroup"] += 1
+                b["containers"] += 1
+                b["points"] += pts
+                b["maxPoints"] += 5
+                tot_pts += pts
+                tot_max += 5
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "withFsGroup": v["withFsGroup"],
+                "scorePct": round((v["points"] / v["maxPoints"]) * 100.0, 1) if v["maxPoints"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["points"] / max(1, kv[1]["maxPoints"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesCount": len(rows),
+                "fleetSecurityScorePct": round((tot_pts / tot_max) * 100.0, 1) if tot_max else 100.0,
+                "namespacesOver80Pct": sum(1 for r in rows if r["scorePct"] >= 80.0),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_hosts_matrix(self) -> dict[str, Any]:
+        """Cross-validate every Ingress rule host against spec.tls[].hosts to catch plaintext public host leaks."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        rows: list[dict[str, Any]] = []
+        covered = uncovered = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            sp = ing.get("spec") or {}
+            ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            tls_hosts: set[str] = set()
+            for t in (sp.get("tls") or []):
+                for h in (t.get("hosts") or []):
+                    tls_hosts.add(str(h).lower())
+            for r in (sp.get("rules") or []):
+                h = str(r.get("host") or "").strip().lower()
+                if not h:
+                    continue
+                ok = h in tls_hosts
+                if ok:
+                    covered += 1
+                else:
+                    uncovered += 1
+                rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsCovered": ok})
+        rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["host"]))
+        tot = covered + uncovered
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostsAudited": tot,
+                "tlsCoveredCount": covered,
+                "plaintextUncoveredCount": uncovered,
+                "tlsHostCoveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "hosts": rows[:60],
+        }
+
+    def audit_longhorn_volume_engine_images(self) -> dict[str, Any]:
+        """Detect Longhorn volume engine image drift (spec.image vs status.currentImage) after upgrades."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        rows: list[dict[str, Any]] = []
+        drifted = 0
+        imgs: set[str] = set()
+        for v in (raw.get("items") or []):
+            sp = v.get("spec") or {}
+            st = v.get("status") or {}
+            want = str(sp.get("image") or "")
+            cur = str(st.get("currentImage") or want)
+            if cur:
+                imgs.add(cur.split(":")[-1] if ":" in cur else cur)
+            is_drift = bool(want and cur and want != cur)
+            if is_drift:
+                drifted += 1
+            rows.append({
+                "namespace": str(((st.get("kubernetesStatus") or {}).get("namespace")) or "—"),
+                "pvc": str(((st.get("kubernetesStatus") or {}).get("pvcName")) or str((v.get("metadata") or {}).get("name") or "")),
+                "desiredTag": want.split(":")[-1] if ":" in want else (want or "—"),
+                "currentTag": cur.split(":")[-1] if ":" in cur else (cur or "—"),
+                "drifted": is_drift,
+            })
+        rows.sort(key=lambda x: (not x["drifted"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "uniqueEngineTagsCount": len(imgs),
+                "driftedCount": drifted,
+                "zeroEngineDrift": drifted == 0,
+            },
+            "volumes": rows[:40],
+        }

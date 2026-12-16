@@ -1090,6 +1090,11 @@ function openCommandPalette() {
     { label: "Stateful Storage Density (PVC Claimed GiB per Stateful Pod)", key: "pvc-namespace-density", run: () => openPvcNamespaceDensityModal() },
     { label: "Prometheus Metric-Relabeling Cardinality Reduction % by Job", key: "prom-targets-relabel-efficiency", run: () => openPromTargetsRelabelEfficiencyModal() },
     { label: "Bare-Metal Linux Scheduler Context Switches/s, Forks & RunQueue", key: "host-cpu-context-switch-rate", run: () => openHostCpuContextSwitchRateModal() },
+    { label: "Holistic 5-Point Pod+Container SecurityContext Score by Namespace", key: "pod-security-context-coverage", run: () => openPodSecurityContextCoverageModal() },
+    { label: "Ingress Rule Host vs TLS Certificate Coverage Cross-Audit", key: "ingress-tls-hosts-matrix", run: () => openIngressTlsHostsMatrixModal() },
+    { label: "Longhorn Volume Engine Image Drift Detector (Desired vs Current)", key: "longhorn-volume-engine-images", run: () => openLonghornVolumeEngineImagesModal() },
+    { label: "FinOps Per-Namespace Live PVC Used vs Capacity GiB Efficiency", key: "namespace-pvc-efficiency", run: () => openNamespacePvcEfficiencyModal() },
+    { label: "Bare-Metal Physical NIC 5m RX/TX Mbps Bandwidth & Carrier State", key: "host-network-interface-bandwidth", run: () => openHostNetworkInterfaceBandwidthModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16746,6 +16751,94 @@ function openHostCpuContextSwitchRateModal() {
   });
 }
 
+function openPodSecurityContextCoverageModal() {
+  openLiveAuditModal("Holistic 5-Point Pod SecurityContext Coverage by Namespace", "Scoring nonRoot, dropALL, noPrivEsc, seccomp & fsGroup per namespace…", "/v1/live/workloads/pod-security-context-coverage", "pod-security-context-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet Security Score", `${sm.fleetSecurityScorePct ?? 0}%`, `${sm.namespacesOver80Pct ?? 0} / ${sm.namespacesCount ?? 0} namespaces >=80%`),
+      kpiCard("Namespaces Audited", String(sm.namespacesCount ?? 0), "Composite 5-point PSS + fsGroup"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With fsGroup", "5-Pt Score %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.withFsGroup) }),
+      el("span", { class: `pill ${r.scorePct >= 80 ? "pill-ok" : (r.scorePct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.scorePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openIngressTlsHostsMatrixModal() {
+  openLiveAuditModal("Ingress Rule Host vs TLS Certificate Coverage Audit", "Cross-checking every Ingress rule host against spec.tls[].hosts…", "/v1/live/network/ingress-tls-hosts-matrix", "ingress-tls-hosts-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hosts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Host Coverage", `${sm.tlsHostCoveragePct ?? 0}%`, `${sm.tlsCoveredCount ?? 0} / ${sm.hostsAudited ?? 0} hosts covered`),
+      kpiCard("Plaintext Leaks", String(sm.plaintextUncoveredCount ?? 0), sm.plaintextUncoveredCount ? "Missing TLS block!" : "Zero plaintext public hosts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingress", "Hostname", "TLS"], rows.map((h) => [
+      el("strong", { class: "mono", text: h.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: h.ingress }),
+      el("span", { class: "mono", style: "font-size:11px", text: h.host }),
+      el("span", { class: `pill ${h.tlsCovered ? "pill-ok" : "pill-err"}`, text: h.tlsCovered ? "TLS" : "HTTP" }),
+    ])) : el("div", { class: "callout info", text: "No Ingress host rules found." }));
+  });
+}
+
+function openLonghornVolumeEngineImagesModal() {
+  openLiveAuditModal("Longhorn Volume Engine Image Drift Detector", "Comparing Longhorn volume spec.image vs status.currentImage…", "/v1/live/storage/longhorn-volume-engine-images", "longhorn-volume-engine-images", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.volumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Engine Drift Count", String(sm.driftedCount ?? 0), sm.zeroEngineDrift ? "Zero engine image drift" : "Pending live engine upgrade"),
+      kpiCard("Unique Engine Tags", String(sm.uniqueEngineTagsCount ?? 0), `${sm.volumesTotal ?? 0} Longhorn volumes`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Desired Tag", "Current Tag", "Status"], rows.map((v) => [
+      el("strong", { class: "mono", text: v.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      el("span", { class: "mono", text: v.desiredTag }),
+      el("span", { class: "mono", text: v.currentTag }),
+      el("span", { class: `pill ${v.drifted ? "pill-warn" : "pill-ok"}`, text: v.drifted ? "Drifted" : "Synced" }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn volumes found." }));
+  });
+}
+
+function openNamespacePvcEfficiencyModal() {
+  openLiveAuditModal("FinOps Per-Namespace Live PVC Used vs Capacity GiB", "Querying kubelet_volume_stats_used_bytes vs capacity_bytes per namespace…", "/v1/live/finops/namespace-pvc-efficiency", "namespace-pvc-efficiency", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} stateful namespaces`),
+      kpiCard("Fleet Storage Util %", `${sm.fleetUsedPct ?? 0}%`, "Actual live filesystem usage"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Used GiB", "Capacity GiB", "Slack GiB", "Used %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("strong", { class: "mono", text: String(n.usedGiB) }),
+      el("span", { class: "mono", text: String(n.capacityGiB) }),
+      el("span", { class: "mono", text: String(n.slackGiB) }),
+      el("span", { class: `pill ${n.usedPct >= 80 ? "pill-warn" : "pill-info"}`, text: `${n.usedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No kubelet PVC usage telemetry reported." }));
+  });
+}
+
+function openHostNetworkInterfaceBandwidthModal() {
+  openLiveAuditModal("Bare-Metal Physical NIC 5m RX/TX Mbps Bandwidth", "Querying physical network interfaces RX/TX Mbps & operational link state…", "/v1/live/host/network-interface-bandwidth", "host-network-interface-bandwidth", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.interfaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Physical NICs Up", `${sm.nicsUpCount ?? 0} / ${sm.physicalNicsCount ?? 0}`, "Operational carrier state"),
+      kpiCard("5m RX / TX Mbps", `${sm.totalRxMbps ?? 0} / ${sm.totalTxMbps ?? 0} Mbps`, "Combined physical NIC throughput"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Interface", "Link", "RX Mbps", "TX Mbps", "Total Mbps"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.device }),
+      el("span", { class: `pill ${i.up ? "pill-ok" : "pill-muted"}`, text: i.up ? "UP" : "DOWN" }),
+      el("span", { class: "mono", text: String(i.rxMbps) }),
+      el("span", { class: "mono", text: String(i.txMbps) }),
+      el("strong", { class: "mono", text: String(i.totalMbps) }),
+    ])) : el("div", { class: "callout info", text: "No physical NIC telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16844,6 +16937,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Container Registry Host Mix", desc: "Running image provenance grouped by private vs public registry host", run: () => openPodImageRegistriesBreakdownModal() },
     { cat: "Compute", title: "FinOps NS CPU Throttling %", desc: "Per-namespace 5m CFS CPU throttled periods % starvation radar", run: () => openNamespaceCpuThrottlingShareModal() },
     { cat: "Compute", title: "CronJob Schedule Catalog", desc: "Complete CronJob expressions, concurrency, suspend & lastSuccess", run: () => openCronjobScheduleCatalogModal() },
+    { cat: "Compute", title: "Pod 5-Pt SecurityContext Score", desc: "Per-namespace composite nonRoot+dropALL+noPrivEsc+seccomp+fsGroup %", run: () => openPodSecurityContextCoverageModal() },
+    { cat: "Compute", title: "FinOps NS PVC Used vs Cap GiB", desc: "Per-namespace live kubelet PVC used GiB vs capacity GiB & slack", run: () => openNamespacePvcEfficiencyModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16882,6 +16977,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "PVC VolumeMode & Resize Guard", desc: "Filesystem vs Block volumeMode, StorageClass & online resize conditions", run: () => openPvcVolumeModesAuditModal() },
     { cat: "Storage", title: "Longhorn 26h Backup RPO SLA", desc: "Per-BackupVolume exact hours since lastBackupAt vs 26h RPO threshold", run: () => openLonghornBackupFreshnessSlaModal() },
     { cat: "Storage", title: "Stateful Storage GiB Density", desc: "Cross-joined PVC claimed GiB & average GiB per running stateful pod", run: () => openPvcNamespaceDensityModal() },
+    { cat: "Storage", title: "Longhorn Engine Image Drift", desc: "Compare Longhorn volume spec.image vs status.currentImage post-upgrade", run: () => openLonghornVolumeEngineImagesModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -16910,6 +17006,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Service HA vs SPOF Endpoints", desc: "Per-namespace HA (>=2), single-endpoint SPOF & zero-endpoint Services", run: () => openServiceEndpointsBalanceModal() },
     { cat: "Network", title: "Ingress Backend Service Ports", desc: "Named vs numeric Ingress backend port references & path density", run: () => openIngressBackendPortsModal() },
     { cat: "Network", title: "Service Types & TrafficPolicy", desc: "ClusterIP, Headless, NodePort, LB & externalTrafficPolicy mix", run: () => openServiceTypeDistributionModal() },
+    { cat: "Network", title: "Ingress Host vs TLS Cross-Check", desc: "Verify 100% of Ingress spec.rules[].host exist in spec.tls[].hosts", run: () => openIngressTlsHostsMatrixModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -17049,6 +17146,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal TCP Retransmit Ratio", desc: "5m TCP retransmit ratio %, 24h InErrs, Timeouts & ListenOverflows", run: () => openHostNetworkTcpRetransmitsDetailModal() },
     { cat: "Host", title: "Bare-Metal Disk & Inode Guard", desc: "Combined physical mountpoint space used % & inode saturation %", run: () => openHostDiskInodePressureSummaryModal() },
     { cat: "Host", title: "Bare-Metal Scheduler Ctx/Forks", desc: "5m context switches/s, process forks/s, runnable & blocked procs", run: () => openHostCpuContextSwitchRateModal() },
+    { cat: "Host", title: "Bare-Metal Physical NIC Mbps", desc: "Physical NIC 5m RX/TX Mbps bandwidth & UP/DOWN carrier state", run: () => openHostNetworkInterfaceBandwidthModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -22904,7 +23002,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (313)",
+              text: "Diagnostics Hub (318)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

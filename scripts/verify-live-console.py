@@ -444,6 +444,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pnd3 = get_json("/v1/live/storage/pvc-namespace-density", auth=True)
     live_ptre = get_json("/v1/live/observability/prom-targets-relabel-efficiency", auth=True)
     live_hccr = get_json("/v1/live/host/cpu-context-switch-rate", auth=True)
+    live_pscc = get_json("/v1/live/workloads/pod-security-context-coverage", auth=True)
+    live_ithm = get_json("/v1/live/network/ingress-tls-hosts-matrix", auth=True)
+    live_lvei = get_json("/v1/live/storage/longhorn-volume-engine-images", auth=True)
+    live_npe = get_json("/v1/live/finops/namespace-pvc-efficiency", auth=True)
+    live_hnib = get_json("/v1/live/host/network-interface-bandwidth", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -879,11 +884,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_stateful_pods_tot": int((live_pnd3.get("summary") or {}).get("statefulPodsTotal") or 0),
         "live_prom_relabel_drop_pct": float((live_ptre.get("summary") or {}).get("fleetReductionPct") or 0.0),
         "live_host_ctx_sw_s": float((live_hccr.get("summary") or {}).get("contextSwitchesPerSec") or 0.0),
+        "live_fleet_sec_ctx_pct": float((live_pscc.get("summary") or {}).get("fleetSecurityScorePct") or 0.0),
+        "live_ingress_tls_hosts_pct": float((live_ithm.get("summary") or {}).get("tlsHostCoveragePct") or 0.0),
+        "live_lh_zero_engine_drift": bool((live_lvei.get("summary") or {}).get("zeroEngineDrift")),
+        "live_pvc_fleet_used_pct": float((live_npe.get("summary") or {}).get("fleetUsedPct") or 0.0),
+        "live_host_nics_up_cnt": int((live_hnib.get("summary") or {}).get("nicsUpCount") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 660
+    assert checks["openapi_paths"] >= 665
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

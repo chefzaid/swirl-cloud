@@ -2570,6 +2570,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m scheduler context switches/s, process forks/s, running & blocked processes (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_security_context_coverage",
+        "description": "Read-only holistic 5-point per-namespace Pod+Container SecurityContext score (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_hosts_matrix",
+        "description": "Read-only cross-validation of every Ingress rule host against spec.tls[].hosts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_engine_images",
+        "description": "Read-only Longhorn volume engine image drift detector comparing spec.image vs status.currentImage (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_pvc_efficiency",
+        "description": "Read-only FinOps per-namespace live kubelet PVC used GiB vs capacity GiB and slack (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_interface_bandwidth",
+        "description": "Read-only bare-metal physical NIC 5m RX/TX Mbps throughput and operational carrier state (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3034,6 +3059,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_namespace_density": "/v1/live/storage/pvc-namespace-density",
     "swirl_live_prom_targets_relabel_efficiency": "/v1/live/observability/prom-targets-relabel-efficiency",
     "swirl_live_host_cpu_context_switch_rate": "/v1/live/host/cpu-context-switch-rate",
+    "swirl_live_pod_security_context_coverage": "/v1/live/workloads/pod-security-context-coverage",
+    "swirl_live_ingress_tls_hosts_matrix": "/v1/live/network/ingress-tls-hosts-matrix",
+    "swirl_live_longhorn_volume_engine_images": "/v1/live/storage/longhorn-volume-engine-images",
+    "swirl_live_namespace_pvc_efficiency": "/v1/live/finops/namespace-pvc-efficiency",
+    "swirl_live_host_network_interface_bandwidth": "/v1/live/host/network-interface-bandwidth",
 }
 
 
