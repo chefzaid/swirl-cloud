@@ -459,6 +459,7 @@ def openapi_spec():
             "/v1/live/argocd/applications/{name}/details": {"get": {"summary": "Inspect a live Argo CD Application's full managed Kubernetes resource tree, OutOfSync/Degraded items, conditions, and deployment history"}},
             "/v1/live/argocd/applications/{name}/sync": {"post": {"summary": "Trigger a live Argo CD hard refresh and sync on an Application"}},
             "/v1/live/argocd/applications/{name}/rollback": {"post": {"summary": "Roll back a live Argo CD Application to a verified prior revision from deployment history"}},
+            "/v1/live/argocd/sync-outofsync": {"post": {"summary": "Audited batch hard-refresh & sync of all OutOfSync live Argo CD Applications (supports dryRun preview; respects release freezes and never prunes)"}},
             "/v1/live/backups": {"get": {"summary": "List live Longhorn backup volumes, CSI VolumeSnapshots, and PVCs"}},
             "/v1/live/backups/history": {"get": {"summary": "List completed off-site Longhorn backups for a volume"}},
             "/v1/live/backups/snapshot": {"post": {"summary": "Create a real live CSI VolumeSnapshot on a Longhorn PVC"}},
@@ -4332,6 +4333,56 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/argocd/applications" and method == "GET":
                         return self._send(200, k8s_client.list_argocd_applications())
+                    if parsed.path == "/v1/live/argocd/sync-outofsync" and method == "POST":
+                        _require_live_admin()
+                        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                        dry_run = bool(body.get("dryRun", False))
+                        include_unknown = bool(body.get("includeUnknown", False))
+                        if not dry_run:
+                            _check_any_active_freeze("prod")
+                        argo_list = k8s_client.list_argocd_applications()
+                        allowed_statuses = {"OutOfSync", "Unknown"} if include_unknown else {"OutOfSync"}
+                        candidates = [
+                            a for a in (argo_list.get("applications") or [])
+                            if str(a.get("syncStatus") or "") in allowed_statuses
+                        ]
+                        if dry_run:
+                            return self._send(200, {
+                                "available": True,
+                                "dryRun": True,
+                                "candidateCount": len(candidates),
+                                "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
+                            })
+                        synced_apps, failed_apps = [], []
+                        for a in candidates:
+                            try:
+                                r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
+                                synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
+                            except Exception as exc:
+                                failed_apps.append({"name": a["name"], "error": str(exc)})
+                        out_res = {
+                            "available": True,
+                            "dryRun": False,
+                            "syncedCount": len(synced_apps),
+                            "failedCount": len(failed_apps),
+                            "synced": synced_apps,
+                            "failed": failed_apps,
+                        }
+                        if synced_apps or failed_apps:
+                            plane._record_audit(
+                                actor, role, "live.argocd.sync_outofsync", "cluster", "live", "argocd",
+                                None, out_res, "allowed",
+                                f"batch synced {len(synced_apps)} OutOfSync Argo CD app(s) ({len(failed_apps)} failed)", None,
+                            )
+                            plane.conn.commit()
+                        if synced_apps:
+                            live_webhook_worker.dispatch_matching_webhooks(
+                                plane, event="deployment.started", env="prod",
+                                app=",".join(x["name"] for x in synced_apps), actor=actor,
+                                message=f"Batch Argo CD sync triggered for {len(synced_apps)} OutOfSync app(s)",
+                                transport=webhook_transport,
+                            )
+                        return self._send(200, out_res)
                     if parsed.path == "/v1/live/argocd/metrics" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})

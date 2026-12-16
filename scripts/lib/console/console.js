@@ -11562,18 +11562,55 @@ async function renderLiveCluster(container) {
           kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
         ));
       }
+      const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Argo CD GitOps Fleet (${apps.length})` }),
             el("div", { class: "card-sub", text: "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git." }),
           ),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Export CSV",
-            onclick: () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""])),
-          }),
+          el("div", { class: "page-actions" },
+            el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }),
+            outOfSyncApps.length > 0 ? el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: `Sync All OutOfSync (${outOfSyncApps.length})`,
+              onclick: () => {
+                const body = el("div", null,
+                  el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
+                  buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
+                    el("strong", { text: a.name }),
+                    el("span", { class: "pill pill-warn", text: a.syncStatus }),
+                    el("span", { class: `pill ${a.healthStatus === "Healthy" ? "pill-ok" : "pill-warn"}`, text: a.healthStatus }),
+                    el("span", { class: "mono", text: a.revision || "?" }),
+                  ])),
+                );
+                openModal("Confirm Batch Argo CD Sync (OutOfSync Apps)", body, [
+                  el("button", {
+                    class: "btn btn-primary",
+                    type: "button",
+                    text: `Trigger Sync (${outOfSyncApps.length})`,
+                    onclick: async () => {
+                      try {
+                        const r = await apiRequest("POST", "/live/argocd/sync-outofsync", { dryRun: false });
+                        closeModal();
+                        toast(`Batch synced ${r.syncedCount || 0} OutOfSync app(s)${r.failedCount ? ` (${r.failedCount} failed)` : ""}`, r.failedCount ? "warn" : "ok");
+                        renderView();
+                      } catch (e) { toast(e.message, "err"); }
+                    },
+                  }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+              },
+            }) : null,
+            el("button", { class: "btn btn-sm", type: "button", text: "Release Pre-Flight", onclick: openReleasePreflightModal }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""])),
+            }),
+          ),
         ),
         buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
           el("strong", { text: a.name }),

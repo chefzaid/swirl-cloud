@@ -1009,6 +1009,18 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, iam_ss)
         self.assertIn("sessions", iam_ss)
 
+        # Batch Argo CD sync-outofsync: refuses viewer (403), supports dryRun preview and live sync
+        code, sync_v = self.req("POST", "/v1/live/argocd/sync-outofsync", token="viewer-tok", body={"dryRun": True})
+        self.assertEqual(403, code, sync_v)
+        code, sync_dry = self.req("POST", "/v1/live/argocd/sync-outofsync", token="admin-tok", body={"dryRun": True})
+        self.assertEqual(200, code, sync_dry)
+        self.assertTrue(sync_dry["dryRun"])
+        self.assertIn("candidates", sync_dry)
+        code, sync_run = self.req("POST", "/v1/live/argocd/sync-outofsync", token="admin-tok", body={"dryRun": False})
+        self.assertEqual(200, code, sync_run)
+        self.assertFalse(sync_run["dryRun"])
+        self.assertIn("syncedCount", sync_run)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

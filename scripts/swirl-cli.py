@@ -462,6 +462,9 @@ def build_parser():
     lchk = live_sub.add_parser("check-host", help="Run live SSRF-safe HTTPS TLS and security-headers grade check on a published cluster Ingress host")
     lchk.add_argument("host")
     live_sub.add_parser("iam-sessions-summary", help="Aggregate all currently active Keycloak SSO sessions across the realm")
+    laso = live_sub.add_parser("argocd-sync-outofsync", help="Batch hard-refresh and sync all OutOfSync live Argo CD Applications")
+    laso.add_argument("--dry-run", action="store_true", help="Preview OutOfSync applications without triggering sync")
+    laso.add_argument("--include-unknown", action="store_true", help="Also include applications with Unknown sync status")
     return parser
 
 
@@ -960,6 +963,9 @@ def _run_remote(args):
             return 0
         if args.action == "iam-sessions-summary":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/iam/sessions/summary"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd-sync-outofsync":
+            print(json.dumps(_remote_request(base, "POST", "/v1/live/argocd/sync-outofsync", payload={"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
